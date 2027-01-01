@@ -12,7 +12,7 @@ use super::control::Sys;
 use super::ptrace::Desk;
 use super::signal::{DefaultAction, Signal};
 use super::{ExitStatus, ImageKind, Pid, TaskId, Tasks};
-use crate::abi::{Siginfo, Timespec, rlimit};
+use crate::abi::{Errno, Siginfo, Timespec, rlimit};
 use crate::wait::WaitKey;
 
 /// `/proc/sys/kernel/core_pattern` holds one byte less.
@@ -140,4 +140,23 @@ impl Sys<'_> {
         };
         self.exit(pid, status);
     }
+}
+
+/// What of a process's memory is in its core unless it says otherwise: its own, what it shares
+/// with others, and the first page of an ELF file it maps. Linux `MMF_DUMP_FILTER_DEFAULT`.
+pub(crate) const FILTER: u32 = 0x33;
+/// The bits there are, those of memory that is not here too.
+const FILTERS: u32 = 0x1ff;
+
+/// The number written to `coredump_filter`: hexadecimal after `0x`, octal after `0`.
+pub(crate) fn filter(data: &[u8]) -> Result<u32, Errno> {
+    let text = std::str::from_utf8(data).map_err(|_| Errno::EINVAL)?;
+    let text = text.trim_matches(|it: char| it == '\0' || it.is_ascii_whitespace());
+    let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(digits) => (digits, 16),
+        None if text.len() > 1 && text.starts_with('0') => (&text[1..], 8),
+        None => (text, 10),
+    };
+    let number = u32::from_str_radix(digits, radix).map_err(|_| Errno::EINVAL)?;
+    Ok(number & FILTERS)
 }

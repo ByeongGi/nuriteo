@@ -309,7 +309,6 @@
     "lstat/lstat03": "na-filesystems",
     "madvise/madvise06": "na-swap",
     "madvise/madvise07": "na-options",
-    "madvise/madvise08": "na-settings",
     "madvise/madvise09": "na-swap",
     "madvise/madvise11": "na-options",
     "madvise/madvise12": "na-features",

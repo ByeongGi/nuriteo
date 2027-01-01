@@ -154,8 +154,10 @@ const LOCKED_PAGES = 22;
 const LOCK_NEW = 23;
 /** Where the table of the files mapped is (elf/files.ts), or 0 before the first. */
 const FILES = 24;
+/** How many ranges are kept out of core dumps. */
+const HIDDEN_COUNT = 25;
 /** Who waits on the futexes of the process's own memory (elf/waiters.ts). */
-const WAITERS = 25;
+const WAITERS = 26;
 /** More threads than a process has, and room for some that wait on many futexes at once. */
 const WAITERS_SIZE = waitersSize(2048);
 const RANGES = WAITERS + WAITERS_SIZE;
@@ -172,8 +174,10 @@ const USED = RANGES + RANGE_LIMIT * 2;
 const RESERVED = USED + RANGE_LIMIT * 2;
 /** Locked in memory (`mlock`), by page number: shared memory is past what a word can address. */
 const LOCKED = RESERVED + RANGE_LIMIT * 2;
+/** Kept out of core dumps (`MADV_DONTDUMP`). */
+const HIDDEN = LOCKED + RANGE_LIMIT * 2;
 /** One bit a page, after the ranges: the pages code was translated from. */
-const CODE = LOCKED + RANGE_LIMIT * 2;
+const CODE = HIDDEN + RANGE_LIMIT * 2;
 
 /** Thrown inside a locked method when the result would not fit the shared state. */
 class Fragmented extends Error {}
@@ -196,6 +200,7 @@ export class Space {
   readonly #used = new Ranges();
   readonly #reserved = new Ranges();
   readonly #lockedPages = new Ranges();
+  readonly #hidden = new Ranges();
   #heapStart = 0;
   #heapEnd = 0;
   #heapLimit = 0;
@@ -452,6 +457,39 @@ export class Space {
     );
   }
 
+  /** Changes the set of what is kept out of core dumps; called with the lock held. */
+  #hiding(change: (ranges: Ranges) => void): void {
+    const words = this.#words;
+    this.#hidden.load(words, HIDDEN, words[HIDDEN_COUNT] ?? 0);
+    change(this.#hidden);
+    if (this.#hidden.length > RANGE_LIMIT) throw new Fragmented();
+    words[HIDDEN_COUNT] = this.#hidden.store(words, HIDDEN);
+  }
+
+  /** What is mapped in `[start, end)` is no longer, and nothing of it is kept out of core dumps. */
+  #forget(start: number, end: number): void {
+    if (this.#words[HIDDEN_COUNT] !== 0) this.#hiding((ranges) => ranges.remove(start, end));
+  }
+
+  /** `MADV_DONTDUMP`, or `MADV_DODUMP` when not `hidden`; false when the set would be too fragmented. */
+  hide(addr: number, length: number, hidden: boolean): boolean {
+    const [start, end] = [pageDown(addr), pageUp(addr + length)];
+    return this.#locked(() => {
+      if (hidden) this.#hiding((ranges) => ranges.add(start, end));
+      else this.#forget(start, end);
+      return true;
+    }, false);
+  }
+
+  /** The parts of `[addr, addr + length)` that are kept out of core dumps. */
+  hiddenWithin(addr: number, length: number): readonly (readonly [number, number])[] {
+    if (Atomics.load(this.#words, HIDDEN_COUNT) === 0) return [];
+    return this.#locked(() => {
+      this.#hidden.load(this.#words, HIDDEN, this.#words[HIDDEN_COUNT] ?? 0);
+      return this.#hidden.within(pageDown(addr), pageUp(addr + length));
+    }, []);
+  }
+
   /** Counts a thread started besides the first, or one that ended; returns how many there are now. */
   threads(change: -1 | 0 | 1): number {
     return Atomics.add(this.#state, THREADS, change) + change;
@@ -565,6 +603,7 @@ export class Space {
         this.changing(target, from);
         this.#mapped.remove(target, from);
         this.#reserved.remove(target, from);
+        this.#forget(target, from);
       }
       this.#heapEnd = to;
       return to;
@@ -575,6 +614,7 @@ export class Space {
   #fresh(start: number, end: number, reserved = false): boolean {
     if (!reserved && !this.#grow(end)) return false;
     for (const [from, to] of this.#used.within(start, end)) this.#zero(from, to);
+    this.#forget(start, end);
     this.#mapped.add(start, end);
     this.#used.add(start, end);
     if (reserved) this.#reserved.add(start, end);
@@ -619,6 +659,7 @@ export class Space {
       this.changing(addr, addr + pageUp(length));
       this.#mapped.remove(addr, addr + pageUp(length));
       this.#reserved.remove(addr, addr + pageUp(length));
+      this.#forget(addr, addr + pageUp(length));
       return true;
     }, false);
   }

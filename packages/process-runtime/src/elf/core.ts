@@ -3,10 +3,11 @@
  * the registers of the threads, the process, the signal. The memory is here, and the runner of
  * the thread that got the signal writes it while the others wait.
  *
- * What is in the file is what Linux puts there by default (`coredump_filter`): the memory that
- * is the process's own. Of a file that was mapped and not changed there are only the addresses,
- * and its first page when that has an ELF header; a debugger finds the rest in the file, whose
- * name is in a note. The memory shared with other processes (elf/window.ts) is left out.
+ * What is in the file is what `/proc/<pid>/coredump_filter` asks for, and by default the memory
+ * that is the process's own. Of a file that was mapped and not changed there are then only the
+ * addresses, and its first page when that has an ELF header; a debugger finds the rest in the
+ * file, whose name is in a note. What the program keeps out (`MADV_DONTDUMP`), and the memory
+ * shared with other processes (elf/window.ts) whatever the filter, is left out.
  *
  * Pages of zeros are holes. A file in memory (`/tmp`) has no holes though, so of a long run of
  * them, such as the stack a thread never came to, there are only the addresses too: a debugger
@@ -28,8 +29,10 @@ const NT_FILE = 0x4649_4c45;
 const WRITE = 2;
 /** `PF_R | PF_W | PF_X`. */
 const ALL = 7;
-/** What the kernel puts before its notes: the descriptor of the file, and `RLIMIT_CORE`. */
-const HEAD = 16;
+/** What the kernel puts before its notes: the descriptor of the file, `RLIMIT_CORE` and the filter. */
+const HEAD = 24;
+/** `MMF_DUMP_*` as bits of `coredump_filter`. */
+const FILTER = { own: 1, file: 4, sharedFile: 8, elfHeader: 16 } as const;
 /** Zeros in a row from which on they are left out. */
 const LONG = 4 << 20;
 /** The most bytes of one write. */
@@ -51,7 +54,8 @@ export function writeCore(host: ElfHost): boolean {
     const head = new DataView(given.buffer, given.byteOffset, given.byteLength);
     const fd = Number(head.getBigUint64(0, true));
     try {
-      write(host, fd, Number(head.getBigUint64(8, true)), given.subarray(HEAD));
+      const [limit, filter] = [Number(head.getBigUint64(8, true)), head.getUint32(16, true)];
+      write(host, fd, limit, filter, given.subarray(HEAD));
     } finally {
       host.sys.close(fd);
     }
@@ -73,13 +77,17 @@ function fromKernel(host: ElfHost): Uint8Array {
   }
 }
 
-function write(host: ElfHost, fd: number, limit: number, known: Uint8Array): void {
+function write(host: ElfHost, fd: number, limit: number, filter: number, known: Uint8Array): void {
   const [low, size] = host.scratch ?? [0, 0];
   const end = pageUp(low + size);
   // The runner's own memory among the program's is nobody's business.
-  const pieces = piecesOf(host, [low, end])
+  const hidden = host.space.hiddenWithin(0, host.machine.limit);
+  const pieces = piecesOf(host, [low, end, ...hidden.flat()])
     .filter(({ start }) => start < low || start >= end)
-    .flatMap((piece) => withoutZeros(host, piece));
+    .flatMap((piece) => {
+      const kept = hidden.some(([from, to]) => piece.start >= from && piece.end <= to);
+      return withoutZeros(host, piece, kept ? 0 : heldOf(host, piece, filter));
+    });
   const files = fileNote(pieces);
   const notes = EHDR + PHDR * (pieces.length + 1);
   let offset = pageUp(notes + known.byteLength + files.byteLength);
@@ -121,20 +129,21 @@ const flagsOf = ({ reserved, file }: Mapped): number => {
 };
 
 /** How many bytes of a mapping are in the core, from its start. */
-function heldOf(host: ElfHost, { start, end, reserved, file }: Mapped): number {
+function heldOf(host: ElfHost, { start, end, reserved, file }: Mapped, filter: number): number {
+  const wants = (bit: number): boolean => (filter & bit) !== 0;
   if (reserved) return 0;
-  if (file === undefined) return end - start;
-  if (file.shared) return 0;
-  if (file.changed || (file.prot & WRITE) !== 0) return end - start;
-  const first = file.offset === 0 && start === file.start;
+  if (file === undefined) return wants(FILTER.own) ? end - start : 0;
+  if (file.shared) return wants(FILTER.sharedFile) ? end - start : 0;
+  const changed = file.changed || (file.prot & WRITE) !== 0;
+  if (wants(FILTER.file) || (changed && wants(FILTER.own))) return end - start;
+  const first = wants(FILTER.elfHeader) && file.offset === 0 && start === file.start;
   return first && host.view.getUint32(start, true) === MAGIC ? PAGE : 0;
 }
 
 type Piece = Mapped & { readonly held: number };
 
-/** A mapping with how much of it is in the core, in pieces where a long run of zeros is not. */
-function withoutZeros(host: ElfHost, mapped: Mapped): readonly Piece[] {
-  const held = heldOf(host, mapped);
+/** A mapping of which `held` bytes are to be in the core, in pieces where a long run of zeros is not. */
+function withoutZeros(host: ElfHost, mapped: Mapped, held: number): readonly Piece[] {
   if (held < LONG) return [{ ...mapped, held }];
   const found: Piece[] = [];
   let from = mapped.start;

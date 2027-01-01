@@ -404,6 +404,8 @@ pub(crate) struct Process {
     pub(crate) personality: u32,
     /// `PR_SET_DUMPABLE`: whether it may leave a core.
     pub(crate) dumpable: bool,
+    /// `/proc/<pid>/coredump_filter`.
+    pub(crate) core_filter: u32,
     /// It ends as soon as its core is written.
     pub(crate) dump: Option<Box<coredump::Dump>>,
     /// `PR_SET_PDEATHSIG`: the signal this process gets when its parent ends.
@@ -664,6 +666,7 @@ impl Tasks {
                 ioprio: 0,
                 personality: 0,
                 dumpable: true,
+                core_filter: coredump::FILTER,
                 dump: None,
                 parent_death: None,
                 subreaper: false,
@@ -796,6 +799,7 @@ impl Tasks {
             ioprio: from.ioprio,
             personality: from.personality,
             dumpable: from.dumpable,
+            core_filter: from.core_filter,
             dump: None,
             // A child does not inherit it.
             parent_death: None,

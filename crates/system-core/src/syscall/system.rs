@@ -8,7 +8,7 @@ use crate::task::caps::cap;
 use crate::task::control::Target;
 use crate::task::settings::{Setting, numbers};
 use crate::task::signal::{Signal, info};
-use crate::task::{Pid, TaskId};
+use crate::task::{Pid, TaskId, coredump};
 use crate::time::ticks;
 use crate::vfs::Change;
 
@@ -71,7 +71,7 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// A write to a file under `/proc/sys`: all of its values are changed, or none.
+    /// A write to a file under `/proc` that has settings: all of its values are changed, or none.
     pub(super) fn change_setting(&mut self, change: Change, data: &[u8]) -> Result<(), Errno> {
         match change {
             Change::Settings(settings) => {
@@ -99,6 +99,12 @@ impl Cx<'_> {
                 let name = name.unwrap_or_default();
                 let name = &name[..name.len().min(NAME_MAX)];
                 self.me().uts.names.borrow_mut()[which] = name.to_vec();
+            }
+            Change::CoreFilter(pid) => {
+                let filter = coredump::filter(data)?;
+                self.tasks.live(pid).ok_or(Errno::ESRCH)?;
+                let process = self.tasks.get_mut(pid).ok_or(Errno::ESRCH)?;
+                process.core_filter = filter;
             }
             Change::CorePattern => self.tasks.core_pattern.set(data),
             Change::LastPid => {

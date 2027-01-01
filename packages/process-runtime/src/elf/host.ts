@@ -168,6 +168,8 @@ const MAP_ANONYMOUS = 0x20;
 const MAP_FIXED_NOREPLACE = 0x10_0000;
 const MREMAP_MAYMOVE = 1;
 const MADV_DONTNEED = 4;
+const MADV_DONTDUMP = 16;
+const MADV_DODUMP = 17;
 const FUTEX_CMD = 0x7f;
 const FUTEX_WAIT = 0;
 const FUTEX_WAKE = 1;
@@ -2600,8 +2602,11 @@ function mremap(host: ElfHost): number {
   const [old, oldLength, newLength] = [host.ptr(0), pageUp(host.count(1)), pageUp(host.count(2))];
   // A mapping that is locked is so wherever and however long it is.
   const locked = host.space.lockedWithin(old, oldLength).length > 0;
+  // And so is one that is kept out of core dumps.
+  const hidden = host.space.hiddenWithin(old, oldLength).length > 0;
   return mapLocked(host, locked ? newLength - oldLength : 0, () => {
     const at = remap(host);
+    if (at >= 0 && hidden) host.space.hide(at, newLength, true);
     if (at < 0 || !locked) return at;
     host.space.unlock(old, oldLength);
     host.space.lock(at, newLength);
@@ -2661,6 +2666,9 @@ function madvise(host: ElfHost): number {
   if (inWindow(addr)) return 0;
   // What is only reserved may be past the memory there is, where there is nothing to clear.
   if (advice === MADV_DONTNEED) host.bytes.fill(0, addr, addr + pageUp(length));
+  if (advice === MADV_DONTDUMP || advice === MADV_DODUMP) {
+    return host.space.hide(addr, length, advice === MADV_DONTDUMP) ? 0 : -ERRNO.ENOMEM;
+  }
   return 0;
 }
 

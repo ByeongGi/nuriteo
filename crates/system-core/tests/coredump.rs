@@ -136,7 +136,11 @@ impl Rig {
 
     fn set(&mut self, task: TaskId, setting: &str, value: &str) -> i64 {
         let mut frame = plain(nr::OPENAT, &[i64::from(at::AT_FDCWD)]);
-        let path = format!("/proc/sys/kernel/{setting}");
+        let path = if setting.starts_with('/') {
+            setting.to_owned()
+        } else {
+            format!("/proc/sys/kernel/{setting}")
+        };
         frame
             .input(1, &cstr(&path))
             .arg(2, i64::from(open::O_WRONLY));
@@ -213,7 +217,8 @@ fn every_thread_comes_in_before_the_core_is_written() {
     let (ret, out) = rig.core(child, 1 << 16);
     let out = &out[..usize::try_from(ret).expect("it is made")];
     assert_eq!(out[8..16], (1u64 << 30).to_le_bytes());
-    let notes = notes(&out[16..]);
+    assert_eq!(out[16..24], 0x33u64.to_le_bytes());
+    let notes = notes(&out[24..]);
     let kinds: Vec<u32> = notes.iter().map(|(kind, _)| *kind).collect();
     assert_eq!(kinds, [1, 3, 0x5349_4749, 6, 2, 1, 2, 1, 2]);
     let int =
@@ -297,4 +302,33 @@ fn the_pattern_names_the_file() {
     let child = rig.dies();
     let name = format!("program-program-!bin!some!program-11-%-{}-", child.as_u32());
     assert!(rig.exists(&format!("/tmp/{name}")), "{name}");
+}
+
+#[test]
+fn a_process_says_which_memory_is_in_its_core() {
+    const FILTER: &str = "/proc/self/coredump_filter";
+    let mut rig = Rig::new();
+    let first = rig.first;
+    for wrong in ["", "x", "0x", "8 1"] {
+        assert_eq!(
+            rig.set(first, FILTER, wrong),
+            errno(Errno::EINVAL),
+            "{wrong}"
+        );
+    }
+    for (written, kept) in [("0x1\n", 1), ("017", 15), ("65535", 0x1ff), ("0", 0)] {
+        assert!(rig.set(first, FILTER, written) > 0);
+        // A child has its parent's.
+        let child = rig.fork();
+        rig.kill(child, SEGV);
+        assert_eq!(rig.arrive(child, CHECK, 0), Some(DUMP));
+        let (ret, out) = rig.core(child, 1 << 16);
+        assert!(ret > 0);
+        assert_eq!(out[16..24], u64::to_le_bytes(kept), "{written}");
+        rig.arrive(child, DUMPED, 1);
+        rig.ended();
+    }
+    // That of another user's process is not to be changed.
+    let other = format!("/proc/{}/coredump_filter", rig.root.as_u32());
+    assert_eq!(rig.set(first, &other, "1"), errno(Errno::EACCES));
 }

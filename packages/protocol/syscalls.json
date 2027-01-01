@@ -9763,7 +9763,7 @@
       "nr": 32793,
       "extension": true,
       "status": "implemented",
-      "doc": "makes the file of the core of the calling process, which nuriteo_trace told to write one: named by /proc/sys/kernel/core_pattern, in the place of one that is there. buf gets the descriptor of the file and RLIMIT_CORE, 8 bytes each, and then the ELF notes the kernel knows: the registers of every thread that came to nuriteo_trace, the process, the signal and the auxiliary vector. ERANGE, with nothing made, when they do not fit. The runner writes the file and calls nuriteo_trace with op 6",
+      "doc": "makes the file of the core of the calling process, which nuriteo_trace told to write one: named by /proc/sys/kernel/core_pattern, in the place of one that is there. buf gets the descriptor of the file, RLIMIT_CORE and /proc/<pid>/coredump_filter, 8 bytes each, and then the ELF notes the kernel knows: the registers of every thread that came to nuriteo_trace, the process, the signal and the auxiliary vector. ERANGE, with nothing made, when they do not fit. The runner writes the file and calls nuriteo_trace with op 6",
       "args": [
         {
           "name": "buf",

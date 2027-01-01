@@ -21,8 +21,9 @@ const PRPSINFO: usize = 136;
 const PR_REG: usize = 112;
 const GENERAL: usize = 256;
 const FLOATS: usize = 264;
-/// The descriptor of the file and the most bytes it may have, before the notes.
-const HEAD: usize = 16;
+/// The descriptor of the file, the most bytes it may have and which memory is wanted, before
+/// the notes.
+const HEAD: usize = 24;
 
 impl Cx<'_> {
     /// Makes the file of the core of the calling process, which waits to end, and writes the
@@ -58,7 +59,8 @@ impl Cx<'_> {
             mode: Mode::new(0o600),
         })?;
         out[..8].copy_from_slice(&fd.to_le_bytes());
-        out[8..HEAD].copy_from_slice(&limit.to_le_bytes());
+        out[8..16].copy_from_slice(&limit.to_le_bytes());
+        out[16..HEAD].copy_from_slice(&u64::from(self.proc().core_filter).to_le_bytes());
         out[HEAD..len].copy_from_slice(&notes);
         Ok(super::count(len))
     }
