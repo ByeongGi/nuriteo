@@ -146,14 +146,16 @@ const HELD = 17;
 const GUARD = 18;
 /** Whether a thread of the process has a seccomp mode, so that calls are brought to it first. */
 const SCREENED = 19;
+/** The address past the main thread's stack. */
+const STACK_TOP = 20;
 /** How many ranges of pages are locked, how many pages they are, and whether new ones are too. */
-const LOCKED_COUNT = 20;
-const LOCKED_PAGES = 21;
-const LOCK_NEW = 22;
+const LOCKED_COUNT = 21;
+const LOCKED_PAGES = 22;
+const LOCK_NEW = 23;
 /** Where the table of the files mapped is (elf/files.ts), or 0 before the first. */
-const FILES = 23;
+const FILES = 24;
 /** Who waits on the futexes of the process's own memory (elf/waiters.ts). */
-const WAITERS = 24;
+const WAITERS = 25;
 /** More threads than a process has, and room for some that wait on many futexes at once. */
 const WAITERS_SIZE = waitersSize(2048);
 const RANGES = WAITERS + WAITERS_SIZE;
@@ -176,9 +178,13 @@ const CODE = LOCKED + RANGE_LIMIT * 2;
 /** Thrown inside a locked method when the result would not fit the shared state. */
 class Fragmented extends Error {}
 
+/** Where the heap starts, ends and must end, where mappings start, and where the main stack ends. */
+export type Breaks = readonly [heapStart: number, heapEnd: number, heapLimit: number, arena: number, stackTop: number];
+
 export class Space {
   readonly #zero: (start: number, end: number) => void;
-  readonly #limit: number;
+  readonly #grow: (end: number) => boolean;
+  #limit: number;
   readonly #state: Int32Array;
   readonly #words: Uint32Array;
   /** Who waits on the futexes of the process's own memory. */
@@ -195,10 +201,20 @@ export class Space {
   #heapLimit = 0;
   #arena = 0;
 
-  /** A new space of `limit` bytes, or with `state` the space another thread made. */
-  constructor(limit: number, zero: (start: number, end: number) => void, state?: SharedArrayBuffer) {
+  /**
+   * A new space of at most `limit` bytes, or with `state` the space another thread made. `grow`
+   * is asked for the memory up to an address before anything there is used, and says whether
+   * there is any; what is only reserved needs none. `zero` is asked only for what there is.
+   */
+  constructor(
+    limit: number,
+    zero: (start: number, end: number) => void,
+    state?: SharedArrayBuffer,
+    grow: (end: number) => boolean = () => true
+  ) {
     this.#limit = limit;
     this.#zero = zero;
+    this.#grow = grow;
     this.#codeEnd = CODE + Math.ceil((limit + PAGE) / PAGE / 32);
     const buffer = state ?? new SharedArrayBuffer(this.#codeEnd * 4);
     this.#state = new Int32Array(buffer);
@@ -471,46 +487,66 @@ export class Space {
     }, []);
   }
 
-  /** Marks `[start, end)`, which is mapped, as only reserved: what a fork's child restores. */
-  reserve(start: number, end: number): void {
-    this.#locked(() => this.#reserved.add(start, end), undefined);
+  /** Nothing is mapped at `limit` or past it from now on: a fork's child has its parent's limit. */
+  restrict(limit: number): void {
+    this.#limit = Math.min(this.#limit, limit);
   }
 
-  /** The program made `[addr, addr + length)` accessible: it may hold anything from now on. */
-  access(addr: number, length: number): void {
-    this.#locked(() => this.#reserved.remove(pageDown(addr), pageUp(addr + length)), undefined);
+  /**
+   * The program made `[addr, addr + length)` accessible: it may hold anything from now on. False
+   * when it was only reserved and there is no memory for it.
+   */
+  access(addr: number, length: number): boolean {
+    return this.#locked(() => {
+      const [start, end] = [pageDown(addr), pageUp(addr + length)];
+      const last = this.#reserved.within(start, end).at(-1);
+      if (last === undefined) return true;
+      if (!this.#grow(last[1])) return false;
+      this.#reserved.remove(start, end);
+      return true;
+    }, false);
   }
 
-  /** Marks the pages of `[start, end)` mapped without touching their bytes: an image the loader wrote. */
-  claim(start: number, end: number): void {
-    this.#locked(() => {
-      this.#mapped.add(pageDown(start), pageUp(end));
-      this.#used.add(pageDown(start), pageUp(end));
-    }, undefined);
+  /**
+   * Marks the pages of `[start, end)` mapped without touching their bytes: an image the loader
+   * writes, or what a fork's child is given, which may be only `reserved`. False when there is
+   * no memory for them.
+   */
+  claim(start: number, end: number, reserved = false): boolean {
+    return this.#locked(() => {
+      const [from, to] = [pageDown(start), pageUp(end)];
+      if (!reserved && !this.#grow(to)) return false;
+      this.#mapped.add(from, to);
+      this.#used.add(from, to);
+      if (reserved) this.#reserved.add(from, to);
+      return true;
+    }, false);
   }
 
-  /** Where the heap starts and how far it may grow; `mmap` places mappings from `arena` up. */
-  layout(heap: number, heapLimit: number, arena: number): void {
-    this.#locked(() => {
-      this.#heapStart = this.#heapEnd = pageUp(heap);
-      this.#heapLimit = heapLimit;
-      this.#arena = arena;
-    }, undefined);
+  /**
+   * Where the heap starts and how far it may grow; `mmap` places mappings from `arena` up. The
+   * main thread's stack ends at `stackTop`.
+   */
+  layout(heap: number, heapLimit: number, arena: number, stackTop: number): void {
+    const start = pageUp(heap);
+    this.restore([start, start, heapLimit, arena, stackTop]);
   }
 
   /** The state a fork's child restores besides the mapped ranges. */
-  get breaks(): readonly [number, number, number, number] {
-    return this.#locked(() => [this.#heapStart, this.#heapEnd, this.#heapLimit, this.#arena] as const, [
-      0, 0, 0, 0
-    ] as const);
+  get breaks(): Breaks {
+    return this.#locked<Breaks>(
+      () => [this.#heapStart, this.#heapEnd, this.#heapLimit, this.#arena, this.#words[STACK_TOP] ?? 0],
+      [0, 0, 0, 0, 0]
+    );
   }
 
-  restore([heapStart, heapEnd, heapLimit, arena]: readonly [number, number, number, number]): void {
+  restore([heapStart, heapEnd, heapLimit, arena, stackTop]: Breaks): void {
     this.#locked(() => {
       this.#heapStart = heapStart;
       this.#heapEnd = heapEnd;
       this.#heapLimit = heapLimit;
       this.#arena = arena;
+      this.#words[STACK_TOP] = stackTop;
     }, undefined);
   }
 
@@ -524,7 +560,7 @@ export class Space {
         const data = this.#words[DATA_LIMIT] ?? 0;
         if (data !== 0 && (target - this.#heapStart) / PAGE > data - 1) return this.#heapEnd;
         if (!this.#mapped.free(from, target) || !this.#room(target - from)) return this.#heapEnd;
-        this.#fresh(from, target);
+        if (!this.#fresh(from, target)) return this.#heapEnd;
       } else if (target < from) {
         this.changing(target, from);
         this.#mapped.remove(target, from);
@@ -535,11 +571,15 @@ export class Space {
     }, before);
   }
 
-  #fresh(start: number, end: number): void {
+  /** Maps `[start, end)` as zeros; false, with nothing changed, when there is no memory for it. */
+  #fresh(start: number, end: number, reserved = false): boolean {
+    if (!reserved && !this.#grow(end)) return false;
     for (const [from, to] of this.#used.within(start, end)) this.#zero(from, to);
     this.#mapped.add(start, end);
     this.#used.add(start, end);
-    this.#reserved.remove(start, end);
+    if (reserved) this.#reserved.add(start, end);
+    else this.#reserved.remove(start, end);
+    return true;
   }
 
   /**
@@ -552,9 +592,7 @@ export class Space {
       const size = pageUp(length);
       const at = this.#mapped.gap(size, this.#arena, this.#limit);
       if (at === undefined || !this.#room(size - replaces)) return undefined;
-      this.#fresh(at, at + size);
-      if (reserved) this.#reserved.add(at, at + size);
-      return at;
+      return this.#fresh(at, at + size, reserved) ? at : undefined;
     }, undefined);
   }
 
@@ -571,9 +609,7 @@ export class Space {
       for (const [from, to] of this.#mapped.within(addr, end)) covered += to - from;
       if (!this.#room(end - addr - covered)) return false;
       this.changing(addr, end);
-      this.#fresh(addr, end);
-      if (reserved) this.#reserved.add(addr, end);
-      return true;
+      return this.#fresh(addr, end, reserved);
     }, false);
   }
 

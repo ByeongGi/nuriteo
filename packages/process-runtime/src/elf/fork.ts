@@ -16,7 +16,7 @@ const { open: O, signal: SIG } = SYSCALL_FLAGS;
 
 const MAGIC = 0x4b52_4f46;
 /** The numbers of the header, eight bytes each, after the magic and the range count. */
-const FIELDS = 16;
+const FIELDS = 18;
 const HEADER = 8 + FIELDS * 8 + 8 + CPU_STATE.size;
 const CHUNK = 1 << 19;
 const EVERY_SIGNAL = (1n << 64n) - 1n;
@@ -120,6 +120,7 @@ export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
     space.sharedTable,
     space.held,
     space.guard,
+    machine.limit,
     space.fileTable
   ];
   numbers.forEach((value, index) => fields.setBigUint64(8 + index * 8, BigInt(value), true));
@@ -156,7 +157,7 @@ export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
   return pid;
 }
 
-/** Thrown when the parent's state ends early: the parent died mid-fork, and so does the child. */
+/** Thrown when the parent's state ends early, as the parent died mid-fork, or has no room here: the child dies. */
 export class Orphaned extends Error {}
 
 /**
@@ -197,21 +198,24 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   const count = fields.getUint32(4, true);
   const number = (index: number): number => Number(fields.getBigUint64(8 + index * 8, true));
   const [flags, stack, tls, ctid] = [number(0), number(1), number(2), number(3)];
-  space.restore([number(4), number(5), number(6), number(7)]);
-  host.trampoline = number(8);
-  host.altstack = { sp: number(9), size: number(10), disabled: number(11) !== 0 };
+  // The parent may have been given less than this engine would give now.
+  machine.restrict(number(16));
+  space.restrict(machine.limit - PAGE);
+  space.restore([number(4), number(5), number(6), number(7), number(8)]);
+  host.trampoline = number(9);
+  host.altstack = { sp: number(10), size: number(11), disabled: number(12) !== 0 };
   // The table of shared file mappings is in the memory copied below, with the mappings' copies.
-  if (number(12) !== 0) space.adoptSharedTable(number(12));
+  if (number(13) !== 0) space.adoptSharedTable(number(13));
   // The child holds the pages of the shared memory its parent held: the set is copied below too.
-  if (number(13) !== 0) machine.share(space.adoptHeld(number(13)));
+  if (number(14) !== 0) machine.share(space.adoptHeld(number(14)));
   const mask = fields.getBigUint64(8 + FIELDS * 8, true);
   machine.state.set(head.subarray(16 + FIELDS * 8, HEADER));
   const ranges = new DataView(take(count * 8).buffer);
   for (let index = 0; index < count; index += 1) {
     const [marked, end] = [ranges.getUint32(index * 8, true), ranges.getUint32(index * 8 + 4, true)];
     const start = (marked & ~RESERVED) >>> 0;
-    space.claim(start, end);
-    if ((marked & RESERVED) !== 0) space.reserve(start, end);
+    // No memory for the copy: the child ends as one the kernel had to kill for memory.
+    if (!space.claim(start, end, (marked & RESERVED) !== 0)) throw new Orphaned();
   }
   for (;;) {
     const record = new DataView(take(8).buffer);
@@ -220,9 +224,9 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
     fill(addr, length);
   }
   // The pages its parent may not read the child may not either, now that they are filled.
-  if (number(14) !== 0) machine.guard(space.adoptGuard(number(14)));
+  if (number(15) !== 0) machine.guard(space.adoptGuard(number(15)));
   // And the table of the files mapped, which came with the memory.
-  if (number(15) !== 0) space.adoptFileTable(number(15));
+  if (number(17) !== 0) space.adoptFileTable(number(17));
   // A thread of the parent may have held a table's lock when the memory was copied.
   for (const table of [space.sharedTable, space.fileTable]) {
     if (table !== 0) Atomics.store(machine.words, table / 4, 0);

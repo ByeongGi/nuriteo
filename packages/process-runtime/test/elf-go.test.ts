@@ -26,7 +26,6 @@ const ENV = [
   "PATH=/usr/local/bin:/usr/bin:/bin",
   "HOME=/home/user",
   "TMPDIR=/tmp",
-  "NURITEO_ADDRESS_SPACE=3840",
   "GOCACHE=/tmp/go-cache",
   "GOPATH=/tmp/go-path",
   "GOPROXY=off",

@@ -541,9 +541,9 @@ try {
     `  ok numpy: arrays, linear algebra over OpenBLAS and its threads, a transform (${Math.round(performance.now() - started)} ms)`
   );
 
-  // The virtual machine reserves more address space than the 1 GiB a program has unless it asks.
+  // The virtual machine reserves more than 1 GiB of address space.
   started = performance.now();
-  const java = ["env", "NURITEO_ADDRESS_SPACE=3840", "/usr/lib/jvm/java-21-openjdk/bin/java", "Program.java"];
+  const java = ["env", "/usr/lib/jvm/java-21-openjdk/bin/java", "Program.java"];
   assert.equal(await run(machine, java, "/usr/bin/env"), JAVA_OUTPUT);
   console.log(
     `  ok Java: javac and HotSpot's compiled code, threads, files, a caught null pointer, a collection at a safepoint (${Math.round(performance.now() - started)} ms)`
