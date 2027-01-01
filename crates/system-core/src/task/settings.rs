@@ -50,6 +50,8 @@ pub(crate) enum Setting {
     CoreUsesPid,
     /// Whether everyone may have a userfaultfd that tells of the faults of system calls.
     UnprivilegedUserfaultfd,
+    /// Whether anyone may put input into the terminal of its session with `TIOCSTI`.
+    LegacyTiocsti,
     /// The keys and their bytes of a user who is not root, and of root.
     KeysMax,
     KeysBytes,
@@ -116,7 +118,7 @@ impl Setting {
             | Self::MaxUserNs
             | Self::MaxUtsNs => (16_384, 0, INT),
             Self::CoreUsesPid => (0, 0, INT),
-            Self::UnprivilegedUserfaultfd => (0, 0, 1),
+            Self::UnprivilegedUserfaultfd | Self::LegacyTiocsti => (0, 0, 1),
             Self::KeysMax => (200, 1, INT),
             Self::KeysBytes => (20_000, 1, INT),
             Self::KeysRootMax => (1_000_000, 1, INT),
