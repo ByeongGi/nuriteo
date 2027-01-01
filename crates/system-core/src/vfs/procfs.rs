@@ -1289,6 +1289,7 @@ impl Walker<'_> {
                 self.process(pid).map_or_else(Vec::new, |process| {
                     process
                         .fds
+                        .entries()
                         .iter()
                         .map(|(fd, _)| entry(ProcNode::Pid(pid, PidNode::Fd(fd.as_u32()))))
                         .collect()
@@ -1389,10 +1390,10 @@ impl Walker<'_> {
         let link = match entry {
             PidNode::Cwd => process
                 .filter(|process| !process.is_zombie())
-                .map(|process| Link::Jump(process.cwd)),
+                .map(|process| Link::Jump(process.cwd())),
             PidNode::Root => process
                 .filter(|process| !process.is_zombie())
-                .map(|process| Link::Jump(process.root)),
+                .map(|process| Link::Jump(process.root())),
             // The file itself. A program of the host's is none, and has a name only.
             PidNode::Exe => process
                 .filter(|process| !process.is_zombie() && !process.image.path.is_empty())
@@ -1870,7 +1871,10 @@ impl Facts<'_> {
         if self.state == RunState::Zombie {
             return 0;
         }
-        match self.process.fds.iter().map(|(fd, _)| fd.as_u32()).max() {
+        match u32::try_from(self.process.fds.end())
+            .ok()
+            .and_then(|end| end.checked_sub(1))
+        {
             Some(top) if top >= 64 => (top / 128 + 1).next_power_of_two() * 128,
             _ => 64,
         }
@@ -1981,7 +1985,10 @@ impl Facts<'_> {
             writeln!(out, "{key}:\t{value}").expect("write to string");
         };
         line("Name", &String::from_utf8_lossy(&self.comm()));
-        line("Umask", &format!("{:04o}", process.umask.bits()));
+        line(
+            "Umask",
+            &format!("{:04o}", process.place.umask.get().bits()),
+        );
         line(
             "State",
             &format!("{} ({})", self.state.letter(), self.state.word()),
@@ -2090,7 +2097,7 @@ impl Walker<'_> {
             return Vec::new();
         };
         let from = Walker {
-            root: process.root,
+            root: process.root(),
             ..self.clone()
         };
         let here = |mount: &Mount| mount.ns == Some(process.mnt.ino);
@@ -2116,8 +2123,7 @@ impl Walker<'_> {
                 }
                 if let Some(master) = mount.master {
                     write!(spreads, " master:{master}").expect("write to string");
-                    let reached = |mount: &Mount| here(mount) && from.place_of(mount).is_some();
-                    let from = self.vfs.dominating(id, reached);
+                    let from = from.takes_from(id, process.mnt.ino);
                     if let Some(from) = from.filter(|from| *from != master) {
                         write!(spreads, " propagate_from:{from}").expect("write to string");
                     }
@@ -2140,6 +2146,13 @@ impl Walker<'_> {
                 })
             })
             .collect()
+    }
+
+    /// The nearest group above the mount `id`, a slave, that has a mount of the namespace `ns`
+    /// under the root of the reader.
+    pub(crate) fn takes_from(&self, id: MountId, ns: u64) -> Option<u32> {
+        let reached = |mount: &Mount| mount.ns == Some(ns) && self.place_of(mount).is_some();
+        self.vfs.dominating(id, reached)
     }
 
     /// Where the reader finds a mount: the path of the node it is on, or `/` for the mount its
@@ -2185,7 +2198,7 @@ impl Walker<'_> {
     }
 
     /// The options of a `/proc`, each after a comma.
-    fn proc_options(&self, id: MountId) -> String {
+    pub(crate) fn proc_options(&self, id: MountId) -> String {
         let view = self.vfs.view(id);
         let mut out = String::new();
         if view.gid != 0 {

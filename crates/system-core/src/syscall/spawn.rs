@@ -37,6 +37,7 @@ enum Format {
 }
 
 const CLONE_FS: u32 = 0x200;
+const CLONE_FILES: u32 = 0x400;
 const CLONE_PARENT: u32 = 0x8000;
 const CLONE_SYSVSEM: u32 = 0x4_0000;
 const CLONE_CLEAR_SIGHAND: u64 = 1 << 32;
@@ -89,16 +90,18 @@ impl Cx<'_> {
     pub(super) fn spawn(&mut self, a: NuriteoSpawnArgs<'_>) -> SysResult {
         self.may_start_a_process()?;
         let parent = self.proc();
-        let (cwd, root) = (parent.cwd, parent.root);
+        let (cwd, root) = (parent.cwd(), parent.root());
         let child = Child {
             image: ProcessImage::default(),
             exe: None,
             birth: Birth::default(),
             ns: self.me().ns.of_child(),
-            fds: parent.fds.clone(),
+            fds: parent.fds.copy(),
             actions: parent.actions.clone(),
             mask: self.me().mask,
             start: self.host.monotonic(),
+            joins: None,
+            shares_place: false,
             cred: None,
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
@@ -122,6 +125,19 @@ impl Cx<'_> {
             Err(errno) => {
                 self.discard_child(task, pid);
                 Err(errno)
+            }
+        }
+    }
+
+    /// The child of a fork has its state: it has the descriptors of its parent from here on
+    /// when it was made to share them, and the copy it read its state through is closed.
+    pub(super) fn resumed(&mut self) {
+        let process = self.proc_mut();
+        process.resuming = false;
+        if let Some(table) = process.joins.take() {
+            let copy = std::mem::replace(&mut process.fds, table);
+            for (_, entry) in copy.into_entries() {
+                self.release(entry);
             }
         }
     }
@@ -177,12 +193,14 @@ impl Cx<'_> {
         if let Some(old) = self.proc_mut().exe.replace(file) {
             self.vfs.release(old);
         }
+        // The others that had the table keep it as it was.
+        self.own_files();
         let fds = std::mem::take(&mut self.proc_mut().fds);
         let (kept, closed): (Vec<_>, Vec<_>) = fds
             .into_entries()
             .into_iter()
             .partition(|(_, entry)| entry.cloexec == Cloexec::Keep);
-        let mut table = FdTable::default();
+        let table = FdTable::default();
         for (fd, entry) in kept {
             table.insert_at(fd, entry, u64::MAX).expect("no limit");
         }
@@ -195,10 +213,11 @@ impl Cx<'_> {
         let ns = self.me().ns.of_child();
         // Of its keyrings only the session is the new program's too.
         let keys = self.me().keys.inherited();
+        // Nor while another process could move its root under it (Linux `LSM_UNSAFE_SHARE`).
         let watched = {
             let pid = self.pid;
             self.sys().traced_by_a_user(pid)
-        };
+        } || (self.proc().shares_place() && !self.cred().can(cap::SETUID));
         let process = self.proc_mut();
         process.fds = table;
         process.actions = process.actions.exec();
@@ -265,8 +284,9 @@ impl Cx<'_> {
         if made & !NsKind::User.flag() != 0 && !cred.can_here(cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
         }
+        let shares_place = low & CLONE_FS != 0;
         let parent = self.proc();
-        let (cwd, root, exe) = (parent.cwd, parent.root, parent.exe);
+        let (cwd, root, exe) = (parent.cwd(), parent.root(), parent.exe);
         let image = ProcessImage {
             resume: Some(a.token),
             ..parent.image.clone()
@@ -276,7 +296,7 @@ impl Cx<'_> {
             exe,
             birth,
             ns: self.me().ns.of_child(),
-            fds: parent.fds.clone(),
+            fds: parent.fds.copy(),
             actions: if flags & CLONE_CLEAR_SIGHAND == 0 {
                 parent.actions.clone()
             } else {
@@ -284,6 +304,8 @@ impl Cx<'_> {
             },
             mask: self.me().mask,
             start: self.host.monotonic(),
+            joins: (low & CLONE_FILES != 0).then(|| parent.fds.share()),
+            shares_place,
             cred: Some(cred.clone()),
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
@@ -308,8 +330,10 @@ impl Cx<'_> {
         }
         let task = self.tasks.spawn(self.pid, child);
         self.proc_mut().pid_ns_children = children_in;
-        self.vfs.acquire(cwd);
-        self.vfs.acquire(root);
+        if !shares_place {
+            self.vfs.acquire(cwd);
+            self.vfs.acquire(root);
+        }
         if let Some(exe) = exe {
             self.vfs.acquire(exe);
         }
@@ -491,7 +515,7 @@ impl Cx<'_> {
                 let _ = self.close(fd);
             }
             FileAction::Dup2 { from, to } if from == to => {
-                self.proc_mut().fds.get_mut(from)?.cloexec = Cloexec::Keep;
+                self.proc().fds.set_cloexec(from, Cloexec::Keep)?;
             }
             FileAction::Dup2 { from, to } => {
                 self.dup3(from, to, Cloexec::Keep)?;
@@ -630,16 +654,19 @@ impl Cx<'_> {
     /// Drops a child that failed to spawn: no `SIGCHLD`, no zombie.
     fn discard_child(&mut self, task: TaskId, pid: Pid) {
         let process = self.tasks.get_mut(pid).expect("the failed child exists");
+        // Its parent has the table it was to share.
+        drop(process.joins.take());
         let fds = std::mem::take(&mut process.fds);
-        let (cwd, root, exe) = (process.cwd, process.root, process.exe.take());
+        let (left, exe) = (process.leave_place(), process.exe.take());
         if let Some(exe) = exe {
             self.vfs.release(exe);
         }
         for (_, entry) in fds.into_entries() {
             self.release(entry);
         }
-        self.vfs.release(cwd);
-        self.vfs.release(root);
+        for dir in left.into_iter().flatten() {
+            self.vfs.release(dir);
+        }
         let now = self.host.monotonic();
         self.tasks.remove_task(task, now);
         self.tasks.remove(pid);

@@ -1132,7 +1132,7 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }
 
 /** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"];
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"] | ["NS_GET_MNTNS_ID"];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -1182,7 +1182,8 @@ const IOCTL = {
   NS_GET_USERNS: { request: 0xb701, dir: "none", size: 0 },
   NS_GET_PARENT: { request: 0xb702, dir: "none", size: 0 },
   NS_GET_NSTYPE: { request: 0xb703, dir: "none", size: 0 },
-  NS_GET_OWNER_UID: { request: 0xb704, dir: "out", size: 4 }
+  NS_GET_OWNER_UID: { request: 0xb704, dir: "out", size: 4 },
+  NS_GET_MNTNS_ID: { request: 0x8008b705, dir: "out", size: 8 }
 } as const;
 
 function ioctlArg(request: IoctlRequest): FrameArg {
@@ -1191,7 +1192,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 267 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 277 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1420,16 +1421,26 @@ export type Sys = {
   io_uring_setup(sq_entries: number, cq_entries: number, ring_addr: number, sqes_addr: number): number;
   io_uring_enter(fd: number, ring_addr: number, given: Uint8Array): number;
   io_uring_register(fd: number, opcode: number, value: number): number;
+  open_tree(dirfd: number, path: Path, flags: number): number;
+  move_mount(from_dirfd: number, from_path: Path, to_dirfd: number, to_path: Path, flags: number): void;
+  fsopen(fsname: Path, flags: number): number;
+  fsconfig(fd: number, cmd: number, key: Path | null, value: Path | null, aux: number): void;
+  fsmount(fs_fd: number, flags: number, attr_flags: number): number;
+  fspick(dirfd: number, path: Path, flags: number): number;
   pidfd_open(pid: number, flags: number): number;
   close_range(first: number, last: number, flags: number): void;
   pidfd_getfd(pidfd: number, targetfd: number, flags: number): number;
   faccessat2(dirfd: number, path: Path, mode: number, flags: number): void;
   epoll_pwait2(epfd: number, maxevents: number, timeout: Timespec | null, sigmask: bigint | null): EpollEvent[];
+  mount_setattr(dirfd: number, path: Path, flags: number, attr: Uint8Array): void;
   landlock_create_ruleset(attr: Uint8Array, flags: number): number;
   landlock_add_rule(ruleset_fd: number, rule_type: number, attr: Uint8Array, flags: number): void;
   landlock_restrict_self(ruleset_fd: number, flags: number): void;
   cachestat(fd: number, off: number, len: number, flags: number): Uint8Array;
   fchmodat2(dirfd: number, path: Path, mode: number, flags: number): void;
+  statmount(mnt_id: number, param: number, mnt_ns_id: number, bufsize: number, flags: number): Uint8Array;
+  listmount(mnt_id: number, param: number, mnt_ns_id: number, bufsize: number, flags: number): Uint8Array;
+  open_tree_attr(dirfd: number, path: Path, flags: number, attr: Uint8Array): number;
   file_getattr(dirfd: number, path: Path | null, at_flags: number): Uint8Array;
   file_setattr(dirfd: number, path: Path | null, attr: Uint8Array, at_flags: number): void;
   nuriteo_readfile(dirfd: number, path: Path, flags: number, bufsize: number): { readonly statbuf: Stat; readonly buf: Uint8Array };
@@ -3103,6 +3114,53 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [fd, opcode, value]) => [fd, opcode, value],
     (result) => result.value
   ),
+  open_tree: spec<Sys["open_tree"]>(
+    428,
+    (_room, [dirfd, path, flags]) => {
+      const path_ = cstring(path);
+      return [dirfd, input(path_), flags];
+    },
+    (result) => result.value
+  ),
+  move_mount: spec<Sys["move_mount"]>(
+    429,
+    (_room, [from_dirfd, from_path, to_dirfd, to_path, flags]) => {
+      const from_path_ = cstring(from_path);
+      const to_path_ = cstring(to_path);
+      return [from_dirfd, input(from_path_), to_dirfd, input(to_path_), flags];
+    },
+    () => undefined
+  ),
+  fsopen: spec<Sys["fsopen"]>(
+    430,
+    (_room, [fsname, flags]) => {
+      const fsname_ = cstring(fsname);
+      return [input(fsname_), flags];
+    },
+    (result) => result.value
+  ),
+  fsconfig: spec<Sys["fsconfig"]>(
+    431,
+    (_room, [fd, cmd, key, value, aux]) => {
+      const key_ = key === null ? null : cstring(key);
+      const value_ = value === null ? null : cstring(value);
+      return [fd, cmd, key_ === null ? 0 : input(key_), value_ === null ? 0 : input(value_), aux];
+    },
+    () => undefined
+  ),
+  fsmount: spec<Sys["fsmount"]>(
+    432,
+    (_room, [fs_fd, flags, attr_flags]) => [fs_fd, flags, attr_flags],
+    (result) => result.value
+  ),
+  fspick: spec<Sys["fspick"]>(
+    433,
+    (_room, [dirfd, path, flags]) => {
+      const path_ = cstring(path);
+      return [dirfd, input(path_), flags];
+    },
+    (result) => result.value
+  ),
   pidfd_open: spec<Sys["pidfd_open"]>(
     434,
     (_room, [pid, flags]) => [pid, flags],
@@ -3135,6 +3193,15 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [epfd, output(Math.max(maxevents_, 0) * EpollEvent.size), maxevents_, timeout_ === null ? 0 : input(timeout_), sigmask_ === null ? 0 : input(sigmask_), 8];
     },
     (result) => structs(outputAt(result, 0), result.value, EpollEvent)
+  ),
+  mount_setattr: spec<Sys["mount_setattr"]>(
+    442,
+    (room, [dirfd, path, flags, attr]) => {
+      const path_ = cstring(path);
+      const attr_ = fitBytes(attr, room - path_.byteLength);
+      return [dirfd, input(path_), flags, input(attr_), attr_.byteLength];
+    },
+    () => undefined
   ),
   landlock_create_ruleset: spec<Sys["landlock_create_ruleset"]>(
     444,
@@ -3169,6 +3236,31 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [dirfd, input(path_), mode, flags];
     },
     () => undefined
+  ),
+  statmount: spec<Sys["statmount"]>(
+    457,
+    (room, [mnt_id, param, mnt_ns_id, bufsize, flags]) => {
+      const bufsize_ = fit(bufsize, room);
+      return [mnt_id, param, mnt_ns_id, output(bufsize_), bufsize_, flags];
+    },
+    (result) => written(result, 0)
+  ),
+  listmount: spec<Sys["listmount"]>(
+    458,
+    (room, [mnt_id, param, mnt_ns_id, bufsize, flags]) => {
+      const bufsize_ = fit(bufsize, room);
+      return [mnt_id, param, mnt_ns_id, output(bufsize_), bufsize_, flags];
+    },
+    (result) => written(result, 0)
+  ),
+  open_tree_attr: spec<Sys["open_tree_attr"]>(
+    467,
+    (room, [dirfd, path, flags, attr]) => {
+      const path_ = cstring(path);
+      const attr_ = fitBytes(attr, room - path_.byteLength);
+      return [dirfd, input(path_), flags, input(attr_), attr_.byteLength];
+    },
+    (result) => result.value
   ),
   file_getattr: spec<Sys["file_getattr"]>(
     468,

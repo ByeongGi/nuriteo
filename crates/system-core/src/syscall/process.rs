@@ -57,10 +57,13 @@ impl Cx<'_> {
 
     /// `kcmp`: whether two threads have the same of what the type says; else 1 or 2, which
     /// orders what they have. The threads of a process share all of it but their open files
-    /// are told apart one by one, and no two processes share any.
+    /// are told apart one by one, and two processes share their descriptors or their root and
+    /// directory when `clone` made one of them so.
     pub(super) fn kcmp(&mut self, a: &KcmpArgs) -> SysResult {
         const KCMP_FILE: i32 = 0;
         const KCMP_VM: i32 = 1;
+        const KCMP_FILES: i32 = 2;
+        const KCMP_FS: i32 = 3;
         const KCMP_SYSVSEM: i32 = 6;
         const KCMP_EPOLL_TFD: i32 = 7;
         let process = |number: i32| {
@@ -81,6 +84,11 @@ impl Cx<'_> {
                 (file(one, a.idx1)?, file(other, a.idx2)?)
             }
             KCMP_EPOLL_TFD => return Err(Errno::EOPNOTSUPP),
+            KCMP_FILES => (one.fds.id(), other.fds.id()),
+            KCMP_FS => {
+                let of = |process: &Process| Rc::as_ptr(&process.place).addr();
+                (of(one), of(other))
+            }
             KCMP_VM..=KCMP_SYSVSEM => {
                 let of = |process: &Process| {
                     usize::try_from(process.pid.as_u32()).expect("ids are small")
@@ -97,7 +105,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn getcwd(&mut self, buf: &mut [u8]) -> SysResult {
-        let path = self.walker().path_of(self.proc().cwd)?;
+        let path = self.walker().path_of(self.proc().cwd())?;
         if path.len() + 1 > buf.len() {
             return Err(Errno::ERANGE);
         }
@@ -107,7 +115,11 @@ impl Cx<'_> {
     }
 
     pub(super) fn umask(&mut self, mask: Mode) -> i64 {
-        let old = std::mem::replace(&mut self.proc_mut().umask, Mode::new(mask.bits() & 0o777));
+        let old = self
+            .proc()
+            .place
+            .umask
+            .replace(Mode::new(mask.bits() & 0o777));
         i64::from(old.bits())
     }
 

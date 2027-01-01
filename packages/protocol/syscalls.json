@@ -48,7 +48,10 @@
     "syscall.fchmodat2": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
     "syscall.file_getattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
     "syscall.file_setattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
-    "statfs.ST_NOSYMFOLLOW": "the libc crate has MS_NOSYMFOLLOW only"
+    "statfs.ST_NOSYMFOLLOW": "the libc crate has MS_NOSYMFOLLOW only",
+    "syscall.statmount": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
+    "syscall.listmount": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
+    "syscall.open_tree_attr": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h"
   },
   "frame": {
     "magic": "CCON",
@@ -346,7 +349,8 @@
       "STATX_ATTR_IMMUTABLE": 16,
       "STATX_ATTR_APPEND": 32,
       "STATX_ATTR_NODUMP": 64,
-      "STATX_ATTR_MOUNT_ROOT": 8192
+      "STATX_ATTR_MOUNT_ROOT": 8192,
+      "STATX_MNT_ID_UNIQUE": 16384
     },
     "clock": {
       "CLOCK_REALTIME": 0,
@@ -437,7 +441,8 @@
       "NS_GET_USERNS": 46849,
       "NS_GET_PARENT": 46850,
       "NS_GET_NSTYPE": 46851,
-      "NS_GET_OWNER_UID": 46852
+      "NS_GET_OWNER_UID": 46852,
+      "NS_GET_MNTNS_ID": 2148054789
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3205,6 +3210,13 @@
                 "fixed": 4
               },
               "written": "all"
+            },
+            "NS_GET_MNTNS_ID": {
+              "dir": "out",
+              "size": {
+                "fixed": 8
+              },
+              "written": "all"
             }
           }
         },
@@ -3454,7 +3466,7 @@
       "name": "mount",
       "nr": 40,
       "status": "implemented",
-      "doc": "by a process with CAP_SYS_ADMIN: a new tmpfs (or ramfs) on a directory, with mode, uid and gid from the options; its size is not limited. MS_RDONLY, MS_NOSUID, MS_NODEV and MS_NOEXEC are kept and MS_REMOUNT changes them: a read-only mount refuses every change with EROFS, and does not become one (EBUSY) while a file of it is open for writing. A change of propagation succeeds. A second proc, sysfs, devtmpfs or devpts is EBUSY, a bind mount and a move EINVAL, another type ENODEV",
+      "doc": "by a process with CAP_SYS_ADMIN over its mount namespace: a filesystem of a type the kernel knows, a bind mount, a move, other flags for what is mounted (MS_REMOUNT), or how mounting spreads (MS_SHARED, MS_SLAVE, MS_PRIVATE, MS_UNBINDABLE). The size of a tmpfs is not limited. An unknown type is ENODEV",
       "args": [
         {
           "name": "source",
@@ -8687,32 +8699,168 @@
     {
       "name": "open_tree",
       "nr": 428,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "an O_PATH descriptor of path, or with OPEN_TREE_CLONE of a copy of the mount there (AT_RECURSIVE: and of those in it) that is in no namespace until move_mount puts it somewhere, and goes with the descriptor otherwise",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "move_mount",
       "nr": 429,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "puts a mount, or a tree open_tree or fsmount made, on another place; with MOVE_MOUNT_BENEATH under the mount that is there, and with MOVE_MOUNT_SET_GROUP into its peer group",
+      "args": [
+        {
+          "name": "from_dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "from_path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "to_dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "to_path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "fsopen",
       "nr": 430,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a filesystem of one of the types mount knows, to be made by fsconfig; reading the descriptor gives what went wrong in words",
+      "args": [
+        {
+          "name": "fsname",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "fsconfig",
       "nr": 431,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "one parameter of a filesystem, or FSCONFIG_CMD_CREATE and FSCONFIG_CMD_RECONFIGURE. Here value is a string for every command; no filesystem takes a binary, a path or a descriptor",
+      "args": [
+        {
+          "name": "fd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "cmd",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "key",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "value",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "aux",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "fsmount",
       "nr": 432,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a mount of the filesystem fsconfig made, in no namespace until move_mount puts it somewhere",
+      "args": [
+        {
+          "name": "fs_fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "attr_flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "fspick",
       "nr": 433,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the filesystem mounted at path, for fsconfig to change",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "pidfd_open",
@@ -8885,7 +9033,41 @@
     {
       "name": "mount_setattr",
       "nr": 442,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "sets and clears the attributes of a mount, and its propagation; with AT_RECURSIVE of those in it too, all or none. MOUNT_ATTR_IDMAP is EINVAL",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "attr"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "quotactl_fd",
@@ -9069,9 +9251,136 @@
       "ret": "zero"
     },
     {
+      "name": "statmount",
+      "nr": 457,
+      "status": "implemented",
+      "doc": "what is asked of the mount with a unique id, as a struct statmount and its strings. Here the fields of the struct mnt_id_req are arguments, and the return value the bytes written, where Linux returns 0",
+      "args": [
+        {
+          "name": "mnt_id",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "param",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "mnt_ns_id",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "bufsize"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "bufsize",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "listmount",
+      "nr": 458,
+      "status": "implemented",
+      "doc": "the unique ids of the mounts below one, 8 bytes each. Here the fields of the struct mnt_id_req are arguments, and bufsize and the return value count bytes",
+      "args": [
+        {
+          "name": "mnt_id",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "param",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "mnt_ns_id",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "bufsize"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "bufsize",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
       "name": "mseal",
       "nr": 462,
       "status": "enosys"
+    },
+    {
+      "name": "open_tree_attr",
+      "nr": 467,
+      "status": "implemented",
+      "doc": "open_tree, and mount_setattr on what it opened",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "attr"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "file_getattr",

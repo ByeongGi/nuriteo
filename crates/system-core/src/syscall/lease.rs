@@ -132,14 +132,15 @@ impl Cx<'_> {
         let mut opened = self
             .tasks
             .processes()
-            .flat_map(|process| process.fds.iter().map(|(_, entry)| &entry.file));
+            .flat_map(|process| process.fds.entries())
+            .map(|(_, entry)| entry.file);
         opened.any(|other| {
             let FileKind::Regular(id) = other.kind else {
                 return false;
             };
             self.vfs.canon(id) == inode
                 && match kind {
-                    Kind::Write => !Rc::ptr_eq(other, file),
+                    Kind::Write => !Rc::ptr_eq(&other, file),
                     Kind::Read | Kind::None => other.access().writable(),
                 }
         })

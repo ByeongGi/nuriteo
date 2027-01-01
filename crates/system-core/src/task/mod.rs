@@ -17,7 +17,7 @@ pub(crate) mod unsupported;
 pub(crate) mod userns;
 
 use self::settings::{Setting, Settings};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -446,9 +446,7 @@ pub(crate) struct Process {
     pub(crate) parent: Pid,
     pub(crate) pgid: Pid,
     pub(crate) sid: Pid,
-    pub(crate) cwd: Vnode,
-    /// Where `/` is for this process: the root of the namespace until it calls `chroot`.
-    pub(crate) root: Vnode,
+    pub(crate) place: Rc<Place>,
     /// The mount namespace it is in.
     pub(crate) mnt: Rc<ns::MntNs>,
     /// The PID namespace it is in, from its start to its end.
@@ -460,7 +458,6 @@ pub(crate) struct Process {
     /// The signal its parent is sent when it ends; `None` for nothing. A child of another
     /// signal than `SIGCHLD` is waited for with `__WCLONE` or `__WALL` only.
     pub(crate) exit_signal: Option<Signal>,
-    pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
     /// The I/O priority `ioprio_set` gave: kept and reported, with no effect.
@@ -481,6 +478,9 @@ pub(crate) struct Process {
     /// Whether it is the child of a fork whose runner has yet to take the program's state: it
     /// restores the signal mask when it has.
     pub(crate) resuming: bool,
+    /// The table of descriptors it shares with its parent (`CLONE_FILES`) once that is so. Until
+    /// then it has a copy, for its runner closes what it reads the state through.
+    pub(crate) joins: Option<FdTable>,
     /// `PR_SET_THP_DISABLE`: kept, inherited and reported. There are no huge pages.
     pub(crate) no_huge_pages: bool,
     /// AIO contexts by id. A fork's child has none and `execve` drops them, as Linux.
@@ -531,7 +531,37 @@ pub(crate) struct Process {
     pub(crate) timers: timer::Timers,
 }
 
+/// Where a process is, which those that `clone` made with `CLONE_FS` share.
+#[derive(Debug, Clone)]
+pub(crate) struct Place {
+    pub(crate) cwd: Cell<Vnode>,
+    /// Where `/` is: the root of the namespace until `chroot`.
+    pub(crate) root: Cell<Vnode>,
+    pub(crate) umask: Cell<Mode>,
+}
+
 impl Process {
+    pub(crate) fn cwd(&self) -> Vnode {
+        self.place.cwd.get()
+    }
+
+    pub(crate) fn root(&self) -> Vnode {
+        self.place.root.get()
+    }
+
+    /// Whether another process is where this one is, and goes where it goes.
+    pub(crate) fn shares_place(&self) -> bool {
+        Rc::strong_count(&self.place) > 1
+    }
+
+    /// Lets go of the place, as a process that ends: the directories nothing is in then.
+    pub(crate) fn leave_place(&mut self) -> Option<[Vnode; 2]> {
+        let kept = Rc::new(Place::clone(&self.place));
+        let place = std::mem::replace(&mut self.place, kept);
+        let last = Rc::try_unwrap(place).ok()?;
+        Some([last.cwd.get(), last.root.get()])
+    }
+
     /// The command name Linux keeps: the executable's base name, at most 15 bytes.
     pub(crate) fn comm(&self) -> Vec<u8> {
         if let Some(name) = &self.name {
@@ -724,14 +754,16 @@ impl Tasks {
                 parent: Pid::NONE,
                 pgid: pid,
                 sid: pid,
-                cwd: init_cwd,
-                root: init_cwd,
+                place: Rc::new(Place {
+                    cwd: Cell::new(init_cwd),
+                    root: Cell::new(init_cwd),
+                    umask: Cell::new(Mode::new(DEFAULT_UMASK)),
+                }),
                 mnt: Rc::clone(&tasks.mnt),
                 pid_ns: Rc::clone(&tasks.pid_ns),
                 pid_ns_children: Rc::clone(&tasks.pid_ns),
                 cgroup: cgroup::ROOT,
                 exit_signal: Some(Signal::CHLD),
-                umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
                 ioprio: 0,
                 personality: 0,
@@ -742,6 +774,7 @@ impl Tasks {
                 subreaper: false,
                 no_huge_pages: false,
                 resuming: false,
+                joins: None,
                 aio: std::collections::BTreeMap::new(),
                 fds: FdTable::default(),
                 cred: Cred::ROOT,
@@ -873,14 +906,16 @@ impl Tasks {
             parent,
             pgid: from.pgid,
             sid: from.sid,
-            cwd: from.cwd,
-            root: from.root,
+            place: if child.shares_place {
+                Rc::clone(&from.place)
+            } else {
+                Rc::new(Place::clone(&from.place))
+            },
             mnt: Rc::clone(&from.mnt),
             pid_ns: Rc::clone(&from.pid_ns_children),
             pid_ns_children: Rc::clone(&from.pid_ns_children),
             cgroup: birth.cgroup.unwrap_or(from.cgroup),
             exit_signal: birth.signal,
-            umask: from.umask,
             nice: from.nice,
             ioprio: from.ioprio,
             personality: from.personality,
@@ -893,6 +928,7 @@ impl Tasks {
             subreaper: false,
             no_huge_pages: from.no_huge_pages,
             resuming: child.image.resume.is_some(),
+            joins: child.joins,
             aio: std::collections::BTreeMap::new(),
             fds: child.fds,
             cred: match child.cred {
@@ -1456,6 +1492,11 @@ pub(crate) struct Child {
     /// The namespaces it starts in, from those of the thread that starts it.
     pub(crate) ns: ns::Spaces,
     pub(crate) fds: FdTable,
+    /// The table it is to share once it runs, in place of `fds`.
+    pub(crate) joins: Option<FdTable>,
+    /// Whether it has the root, the working directory and the umask of its parent, and not
+    /// copies of them: whoever makes the child holds the directories of a copy for it.
+    pub(crate) shares_place: bool,
     pub(crate) actions: Actions,
     pub(crate) mask: SigSet,
     pub(crate) start: Timespec,

@@ -9,6 +9,7 @@ mod cred;
 mod fanotify;
 mod fd;
 mod fileattr;
+mod fsmount;
 pub(crate) mod futex;
 mod handle;
 mod inotify;
@@ -504,6 +505,36 @@ impl Cx<'_> {
             Syscall::GetRobustList(a) => cx.get_robust_list(a.pid, a.head, a.len),
             Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
             Syscall::NuriteoProgram => cx.open_program(),
+            Syscall::OpenTree(a) => cx.open_tree(a.dirfd, a.path.as_bytes(), a.flags, None),
+            Syscall::OpenTreeAttr(a) => {
+                cx.open_tree(a.dirfd, a.path.as_bytes(), a.flags, Some(a.attr))
+            }
+            Syscall::MoveMount(a) => cx.move_mount(
+                (a.from_dirfd, a.from_path),
+                (a.to_dirfd, a.to_path),
+                a.flags,
+            ),
+            Syscall::Fsopen(a) => cx.fsopen(a.fsname.as_bytes(), a.flags),
+            Syscall::Fsconfig(a) => {
+                let key = a.key.as_ref().map(|key| key.as_bytes());
+                let value = a.value.as_ref().map(|value| value.as_bytes());
+                cx.fsconfig(a.fd, a.cmd, key, value, a.aux)
+            }
+            Syscall::Fsmount(a) => cx.fsmount(a.fs_fd, a.flags, a.attr_flags),
+            Syscall::Fspick(a) => cx.fspick(a.dirfd, a.path.as_bytes(), a.flags),
+            Syscall::MountSetattr(a) => {
+                cx.mount_setattr(a.dirfd, a.path.as_bytes(), a.flags, a.attr)
+            }
+            Syscall::Statmount(a) => cx.statmount(
+                fsmount::MountRequest::new(a.mnt_id, a.param, a.mnt_ns_id)?,
+                a.buf,
+                a.flags,
+            ),
+            Syscall::Listmount(a) => cx.listmount(
+                fsmount::MountRequest::new(a.mnt_id, a.param, a.mnt_ns_id)?,
+                a.buf,
+                a.flags,
+            ),
             Syscall::FanotifyInit(a) => cx.fanotify_init(a.flags, a.event_f_flags),
             Syscall::FanotifyMark(a) => {
                 cx.fanotify_mark(a.fanotify_fd, a.flags, a.mask, a.dirfd, a.path)
@@ -667,7 +698,7 @@ impl Cx<'_> {
             tasks: self.tasks,
             pid: self.pid,
             cred: self.fs_cred(),
-            root: self.proc().root,
+            root: self.proc().root(),
         }
     }
 
@@ -716,7 +747,7 @@ impl Cx<'_> {
         if let Some((_, pinned)) = self.state.pins.iter().find(|(pinned, _)| *pinned == fd) {
             return Ok(Rc::clone(pinned));
         }
-        Ok(Rc::clone(&self.proc().fds.get(fd)?.file))
+        Ok(self.proc().fds.get(fd)?.file)
     }
 
     /// Keeps `file` as what `fd` means to this call if it parks and runs again.
@@ -755,14 +786,14 @@ impl Cx<'_> {
     /// The directory a relative path starts from.
     fn base(&self, dirfd: DirFd, path: &[u8]) -> Result<Vnode, Errno> {
         if path.first() == Some(&b'/') {
-            return Ok(self.proc().root);
+            return Ok(self.proc().root());
         }
         self.dirfd_node(dirfd, Require::Directory)
     }
 
     fn dirfd_node(&self, dirfd: DirFd, require: Require) -> Result<Vnode, Errno> {
         let DirFd::Fd(fd) = dirfd else {
-            return Ok(self.proc().cwd);
+            return Ok(self.proc().cwd());
         };
         let file = self.file_raw(fd)?;
         if self.outlived(&file) {
@@ -841,6 +872,7 @@ impl Cx<'_> {
             offset: Cell::new(0),
             no_truncate: Cell::new(false),
             created: Cell::new(false),
+            tree: Cell::new(None),
             generation: self.generation(node),
             kind,
         });
@@ -860,13 +892,13 @@ impl Cx<'_> {
 
     fn set_cwd(&mut self, dir: Vnode) {
         self.vfs.acquire(dir);
-        let old = std::mem::replace(&mut self.proc_mut().cwd, dir);
+        let old = self.proc().place.cwd.replace(dir);
         self.vfs.release(old);
     }
 
     fn set_root(&mut self, dir: Vnode) {
         self.vfs.acquire(dir);
-        let old = std::mem::replace(&mut self.proc_mut().root, dir);
+        let old = self.proc().place.root.replace(dir);
         self.vfs.release(old);
     }
 }
