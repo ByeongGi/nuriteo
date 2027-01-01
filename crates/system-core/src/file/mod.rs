@@ -188,13 +188,15 @@ impl FileKind {
             Self::PtySlave(pty, _, opened) => pty.borrow().slave_poll(*opened),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
             Self::Epoll(_) => 0,
+            // Linux's answer for a map that has nothing to wait for.
+            Self::Bpf(Object::Map(_)) => bits::EPOLLERR,
             Self::Regular(_)
             | Self::Directory(_)
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
-            | Self::Bpf(_)
+            | Self::Bpf(Object::Program(_))
             | Self::Ns(_)
             | Self::Path(_) => ALWAYS_READY,
         }
@@ -202,7 +204,7 @@ impl FileKind {
 
     /// Whether epoll may watch the file; Linux refuses files without a poll operation.
     pub(crate) fn pollable(&self) -> bool {
-        self.queues().is_some() || matches!(self, Self::Epoll(_))
+        self.queues().is_some() || matches!(self, Self::Epoll(_) | Self::Bpf(Object::Map(_)))
     }
 
     /// Adds the keys that fire when the file's readiness may change.

@@ -780,11 +780,20 @@ bpftool cgroup attach $group connect4 pinned $pins/connected multi; echo attache
 sh -c "echo 0 > $group/cgroup.procs; nc -w 10 127.0.0.1 1111 < /dev/null; nc 127.0.0.1 9 || echo refused"
 bpftool map dump pinned $pins/ports
 bpftool cgroup detach $group connect4 pinned $pins/connected; echo detached $?
-rm $pins/* /tmp/connect.o; bpftool prog show name connected; rmdir $group && echo gone`
+rm $pins/* /tmp/connect.o; umount $pins; umount $pins; bpftool prog show name connected; rmdir $group && echo gone`
     ],
     "/bin/sh"
   );
-  for (const line of ["loaded 0", "cgroup_sock_addr", "attached 0", "moved", "refused", "Found 2 elements", "detached 0", "gone"]) {
+  for (const line of [
+    "loaded 0",
+    "cgroup_sock_addr",
+    "attached 0",
+    "moved",
+    "refused",
+    "Found 2 elements",
+    "detached 0",
+    "gone"
+  ]) {
     assert.ok(connected.split("\n").includes(line), `${line} in ${connected}`);
   }
   assert.match(connected, /^key: 09 00 00 00 {2}value: 01 00 00 00/mu);

@@ -2248,15 +2248,12 @@ fn a_filter_says_what_a_socket_gets() {
     assert_eq!(refused, errno(Errno::EOPNOTSUPP));
     assert!(raw(kernel, user, nr::SOCKET, &[2, 1, 0]) >= 0);
 
-    // A test run: what it returned, and the packet behind its Ethernet header.
+    // A test run: what it returned, and the packet with its Ethernet header emptied.
     let attr = [u32::try_from(program).expect("small").to_le_bytes(); 1].concat();
     let packet = [&[0; 14][..], &[7, 8, 9]].concat();
     assert_eq!(bpf_with(kernel, root, 10, &attr, &packet, 0), 0);
     let reply = bpf_reply(kernel, root);
-    assert_eq!(
-        (&reply[..4], &reply[8..]),
-        (&[7, 0, 0, 0][..], &[7, 8, 9][..])
-    );
+    assert_eq!((&reply[..4], &reply[8..]), (&[7, 0, 0, 0][..], &packet[..]));
 }
 
 #[test]
