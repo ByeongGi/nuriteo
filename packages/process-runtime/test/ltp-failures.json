@@ -13,7 +13,6 @@
     "text-busy": "a program that runs can be written, and one that is written can run: there is no `ETXTBSY`",
     "epoll-perf": "what epoll watches and how it wakes: not a counter of `perf_event_open`, nor by turns with `EPOLLEXCLUSIVE`",
     "ports": "any user may listen on a port below 1024: there is nobody else on the machine to keep it from",
-    "cpu-time": "CPU time is one number: a process has no system time",
     "file-size": "a file is as large as memory lets it be: the test writes past 2 GiB, which is `EFBIG`",
     "holes": "files keep no holes: `SEEK_HOLE` is the end of the file, after a hole was punched too",
     "fill": "the test fills a filesystem and has no end here: the filesystem has no size of its own",
@@ -127,7 +126,6 @@
     "sigtimedwait/sigtimedwait01": "c-library",
     "sigwaitinfo/sigwaitinfo01": "c-library",
     "syslog/syslog11": "settings",
-    "times/times03": "cpu-time",
     "umount2/umount2_01": "loop-devices"
   },
   "notApplicable": {

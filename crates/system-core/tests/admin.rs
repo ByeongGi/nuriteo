@@ -233,7 +233,10 @@ fn the_execution_domain_is_kept_and_usage_and_swap_answer_as_linux() {
         frame.arg(0, who).output(1, 144);
         let (ret, out) = call(&mut kernel, user, &frame);
         assert_eq!(ret, 0, "who {who}");
-        assert!(out[16..].iter().all(|byte| *byte == 0));
+        assert!(
+            out[32..].iter().all(|byte| *byte == 0),
+            "the two times and nothing else"
+        );
     }
     let mut frame = FrameBuilder::new(nr::GETRUSAGE, 1);
     frame.arg(0, 2).output(1, 144);

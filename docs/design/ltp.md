@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1051 |
+| 통과 | 1052 |
 | 해당 없음 | 255 |
-| 실패 | 93 |
+| 실패 | 92 |
 | 견주지 않음 | 14 |
 
-해당 없는 것을 빼면 1158개 가운데 1051개(90%)가 통과한다.
+해당 없는 것을 빼면 1158개 가운데 1052개(90%)가 통과한다.
 
 ### 3.1 실패
 
@@ -52,7 +52,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
 | 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
 | 3 | `shmat-address` | `shmat`이 프로그램이 고른 주소에 붙이지 않는다 |
-| 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
 | 2 | `file-size` | 2 GiB를 넘는 파일을 쓰지 못한다 |
 | 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
 | 1 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)가 없다 |

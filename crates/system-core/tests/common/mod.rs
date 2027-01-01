@@ -33,6 +33,14 @@ pub fn boot_first() -> (Kernel, TaskId) {
     (kernel, task)
 }
 
+/// The first call of the runner of `task`, from which on its CPU time counts.
+pub fn begin(kernel: &mut Kernel, task: TaskId) {
+    assert_eq!(
+        call(kernel, task, &FrameBuilder::new(nr::SCHED_YIELD, 1)).0,
+        0
+    );
+}
+
 /// Installs a handler token for `signal` in the process of `task`, with `flags`.
 pub fn catch(kernel: &mut Kernel, task: TaskId, signal: u32, flags: u64) {
     let mut act = vec![0; Sigaction::SIZE];

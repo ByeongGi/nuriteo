@@ -159,13 +159,25 @@ impl Kernel {
             !self.waits.is_parked(task, slot),
             "{task:?} submitted to its busy {slot:?} slot"
         );
+        let now = self.host.monotonic();
+        if let Some(entry) = self.tasks.task_mut(task) {
+            entry.cpu.enter(now);
+        }
         let state = self.resumed_state(task, slot, &frame);
         let outcome = match self.run(task, slot, frame, state) {
             Ran::Reply(reply, _) => SysOutcome::Done(reply),
             Ran::Parked => SysOutcome::Blocked,
             Ran::Gone => SysOutcome::Exited,
         };
-        self.settle();
+        // What the call set off is the caller's too, as on Linux what it wakes is.
+        let now = self.settle();
+        if let Some(entry) = self.tasks.task_mut(task) {
+            if matches!(outcome, SysOutcome::Exited) {
+                entry.cpu.replaced(now);
+            } else {
+                entry.cpu.leave(now);
+            }
+        }
         outcome
     }
 
@@ -1090,7 +1102,8 @@ impl Kernel {
     }
 
     /// Reruns woken calls until none is runnable, then asks the host for the next deadline.
-    fn settle(&mut self) {
+    /// Returns the time at which it was done.
+    fn settle(&mut self) -> Timespec {
         loop {
             for key in std::mem::take(&mut self.vfs.watches.wakes) {
                 self.sys().wake(key);
@@ -1136,6 +1149,7 @@ impl Kernel {
             self.host.wake_at(at);
         }
         self.waits.armed = next;
+        now
     }
 }
 

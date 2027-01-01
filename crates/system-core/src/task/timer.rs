@@ -55,6 +55,8 @@ pub(crate) enum Clock {
     Monotonic,
     /// CPU time of every thread of the process.
     Process,
+    /// The part of it that was not in the kernel.
+    User,
     /// CPU time of one thread.
     Thread(TaskId),
 }
@@ -215,8 +217,13 @@ impl Tasks {
     pub(crate) fn timer_clock(&self, pid: Pid, clock: Clock, now: Timespec) -> Option<Timespec> {
         match clock {
             Clock::Monotonic => Some(now),
-            Clock::Process => self.get(pid).map(|process| self.cpu_time(process, now)),
-            Clock::Thread(task) => self.task(task).map(|task| task.cpu.used(now)),
+            Clock::Process => self
+                .get(pid)
+                .map(|process| self.cpu_time(process, now).total),
+            Clock::User => self
+                .get(pid)
+                .map(|process| self.cpu_time(process, now).user()),
+            Clock::Thread(task) => self.task(task).map(|task| task.cpu.used(now).total),
         }
     }
 
@@ -233,7 +240,9 @@ impl Tasks {
                         |task: &TaskId| self.task(*task).is_some_and(|task| !task.cpu.is_parked());
                     let threads = match timer.clock {
                         Clock::Monotonic => return Some(at),
-                        Clock::Process => process.tasks.iter().filter(|task| running(task)).count(),
+                        Clock::Process | Clock::User => {
+                            process.tasks.iter().filter(|task| running(task)).count()
+                        }
                         Clock::Thread(task) => usize::from(running(&task)),
                     };
                     if threads == 0 {
@@ -252,7 +261,7 @@ impl Tasks {
         self.processes()
             .filter_map(|process| {
                 let (soft, _) = cpu_limit(process)?;
-                let left = soft - nanos(self.cpu_time(process, now));
+                let left = soft - nanos(self.cpu_time(process, now).total);
                 if left <= 0 {
                     return Some(now);
                 }
@@ -275,7 +284,7 @@ impl Tasks {
             .processes()
             .filter_map(|process| {
                 let (soft, hard) = cpu_limit(process)?;
-                let used = nanos(self.cpu_time(process, now));
+                let used = nanos(self.cpu_time(process, now).total);
                 (used >= soft).then_some((process.pid, hard.is_some_and(|hard| used >= hard)))
             })
             .collect();

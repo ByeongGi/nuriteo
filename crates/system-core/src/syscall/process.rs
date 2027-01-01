@@ -6,15 +6,15 @@ use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{
-    Errno, Fd, KcmpArgs, Mode, Rlimit, Rusage, Siginfo, Timespec, open, rlimit, signal as sig, wait,
+    Errno, Fd, KcmpArgs, Mode, Rlimit, Rusage, Siginfo, open, rlimit, signal as sig, wait,
 };
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::control::child_info;
+use crate::task::cpu::CpuTime;
 use crate::task::settings::Setting;
 use crate::task::signal::Signal;
 use crate::task::{ExitStatus, JobReport, Life, Pid, Process, TaskId};
-use crate::time::add;
 use crate::wait::WaitKey;
 
 /// `sizeof(struct robust_list_head)`.
@@ -189,15 +189,17 @@ struct Found {
     uid: u32,
     change: Change,
     /// CPU time of the child and of the children it waited for.
-    cpu: Timespec,
+    cpu: CpuTime,
 }
 
-/// What `wait4` and `waitid` say a child used. As in `getrusage`, the user time is the CPU
-/// time and the rest is zero.
-fn usage(cpu: Timespec) -> Rusage {
+/// What `wait4` and `waitid` say a child used: its CPU time, and zeros for the rest.
+fn usage(cpu: CpuTime) -> Rusage {
+    let user = cpu.user();
     Rusage {
-        ru_utime_sec: cpu.tv_sec,
-        ru_utime_usec: cpu.tv_nsec / 1000,
+        ru_utime_sec: user.tv_sec,
+        ru_utime_usec: user.tv_nsec / 1000,
+        ru_stime_sec: cpu.system.tv_sec,
+        ru_stime_usec: cpu.system.tv_nsec / 1000,
         ..Rusage::default()
     }
 }
@@ -395,7 +397,7 @@ impl Cx<'_> {
                 continue;
             }
             let process = self.tasks.get(child).expect("children exist");
-            let cpu = add(self.tasks.cpu_time(process, now), process.children_cpu);
+            let cpu = self.tasks.cpu_time(process, now).plus(process.children_cpu);
             let process = self.tasks.get_mut(child).expect("children exist");
             let uid = process.cred.uid;
             let change = match (process.life, process.report) {
@@ -403,8 +405,10 @@ impl Cx<'_> {
                     if consume == Consume::Yes {
                         let reaped = self.tasks.remove(child).expect("children exist");
                         let me = self.proc_mut();
-                        me.children_cpu =
-                            add(me.children_cpu, add(reaped.ended_cpu, reaped.children_cpu));
+                        me.children_cpu = me
+                            .children_cpu
+                            .plus(reaped.ended_cpu)
+                            .plus(reaped.children_cpu);
                         me.children_max_resident = me
                             .children_max_resident
                             .max(reaped.max_resident)
@@ -468,7 +472,7 @@ impl Cx<'_> {
                     pid: Pid::new(gone.task.as_u32()),
                     uid: gone.uid,
                     change: Change::Exited(gone.status),
-                    cpu: Timespec::default(),
+                    cpu: CpuTime::default(),
                 }),
             );
         }
@@ -488,7 +492,7 @@ impl Cx<'_> {
                     pid,
                     uid: process.cred.uid,
                     change: Change::Exited(status),
-                    cpu: add(self.tasks.cpu_time(process, now), process.children_cpu),
+                    cpu: self.tasks.cpu_time(process, now).plus(process.children_cpu),
                 };
                 if consume == Consume::Yes {
                     self.sys().unhold(pid);
@@ -520,7 +524,7 @@ impl Cx<'_> {
                 pid: Pid::new(task.as_u32()),
                 uid: process.cred.uid,
                 change: Change::Traced(code),
-                cpu: add(self.tasks.cpu_time(process, now), process.children_cpu),
+                cpu: self.tasks.cpu_time(process, now).plus(process.children_cpu),
             };
             return (true, Some(found));
         }

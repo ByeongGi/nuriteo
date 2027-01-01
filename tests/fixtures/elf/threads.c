@@ -53,6 +53,7 @@
 #include <sys/swap.h>
 #include <sys/utsname.h>
 #include <sys/time.h>
+#include <sys/times.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/xattr.h>
@@ -1820,6 +1821,157 @@ static double cpu_seconds(void) {
   struct timespec used;
   clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used);
   return (double)used.tv_sec + (double)used.tv_nsec / 1e9;
+}
+
+static volatile sig_atomic_t virtual_over, prof_over;
+
+static void on_cpu_timer(int signal) {
+  if (signal == SIGVTALRM) virtual_over++;
+  else prof_over++;
+}
+
+static double seconds(struct timeval time) { return (double)time.tv_sec + (double)time.tv_usec / 1e6; }
+
+/* Runs on its own for `span` seconds of user time. */
+static void compute_for(double span) {
+  struct rusage usage;
+  double until;
+  getrusage(RUSAGE_THREAD, &usage);
+  until = seconds(usage.ru_utime) + span;
+  do {
+    for (volatile int turn = 0; turn < 1000000; turn++) {}
+    getrusage(RUSAGE_THREAD, &usage);
+  } while (seconds(usage.ru_utime) < until);
+}
+
+/* Has the kernel work until it says it did for `span` seconds; 0 when that does not come. */
+static int work_the_kernel(double span) {
+  static char room[1 << 16];
+  struct rusage usage;
+  double until, limit = cpu_seconds() + 60;
+  getrusage(RUSAGE_THREAD, &usage);
+  until = seconds(usage.ru_stime) + span;
+  do {
+    for (int turn = 0; turn < 20; turn++)
+      if (syscall(SYS_getrandom, room, sizeof room, 0) < 0) return 0;
+    getrusage(RUSAGE_THREAD, &usage);
+  } while (seconds(usage.ru_stime) < until && cpu_seconds() < limit);
+  return seconds(usage.ru_stime) >= until;
+}
+
+struct used {
+  double user, system;
+};
+
+static struct used used_by(int who) {
+  struct rusage usage;
+  getrusage(who, &usage);
+  return (struct used){seconds(usage.ru_utime), seconds(usage.ru_stime)};
+}
+
+/* Whether `told` is between what was read before it and after it, but for a few ticks: a machine
+ * that is busy may let any time go by between two calls. */
+static int between(double before, double told, double after) {
+  return told > before - 0.03 && told < after + 0.03;
+}
+
+static void *compute_in_a_thread(void *unused) {
+  compute_for(0.4);
+  return unused;
+}
+
+/* The time in the kernel apart from the rest, in all the places that tell of it. */
+static int cpu_times(void) {
+  struct tms ticks;
+  double each = 1.0 / (double)sysconf(_SC_CLK_TCK);
+  unsigned long user = 0, system = 0;
+  char line[1024];
+  compute_for(0.1);
+  printf("the kernel worked: %s\n", work_the_kernel(0.1) ? "yes" : "no");
+  struct used was = used_by(RUSAGE_SELF);
+  times(&ticks);
+  struct used thread = used_by(RUSAGE_THREAD);
+  double total = cpu_seconds();
+  FILE *stat = fopen("/proc/self/stat", "r");
+  if (fgets(line, sizeof line, stat) != NULL)
+    sscanf(strrchr(line, ')') + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &user, &system);
+  fclose(stat);
+  struct used is = used_by(RUSAGE_SELF);
+  printf("times has both: %d %d\n", ticks.tms_utime > 5, ticks.tms_stime > 5);
+  printf("and they are getrusage's: %d %d\n", between(was.user, (double)ticks.tms_utime * each, is.user),
+         between(was.system, (double)ticks.tms_stime * each, is.system));
+  printf("the sum is the CPU clock: %d\n", between(was.user + was.system, total, is.user + is.system));
+  printf("the one thread has all of it: %d %d\n", between(was.user, thread.user, is.user),
+         between(was.system, thread.system, is.system));
+  printf("/proc/self/stat too: %d %d\n", between(was.user, (double)user * each, is.user),
+         between(was.system, (double)system * each, is.system));
+  stat = fopen("/proc/stat", "r");
+  if (fscanf(stat, "cpu %lu %*u %lu", &user, &system) != 2) user = system = 0;
+  fclose(stat);
+  printf("/proc/stat has them among the rest: %d %d\n", user >= (unsigned long)ticks.tms_utime / 2,
+         system >= (unsigned long)ticks.tms_stime / 2);
+
+  pthread_t other;
+  pthread_create(&other, NULL, compute_in_a_thread, NULL);
+  was = used_by(RUSAGE_THREAD);
+  pthread_join(other, NULL);
+  thread = used_by(RUSAGE_THREAD);
+  is = used_by(RUSAGE_SELF);
+  printf("another thread's is the process's: %d, not this one's: %d\n", is.user >= thread.user + 0.2,
+         thread.user - was.user < 0.2);
+
+  times(&ticks);
+  printf("no child yet: %ld %ld\n", (long)ticks.tms_cutime, (long)ticks.tms_cstime);
+  fflush(stdout);
+  sigset_t ended;
+  siginfo_t info;
+  sigemptyset(&ended);
+  sigaddset(&ended, SIGCHLD);
+  sigprocmask(SIG_BLOCK, &ended, NULL);
+  pid_t child = fork();
+  if (child == 0) {
+    compute_for(0.1);
+    _exit(work_the_kernel(0.1) ? 0 : 1);
+  }
+  int status;
+  struct rusage usage;
+  while (sigwaitinfo(&ended, &info) == -1 && errno == EINTR) {}
+  wait4(child, &status, 0, &usage);
+  /* A process that ended uses no more: these are all the same. */
+  is = (struct used){seconds(usage.ru_utime), seconds(usage.ru_stime)};
+  printf("the child: %d, and its times: %d %d\n", status, is.user > 0.05, is.system > 0.05);
+  printf("its SIGCHLD says them: %d %d\n", between(is.user, (double)info.si_utime * each, is.user),
+         between(is.system, (double)info.si_stime * each, is.system));
+  times(&ticks);
+  was = used_by(RUSAGE_CHILDREN);
+  printf("times of children: %d %d\n", between(is.user, (double)ticks.tms_cutime * each, is.user),
+         between(is.system, (double)ticks.tms_cstime * each, is.system));
+  printf("getrusage of children: %d %d\n", between(is.user, was.user, is.user),
+         between(is.system, was.system, is.system));
+
+  signal(SIGVTALRM, on_cpu_timer);
+  signal(SIGPROF, on_cpu_timer);
+  /* Neither runs out: what is left of each says which time it counts. */
+  struct itimerval span = {{0, 0}, {1000, 0}}, virtual, prof;
+  struct used first = used_by(RUSAGE_SELF);
+  setitimer(ITIMER_VIRTUAL, &span, NULL);
+  setitimer(ITIMER_PROF, &span, NULL);
+  struct used set = used_by(RUSAGE_SELF);
+  work_the_kernel(0.2);
+  was = used_by(RUSAGE_SELF);
+  getitimer(ITIMER_VIRTUAL, &virtual);
+  getitimer(ITIMER_PROF, &prof);
+  is = used_by(RUSAGE_SELF);
+  printf("the virtual timer counts user time: %d, the profiling one both: %d\n",
+         between(was.user - set.user, 1000 - seconds(virtual.it_value), is.user - first.user),
+         between(was.user + was.system - set.user - set.system, 1000 - seconds(prof.it_value),
+                 is.user + is.system - first.user - first.system));
+  span.it_value = (struct timeval){0, 50000};
+  setitimer(ITIMER_VIRTUAL, &span, NULL);
+  setitimer(ITIMER_PROF, &span, NULL);
+  for (int turn = 0; turn < 1000 && !(virtual_over && prof_over); turn++) compute_for(0.01);
+  printf("both run out: %d %d\n", virtual_over, prof_over);
+  return 0;
 }
 
 /* RLIMIT_FSIZE bounds the file a write or ftruncate makes, RLIMIT_CPU the time a process runs. */
@@ -4141,6 +4293,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "farmem") == 0) return reach_far();
   if (strcmp(mode, "reserve") == 0) return reserve_far();
   if (strcmp(mode, "clock") == 0) return wall_clock();
+  if (strcmp(mode, "cputimes") == 0) return cpu_times();
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();
   if (strcmp(mode, "together") == 0) return shared_memory();

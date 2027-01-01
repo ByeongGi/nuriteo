@@ -443,6 +443,36 @@ fn the_real_interval_timer_sends_sigalrm_from_the_kernel() {
 }
 
 #[test]
+fn the_virtual_timer_leaves_out_the_time_in_the_kernel() {
+    let (mut kernel, clock, task) = boot();
+    block(&mut kernel, task, signal::SIGPROF);
+    block(&mut kernel, task, signal::SIGVTALRM);
+    for which in [timer::ITIMER_VIRTUAL, timer::ITIMER_PROF] {
+        assert_eq!(
+            setitimer(&mut kernel, task, which, 20 * MILLI, 0).0,
+            0,
+            "{which}"
+        );
+    }
+    // Each call takes the test's clock a microsecond or more, all of it in the kernel but one.
+    let mut ask = FrameBuilder::new(nr::GETPPID, 1);
+    ask.arg(0, 0);
+    let fired = (0..50_000).any(|_| {
+        call(&mut kernel, task, &ask);
+        kernel.tick();
+        take(&mut kernel, task, signal::SIGPROF).is_some()
+    });
+    assert!(
+        fired,
+        "the time in the kernel counts for the profiling timer"
+    );
+    assert_eq!(take(&mut kernel, task, signal::SIGVTALRM), None);
+    clock.advance(20 * MILLI);
+    kernel.tick();
+    assert!(take(&mut kernel, task, signal::SIGVTALRM).is_some());
+}
+
+#[test]
 fn the_profiling_timer_counts_the_time_the_process_runs() {
     let (mut kernel, clock, task) = boot();
     block(&mut kernel, task, signal::SIGPROF);
