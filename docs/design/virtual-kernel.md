@@ -215,7 +215,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 |---|---|---|
 | `/` | 프로젝트, `node_modules`, 홈 디렉터리, `/usr`, `/etc`, `/bin` | 영속 저장소(6.4절) |
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
-| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`(그 안의 `ptmx`는 컨테이너의 `/dev/ptmx`가 가리키는 것), `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
+| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `console`, `ptmx`, `pts/`(그 안의 `ptmx`는 컨테이너의 `/dev/ptmx`가 가리키는 것), `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
 | `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `thread-self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `comm`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `statm`, `status` | 합성 |
 | `/sys` | 디렉터리 `fs/cgroup`(그 위에 `cgroup2`), `devices/system/cpu/`의 `online`, `possible`, `present` | 합성(sysfs) |
 
@@ -336,11 +336,20 @@ tmpfs의 할당량(`usrquota`)은 없다. 설정 `CONFIG_TMPFS_QUOTA`가 없는 
 
 PTY는 커널의 파일 종류다. `/dev/ptmx`를 열면 마스터가 생기고 `/dev/pts/<n>`이 슬레이브다. `termios`는 Linux 배치(`c_cc` 19칸)이고, 새 PTY는 Linux 드라이버의 기본 제어 모드를 받는다(`HUPCL` 제외).
 
-처리하는 `ioctl`은 `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCGPTPEER`, `TIOCOUTQ`, `TCFLSH`, `TCSBRK`, `TCXONC`, `FIONREAD`, `FIONBIO`, `FIOASYNC`, `FIOCLEX`, `FIONCLEX`, `FIOQSIZE`다(`crates/system-core/src/syscall/tty.rs`).
+처리하는 `ioctl`의 목록은 [시스템 콜 표](riscv64-syscalls.md)에 있고 구현은 `crates/system-core/src/syscall/tty.rs`다.
 
-- 줄 규칙이 `^C`, `^Z`, `^\`를 포그라운드 그룹의 시그널로 바꾼다. 시그널 문자가 큐를 비울 때도 마스터가 읽을 출력은 남는다.
+- **줄 규칙.** Linux의 `n_tty`를 따른다(`file/pty.rs`). 입력은 `ISTRIP`, `IUCLC`, `IGNCR`, `ICRNL`, `INLCR`, `PARMRK`를 거치고, 정규 모드에서는 `VERASE`, `VWERASE`, `VKILL`, `VLNEXT`, `VREPRINT`, `VEOF`, `VEOL`, `VEOL2`로 줄을 고친다. 지울 때는 `IUTF8`이면 글자 하나를, 탭이면 탭이 차지한 칸을 지우고, `ECHOE`, `ECHOK`, `ECHOKE`, `ECHOCTL`, `ECHOPRT`, `ECHONL`에 따라 보인다. 출력은 `OPOST` 아래에서 `ONLCR`, `OCRNL`, `ONOCR`, `ONLRET`, `OLCUC`, `XTABS`를 따르고 커널이 커서의 칸을 센다. 원시 모드의 읽기는 `VMIN`과 `VTIME`을 따른다.
+- **멈춤과 시작.** `IXON`이면 `^S`가 출력을 멈추고 `^Q`(또는 `IXANY`면 아무 글자)가 다시 시작한다. `tcflow`로 멈춘 것은 `tcflow`로만 풀린다. 멈춘 동안의 반향은 기다렸다가 나간다.
+- **줄 하나는 4096바이트까지다.** 그보다 길면 마지막 바이트만 바뀐다. 읽지 않은 입력이 차면 마스터가 쓴 것은 64 KiB까지 기다리고 그다음은 마스터의 쓰기가 기다린다.
+- 줄 규칙이 `^C`, `^Z`, `^\`를 포그라운드 그룹의 시그널로 바꾼다. 시그널 문자가 큐를 비울 때도 마스터가 읽을 출력은 남는다. `NOFLSH`면 아무것도 비우지 않는다.
+- **마스터의 것.** `TIOCPKT`를 켜면 마스터의 읽기가 상태 바이트로 시작하고, 큐를 비우거나 멈추거나 설정이 바뀐 것을 알린다. `EXTPROC`이면 줄을 고치는 일을 마스터 쪽에 맡긴다. `TIOCSIG`는 포그라운드 그룹에 시그널을 보낸다.
+- **속도.** `TCGETS2`와 `TCSETS2`가 숫자로 된 속도를 주고받는다. 표에 없는 속도(`BOTHER`)도 그대로 돌려주지만 이 속도를 따르는 것은 없다.
+- **`TIOCSTI`는 `CAP_SYS_ADMIN`이 있어야 한다.** 요즘 Linux처럼 `/proc/sys/dev/tty/legacy_tiocsti`가 0이면 나머지는 `EIO`다. 1이면 제 제어 터미널에만 넣을 수 있다.
+- **`/dev/console`.** 마스터가 없는 터미널(5:1)이다. 쓴 것은 아무에게도 가지 않고, root가 `TIOCCONS`로 고른 PTY가 있으면 그리로 간다. 읽기는 기다리기만 한다.
+- `TIOCEXCL`이면 root가 아닌 프로세스는 슬레이브를 다시 열 수 없다(`EBUSY`). 줄 규칙은 `N_TTY` 하나뿐이라 `TIOCSETD`로 다른 것을 고르면 `EINVAL`이다. 가상 콘솔(`/dev/tty1` 등)과 직렬 포트는 없다.
 - 작업 제어는 Linux와 같다. 백그라운드 그룹이 터미널을 읽으면 `SIGTTIN`을 받는다. 세션 리더의 `TIOCNOTTY`는 `SIGHUP`과 `SIGCONT`를 보낸다.
 - 크기 변경은 `TIOCSWINSZ`이고 커널이 `SIGWINCH`를 보낸다. 마스터를 닫으면 끊긴다.
+- **시험.** `threads terminals`가 플래그마다 친 것, 보인 것, 읽은 것과 흐름 제어, 패킷 모드, 세션의 동작을 찍고 실제 Linux의 출력과 견준다(`pnpm test:elf`). `test:elf-root`는 less, nano, vim, readline을 쓰는 bash, tmux, htop, top, screen을 tmux 안에서 몰아 화면을 Linux에서 얻은 화면과 견준다. 브라우저에서는 `test:kernel-wasm-browser`가 Studio 터미널에서 Alpine의 vim으로 파일을 고친다.
 - 페이지 쪽 터미널은 `KernelTerminal`(`packages/browser-host/src/kernel/kernel-terminal.ts`)이 마스터를 구동한다. 터미널 에뮬레이터가 실제 PTY를 구동하는 방식 그대로다.
 
 ### 6.8 시그널
