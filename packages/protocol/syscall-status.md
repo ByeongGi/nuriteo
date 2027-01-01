@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 273 |
-| enosys | 61 |
+| implemented | 274 |
+| enosys | 60 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -337,7 +337,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 434 | `pidfd_open` | implemented |
 | 435 | `clone3` | enosys |
 | 436 | `close_range` | implemented |
-| 437 | `openat2` | enosys |
+| 437 | `openat2` | implemented |
 | 438 | `pidfd_getfd` | implemented |
 | 439 | `faccessat2` | implemented |
 | 440 | `process_madvise` | enosys |

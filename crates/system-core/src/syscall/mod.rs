@@ -120,6 +120,7 @@ pub(crate) fn dispatch(
         woken,
         open_wait: None,
         opening: false,
+        scope: crate::vfs::Scope::default(),
     };
     // The objects of an IPC namespace that ended since the last call go with it.
     for ended in cx.tasks.ended_ipc() {
@@ -132,6 +133,7 @@ pub(crate) fn dispatch(
     cx.note_pending();
     match call {
         Syscall::Openat(a) => cx.open_waiting(a),
+        Syscall::Openat2(a) => cx.openat2(a),
         Syscall::Msgsnd(a) => cx.msgsnd(a),
         Syscall::IoGetevents(a) => cx.io_getevents(a.ctx_id, a.min_nr, a.events, a.timeout),
         Syscall::IoUringEnter(a) => cx.io_uring_enter(a.fd, a.ring_addr, a.given),
@@ -574,6 +576,7 @@ impl Cx<'_> {
             | Syscall::Recvfrom(_)
             | Syscall::Recvmsg(_)
             | Syscall::Openat(_)
+            | Syscall::Openat2(_)
             | Syscall::Msgsnd(_)
             | Syscall::IoGetevents(_)
             | Syscall::IoUringEnter(_)
@@ -619,6 +622,8 @@ struct Cx<'k> {
     open_wait: Option<Vec<WaitKey>>,
     /// The call is an `open` that can wait.
     opening: bool,
+    /// Where the path of an `openat2` may lead.
+    scope: crate::vfs::Scope,
 }
 
 impl Cx<'_> {
@@ -695,7 +700,14 @@ impl Cx<'_> {
             tasks: self.tasks,
             pid: self.pid,
             cred: self.fs_cred(),
-            root: self.proc().root(),
+            root: match self.scope.beneath {
+                Some(dir) if self.scope.in_root => dir,
+                _ => self.proc().root(),
+            },
+            scope: crate::vfs::Scope {
+                beneath: self.scope.beneath.filter(|_| !self.scope.in_root),
+                ..self.scope
+            },
         }
     }
 
@@ -783,7 +795,10 @@ impl Cx<'_> {
     /// The directory a relative path starts from.
     fn base(&self, dirfd: DirFd, path: &[u8]) -> Result<Vnode, Errno> {
         if path.first() == Some(&b'/') {
-            return Ok(self.proc().root());
+            return match self.scope.beneath {
+                Some(_) if !self.scope.in_root => Err(Errno::EXDEV),
+                _ => Ok(self.walker().root),
+            };
         }
         self.dirfd_node(dirfd, Require::Directory)
     }
@@ -937,6 +952,7 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::IOCTL
             | nr::FUTEX
             | nr::OPENAT
+            | nr::OPENAT2
             | nr::FLOCK
             | nr::ACCEPT
             | nr::ACCEPT4

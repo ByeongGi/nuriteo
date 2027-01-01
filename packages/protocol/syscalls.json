@@ -8845,7 +8845,37 @@
     {
       "name": "openat2",
       "nr": 437,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the fields of struct open_how are the arguments: flags, mode and RESOLVE_NO_XDEV, _NO_MAGICLINKS, _NO_SYMLINKS, _BENEATH or _IN_ROOT. RESOLVE_CACHED is answered by the caller with EAGAIN, as by a kernel that would have to wait",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "open_flags",
+          "dir": "in"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        },
+        {
+          "name": "resolve",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "pidfd_getfd",

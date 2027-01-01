@@ -404,6 +404,21 @@ pub(crate) enum Follow {
     No,
 }
 
+/// What `openat2` forbids on the way to a file (`RESOLVE_*`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Scope {
+    /// No other mount is gone to.
+    pub(crate) no_xdev: bool,
+    /// No link of `/proc` is followed that jumps to a file, as `exe` and those in `fd` do.
+    pub(crate) no_magic_links: bool,
+    /// No link is followed at all.
+    pub(crate) no_links: bool,
+    /// The directory the way may not leave.
+    pub(crate) beneath: Option<Vnode>,
+    /// The directory it began in is the root on the way.
+    pub(crate) in_root: bool,
+}
+
 /// Where a symlink leads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Link {
@@ -1328,6 +1343,7 @@ pub(crate) struct Walker<'a> {
     pub(crate) cred: Cred,
     /// Where `/` is for the process: `..` does not go above it.
     pub(crate) root: Vnode,
+    pub(crate) scope: Scope,
 }
 
 impl Walker<'_> {
@@ -1507,13 +1523,51 @@ impl Walker<'_> {
         self.require(dir, MAY_EXEC)
     }
 
-    /// `ELOOP` where the mount a symbolic link is on has links not followed.
+    /// `ELOOP` where the mount a symbolic link is on has links not followed, or none is to be.
     pub(crate) fn may_follow(&self, link: Vnode) -> Result<(), Errno> {
         let mount = self.vfs.mount_entry(self.vfs.mount_of(link));
-        if mount.flags & statfs::ST_NOSYMFOLLOW == 0 {
+        if mount.flags & statfs::ST_NOSYMFOLLOW == 0 && !self.scope.no_links {
             Ok(())
         } else {
             Err(Errno::ELOOP)
+        }
+    }
+
+    /// The directory above `dir`, if the way may go there.
+    fn up(&self, dir: Vnode) -> Result<Vnode, Errno> {
+        if self.scope.beneath == Some(dir) {
+            return Err(Errno::EXDEV);
+        }
+        self.on_mount_of(dir, self.parent_of(dir))
+    }
+
+    /// What is mounted on `node`, or that, if the way may go there.
+    fn onto(&self, node: Vnode) -> Result<Vnode, Errno> {
+        self.on_mount_of(node, self.vfs.cross(node))
+    }
+
+    fn on_mount_of(&self, from: Vnode, to: Vnode) -> Result<Vnode, Errno> {
+        if self.scope.no_xdev && self.vfs.mount_of(from) != self.vfs.mount_of(to) {
+            return Err(Errno::EXDEV);
+        }
+        Ok(to)
+    }
+
+    /// Whether the way may go where `link`, found in `dir`, leads.
+    pub(crate) fn may_go(&self, dir: Vnode, link: &Link) -> Result<(), Errno> {
+        match link {
+            Link::Jump(_) if self.scope.no_magic_links => Err(Errno::ELOOP),
+            Link::Jump(_) if self.scope.beneath.is_some() || self.scope.in_root => {
+                Err(Errno::EXDEV)
+            }
+            Link::Jump(node) => self.on_mount_of(dir, *node).map(drop),
+            Link::Path(target) if target.first() == Some(&b'/') => {
+                if self.scope.beneath.is_some() {
+                    return Err(Errno::EXDEV);
+                }
+                self.on_mount_of(dir, self.root).map(drop)
+            }
+            Link::Path(_) => Ok(()),
         }
     }
 
@@ -1521,16 +1575,18 @@ impl Walker<'_> {
         self.search(dir)?;
         match part {
             b"." => Ok(dir),
-            b".." => Ok(self.parent_of(dir)),
+            b".." => self.up(dir),
             name if name.len() > limits::NAME_MAX => Err(Errno::ENAMETOOLONG),
             name => {
                 let child = self.entry(dir, name).ok_or(Errno::ENOENT)?;
                 match self.link(child) {
                     Some(link) => {
                         self.may_follow(child)?;
-                        self.follow_link(dir, link?, hops)
+                        let link = link?;
+                        self.may_go(dir, &link)?;
+                        self.follow_link(dir, link, hops)
                     }
-                    None => Ok(self.vfs.cross(child)),
+                    None => self.onto(child),
                 }
             }
         }
@@ -1579,7 +1635,7 @@ impl Walker<'_> {
         let (found, dir) = match &parent.last {
             Last::Root => (self.root, None),
             Last::Dot => (parent.dir, None),
-            Last::DotDot => (self.parent_of(parent.dir), None),
+            Last::DotDot => (self.up(parent.dir)?, None),
             Last::Name(name) => {
                 let child = self.entry(parent.dir, name).ok_or(Errno::ENOENT)?;
                 match self.link(child) {
@@ -1589,7 +1645,9 @@ impl Walker<'_> {
                             return Err(Errno::ELOOP);
                         }
                         self.may_follow(child)?;
-                        match link? {
+                        let link = link?;
+                        self.may_go(parent.dir, &link)?;
+                        match link {
                             Link::Jump(node) => (node, None),
                             Link::Path(target) if target.is_empty() => {
                                 return Err(Errno::ENOENT);
@@ -1600,7 +1658,7 @@ impl Walker<'_> {
                             }
                         }
                     }
-                    Some(_) | None => (self.vfs.cross(child), Some(parent.dir)),
+                    Some(_) | None => (self.onto(child)?, Some(parent.dir)),
                 }
             }
         };

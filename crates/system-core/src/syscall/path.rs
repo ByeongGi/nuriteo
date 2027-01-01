@@ -8,8 +8,8 @@ use super::{
 };
 use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
-    Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs,
-    ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs,
+    Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, Openat2Args,
+    OpenatArgs, ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs,
     UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
 };
 use crate::file::pipe::Pipe;
@@ -72,6 +72,7 @@ impl Cx<'_> {
                     Some(_) if flags.has(open::O_NOFOLLOW) => return Err(Errno::ELOOP),
                     Some(_) if walker.may_follow(existing).is_err() => return Err(Errno::ELOOP),
                     Some(link) => match link? {
+                        link if let Err(why) = walker.may_go(parent.dir, &link) => return Err(why),
                         Link::Jump(node) => break (node, None, false),
                         Link::Path(target) => {
                             hops += 1;
@@ -482,6 +483,39 @@ impl Cx<'_> {
         let now = self.now();
         self.vfs.create(dir, name, Kind::Dir, perm, &cred, now)?;
         Ok(0)
+    }
+
+    /// `openat2`: [`Cx::openat`] on a way that `resolve` limits.
+    pub(super) fn openat2(&mut self, a: Openat2Args<'_>) -> CallResult {
+        const NO_XDEV: u64 = 1;
+        const NO_MAGICLINKS: u64 = 2;
+        const NO_SYMLINKS: u64 = 4;
+        const BENEATH: u64 = 8;
+        const IN_ROOT: u64 = 0x10;
+        let has = |flag| a.resolve.cast_unsigned() & flag != 0;
+        let known = NO_XDEV | NO_MAGICLINKS | NO_SYMLINKS | BENEATH | IN_ROOT;
+        if has(!known) || has(BENEATH) && has(IN_ROOT) {
+            return Err(Errno::EINVAL.into());
+        }
+        let beneath = if has(BENEATH | IN_ROOT) {
+            Some(self.dirfd_node(a.dirfd, super::Require::Directory)?)
+        } else {
+            None
+        };
+        // Until the end of the call, as it is the only one that resolves a path in it.
+        self.scope = crate::vfs::Scope {
+            no_xdev: has(NO_XDEV),
+            no_magic_links: has(NO_MAGICLINKS | NO_SYMLINKS),
+            no_links: has(NO_SYMLINKS),
+            beneath,
+            in_root: has(IN_ROOT),
+        };
+        self.open_waiting(OpenatArgs {
+            dirfd: a.dirfd,
+            path: a.path,
+            flags: a.flags,
+            mode: a.mode,
+        })
     }
 
     /// `openat` that waits where `open` of a named pipe waits for its other end, for a lease of

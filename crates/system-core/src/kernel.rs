@@ -471,6 +471,7 @@ impl Kernel {
             pid: parent,
             cred: from.cred.clone(),
             root: root_dir,
+            scope: crate::vfs::Scope::default(),
         };
         let mut hops = 0;
         let found = walker
@@ -570,6 +571,7 @@ impl Kernel {
             pid: Pid::INIT,
             cred: self.tasks.get(Pid::INIT).expect("init lives").cred.clone(),
             root: self.vfs.root(),
+            scope: crate::vfs::Scope::default(),
         };
         let mut hops = 0;
         let parent = walker.walk(self.vfs.root(), path, &mut hops)?;
