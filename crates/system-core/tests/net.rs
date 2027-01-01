@@ -306,6 +306,109 @@ fn datagram_sockets_do_not_listen() {
     assert_eq!(rig.listen(unix), errno(Errno::EOPNOTSUPP));
 }
 
+/// `recvfrom` with no wait: what it returned, the bytes, and the sender.
+fn receive(rig: &mut Rig, fd: i64) -> (i64, Vec<u8>, Vec<u8>) {
+    let mut frame = FrameBuilder::new(nr::RECVFROM, 1);
+    frame
+        .arg(0, fd)
+        .output(1, 64)
+        .arg(2, 64)
+        .arg(3, i64::from(so::MSG_DONTWAIT))
+        .output(4, 16)
+        .inout(5, &16_u32.to_le_bytes());
+    let (ret, out) = call(&mut rig.kernel, rig.main, &frame);
+    let len = usize::try_from(ret).unwrap_or(0);
+    (ret, out[..len].to_vec(), out[64..80].to_vec())
+}
+
+fn send_to(rig: &mut Rig, fd: i64, data: &[u8], to: SocketAddr) -> i64 {
+    let mut frame = FrameBuilder::new(nr::SENDTO, 1);
+    frame
+        .arg(0, fd)
+        .input(1, data)
+        .arg(2, i64::try_from(data.len()).expect("small"))
+        .arg(3, 0)
+        .input(4, &inet(to))
+        .arg(5, 16);
+    rig.ret(&frame)
+}
+
+#[test]
+fn datagrams_leave_through_the_host_and_answers_find_their_socket() {
+    let mut rig = Rig::new();
+    let server = addr("10.0.2.3:53");
+    let udp = rig.socket(so::AF_INET, so::SOCK_DGRAM);
+    assert_eq!(
+        send_to(&mut rig, udp, b"early", server),
+        errno(Errno::ENETUNREACH),
+        "no way out without a network"
+    );
+    rig.notices.route();
+    assert_eq!(send_to(&mut rig, udp, b"query", server), 5);
+    let sent = rig.notices.datagrams();
+    assert_eq!(sent.len(), 1);
+    let (port, to, data) = sent[0].clone();
+    assert_eq!((to, data.as_slice()), (server, &b"query"[..]));
+
+    rig.kernel.net_datagram(port, server, b"answer");
+    assert_eq!(
+        receive(&mut rig, udp),
+        (6, b"answer".to_vec(), inet(server))
+    );
+    rig.kernel.net_datagram(port + 1, server, b"stray");
+    assert_eq!(receive(&mut rig, udp).0, errno(Errno::EAGAIN));
+}
+
+#[test]
+fn a_connected_datagram_socket_hears_only_its_peer() {
+    let mut rig = Rig::new();
+    rig.notices.route();
+    let peer = addr("93.184.216.34:443");
+    let udp = rig.socket(so::AF_INET, so::SOCK_DGRAM);
+    // First loopback and then outside: the socket takes the address of the interface it uses.
+    assert_eq!(rig.addr_call(nr::CONNECT, udp, addr("127.0.0.1:9")), 0);
+    assert_eq!(rig.addr_call(nr::CONNECT, udp, peer), 0);
+    assert_eq!(rig.write(udp, b"hello"), 5);
+    let (port, to, _) = rig.notices.datagrams()[0].clone();
+    assert_eq!(to, peer);
+    rig.kernel
+        .net_datagram(port, addr("93.184.216.35:443"), b"other");
+    rig.kernel.net_datagram(port, peer, b"hi");
+    assert_eq!(rig.read(udp), (2, b"hi".to_vec()));
+}
+
+#[test]
+fn a_socket_bound_to_loopback_sends_nothing_outside() {
+    let mut rig = Rig::new();
+    rig.notices.route();
+    let udp = rig.socket(so::AF_INET, so::SOCK_DGRAM);
+    assert_eq!(rig.addr_call(nr::BIND, udp, addr("127.0.0.1:0")), 0);
+    assert_eq!(
+        send_to(&mut rig, udp, b"x", addr("8.8.8.8:53")),
+        errno(Errno::EINVAL)
+    );
+    assert!(rig.notices.datagrams().is_empty());
+}
+
+#[test]
+fn datagrams_beyond_the_receive_buffer_are_lost() {
+    let mut rig = Rig::new();
+    rig.notices.route();
+    let peer = addr("93.184.216.34:443");
+    let udp = rig.socket(so::AF_INET, so::SOCK_DGRAM);
+    assert_eq!(rig.addr_call(nr::CONNECT, udp, peer), 0);
+    assert_eq!(rig.write(udp, b"x"), 1);
+    let port = rig.notices.datagrams()[0].0;
+    for _ in 0..10 {
+        rig.kernel.net_datagram(port, peer, &[0; 60_000]);
+    }
+    let mut kept = 0;
+    while receive(&mut rig, udp).0 > 0 {
+        kept += 1;
+    }
+    assert_eq!(kept, 3, "212992 bytes hold three of them");
+}
+
 fn accept_from(rig: &mut Rig, listener: i64) -> (i64, Vec<u8>) {
     let mut accept = FrameBuilder::new(nr::ACCEPT4, 1);
     accept
