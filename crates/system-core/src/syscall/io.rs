@@ -660,6 +660,12 @@ impl Cx<'_> {
     /// Commits the filesystem holding `node` when the host stores it.
     pub(super) fn syncfs_node(&mut self, node: Vnode) -> SysResult {
         let mount = self.vfs.mount_of(node);
+        if let Some(overlay) = self.vfs.overlay(mount) {
+            return match self.vfs.overlay_base(mount) {
+                Some(base) if !overlay.volatile => self.syncfs_node(Vnode::Inode(base)),
+                _ => Ok(0),
+            };
+        }
         if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {
             self.vfs.commit()?;
         }

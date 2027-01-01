@@ -329,6 +329,10 @@ impl Cx<'_> {
                 return Err(Errno::EINTR);
             }
         }
+        self.vfs.require_followed(node)?;
+        if kept_there && want & MAY_WRITE != 0 && !created {
+            self.copy_up(node)?;
+        }
         let truncate = flags.has(open::O_TRUNC) && !created && attr.kind == FileType::Regular;
         let kind = match (attr.kind, node) {
             (FileType::Directory, _) => FileKind::Directory(node),
@@ -561,7 +565,8 @@ impl Cx<'_> {
             0 | mode::S_IFREG => Kind::File,
             mode::S_IFIFO => Kind::Fifo,
             mode::S_IFSOCK => Kind::Socket,
-            mode::S_IFCHR if cred.can(cap::MKNOD) => {
+            // Anyone may make what overlayfs reads as a name that is gone.
+            mode::S_IFCHR if a.dev == 0 || cred.can(cap::MKNOD) => {
                 Kind::CharDev(DevNumber::decode(u64::from(a.dev)))
             }
             mode::S_IFBLK if cred.can(cap::MKNOD) => {
@@ -775,6 +780,11 @@ impl Cx<'_> {
         if !exchange && target_is_dir && target.is_some_and(|target| !self.vfs.dir_is_empty(target))
         {
             return Err(Errno::ENOTEMPTY);
+        }
+        let leaves = RenameFlags::Replace(Whiteout::Leave);
+        let leaves = a.flags == leaves || a.flags == RenameFlags::NoReplace(Whiteout::Leave);
+        if leaves && self.vfs.overlay(old_dir.mount).is_some() {
+            return Err(Errno::EINVAL);
         }
         let (old_name, new_name) = (old_name.to_vec(), new_name.to_vec());
         let now = self.now();
@@ -1022,6 +1032,7 @@ impl Cx<'_> {
             mtime: mtime.map(stored),
             ..crate::storage::SetAttr::default()
         };
+        self.vfs.copy_up(id, now)?;
         self.vfs.set_attr(id, set, now);
         let mask = match (atime.is_some(), mtime.is_some()) {
             (true, true) => inotify::IN_ATTRIB,

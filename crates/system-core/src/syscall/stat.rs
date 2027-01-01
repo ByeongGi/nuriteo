@@ -26,7 +26,7 @@ const PAGE: u64 = 4096;
 impl Cx<'_> {
     pub(super) fn stat_node(&self, node: Vnode) -> Stat {
         let attr = self.walker().attr(node);
-        let mut stat = attr.stat(self.vfs.mount_entry(attr.mount).dev);
+        let mut stat = attr.stat(self.vfs.device(node));
         (stat.st_uid, stat.st_gid) = (self.uid_out(attr.uid), self.gid_out(attr.gid));
         stat
     }
@@ -53,6 +53,8 @@ impl Cx<'_> {
         let attr = self.walker().attr(node);
         let mount = self.vfs.mount_entry(attr.mount);
         let stored = mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs);
+        let stored = stored || mount.fs == Fs::Overlay;
+        let dev = self.vfs.device(node);
         let requested = a.mask.bits();
         let mut mask = statx::STATX_BASIC_STATS | statx::STATX_MNT_ID;
         // Either of the two ids, in the one field there is.
@@ -118,8 +120,8 @@ impl Cx<'_> {
             stx_mtime_nsec,
             stx_rdev_major: attr.rdev.major,
             stx_rdev_minor: attr.rdev.minor,
-            stx_dev_major: mount.dev.major,
-            stx_dev_minor: mount.dev.minor,
+            stx_dev_major: dev.major,
+            stx_dev_minor: dev.minor,
             stx_mnt_id: number,
             stx_dio_mem_align: 0,
             stx_dio_offset_align: 0,
@@ -150,6 +152,13 @@ impl Cx<'_> {
         let (blocks, used_blocks, files, used_files) = match mount.fs {
             Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue => (0, 0, 0, 0),
             Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
+            // The room is that of the layer that is written.
+            Fs::Overlay => {
+                let base = self.vfs.overlay_base(id).expect("an overlay has a layer");
+                let base = self.statfs_node(Vnode::Inode(base));
+                let (used, files) = (base.f_blocks - base.f_bfree, base.f_files - base.f_ffree);
+                (base.f_blocks, used, base.f_files, files)
+            }
             Fs::Memfs(_) | Fs::Devtmpfs => {
                 let blocks = self.host.memory_bytes() / 2 / PAGE;
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
@@ -199,6 +208,7 @@ impl Cx<'_> {
         } else {
             mode.bits()
         };
+        self.copy_up(node)?;
         self.set_meta(node, perm, None, None, now);
         self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)
@@ -235,11 +245,21 @@ impl Cx<'_> {
         if perm != meta.perm && !is_owner {
             return Err(Errno::EPERM);
         }
+        self.copy_up(node)?;
         self.set_meta(node, perm, owner, group, now);
         if owner.is_some() || group.is_some() {
             self.vfs.notify_path(node, inotify::IN_ATTRIB);
         }
         Ok(0)
+    }
+
+    /// Makes sure that `node` may be changed: [`crate::vfs::Vfs::copy_up`].
+    pub(super) fn copy_up(&mut self, node: Vnode) -> Result<(), Errno> {
+        let now = self.now();
+        match node {
+            Vnode::Inode(id) => self.vfs.copy_up(id, now),
+            _ => Ok(()),
+        }
     }
 
     /// The fields `chmod` and `chown` check; `/proc` refuses with `EPERM` and the anon inode

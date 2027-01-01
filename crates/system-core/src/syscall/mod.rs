@@ -22,6 +22,7 @@ mod loopdev;
 mod mount;
 mod mqueue;
 mod ns;
+mod overlay;
 mod path;
 mod perf;
 mod pipe;

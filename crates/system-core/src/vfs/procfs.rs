@@ -1575,7 +1575,7 @@ impl Walker<'_> {
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()
                 .chain([Fs::Cgroup2, Fs::Devtmpfs, Fs::Sockfs])
-                .chain([Fs::Pipefs, Fs::Mqueue])
+                .chain([Fs::Pipefs, Fs::Mqueue, Fs::Overlay])
                 .map(|fs| format!("nodev\t{}\n", fs.name()))
                 // The types that are on a block device.
                 .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
@@ -2152,7 +2152,7 @@ impl Walker<'_> {
         parts.flat_map(|name| [b"/", &name[..]].concat()).collect()
     }
 
-    /// The options of a `/proc`, each after a comma.
+    /// The options of a `/proc` or an overlay, each after a comma.
     pub(crate) fn proc_options(&self, id: MountId) -> String {
         let view = self.vfs.view(id);
         let mut out = String::new();
@@ -2168,6 +2168,9 @@ impl Walker<'_> {
         out.push_str(hide);
         if view.pids_only {
             out.push_str(",subset=pid");
+        }
+        if let Some(overlay) = self.vfs.overlay(id) {
+            out.push_str(&overlay.shown);
         }
         out
     }
