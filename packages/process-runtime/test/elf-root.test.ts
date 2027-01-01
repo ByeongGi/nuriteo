@@ -120,7 +120,7 @@ entry() { sed "s/\\"terminal\\": true/\\"terminal\\": $2/; s#\\"sh\\"#\\"sh\\", 
 entry 'id -u; hostname; echo pid $$ of /proc/[0-9]*; cat /proc/self/cgroup; mknod /dev/disk b 259 0; head -c3 /dev/zero | wc -c; touch /new; exit 3' false
 $C run one; echo "ended: $?"
 entry 'tty; cat /etc/passwd || echo none' true
-/tmp/on-a-terminal $C run two | tr -d '\\r'
+/tmp/on-a-terminal $C run two | tr -d '\\r' | sed 's#pts/[0-9]*#pts/N#'
 `;
 const BUNDLE_OUTPUT = `0
 crun
@@ -130,7 +130,7 @@ mknod: /dev/disk: Operation not permitted
 3
 touch: /new: Read-only file system
 ended: 3
-/dev/pts/1
+/dev/pts/N
 cat: can't open '/etc/passwd': No such file or directory
 none
 `;

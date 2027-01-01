@@ -318,10 +318,6 @@ const ROOT_PACKAGES = {
     file: "lzo-2.10-r5.apk",
     sha256: "59f746908a1abb533d72057f313e076331b8b87215b8817a559cb32135757033"
   },
-  "lz4-libs": {
-    file: "lz4-libs-1.9.4-r5.apk",
-    sha256: "7bdf3d24195744d5ba8f578bac6e997a4a01f7ea7d7d53156cd804529419039f"
-  },
   libcap2: {
     file: "libcap2-2.78-r0.apk",
     sha256: "b175c50936412b90ee9029912922544e1e5adcd8495b8d746f3815ef1a161162"
