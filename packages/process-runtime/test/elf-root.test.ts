@@ -176,7 +176,7 @@ while test "$(cat /proc/self/cgroup)" = 0::/; do sleep 0.05; done; cat /proc/sel
 echo "+cpu +memory +pids" > $G/cgroup.subtree_control; echo 1 > $G/pids.max
 entry 'while :; do echo >> /dev/shm/n; sleep 0.05; done' false
 LIMITS='"cgroupsPath": "/user/box", "resources": { "pids": { "limit": 5 }, "memory": { "limit": 33554432 }, "cpu": { "quota": 50000, "period": 100000 } }'
-sed -i "s#\"linux\": {#\"linux\": { $LIMITS,#" config.json
+sed -i "s#\\"linux\\": {#\\"linux\\": { $LIMITS,#" config.json
 status() { $C state two | grep -o '"status": "[a-z]*"'; }
 count() { wc -l < /proc/$P/root/dev/shm/n; }
 passes() { for t in $(seq 100); do N=$(count 2> /dev/null); test "\${N:-0}" -gt "$1" && return; sleep 0.05; done; echo "stays at $1"; }
