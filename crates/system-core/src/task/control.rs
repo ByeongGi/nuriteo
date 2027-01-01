@@ -727,7 +727,9 @@ impl Sys<'_> {
         process.shared = super::signal::Pending::default();
         process.timers.clear();
         let (cwd, root) = (process.cwd, process.root);
+        let exe = process.exe.take();
         let now = self.host.monotonic();
+        self.vfs.forget_process(pid);
         for task in tasks {
             for parked in self.waits.cancel_task(task) {
                 for (_, pinned) in parked.state.pins {
@@ -761,6 +763,9 @@ impl Sys<'_> {
         }
         for (_, entry) in fds.into_entries() {
             self.release(entry.file);
+        }
+        if let Some(exe) = exe {
+            self.vfs.release(exe);
         }
         self.vfs.release(cwd);
         self.vfs.release(root);

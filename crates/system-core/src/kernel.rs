@@ -459,8 +459,21 @@ impl Kernel {
     ) -> Option<TaskId> {
         let from = self.tasks.live(parent)?;
         let (cwd, root_dir) = (from.cwd, from.root);
+        let walker = crate::vfs::Walker {
+            vfs: &self.vfs,
+            tasks: &self.tasks,
+            pid: parent,
+            cred: from.cred.clone(),
+            root: root_dir,
+        };
+        let mut hops = 0;
+        let found = walker
+            .walk(cwd, &image.path, &mut hops)
+            .and_then(|parent| walker.lookup(&parent, crate::vfs::Follow::Yes, &mut hops));
+        let exe = found.ok().filter(|node| node.inode().is_some());
         let child = Child {
             image,
+            exe,
             birth: Birth::default(),
             ns: self.tasks.spaces_of(parent).of_child(),
             fds: FdTable::default(),
@@ -479,6 +492,9 @@ impl Kernel {
         let task = self.tasks.spawn(parent, child);
         self.vfs.acquire(cwd);
         self.vfs.acquire(root_dir);
+        if let Some(exe) = exe {
+            self.vfs.acquire(exe);
+        }
         Some(task)
     }
 

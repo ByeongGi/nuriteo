@@ -488,6 +488,8 @@ pub(crate) struct Process {
     pub(crate) cred: Cred,
     pub(crate) limits: Limits,
     pub(crate) image: ProcessImage,
+    /// The file of the program, which is held while it runs.
+    pub(crate) exe: Option<Vnode>,
     /// Monotonic time the process was created.
     pub(crate) start: Timespec,
     /// Children in the order they were created or adopted, as Linux lists them for `wait4`.
@@ -738,6 +740,7 @@ impl Tasks {
                 cred: Cred::ROOT,
                 limits: Limits::boot(),
                 image: ProcessImage::default(),
+                exe: None,
                 start,
                 children: Vec::new(),
                 tasks: Vec::new(),
@@ -892,6 +895,7 @@ impl Tasks {
             },
             limits: from.limits,
             image: child.image,
+            exe: child.exe,
             start: child.start,
             children: Vec::new(),
             tasks: vec![TaskId(pid.0)],
@@ -1438,6 +1442,8 @@ impl Default for Birth {
 #[derive(Debug)]
 pub(crate) struct Child {
     pub(crate) image: ProcessImage,
+    /// The file of it, which whoever makes the child holds for it.
+    pub(crate) exe: Option<Vnode>,
     pub(crate) birth: Birth,
     /// The namespaces it starts in, from those of the thread that starts it.
     pub(crate) ns: ns::Spaces,

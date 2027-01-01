@@ -6,7 +6,8 @@
 
 use system_storage::FileStore;
 
-use super::{Backing, DevNumber, Fs, InodeId, Kind, Vfs};
+use super::procfs::{Fixed, ProcNode};
+use super::{Backing, DevNumber, Fs, InodeId, Kind, Vfs, Vnode};
 use crate::abi::{Errno, Timespec};
 use crate::task::Cred;
 
@@ -125,6 +126,12 @@ pub(super) fn populate(
         let store = if path == "/tmp" { tmp.take() } else { None };
         place(vfs, seed, now, store).map_err(|errno| SeedError { path, errno })?;
     }
+    // The control groups have a filesystem of their own, on a directory of `/sys`.
+    let sys = vfs.mounts().find(|(_, mount)| mount.fs == Fs::Sysfs);
+    if let Some((sys, _)) = sys {
+        let at = Vnode::Proc(sys, ProcNode::Fixed(Fixed::cgroup_place()));
+        vfs.mount_at_boot(at, Fs::Cgroup2, 0, now, None);
+    }
     Ok(())
 }
 
@@ -151,7 +158,7 @@ fn place(
     let existing = vfs.entry(dir, &name);
     match (seed.clone(), existing) {
         (Seed::Mount(_, fs, perm), Some(at)) if vfs.is_dir(at) => {
-            vfs.mount(at, fs, perm, now, store);
+            vfs.mount_at_boot(Vnode::Inode(at), fs, perm, now, store);
         }
         (Seed::Mount(..), _) => return Err(Errno::ENOTDIR),
         (Seed::Dir(..), Some(at)) if !vfs.is_dir(at) => return Err(Errno::ENOTDIR),
@@ -193,7 +200,7 @@ pub(super) fn parent(vfs: &Vfs, path: &str) -> Result<(InodeId, Vec<u8>), Errno>
         let child = vfs
             .entry(dir.inode().ok_or(Errno::ENOTDIR)?, part.as_bytes())
             .ok_or(Errno::ENOENT)?;
-        dir = vfs.cross(super::Vnode::Inode(child));
+        dir = vfs.cross(Vnode::Inode(child));
     }
     Ok((dir.inode().ok_or(Errno::ENOTDIR)?, name.as_bytes().to_vec()))
 }

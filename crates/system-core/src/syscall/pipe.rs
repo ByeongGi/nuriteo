@@ -109,7 +109,7 @@ impl Cx<'_> {
                 }
                 return self.tty_read(fd, &file, bufs);
             }
-            FileKind::Proc(node, _) if let Some(pid) = node.memory() => {
+            FileKind::Proc(_, node, _) if let Some(pid) = node.memory() => {
                 return self.read_memory(fd, pid, bufs, None);
             }
             _ => return Ok(self.readv(fd, bufs, None)?),
@@ -172,7 +172,7 @@ impl Cx<'_> {
                 }
                 return self.tty_write(fd, &file, bufs);
             }
-            FileKind::Proc(node, _) if let Some(pid) = node.memory() => {
+            FileKind::Proc(_, node, _) if let Some(pid) = node.memory() => {
                 return self.write_memory(fd, pid, bufs, None);
             }
             _ => return Ok(self.writev(fd, bufs, None)?),

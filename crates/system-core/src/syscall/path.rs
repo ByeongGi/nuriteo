@@ -69,6 +69,7 @@ impl Cx<'_> {
                 Some(_) if flags.has(open::O_EXCL) => return Err(Errno::EEXIST),
                 Some(existing) => match walker.link(existing) {
                     Some(_) if flags.has(open::O_NOFOLLOW) => return Err(Errno::ELOOP),
+                    Some(_) if walker.may_follow(existing).is_err() => return Err(Errno::ELOOP),
                     Some(link) => match link? {
                         Link::Jump(node) => break (node, None, false),
                         Link::Path(target) => {
@@ -89,7 +90,7 @@ impl Cx<'_> {
                     }
                 },
                 None => {
-                    if let Vnode::Proc(crate::vfs::ProcNode::Queues(ns)) = parent.dir {
+                    if let Vnode::Proc(_, crate::vfs::ProcNode::Queues(ns)) = parent.dir {
                         let name = name.to_vec();
                         return self.create_queue(ns, &name, flags, a.mode.bits());
                     }
@@ -119,8 +120,16 @@ impl Cx<'_> {
         Ok(fd)
     }
 
-    /// `memfd_create`: an unnamed file in memory. Its name is for people and is not kept.
-    pub(super) fn memfd_create(&mut self, flags: u32) -> SysResult {
+    /// `nuriteo_program`: the file of the program the caller runs, whatever its name is now.
+    /// Linux reads it for the process too, so its permission to read is not asked for.
+    pub(super) fn open_program(&mut self) -> SysResult {
+        let exe = self.proc().exe.ok_or(Errno::ENOENT)?;
+        let flags = OpenFlags::from_bits(open::O_RDONLY | open::O_CLOEXEC);
+        self.open_node(exe, flags, true)
+    }
+
+    /// `memfd_create`: an unnamed file in memory. Its name is for people: `/proc` shows it.
+    pub(super) fn memfd_create(&mut self, name: &[u8], flags: u32) -> SysResult {
         const MFD_CLOEXEC: u32 = 1;
         const MFD_ALLOW_SEALING: u32 = 2;
         const MFD_NOEXEC_SEAL: u32 = 8;
@@ -145,6 +154,7 @@ impl Cx<'_> {
             _ => 0,
         };
         self.vfs.seals.insert(file, seals);
+        self.vfs.memfds.insert(file, name.to_vec());
         let id = Vnode::Inode(file);
         let cloexec = if flags & MFD_CLOEXEC != 0 {
             open::O_CLOEXEC
@@ -235,14 +245,16 @@ impl Cx<'_> {
     /// the lines its runner wrote.
     pub(super) fn open_maps(&mut self, maps: &[u8], cloexec: u32, kind: u32) -> SysResult {
         let node = crate::vfs::ProcNode::maps_of(self.pid, kind != 0);
+        let mount = self.vfs.boot_proc();
         let cloexec = if cloexec == 0 {
             Cloexec::Keep
         } else {
             Cloexec::Close
         };
-        let kind = FileKind::Proc(node, maps.to_vec().into());
+        let kind = FileKind::Proc(mount, node, maps.to_vec().into());
         let fd = self.install(kind, OpenFlags::from_bits(open::O_RDONLY), cloexec)?;
-        self.vfs.notify_path(Vnode::Proc(node), inotify::IN_OPEN);
+        self.vfs
+            .notify_path(Vnode::Proc(mount, node), inotify::IN_OPEN);
         Ok(fd)
     }
 
@@ -319,19 +331,19 @@ impl Cx<'_> {
         let kind = match (attr.kind, node) {
             (FileType::Directory, _) => FileKind::Directory(node),
             (FileType::Regular, Vnode::Inode(id)) => FileKind::Regular(id),
-            (FileType::Regular, Vnode::Proc(proc)) if proc.is_uuid() => {
+            (FileType::Regular, Vnode::Proc(at, proc)) if proc.is_uuid() => {
                 let mut random = [0; 16];
                 self.fill_random(&mut random);
-                FileKind::Proc(proc, crate::vfs::uuid(random).into())
+                FileKind::Proc(at, proc, crate::vfs::uuid(random).into())
             }
-            (FileType::Regular, Vnode::Proc(proc)) if let Some(of) = proc.sysvipc() => {
-                FileKind::Proc(proc, self.sysvipc(of).into())
+            (FileType::Regular, Vnode::Proc(at, proc)) if let Some(of) = proc.sysvipc() => {
+                FileKind::Proc(at, proc, self.sysvipc(of).into())
             }
-            (FileType::Regular, Vnode::Proc(proc))
+            (FileType::Regular, Vnode::Proc(at, proc))
                 if let Some(pid) = proc.maps().filter(|_| self.opening) =>
             {
                 match self.maps_of(pid, proc.is_detailed()) {
-                    Ok(Ok(lines)) => FileKind::Proc(proc, lines.into()),
+                    Ok(Ok(lines)) => FileKind::Proc(at, proc, lines.into()),
                     Ok(Err(ret)) => return Ok(ret),
                     Err(Stop::Block(keys)) => {
                         self.open_wait = Some(keys);
@@ -341,20 +353,23 @@ impl Cx<'_> {
                     Err(Stop::Replaced) => unreachable!("only an execve replaces the caller"),
                 }
             }
-            (FileType::Regular, Vnode::Proc(proc)) if let Some(pid) = proc.memory() => {
+            (FileType::Regular, Vnode::Proc(at, proc)) if let Some(pid) = proc.memory() => {
                 self.may_open_memory(pid)?;
-                FileKind::Proc(proc, Vec::new().into())
+                FileKind::Proc(at, proc, Vec::new().into())
             }
             // A riscv64 program is told of the machine it runs on, which is the emulator's.
-            (FileType::Regular, Vnode::Proc(proc))
+            (FileType::Regular, Vnode::Proc(at, proc))
                 if proc.is_cpuinfo() && self.proc().image.kind == crate::ImageKind::Elf =>
             {
                 let info = self.system_info();
-                FileKind::Proc(proc, crate::vfs::cpuinfo_riscv64(&info).into())
+                FileKind::Proc(at, proc, crate::vfs::cpuinfo_riscv64(&info).into())
             }
-            (FileType::Regular, Vnode::Proc(proc)) => {
+            (FileType::Regular, Vnode::Proc(at, proc)) => {
                 let info = self.system_info();
-                FileKind::Proc(proc, self.walker().proc_content(proc, &info).into())
+                {
+                    let data = self.walker().proc_content(at, proc, &info);
+                    FileKind::Proc(at, proc, data.into())
+                }
             }
             (FileType::CharDev, Vnode::Inode(id)) => match self.open_tty(id, attr.rdev, flags) {
                 Some(kind) => kind?,
@@ -383,7 +398,7 @@ impl Cx<'_> {
                 FileKind::Ns(self.tasks.ns_by_ino(kind, ino).ok_or(Errno::ENOENT)?)
             }
             (FileType::Anon | FileType::Socket, _) => return Err(Errno::ENXIO),
-            (FileType::CharDev | FileType::BlockDev, Vnode::Proc(_))
+            (FileType::CharDev | FileType::BlockDev, Vnode::Proc(..))
             | (FileType::Regular | FileType::CharDev | FileType::BlockDev, Vnode::Anon(_))
             | (FileType::Symlink | FileType::Fifo, _) => {
                 unreachable!("/proc has no devices; symlinks and anon nodes returned above")
@@ -435,7 +450,7 @@ impl Cx<'_> {
         if walker.entry(parent.dir, name).is_some() {
             return Err(Errno::EEXIST);
         }
-        if let Vnode::Proc(crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) =
+        if let Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) =
             parent.dir
         {
             return self.cgroup_mkdir(parent.dir, group, name);
@@ -595,10 +610,11 @@ impl Cx<'_> {
                 Errno::ENOTDIR
             });
         }
-        if let Vnode::Proc(crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) = victim {
+        if let Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) = victim
+        {
             return self.cgroup_rmdir(parent.dir, group, removedir);
         }
-        if let Vnode::Proc(crate::vfs::ProcNode::Queue(ns, _)) = victim
+        if let Vnode::Proc(_, crate::vfs::ProcNode::Queue(ns, _)) = victim
             && !removedir
         {
             let name = parent.name().unwrap_or_default().to_vec();
@@ -619,7 +635,7 @@ impl Cx<'_> {
         }
         let dir = Vfs::stored(parent.dir)?;
         let victim = Vfs::stored(victim)?;
-        if self.vfs.is_mountpoint(victim) {
+        if self.vfs.is_mountpoint(Vnode::Inode(victim)) {
             return Err(Errno::EBUSY);
         }
         if is_dir && !self.vfs.dir_is_empty(victim) {
@@ -735,8 +751,8 @@ impl Cx<'_> {
         let (old_dir, new_dir) = (Vfs::stored(old.dir)?, Vfs::stored(new.dir)?);
         let source = Vfs::stored(source)?;
         let target = target.map(Vfs::stored).transpose()?;
-        if self.vfs.is_mountpoint(source)
-            || target.is_some_and(|target| self.vfs.is_mountpoint(target))
+        if self.vfs.is_mountpoint(Vnode::Inode(source))
+            || target.is_some_and(|target| self.vfs.is_mountpoint(Vnode::Inode(target)))
         {
             return Err(Errno::EBUSY);
         }
@@ -806,9 +822,7 @@ impl Cx<'_> {
         let walker = self.walker();
         let target = match walker.link(node).ok_or(Errno::EINVAL)?? {
             Link::Path(target) => target,
-            Link::Jump(node) => walker
-                .path_of(node)
-                .unwrap_or_else(|_| b"(deleted)".to_vec()),
+            Link::Jump(node) => walker.shown_path(node),
         };
         let n = target.len().min(a.buf.len());
         a.buf[..n].copy_from_slice(&target[..n]);

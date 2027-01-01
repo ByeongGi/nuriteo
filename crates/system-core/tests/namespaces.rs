@@ -459,6 +459,19 @@ fn a_new_pid_namespace_numbers_its_processes_from_one_and_ends_with_its_init() {
     assert_eq!(raw(kernel, init, nr::GETTID, &[]), 1);
     assert_eq!(raw(kernel, init, nr::GETPPID, &[]), 0);
     assert_eq!(link(kernel, init, "/proc/self/ns/pid"), made);
+    // The `/proc` there is shows the namespace it was mounted in; one mounted inside this one.
+    assert_eq!(
+        link(kernel, init, "/proc/self"),
+        pid(kernel, init).to_string()
+    );
+    assert_eq!(raw(kernel, init, nr::UNSHARE, &[0x2_0000]), 0);
+    let mut mount = FrameBuilder::new(nr::MOUNT, 1);
+    mount
+        .input(0, &cstr("proc"))
+        .input(1, &cstr("/proc"))
+        .input(2, &cstr("proc"))
+        .arg(3, 0);
+    assert_eq!(call(kernel, init, &mount).0, 0);
     assert_eq!(link(kernel, init, "/proc/self"), "1");
     let (second, returned) = fork(kernel, init, first);
     assert_eq!(returned, 2);

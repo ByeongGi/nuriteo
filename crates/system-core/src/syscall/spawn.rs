@@ -92,6 +92,7 @@ impl Cx<'_> {
         let (cwd, root) = (parent.cwd, parent.root);
         let child = Child {
             image: ProcessImage::default(),
+            exe: None,
             birth: Birth::default(),
             ns: self.me().ns.of_child(),
             fds: parent.fds.clone(),
@@ -153,9 +154,8 @@ impl Cx<'_> {
         }
         let argv = request.argv.iter().map(|arg| arg.to_vec()).collect();
         let envp = request.envp.iter().map(|var| var.to_vec()).collect();
-        let (image, gained, name) = self.load(dirfd, path.as_bytes(), argv, envp, Unknown::Host)?;
-        self.become_image(&image, gained, name);
-        Ok(image)
+        let loaded = self.load(dirfd, path.as_bytes(), argv, envp, Unknown::Host)?;
+        Ok(self.become_image(loaded))
     }
 
     /// The part of an exec that changes the process: `O_CLOEXEC` descriptors close, caught
@@ -164,7 +164,18 @@ impl Cx<'_> {
     /// The file's set-user-ID and set-group-ID bits change who it runs as, as Linux
     /// `bprm_fill_uid` has it: the effective ids become the file's, unless the process asked
     /// for no new privileges. The saved and the file system ids follow the effective ones.
-    fn become_image(&mut self, image: &ProcessImage, gained: Gained, name: Vec<u8>) {
+    fn become_image(&mut self, loaded: Loaded) -> ProcessImage {
+        let Loaded {
+            image,
+            file,
+            gained,
+            name,
+        } = loaded;
+        // Held before the descriptors close: one of them may be all there is of the file.
+        self.vfs.acquire(file);
+        if let Some(old) = self.proc_mut().exe.replace(file) {
+            self.vfs.release(old);
+        }
         let fds = std::mem::take(&mut self.proc_mut().fds);
         let (kept, closed): (Vec<_>, Vec<_>) = fds
             .into_entries()
@@ -219,6 +230,7 @@ impl Cx<'_> {
             task.comm = None;
             task.ns = ns;
         }
+        image
     }
 
     /// `nuriteo_fork`: a child that is a copy of the caller, whose runner gets `token` to
@@ -250,13 +262,14 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         let parent = self.proc();
-        let (cwd, root) = (parent.cwd, parent.root);
+        let (cwd, root, exe) = (parent.cwd, parent.root, parent.exe);
         let image = ProcessImage {
             resume: Some(a.token),
             ..parent.image.clone()
         };
         let child = Child {
             image: image.clone(),
+            exe,
             birth,
             ns: self.me().ns.of_child(),
             fds: parent.fds.clone(),
@@ -292,6 +305,9 @@ impl Cx<'_> {
         self.proc_mut().pid_ns_children = children_in;
         self.vfs.acquire(cwd);
         self.vfs.acquire(root);
+        if let Some(exe) = exe {
+            self.vfs.acquire(exe);
+        }
         let pid = Pid::new(task.as_u32());
         self.ipc.fork(self.pid, pid);
         // The other namespaces it leaves as it would by itself, before it runs.
@@ -339,15 +355,15 @@ impl Cx<'_> {
         if flags & CLONE_INTO_CGROUP != 0 {
             let fd = u32::try_from(a.cgroup).map_err(|_| Errno::EBADF)?;
             let file = self.file_raw(Fd::new(fd))?;
-            let (FileKind::Directory(Vnode::Proc(ProcNode::Cgroup(group, CgFile::Dir)))
-            | FileKind::Path(Vnode::Proc(ProcNode::Cgroup(group, CgFile::Dir)))) = file.kind
+            let (FileKind::Directory(Vnode::Proc(mount, ProcNode::Cgroup(group, CgFile::Dir)))
+            | FileKind::Path(Vnode::Proc(mount, ProcNode::Cgroup(group, CgFile::Dir)))) = file.kind
             else {
                 return Err(Errno::EBADF);
             };
             if self.tasks.cgroups.get(group).is_none() {
                 return Err(Errno::ENODEV);
             }
-            let list = Vnode::Proc(ProcNode::Cgroup(group, CgFile::Procs));
+            let list = Vnode::Proc(mount, ProcNode::Cgroup(group, CgFile::Procs));
             if !self.walker().permits(list, MAY_WRITE) {
                 return Err(Errno::EACCES);
             }
@@ -419,8 +435,7 @@ impl Cx<'_> {
         }
         let argv = request.argv.iter().map(|arg| arg.to_vec()).collect();
         let envp = request.envp.iter().map(|var| var.to_vec()).collect();
-        let (image, gained, name) =
-            self.load(a.dirfd, a.path.as_bytes(), argv, envp, Unknown::Refuse)?;
+        let loaded = self.load(a.dirfd, a.path.as_bytes(), argv, envp, Unknown::Refuse)?;
         let pid = self.pid;
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
@@ -439,14 +454,14 @@ impl Cx<'_> {
         }
         let caller = self.task;
         self.sys()
-            .execed(caller, main, image.kind == ImageKind::Elf);
+            .execed(caller, main, loaded.image.kind == ImageKind::Elf);
         // A new program has nothing attached.
         let seconds = self.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
         }
         self.arena_settle();
-        self.become_image(&image, gained, name);
+        let image = self.become_image(loaded);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
         self.tasks
             .task_mut(main)
@@ -514,7 +529,7 @@ impl Cx<'_> {
         mut argv: Vec<Vec<u8>>,
         envp: Vec<Vec<u8>>,
         unknown: Unknown,
-    ) -> Result<(ProcessImage, Gained, Vec<u8>), Errno> {
+    ) -> Result<Loaded, Errno> {
         // The name is of the path as it was called: a symbolic link's own, and a script's.
         let name = crate::task::comm_of_path(path);
         let mut path = path.to_vec();
@@ -567,7 +582,7 @@ impl Cx<'_> {
                     gid: (attr.perm & group == group).then_some(attr.gid),
                 }
             };
-            // The runner opens the program by a name. One that was reached through a mount that
+            // The host finds its own programs by the name. One that was reached through a mount that
             // is taken away again, as a container runtime reaches itself, has the name it has
             // in the mount of its filesystem.
             let walker = self.walker();
@@ -577,13 +592,18 @@ impl Cx<'_> {
                 self.vfs.canon_node(node)
             };
             let image = ProcessImage {
-                path: walker.path_of(named)?,
+                path: walker.shown_path(named),
                 argv,
                 envp,
                 kind,
                 resume: None,
             };
-            return Ok((image, gained, name));
+            return Ok(Loaded {
+                image,
+                file: node,
+                gained,
+                name,
+            });
         }
         unreachable!("the last depth returns ELOOP")
     }
@@ -606,7 +626,10 @@ impl Cx<'_> {
     fn discard_child(&mut self, task: TaskId, pid: Pid) {
         let process = self.tasks.get_mut(pid).expect("the failed child exists");
         let fds = std::mem::take(&mut process.fds);
-        let (cwd, root) = (process.cwd, process.root);
+        let (cwd, root, exe) = (process.cwd, process.root, process.exe.take());
+        if let Some(exe) = exe {
+            self.vfs.release(exe);
+        }
         for (_, entry) in fds.into_entries() {
             self.release(entry);
         }
@@ -624,6 +647,16 @@ impl Cx<'_> {
 struct Gained {
     uid: Option<u32>,
     gid: Option<u32>,
+}
+
+/// What [`Cx::load`] found a process is to run.
+struct Loaded {
+    image: ProcessImage,
+    /// The file of the program.
+    file: Vnode,
+    gained: Gained,
+    /// What the process is called from then on.
+    name: Vec<u8>,
 }
 
 /// What `load` does with a file in no format the kernel knows.

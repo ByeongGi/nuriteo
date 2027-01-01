@@ -5,9 +5,13 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use super::cgroupfs::CgFile;
-use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Walker};
+use super::{
+    Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, Mount, MountId, PTS_MAJOR, Vnode,
+    Walker,
+};
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::identity;
+use crate::task::ns::PidNs;
 use crate::task::settings::Setting;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
 use crate::task::userns::IdKind;
@@ -292,13 +296,14 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/sys/devices/system/cpu/possible", Some(FixedFile::Cpus)),
     ("/sys/devices/system/cpu/present", Some(FixedFile::Cpus)),
     ("/sys/fs", None),
+    (CGROUP_AT, None),
 ];
 
 /// The size of Linux's random pool in bits.
 pub(crate) const ENTROPY_BITS: i32 = 256;
 
-/// The directory the tree of control groups is in, and its name there.
-const CGROUP_AT: (&str, &[u8]) = ("/sys/fs", b"cgroup");
+/// The directory the tree of control groups is mounted on, which is empty but for that.
+const CGROUP_AT: &str = "/sys/fs/cgroup";
 
 /// The directory of the network interfaces, and what there is to read of each.
 const NET_AT: &str = "/sys/class/net";
@@ -334,6 +339,11 @@ impl Fixed {
         Self::at(SYS).expect("/sys is listed")
     }
 
+    /// The directory of `/sys` the control groups are mounted on.
+    pub(crate) fn cgroup_place() -> Self {
+        Self::at(CGROUP_AT).expect("it is listed")
+    }
+
     fn path(self) -> &'static str {
         FIXED[usize::from(self.0)].0
     }
@@ -345,11 +355,6 @@ impl Fixed {
     /// The directory an entry is in, and its name there.
     fn split(path: &'static str) -> (&'static str, &'static str) {
         path.rsplit_once('/').expect("an absolute path")
-    }
-
-    /// Whether the entry is of `/sys` and not of `/proc`.
-    pub(crate) fn in_sys(self) -> bool {
-        self.path().starts_with(SYS)
     }
 
     fn parent(self) -> ProcNode {
@@ -407,6 +412,8 @@ pub(crate) enum PidNode {
     Dir,
     Cmdline,
     Cwd,
+    /// Its root directory.
+    Root,
     Environ,
     Exe,
     Fds,
@@ -480,7 +487,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 25] = [
+const PID_ENTRIES: [(&[u8], PidNode); 26] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -497,6 +504,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 25] = [
     (b"mounts", PidNode::Mounts),
     (b"ns", PidNode::Ns),
     (b"projid_map", PidNode::ProjidMap),
+    (b"root", PidNode::Root),
     (b"setgroups", PidNode::Setgroups),
     (b"smaps", PidNode::Smaps),
     (b"stat", PidNode::Stat),
@@ -507,6 +515,11 @@ const PID_ENTRIES: [(&[u8], PidNode); 25] = [
     (b"timerslack_ns", PidNode::Timerslack),
     (b"uid_map", PidNode::UidMap),
 ];
+
+/// `hidepid=invisible`: a process that is hidden is not there by name.
+const HIDE_NAMES: u8 = 2;
+/// `hidepid=ptraceable`: nor for the group of `gid`.
+pub(crate) const HIDE_ALL: u8 = 4;
 
 /// Linux `USER_HZ`: the tick rate `/proc` reports times in.
 const USER_HZ: i64 = 100;
@@ -519,11 +532,14 @@ const NOMINAL_RSS_KB: u64 = 16_384;
 const PAGE_KB: u64 = 4;
 
 /// Mount flags `/proc/mounts` spells out after `rw`, in Linux `show_mnt_opts` order.
-const MOUNT_OPTIONS: [(i64, &str); 4] = [
+const MOUNT_OPTIONS: [(i64, &str); 7] = [
     (statfs::ST_NOSUID, "nosuid"),
     (statfs::ST_NODEV, "nodev"),
     (statfs::ST_NOEXEC, "noexec"),
+    (statfs::ST_NOATIME, "noatime"),
+    (statfs::ST_NODIRATIME, "nodiratime"),
     (statfs::ST_RELATIME, "relatime"),
+    (statfs::ST_NOSYMFOLLOW, "nosymfollow"),
 ];
 
 /// Host facts `/proc` files and `sysinfo` report.
@@ -633,10 +649,8 @@ impl ProcNode {
             Self::Pid(pid, _) => Self::Pid(pid, PidNode::Dir),
             Self::Fixed(fixed) => fixed.parent(),
             // The directory above a group's is known to the table of groups; see
-            // [`Walker::proc_parent`]. This is the one above the tree.
-            Self::Cgroup(_, CgFile::Dir) => {
-                Self::Fixed(Fixed::at(CGROUP_AT.0).expect("it is listed"))
-            }
+            // [`Walker::proc_parent`]. This is the root of the tree.
+            Self::Cgroup(_, CgFile::Dir) => Self::Cgroup(crate::task::cgroup::ROOT, CgFile::Dir),
             Self::Cgroup(group, _) => Self::Cgroup(group, CgFile::Dir),
             Self::Interface(_, 0) => Self::Fixed(Fixed::at(NET_AT).expect("it is listed")),
             Self::Interface(index, _) => Self::Interface(index, 0),
@@ -664,6 +678,21 @@ impl ProcNode {
     /// bit to write nobody writes, and the others only root does, whatever it is capable of.
     pub(crate) fn is_setting(self) -> bool {
         matches!(self, Self::Fixed(fixed) if fixed.path().starts_with("/proc/sys/"))
+    }
+
+    /// The root of `/sys`.
+    pub(crate) fn sys_root() -> Self {
+        Self::Fixed(Fixed::sys_root())
+    }
+
+    /// Whether this is an entry of a `/proc/<pid>/fd`.
+    pub(crate) fn is_descriptor(self) -> bool {
+        matches!(self, Self::Pid(_, PidNode::Fd(_)))
+    }
+
+    /// Whether this is a directory there is only for something to be mounted on.
+    pub(crate) fn is_mount_place(self) -> bool {
+        self == Self::Fixed(Fixed::cgroup_place())
     }
 
     /// The process it is about.
@@ -745,9 +774,10 @@ impl ProcNode {
             Self::Interface(..) | Self::Queue(..) => FileType::Regular,
             Self::SelfLink
             | Self::MountsLink
-            | Self::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::Fd(_) | PidNode::NsLink(_)) => {
-                FileType::Symlink
-            }
+            | Self::Pid(
+                _,
+                PidNode::Cwd | PidNode::Root | PidNode::Exe | PidNode::Fd(_) | PidNode::NsLink(_),
+            ) => FileType::Symlink,
             Self::Info(_)
             | Self::Pid(
                 _,
@@ -839,6 +869,7 @@ impl PidNode {
             Self::ProjidMap => 0x106,
             Self::Setgroups => 0x107,
             Self::TimensOffsets => 0x108,
+            Self::Root => 0x10c,
             Self::Tasks => 0x100,
             Self::Task(..) => 0x101,
             Self::NsLink(kind) => 16 + kind as u64,
@@ -865,7 +896,7 @@ impl Walker<'_> {
     }
 
     /// The name of `node` in the directory above it.
-    pub(super) fn proc_name(&self, node: ProcNode) -> Vec<u8> {
+    pub(super) fn proc_name(&self, mount: MountId, node: ProcNode) -> Vec<u8> {
         match node {
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_name(group),
             ProcNode::Interface(index, 0) => self
@@ -875,23 +906,55 @@ impl Walker<'_> {
                 .find(|known| known.index == index)
                 .map_or_else(Vec::new, |known| known.name.clone().into_bytes()),
             ProcNode::Queue(_, id) => self.queue(id).map_or_else(Vec::new, |(name, _)| name),
-            // A process by the number the reader knows it by.
-            ProcNode::Pid(pid, PidNode::Dir) => {
-                self.viewer().number(pid.as_u32()).to_string().into_bytes()
-            }
+            // A process by its number in the namespace this `/proc` is of.
+            ProcNode::Pid(pid, PidNode::Dir) => self
+                .viewer(mount)
+                .number(pid.as_u32())
+                .to_string()
+                .into_bytes(),
             _ => node.name(),
         }
     }
 
-    /// The PID namespace of the reader, whose numbers `/proc` shows: the processes that are
-    /// seen from there, each by its number there. Linux shows the namespace of whoever
-    /// mounted the `/proc`; here it is the reader's, whichever `/proc` it reads.
-    pub(super) fn viewer(&self) -> Rc<crate::task::ns::PidNs> {
+    /// The PID namespace whose processes the `/proc` that `mount` is one of shows, each by its
+    /// number there: that of whoever mounted it.
+    fn viewer(&self, mount: MountId) -> Rc<PidNs> {
+        let of = self.vfs.view(mount).pid_ns.clone();
+        of.unwrap_or_else(|| Rc::clone(&self.tasks.get(Pid::INIT).expect("init lives").pid_ns))
+    }
+
+    /// The PID namespace of the reader, whose numbers the files outside `/proc` have.
+    pub(super) fn reader(&self) -> Rc<PidNs> {
         let reader = self
             .tasks
             .get(self.pid)
             .or_else(|| self.tasks.get(Pid::INIT));
         Rc::clone(&reader.expect("init lives").pid_ns)
+    }
+
+    /// Whether the `/proc` of `mount` keeps the process `pid` from the reader, as `hidepid` of
+    /// `least` or more asks: one of another user, whom the reader may not look into.
+    pub(super) fn is_hidden(&self, mount: MountId, pid: Pid, least: u8) -> bool {
+        let view = self.vfs.view(mount);
+        if view.hide < least || (view.hide != HIDE_ALL && self.cred.in_group(view.gid)) {
+            return false;
+        }
+        let Some(process) = self.process(pid) else {
+            return false;
+        };
+        !self.may_look_into(process)
+    }
+
+    /// Linux `ptrace_may_access` with the ids file access is checked by.
+    fn may_look_into(&self, process: &Process) -> bool {
+        if process.pid == self.pid {
+            return true;
+        }
+        let (me, them) = (&self.cred, &process.cred);
+        let same = [them.uid, them.suid, them.ruid] == [me.fsuid; 3]
+            && [them.gid, them.sgid, them.rgid] == [me.fsgid; 3]
+            && process.dumpable;
+        same || me.can_in(&them.user_ns, crate::task::caps::cap::SYS_PTRACE)
     }
 
     /// The network namespace of the reader, whose interfaces `/proc/net` and `/sys/class/net`
@@ -908,7 +971,7 @@ impl Walker<'_> {
             Some(Change::Settings(settings)) if settings.iter().all(|one| one.of_ipc()) => {
                 self.tasks.spaces_of(self.pid).ipc.owner.clone()
             }
-            Some(Change::LastPid) => self.viewer().owner.clone(),
+            Some(Change::LastPid) => self.reader().owner.clone(),
             _ => crate::task::userns::UserNsRef::BOOT,
         };
         self.cred.user_ns.holds(&of)
@@ -932,7 +995,7 @@ impl Walker<'_> {
         self.tasks.get(pid)
     }
 
-    pub(super) fn proc_attr(&self, node: ProcNode) -> Attr {
+    pub(super) fn proc_attr(&self, mount: MountId, node: ProcNode) -> Attr {
         let owner = match node {
             ProcNode::Pid(pid, _) => self
                 .process(pid)
@@ -978,7 +1041,9 @@ impl Walker<'_> {
             ) => 0o644,
             ProcNode::SelfLink
             | ProcNode::MountsLink
-            | ProcNode::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::NsLink(_)) => 0o777,
+            | ProcNode::Pid(_, PidNode::Cwd | PidNode::Root | PidNode::Exe | PidNode::NsLink(_)) => {
+                0o777
+            }
             ProcNode::Pid(_, PidNode::Ns) => 0o511,
             ProcNode::Pid(_, PidNode::Environ | PidNode::Auxv) => 0o400,
             ProcNode::Pid(_, PidNode::Mem | PidNode::Task(_, TaskFile::Mem)) => 0o600,
@@ -1019,7 +1084,7 @@ impl Walker<'_> {
             blksize: 1024,
             rdev: DevNumber::NONE,
             ino: self.proc_ino(node),
-            mount: self.vfs.mount_of(super::Vnode::Proc(node)),
+            mount,
             atime: boot,
             mtime: boot,
             ctime: boot,
@@ -1046,22 +1111,33 @@ impl Walker<'_> {
         perm
     }
 
-    pub(super) fn proc_entry(&self, node: ProcNode, name: &[u8]) -> Option<ProcNode> {
+    pub(super) fn proc_entry(
+        &self,
+        mount: MountId,
+        node: ProcNode,
+        name: &[u8],
+    ) -> Option<ProcNode> {
         match node {
             ProcNode::Root => {
                 if name == b"self" {
                     return Some(ProcNode::SelfLink);
                 }
-                if name == b"mounts" {
-                    return Some(ProcNode::MountsLink);
+                if !self.vfs.view(mount).pids_only {
+                    if name == b"mounts" {
+                        return Some(ProcNode::MountsLink);
+                    }
+                    if let Some((_, info)) = INFOS.iter().find(|(known, _)| *known == name) {
+                        return Some(ProcNode::Info(*info));
+                    }
+                    if let Some(fixed) = Fixed::child(PROC, name) {
+                        return Some(ProcNode::Fixed(fixed));
+                    }
                 }
-                if let Some((_, info)) = INFOS.iter().find(|(known, _)| *known == name) {
-                    return Some(ProcNode::Info(*info));
+                let number = self.viewer(mount).named(parse_number(name)?);
+                let of = self.tasks.pid_of(TaskId::from_raw(number));
+                if of.is_some_and(|pid| self.is_hidden(mount, pid, HIDE_NAMES)) {
+                    return None;
                 }
-                if let Some(fixed) = Fixed::child(PROC, name) {
-                    return Some(ProcNode::Fixed(fixed));
-                }
-                let number = self.viewer().named(parse_number(name)?);
                 if self.process(Pid::new(number)).is_some() {
                     return Some(ProcNode::Pid(Pid::new(number), PidNode::Dir));
                 }
@@ -1090,7 +1166,7 @@ impl Walker<'_> {
                 Some(ProcNode::Pid(pid, PidNode::Fd(fd)))
             }
             ProcNode::Pid(pid, PidNode::Tasks) => {
-                let id = TaskId::from_raw(self.viewer().named(parse_number(name)?));
+                let id = TaskId::from_raw(self.viewer(mount).named(parse_number(name)?));
                 let found = self.process(pid)?.tasks.contains(&id);
                 found.then_some(ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)))
             }
@@ -1099,9 +1175,6 @@ impl Walker<'_> {
                 .find(|(known, _)| *known == name)
                 .map(|(_, file)| ProcNode::Pid(pid, PidNode::Task(id, *file))),
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
-                if (fixed.path(), name) == CGROUP_AT {
-                    return Some(ProcNode::Cgroup(self.cg_root(), CgFile::Dir));
-                }
                 if fixed.path() == NET_AT {
                     let interfaces = self.own_net().interfaces();
                     let found = interfaces
@@ -1133,7 +1206,7 @@ impl Walker<'_> {
         }
     }
 
-    pub(super) fn proc_list(&self, node: ProcNode) -> Vec<DirEntry> {
+    pub(super) fn proc_list(&self, mount: MountId, node: ProcNode) -> Vec<DirEntry> {
         let entry = |node: ProcNode| DirEntry {
             name: node.name(),
             ino: self.proc_ino(node),
@@ -1144,10 +1217,14 @@ impl Walker<'_> {
                 .into_iter()
                 .chain(INFOS.iter().map(|(_, info)| ProcNode::Info(*info)))
                 .chain(Fixed::children(PROC).map(ProcNode::Fixed))
+                .filter(|node| *node == ProcNode::SelfLink || !self.vfs.view(mount).pids_only)
                 .map(entry)
                 .chain({
-                    let viewer = self.viewer();
-                    let seen = self.tasks.processes().filter_map(move |process| {
+                    let viewer = self.viewer(mount);
+                    let processes = self.tasks.processes();
+                    let shown =
+                        processes.filter(|process| !self.is_hidden(mount, process.pid, HIDE_NAMES));
+                    let seen = shown.filter_map(move |process| {
                         let node = ProcNode::Pid(process.pid, PidNode::Dir);
                         let number = viewer.number(process.pid.as_u32());
                         (number != 0).then(|| DirEntry {
@@ -1176,7 +1253,7 @@ impl Walker<'_> {
                 })
             }
             ProcNode::Pid(pid, PidNode::Tasks) => {
-                let viewer = self.viewer();
+                let viewer = self.viewer(mount);
                 self.process(pid).map_or_else(Vec::new, |process| {
                     process
                         .tasks
@@ -1193,8 +1270,6 @@ impl Walker<'_> {
                 .map(|(_, file)| entry(ProcNode::Pid(pid, PidNode::Task(id, *file))))
                 .collect(),
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
-                let tree = ProcNode::Cgroup(self.cg_root(), CgFile::Dir);
-                let tree = (fixed.path() == CGROUP_AT.0).then_some(tree);
                 let interfaces = if fixed.path() == NET_AT {
                     self.own_net().interfaces()
                 } else {
@@ -1209,7 +1284,6 @@ impl Walker<'_> {
                     .collect();
                 Fixed::children(fixed.path())
                     .map(ProcNode::Fixed)
-                    .chain(tree)
                     .map(entry)
                     .chain(interfaces)
                     .collect()
@@ -1237,12 +1311,17 @@ impl Walker<'_> {
         }
     }
 
-    pub(super) fn proc_link(&self, node: ProcNode) -> Option<Result<Link, Errno>> {
+    pub(super) fn proc_link(&self, mount: MountId, node: ProcNode) -> Option<Result<Link, Errno>> {
         let ProcNode::Pid(pid, entry) = node else {
             return match node {
                 ProcNode::SelfLink => {
-                    let own = self.viewer().number(self.pid.as_u32());
-                    Some(Ok(Link::Path(own.to_string().into_bytes())))
+                    // There is none for a reader this `/proc` does not show.
+                    let own = self.viewer(mount).number(self.pid.as_u32());
+                    Some(if own == 0 {
+                        Err(Errno::ENOENT)
+                    } else {
+                        Ok(Link::Path(own.to_string().into_bytes()))
+                    })
                 }
                 ProcNode::MountsLink => Some(Ok(Link::Path(b"self/mounts".to_vec()))),
                 ProcNode::Root
@@ -1256,13 +1335,29 @@ impl Walker<'_> {
             };
         };
         let process = self.process(pid);
+        // Where another process is, what it runs and what it has open is for who may look into
+        // it.
+        let guarded = matches!(
+            entry,
+            PidNode::Cwd | PidNode::Root | PidNode::Exe | PidNode::Fd(_)
+        );
+        if guarded && process.is_some_and(|process| !self.may_look_into(process)) {
+            return Some(Err(Errno::EACCES));
+        }
         let link = match entry {
             PidNode::Cwd => process
                 .filter(|process| !process.is_zombie())
                 .map(|process| Link::Jump(process.cwd)),
+            PidNode::Root => process
+                .filter(|process| !process.is_zombie())
+                .map(|process| Link::Jump(process.root)),
+            // The file itself. A program of the host's is none, and has a name only.
             PidNode::Exe => process
                 .filter(|process| !process.is_zombie() && !process.image.path.is_empty())
-                .map(|process| Link::Path(process.image.path.clone())),
+                .map(|process| {
+                    let named = || Link::Path(process.image.path.clone());
+                    process.exe.map_or_else(named, Link::Jump)
+                }),
             PidNode::Fd(fd) => process
                 .and_then(|process| process.fds.get(crate::abi::Fd::new(fd)).ok())
                 .map(|entry| Link::Jump(entry.file.kind.vnode())),
@@ -1317,7 +1412,12 @@ impl Walker<'_> {
     }
 
     /// The bytes a `/proc` regular file holds right now.
-    pub(crate) fn proc_content(&self, node: ProcNode, info: &SystemInfo) -> Vec<u8> {
+    pub(crate) fn proc_content(
+        &self,
+        mount: MountId,
+        node: ProcNode,
+        info: &SystemInfo,
+    ) -> Vec<u8> {
         match node {
             ProcNode::Info(ProcInfo::Cpuinfo) => cpuinfo(info),
             ProcNode::Info(ProcInfo::Loadavg) => loadavg(info),
@@ -1336,8 +1436,8 @@ impl Walker<'_> {
                 identity::VERSION
             )
             .into_bytes(),
-            ProcNode::Pid(_, PidNode::Mounts) => self.mounts(),
-            ProcNode::Pid(_, PidNode::MountInfo) => self.mountinfo(),
+            ProcNode::Pid(pid, PidNode::Mounts) => self.mounts(pid),
+            ProcNode::Pid(pid, PidNode::MountInfo) => self.mountinfo(pid),
             ProcNode::Pid(pid, node) => self.process(pid).map_or_else(Vec::new, |process| {
                 let strings = |strings: &[Vec<u8>]| -> Vec<u8> {
                     strings
@@ -1356,9 +1456,9 @@ impl Walker<'_> {
                     PidNode::Environ => strings(&process.image.envp),
                     PidNode::Auxv if process.is_zombie() => Vec::new(),
                     PidNode::Auxv => process.auxv.to_vec(),
-                    PidNode::Stat => self.facts(process, info).stat().into_bytes(),
-                    PidNode::Statm => self.facts(process, info).statm().into_bytes(),
-                    PidNode::Status => self.facts(process, info).status().into_bytes(),
+                    PidNode::Stat => self.facts(mount, process, info).stat().into_bytes(),
+                    PidNode::Statm => self.facts(mount, process, info).statm().into_bytes(),
+                    PidNode::Status => self.facts(mount, process, info).status().into_bytes(),
                     PidNode::Cgroup => {
                         let path = self.tasks.cgroups.path(process.cgroup, self.cg_root());
                         [b"0::".as_slice(), &path, b"\n"].concat()
@@ -1405,7 +1505,7 @@ impl Walker<'_> {
                         [self.tasks.comm_of(id).as_slice(), b"\n"].concat()
                     }
                     PidNode::Task(id, file @ (TaskFile::Stat | TaskFile::Status)) => {
-                        let Some(facts) = self.thread_facts(process, id, info) else {
+                        let Some(facts) = self.thread_facts(mount, process, id, info) else {
                             return Vec::new();
                         };
                         let text = match file {
@@ -1418,6 +1518,7 @@ impl Walker<'_> {
                     | PidNode::Tasks
                     | PidNode::Task(_, TaskFile::Dir | TaskFile::Maps | TaskFile::Mem)
                     | PidNode::Cwd
+                    | PidNode::Root
                     | PidNode::Exe
                     | PidNode::Fds
                     | PidNode::Fd(_)
@@ -1445,7 +1546,7 @@ impl Walker<'_> {
             }
             ProcNode::Queue(_, id) => self
                 .queue(id)
-                .map_or_else(Vec::new, |(_, queue)| queue.borrow().status(&self.viewer())),
+                .map_or_else(Vec::new, |(_, queue)| queue.borrow().status(&self.reader())),
             ProcNode::Queues(_) | ProcNode::Root | ProcNode::SelfLink | ProcNode::MountsLink => {
                 Vec::new()
             }
@@ -1472,7 +1573,8 @@ impl Walker<'_> {
             // The types there are to mount; none is on a block device.
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()
-                .chain([Fs::Devtmpfs, Fs::Sockfs, Fs::Pipefs, Fs::Mqueue])
+                .chain([Fs::Cgroup2, Fs::Devtmpfs, Fs::Sockfs])
+                .chain([Fs::Pipefs, Fs::Mqueue])
                 .map(|fs| format!("nodev\t{}\n", fs.name()))
                 // The types that are on a block device.
                 .chain(["ext3", "ext2", "ext4"].map(|name| format!("\t{name}\n")))
@@ -1494,7 +1596,7 @@ impl Walker<'_> {
                 let most = self.tasks.settings.get(Setting::FileMax);
                 line(&format!("{}	0	{most}", self.vfs.open_files()))
             }
-            Some(FixedFile::NsLastPid) => line(&self.tasks.last_id_in(&self.viewer())),
+            Some(FixedFile::NsLastPid) => line(&self.tasks.last_id_in(&self.reader())),
             Some(FixedFile::Entropy) => line(&ENTROPY_BITS),
             Some(FixedFile::CapLastCap) => line(&crate::task::caps::cap::LAST),
             Some(FixedFile::NgroupsMax) => line(&crate::task::Groups::MAX),
@@ -1513,6 +1615,7 @@ impl Walker<'_> {
     /// The facts of the thread `id` of `process`.
     fn thread_facts<'a>(
         &'a self,
+        mount: MountId,
         process: &'a Process,
         id: TaskId,
         info: &SystemInfo,
@@ -1524,11 +1627,11 @@ impl Walker<'_> {
             state: RunState::of(process, Some(task), halted),
             leader: Some(task),
             tracer: tracee.map(|tracee| tracee.tracer),
-            ..self.facts(process, info)
+            ..self.facts(mount, process, info)
         })
     }
 
-    fn facts<'a>(&'a self, process: &'a Process, info: &SystemInfo) -> Facts<'a> {
+    fn facts<'a>(&'a self, mount: MountId, process: &'a Process, info: &SystemInfo) -> Facts<'a> {
         let leader = process
             .tasks
             .first()
@@ -1547,8 +1650,9 @@ impl Walker<'_> {
             };
             (
                 device.encode(),
-                pty.pgrp
-                    .map_or(0, |pgrp| i64::from(self.viewer().number(pgrp.as_u32()))),
+                pty.pgrp.map_or(0, |pgrp| {
+                    i64::from(self.viewer(mount).number(pgrp.as_u32()))
+                }),
             )
         });
         let queued = self
@@ -1574,7 +1678,7 @@ impl Walker<'_> {
             tpgid,
             queued,
             cpus: info.cpus,
-            viewer: self.viewer(),
+            viewer: self.viewer(mount),
             users: self.cred.user_ns.clone(),
             ahead: self.tasks.spaces_of(self.pid).time.boottime.get(),
         }
@@ -1641,9 +1745,9 @@ struct Facts<'a> {
     /// Signals queued for the process's user.
     queued: usize,
     cpus: u32,
-    /// The PID namespace of the reader, by whose numbers the processes are named.
-    viewer: Rc<crate::task::ns::PidNs>,
-    /// And the user namespace, by whose the users are.
+    /// The PID namespace the `/proc` is of, by whose numbers the processes are named.
+    viewer: Rc<PidNs>,
+    /// The user namespace of the reader, by whose numbers the users are.
     users: crate::task::userns::UserNsRef,
     /// And the time namespace, whose clock since boot is this far ahead.
     ahead: Timespec,
@@ -1684,7 +1788,7 @@ impl Facts<'_> {
         self.viewer.number(pid.as_u32())
     }
 
-    /// The numbers of `pid` from the reader's PID namespace down to the one the process is
+    /// The numbers of `pid` from the PID namespace of the `/proc` down to the one the process is
     /// in, as the `NS` lines of `status` list them.
     fn nested(&self, pid: Pid) -> String {
         let mut chain = Vec::new();
@@ -1934,91 +2038,151 @@ impl Facts<'_> {
 }
 
 impl Walker<'_> {
-    /// What the reader can reach of the mounts, in mount order: the mount its root is the root
-    /// of, and the mounts on directories under its root. One that is in several places is told
-    /// once for each.
-    fn mount_table(&self) -> Vec<MountLine> {
-        let mut lines = Vec::new();
-        for (id, mount) in self.vfs.mounts() {
-            // `/` is on nothing the reader sees.
-            let top = (mount.root == self.root).then(|| (b"/".to_vec(), 1));
-            let points = self.vfs.mountpoints(mount.root).into_iter();
-            let below = points
-                .filter(|at| self.is_inside(super::Vnode::Inode(*at)))
-                .filter_map(|at| {
-                    let path = self.path_of(super::Vnode::Inode(at)).ok()?;
-                    Some((path, super::Vfs::mount_number(at.mount)))
-                });
-            let access = if mount.flags & statfs::ST_RDONLY == 0 {
-                "rw"
-            } else {
-                "ro"
-            };
-            let options = std::iter::once(access)
-                .chain(
-                    MOUNT_OPTIONS
-                        .iter()
-                        .filter(|(flag, _)| mount.flags & flag != 0)
-                        .map(|(_, name)| *name),
-                )
-                .collect::<Vec<_>>()
-                .join(",");
-            let source = escaped(&self.vfs.source_of(id));
-            for (place, (target, parent)) in (0_u64..).zip(top.into_iter().chain(below)) {
-                // The number of its first place is the one `statx` tells.
-                let number = super::Vfs::mount_number(id) + place * PLACES;
-                let target = escaped(&target);
-                lines.push(MountLine {
-                    number,
+    /// The mounts of the namespace of the process `pid` that it can reach, in the order they
+    /// were made: the mount its root is the root of, and those on nodes under its root.
+    fn mount_table(&self, pid: Pid) -> Vec<MountLine> {
+        let Some(process) = self.process(pid).filter(|process| !process.is_zombie()) else {
+            return Vec::new();
+        };
+        let from = Walker {
+            root: process.root,
+            ..self.clone()
+        };
+        let here = |mount: &Mount| mount.ns == Some(process.mnt.ino);
+        let mounts = self.vfs.mounts().filter(|(_, mount)| here(mount));
+        mounts
+            .filter_map(|(id, mount)| {
+                let target = from.place_of(mount)?;
+                let parent = mount
+                    .mountpoint
+                    .map_or(1, |at| super::Vfs::mount_number(self.vfs.mount_of(at)));
+                let access = |read_only| if read_only { "ro" } else { "rw" };
+                let shown = MOUNT_OPTIONS
+                    .iter()
+                    .filter(|(flag, _)| mount.flags & flag != 0)
+                    .map(|(_, name)| *name);
+                let options = std::iter::once(access(mount.flags & statfs::ST_RDONLY != 0))
+                    .chain(shown)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let mut spreads = String::new();
+                if let Some(group) = mount.group {
+                    write!(spreads, " shared:{group}").expect("write to string");
+                }
+                if let Some(master) = mount.master {
+                    write!(spreads, " master:{master}").expect("write to string");
+                    let reached = |mount: &Mount| here(mount) && from.place_of(mount).is_some();
+                    let from = self.vfs.dominating(id, reached);
+                    if let Some(from) = from.filter(|from| *from != master) {
+                        write!(spreads, " propagate_from:{from}").expect("write to string");
+                    }
+                }
+                if mount.unbindable {
+                    spreads.push_str(" unbindable");
+                }
+                let sealed = access(self.vfs.is_sealed(id));
+                Some(MountLine {
+                    number: super::Vfs::mount_number(id),
                     parent,
                     dev: mount.dev,
-                    root: escaped(&self.vfs.root_in_store(mount.root)),
-                    target: target.clone(),
-                    options: options.clone(),
+                    root: escaped(&self.root_of(mount)),
+                    target: escaped(&target),
+                    options,
+                    spreads,
                     fstype: mount.fs.name(),
-                    source: source.clone(),
-                });
-                // The tree of control groups is in `/sys`, where Linux mounts a filesystem
-                // of its own; programs look for that line.
-                if mount.fs == Fs::Sysfs {
-                    lines.push(MountLine {
-                        number: number + PLACES / 2,
-                        parent: number,
-                        dev: mount.dev,
-                        root: "/".to_owned(),
-                        target: format!("{target}/fs/cgroup"),
-                        options: options.clone(),
-                        fstype: "cgroup2",
-                        source: "cgroup2".to_owned(),
-                    });
+                    source: escaped(&mount.source),
+                    of_all: sealed.to_owned() + &self.proc_options(id),
+                })
+            })
+            .collect()
+    }
+
+    /// Where the reader finds a mount: the path of the node it is on, or `/` for the mount its
+    /// root is the root of; `None` for one that is not under its root.
+    pub(crate) fn place_of(&self, mount: &Mount) -> Option<Vec<u8>> {
+        if mount.root == self.root {
+            return Some(b"/".to_vec());
+        }
+        let at = mount.mountpoint.filter(|at| self.is_inside(*at))?;
+        self.path_of(at).ok()
+    }
+
+    /// The path of the root of a mount in its filesystem.
+    pub(crate) fn root_of(&self, mount: &Mount) -> Vec<u8> {
+        let mut names = Vec::new();
+        match mount.root {
+            Vnode::Inode(root) => {
+                let mut at = root;
+                while at.ino != system_storage::Ino::ROOT
+                    && let Some((parent, name)) = self.vfs.links(at).into_iter().next()
+                {
+                    names.push(name);
+                    at = parent;
                 }
             }
+            Vnode::Proc(_, ProcNode::Cgroup(group, CgFile::Dir)) => {
+                return self.tasks.cgroups.path(group, self.cg_root());
+            }
+            Vnode::Proc(id, root) => {
+                let mut at = root;
+                while self.proc_parent(at) != at {
+                    names.push(self.proc_name(id, at));
+                    at = self.proc_parent(at);
+                }
+            }
+            Vnode::Anon(_) => {}
         }
-        lines
+        if names.is_empty() {
+            return b"/".to_vec();
+        }
+        let parts = names.iter().rev();
+        parts.flat_map(|name| [b"/", &name[..]].concat()).collect()
+    }
+
+    /// The options of a `/proc`, each after a comma.
+    fn proc_options(&self, id: MountId) -> String {
+        let view = self.vfs.view(id);
+        let mut out = String::new();
+        if view.gid != 0 {
+            write!(out, ",gid={}", self.cred.user_ns.gid(view.gid)).expect("write to string");
+        }
+        let hide = match view.hide {
+            0 => "",
+            1 => ",hidepid=noaccess",
+            HIDE_NAMES => ",hidepid=invisible",
+            _ => ",hidepid=ptraceable",
+        };
+        out.push_str(hide);
+        if view.pids_only {
+            out.push_str(",subset=pid");
+        }
+        out
     }
 
     /// The mount table, one `source target type options 0 0` line per mount, with the options
     /// `statfs` reports as flags.
-    fn mounts(&self) -> Vec<u8> {
+    fn mounts(&self, pid: Pid) -> Vec<u8> {
         let mut out = String::new();
-        for line in self.mount_table() {
+        for line in self.mount_table(pid) {
             let (source, target, fstype) = (line.source, line.target, line.fstype);
-            writeln!(out, "{source} {target} {fstype} {} 0 0", line.options)
-                .expect("write to string");
+            // One that is read-only either way is told to be.
+            let options = match line.of_all.strip_prefix("ro") {
+                Some(rest) => format!("ro{}{rest}", &line.options[2..]),
+                None => line.options + &line.of_all[2..],
+            };
+            writeln!(out, "{source} {target} {fstype} {options} 0 0").expect("write to string");
         }
         out.into_bytes()
     }
 
-    /// The mount table with the number of each mount and of the one it is on, its device, and
-    /// the directory of its filesystem that is its root. No mount spreads to another, so there
-    /// is no optional field.
-    fn mountinfo(&self) -> Vec<u8> {
+    /// The mount table with the number of each mount and of the one it is on, its device, the
+    /// directory of its filesystem that is its root, and how mounting spreads to and from it.
+    fn mountinfo(&self, pid: Pid) -> Vec<u8> {
         let mut out = String::new();
-        for line in self.mount_table() {
-            let access = &line.options[..2];
+        for line in self.mount_table(pid) {
             writeln!(
                 out,
-                "{} {} {}:{} {} {} {} - {} {} {access}",
+                "{} {} {}:{} {} {} {}{} - {} {} {}",
                 line.number,
                 line.parent,
                 line.dev.major,
@@ -2026,8 +2190,10 @@ impl Walker<'_> {
                 line.root,
                 line.target,
                 line.options,
+                line.spreads,
                 line.fstype,
                 line.source,
+                line.of_all,
             )
             .expect("write to string");
         }
@@ -2035,19 +2201,20 @@ impl Walker<'_> {
     }
 }
 
-/// What is between the numbers of two places of one mount, which is more than there are mounts.
-const PLACES: u64 = 1 << 13;
-
-/// A mount in one place, for `/proc/<pid>/mounts` and `mountinfo`.
+/// A mount, for `/proc/<pid>/mounts` and `mountinfo`.
 struct MountLine {
     number: u64,
     parent: u64,
-    dev: super::DevNumber,
+    dev: DevNumber,
     root: String,
     target: String,
     options: String,
+    /// The optional fields, each after a space.
+    spreads: String,
     fstype: &'static str,
     source: String,
+    /// The options of the filesystem, which every mount of it has.
+    of_all: String,
 }
 
 /// A name in the mount table, whose fields are apart by spaces: what would end one is told by

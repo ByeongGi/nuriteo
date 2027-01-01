@@ -261,7 +261,7 @@ impl Vfs {
     fn node_isdir(&self, node: Vnode) -> u32 {
         match node {
             Vnode::Inode(id) if self.exists(id) => self.isdir(id),
-            Vnode::Inode(_) | Vnode::Proc(_) | Vnode::Anon(_) => 0,
+            Vnode::Inode(_) | Vnode::Proc(..) | Vnode::Anon(_) => 0,
         }
     }
 
@@ -330,6 +330,7 @@ impl Vfs {
         for ino in freed {
             let id = InodeId { mount, ino };
             self.last_link.remove(&id);
+            self.memfds.remove(&id);
             self.xattrs.remove(&id);
             self.flags.remove(&id);
             self.seals.remove(&id);

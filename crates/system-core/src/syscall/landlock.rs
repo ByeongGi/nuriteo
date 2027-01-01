@@ -49,11 +49,11 @@ pub(super) fn remove(kind: FileType) -> u64 {
 fn above(vfs: &Vfs, dir: Vnode) -> Option<Vnode> {
     let mut at = dir;
     while let Some(mountpoint) = vfs.covers(at) {
-        at = Vnode::Inode(mountpoint);
+        at = mountpoint;
     }
     let parent = match at {
         Vnode::Inode(id) => Vnode::Inode(vfs.mem_parent(id)),
-        Vnode::Proc(node) => Vnode::Proc(node.parent()),
+        Vnode::Proc(mount, node) => Vnode::Proc(mount, node.parent()),
         Vnode::Anon(_) => return None,
     };
     (parent != at).then_some(parent)
@@ -168,7 +168,7 @@ impl Cx<'_> {
             };
             let dir = match (dir, node) {
                 (Some(dir), _) => Some(dir),
-                (None, Vnode::Proc(proc)) => Some(Vnode::Proc(proc.parent())),
+                (None, Vnode::Proc(mount, proc)) => Some(Vnode::Proc(mount, proc.parent())),
                 (None, _) => named(),
             };
             chain.extend(dir);

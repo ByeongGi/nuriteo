@@ -84,7 +84,7 @@ chmod 4755 /tmp/who
  * `unshare`, an `nsenter` and an `ip` too, and the other steps are of its programs.
  */
 const NAMESPACE_BIN = "opt/namespaces";
-const NAMESPACE_PROGRAM = /^(usr\/bin\/(unshare|nsenter|bwrap)|sbin\/ip)$/u;
+const NAMESPACE_PROGRAM = /^(usr\/bin\/(unshare|nsenter|bwrap)|bin\/(mount|umount|findmnt)|sbin\/ip)$/u;
 
 /** A user without any rights: root in a user namespace, and there over what is made in it. */
 const ROOTLESS = `exec 2>&1
@@ -97,7 +97,7 @@ echo "-- mounts"
 unshare -Urm sh -c 'mount -t tmpfs none /home && echo kept > /home/file && cat /home/file'
 ls /home/file
 echo "-- a pid namespace"
-unshare -Urmpf --mount-proc sh -c 'echo "pid $$"; echo /proc/[0-9]*; umount /proc 2> /dev/null || echo locked'
+unshare -Urmpf --mount-proc sh -c 'echo "pid $$"; echo /proc/[0-9]*; umount /proc; umount /proc 2> /dev/null || echo locked'
 echo "-- uts, time and cgroup"
 unshare -Uru sh -c 'hostname inside; hostname'
 test "$(hostname)" != inside && echo "not outside"
@@ -355,7 +355,7 @@ try {
     { kind: "dir", path: "opt", mode: 0o755 } as const,
     { kind: "dir", path: NAMESPACE_BIN, mode: 0o755 } as const,
     ...alpineRoot(NAMESPACE_PACKAGES).flatMap((entry) => {
-      if (/^usr\/lib\/libmnl/u.test(entry.path)) return [entry];
+      if (/^(usr\/lib\/libmnl|lib\/lib(mount|smartcols))/u.test(entry.path)) return [entry];
       if (!NAMESPACE_PROGRAM.test(entry.path)) return [];
       return [{ ...entry, path: `${NAMESPACE_BIN}/${entry.path.split("/").at(-1)}` }];
     })
@@ -480,16 +480,16 @@ true
   assert.equal(
     await run(root, ["sh", "-c", MOUNTS], "/bin/sh"),
     `file
-tmpfs /mnt/a tmpfs rw,relatime 0 0
-tmpfs /mnt/a
+scratch /mnt/a tmpfs rw,relatime 0 0
+scratch /mnt/a
 umount: can't unmount /mnt/a: Resource busy
-tmpfs /mnt/a tmpfs ro,nosuid,relatime 0 0
+scratch /mnt/a tmpfs ro,nosuid,relatime 0 0
 sh: can't create /mnt/a/more: Read-only file system
 rm: can't remove '/mnt/a/file': Read-only file system
 in
 more
 under
-tmpfs /mnt/a tmpfs ro,noexec,relatime 0 0
+scratch /mnt/a tmpfs ro,noexec,relatime 0 0
 mount: mounting none on /mnt/a failed: No such device
 `
   );
@@ -730,13 +730,32 @@ umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; gre
 `;
   assert.equal(
     await run(root, ["sh", "-c", NEWROOT], "/bin/sh"),
-    "5\n/\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n" +
-      "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n" +
-      "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0\n" +
-      "devtmpfs /dev devtmpfs rw,nosuid,relatime 0 0\n" +
-      "devtmpfs /pts devtmpfs rw,nosuid,relatime 0 0\nclass\ndevices\nfs\n/bin/busybox\n0\n0\n"
+    "4\n/\nproc /proc proc rw,relatime 0 0\nsys /sys sysfs rw,relatime 0 0\n" +
+      "dev /dev devtmpfs rw,relatime 0 0\ndevpts /pts devtmpfs rw,relatime 0 0\nclass\ndevices\nfs\n/bin/busybox\n0\n0\n"
   );
   console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
+
+  // Mounting that spreads, by util-linux: a peer has what is mounted in a shared mount, as does
+  // a slave, which gives nothing back; unshare makes a namespace of slaves, or of peers.
+  // /proc is bound with what is mounted on it, and a file of it is hidden.
+  const SPREAD = `export PATH=/${NAMESPACE_BIN}:$PATH; mkdir -p /tmp/s/a /tmp/s/b /tmp/s/c; cd /tmp/s
+mount -t tmpfs scratch a; mount --make-shared a; mkdir a/x a/y; mount --bind a b; mount --bind a c; mount --make-slave c
+mount -t tmpfs deep a/x; echo in > a/x/f; cat b/x/f c/x/f; mount -t tmpfs deep c/y; echo own > c/y/f; ls a/y b/y | xargs
+for at in a b c a/y; do findmnt -n -o SOURCE,FSTYPE,PROPAGATION -M /tmp/s/$at | tr -s ' '; done
+unshare -m --propagation slave sh -c 'umount a/x; mount -t tmpfs mine a/y; echo inside > a/y/f'; ls a/x a/y | xargs
+unshare -m --propagation unchanged sh -c 'mount -t tmpfs mine a/y; echo inside > a/y/f'; cat b/y/f
+umount a/x; umount a/y; ls b/x b/y c/x | xargs; umount c/y c b a
+mkdir p; mount --rbind /proc p; mount --bind p/sys p/sys; mount -o remount,bind,ro p/sys
+echo no 2> /dev/null > p/sys/kernel/hostname || echo "read-only"; mount --bind /dev/null p/meminfo; wc -c < p/meminfo
+test $(wc -c < /proc/meminfo) -gt 0 && echo whole; findmnt -n -l -o TARGET,FSROOT -R /tmp/s/p | tr -s ' '; umount -R p; cd /; rm -r /tmp/s; true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", SPREAD], "/bin/sh"),
+    "in\nin\na/y: b/y:\nscratch tmpfs shared\nscratch tmpfs shared\nscratch tmpfs private,slave\n" +
+      "a/x: f a/y:\ninside\nb/x: b/y: c/x:\nread-only\n0\nwhole\n" +
+      "/tmp/s/p /\n/tmp/s/p/sys /sys\n/tmp/s/p/meminfo /null\n"
+  );
+  console.log("  ok what is mounted spreads to peers and slaves, and /proc is bound with what is on it");
 
   // A mount namespace as a container runtime makes one: what a shell mounts after unshare -m
   // is its own, pivot_root makes a directory its root, and the old root is let go.
@@ -751,8 +770,8 @@ test "$(unshare -m readlink /proc/self/ns/mnt)" != "$(readlink /proc/self/ns/mnt
 `;
   assert.equal(
     await run(root, ["sh", "-c", CONTAINED], "/bin/sh"),
-    "f\nbin\nlib\nold\nproc\nf\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n" +
-      "tmpfs / tmpfs rw,nosuid,nodev,relatime 0 0\n0\n0\n0\nmade\napart\n"
+    "f\nbin\nlib\nold\nproc\nf\n" +
+      "tmpfs / tmpfs rw,nosuid,nodev,relatime 0 0\nproc /proc proc rw,relatime 0 0\n0\n0\n0\nmade\napart\n"
   );
   console.log("  ok unshare -m gives a shell mounts of its own; pivot_root makes a directory its root");
 

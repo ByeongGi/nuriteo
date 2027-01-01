@@ -18,7 +18,7 @@ use std::rc::Rc;
 use crate::abi::inotify::{IN_CLOSE_NOWRITE, IN_CLOSE_WRITE};
 use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
 use crate::socket::SocketRef;
-use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, ProcNode, Vfs, Vnode, watch};
+use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, MountId, ProcNode, Vfs, Vnode, watch};
 use crate::wait::{Queues, WaitKey};
 use epoll::Epoll;
 use eventfd::EventFd;
@@ -76,7 +76,7 @@ pub(crate) enum FileKind {
     Directory(Vnode),
     Device(InodeId, Device),
     /// A `/proc` file with the bytes it held when opened.
-    Proc(ProcNode, Rc<[u8]>),
+    Proc(MountId, ProcNode, Rc<[u8]>),
     /// An `O_PATH` descriptor: usable as a `dirfd` and for metadata, not for I/O.
     Path(Vnode),
     PipeRead(Rc<RefCell<Pipe>>),
@@ -117,7 +117,7 @@ impl FileKind {
             | Self::PtyMaster(_, id)
             | Self::PtySlave(_, id, _) => Vnode::Inode(*id),
             Self::Directory(node) | Self::Path(node) => *node,
-            Self::Proc(node, _) => Vnode::Proc(*node),
+            Self::Proc(mount, node, _) => Vnode::Proc(*mount, *node),
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {
                 Vnode::Anon(AnonNode::Pipe(pipe.borrow().ino))
             }

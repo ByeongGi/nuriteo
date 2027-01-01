@@ -311,7 +311,7 @@ impl Cx<'_> {
     /// The process whose memory `fd` is, when it is a `/proc/<pid>/mem`.
     pub(super) fn memory_behind(&self, fd: Fd) -> Option<Pid> {
         match &self.proc().fds.get(fd).ok()?.file.kind {
-            FileKind::Proc(node, _) => node.memory(),
+            FileKind::Proc(_, node, _) => node.memory(),
             _ => None,
         }
     }

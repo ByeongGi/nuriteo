@@ -124,8 +124,7 @@ pub(crate) fn dispatch(
     }
     // And the mounts of a mount namespace.
     for ended in cx.tasks.ended_mnt() {
-        let now = cx.now();
-        cx.vfs.end_namespace(ended, now);
+        cx.vfs.end_namespace(ended);
     }
     cx.note_pending();
     match call {
@@ -424,7 +423,7 @@ impl Cx<'_> {
                 cx.timerfd_settime(a.fd, a.flags, a.new_value, a.old_value)
             }
             Syscall::TimerfdGettime(a) => cx.timerfd_gettime(a.fd, a.curr_value),
-            Syscall::MemfdCreate(a) => cx.memfd_create(a.flags),
+            Syscall::MemfdCreate(a) => cx.memfd_create(a.name.as_bytes(), a.flags),
             Syscall::Signalfd4(a) => cx.signalfd4(a.fd, a.mask, a.sizemask, a.flags),
             Syscall::PidfdOpen(a) => cx.pidfd_open(cx.pid_in_signed(a.pid), a.flags),
             Syscall::PidfdGetfd(a) => cx.pidfd_getfd(a.pidfd, a.targetfd, a.flags),
@@ -498,6 +497,7 @@ impl Cx<'_> {
             Syscall::SetRobustList(a) => cx.set_robust_list(a.head, a.len),
             Syscall::GetRobustList(a) => cx.get_robust_list(a.pid, a.head, a.len),
             Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
+            Syscall::NuriteoProgram => cx.open_program(),
             Syscall::FanotifyInit(a) => cx.fanotify_init(a.flags, a.event_f_flags),
             Syscall::FanotifyMark(a) => {
                 cx.fanotify_mark(a.fanotify_fd, a.flags, a.mask, a.dirfd, a.path)
@@ -808,7 +808,7 @@ impl Cx<'_> {
     /// Which of the processes of its id the one that `node` is about is; 0 for another file.
     fn generation(&self, node: Vnode) -> u32 {
         let about = match node {
-            Vnode::Proc(node) => node.process(),
+            Vnode::Proc(_, node) => node.process(),
             _ => None,
         };
         about
