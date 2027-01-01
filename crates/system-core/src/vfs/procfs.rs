@@ -10,6 +10,7 @@ use super::{
     Walker,
 };
 use crate::abi::{Errno, Timespec, rlimit, statfs};
+use crate::file::bell::BellKey;
 use crate::identity;
 use crate::task::cpu::CpuTime;
 use crate::task::ns::PidNs;
@@ -63,6 +64,8 @@ enum FixedFile {
     UtsName(usize),
     /// Settings that can be changed, side by side.
     Settings(&'static [Setting]),
+    /// The limit of the user namespace of who reads it.
+    UserLimit(Setting),
     /// The open files, 0, and the most there may be.
     FileNr,
     /// What the file of a core dump is called.
@@ -89,6 +92,7 @@ enum FixedFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Change {
     Settings(&'static [Setting]),
+    UserLimit(Setting),
     UtsName(usize),
     CorePattern,
     /// `coredump_filter` of a process.
@@ -129,6 +133,19 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::FileMax])),
     ),
     ("/proc/sys/fs/file-nr", Some(FixedFile::FileNr)),
+    ("/proc/sys/fs/fanotify", None),
+    (
+        "/proc/sys/fs/fanotify/max_queued_events",
+        Some(FixedFile::Settings(&[Setting::FanotifyEvents])),
+    ),
+    (
+        "/proc/sys/fs/fanotify/max_user_groups",
+        Some(FixedFile::Settings(&[Setting::FanotifyGroups])),
+    ),
+    (
+        "/proc/sys/fs/fanotify/max_user_marks",
+        Some(FixedFile::Settings(&[Setting::FanotifyMarks])),
+    ),
     ("/proc/sys/fs/inotify", None),
     (
         "/proc/sys/fs/inotify/max_queued_events",
@@ -296,36 +313,52 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ),
     ("/proc/sys/user", None),
     (
+        "/proc/sys/user/max_fanotify_groups",
+        Some(FixedFile::UserLimit(Setting::FanotifyGroups)),
+    ),
+    (
+        "/proc/sys/user/max_fanotify_marks",
+        Some(FixedFile::UserLimit(Setting::FanotifyMarks)),
+    ),
+    (
+        "/proc/sys/user/max_inotify_instances",
+        Some(FixedFile::UserLimit(Setting::InotifyInstances)),
+    ),
+    (
+        "/proc/sys/user/max_inotify_watches",
+        Some(FixedFile::UserLimit(Setting::InotifyWatches)),
+    ),
+    (
         "/proc/sys/user/max_cgroup_namespaces",
-        Some(FixedFile::Settings(&[Setting::MaxCgroupNs])),
+        Some(FixedFile::UserLimit(Setting::MaxCgroupNs)),
     ),
     (
         "/proc/sys/user/max_ipc_namespaces",
-        Some(FixedFile::Settings(&[Setting::MaxIpcNs])),
+        Some(FixedFile::UserLimit(Setting::MaxIpcNs)),
     ),
     (
         "/proc/sys/user/max_mnt_namespaces",
-        Some(FixedFile::Settings(&[Setting::MaxMntNs])),
+        Some(FixedFile::UserLimit(Setting::MaxMntNs)),
     ),
     (
         "/proc/sys/user/max_net_namespaces",
-        Some(FixedFile::Settings(&[Setting::MaxNetNs])),
+        Some(FixedFile::UserLimit(Setting::MaxNetNs)),
     ),
     (
         "/proc/sys/user/max_pid_namespaces",
-        Some(FixedFile::Settings(&[Setting::MaxPidNs])),
+        Some(FixedFile::UserLimit(Setting::MaxPidNs)),
     ),
     (
         "/proc/sys/user/max_time_namespaces",
-        Some(FixedFile::Settings(&[Setting::MaxTimeNs])),
+        Some(FixedFile::UserLimit(Setting::MaxTimeNs)),
     ),
     (
         "/proc/sys/user/max_user_namespaces",
-        Some(FixedFile::Settings(&[Setting::MaxUserNs])),
+        Some(FixedFile::UserLimit(Setting::MaxUserNs)),
     ),
     (
         "/proc/sys/user/max_uts_namespaces",
-        Some(FixedFile::Settings(&[Setting::MaxUtsNs])),
+        Some(FixedFile::UserLimit(Setting::MaxUtsNs)),
     ),
     ("/proc/sys/vm", None),
     ("/proc/sys/vm/drop_caches", Some(FixedFile::DropCaches)),
@@ -841,6 +874,7 @@ impl ProcNode {
         };
         match fixed.file()? {
             FixedFile::Settings(settings) => Some(Change::Settings(settings)),
+            FixedFile::UserLimit(setting) => Some(Change::UserLimit(setting)),
             FixedFile::UtsName(which) => Some(Change::UtsName(which)),
             FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
@@ -1106,6 +1140,28 @@ impl Walker<'_> {
         same || me.can_in(&them.user_ns, crate::task::caps::cap::SYS_PTRACE)
     }
 
+    /// What tells of the changes of the file `node`, when something does.
+    pub(crate) fn bell_of(&self, node: ProcNode) -> Option<BellKey> {
+        let mounts = |pid, thread| {
+            let process = self.process(pid).filter(|process| !process.is_zombie())?;
+            Some(BellKey::Mounts(self.tasks.mnt_of(process, thread).ino))
+        };
+        match node {
+            ProcNode::Cgroup(_, CgFile::Dir) | ProcNode::Interface(_, 0) => None,
+            ProcNode::Cgroup(..) | ProcNode::Interface(..) => Some(BellKey::Node(node)),
+            ProcNode::Fixed(fixed) => match fixed.file()? {
+                FixedFile::UtsName(which) => Some(BellKey::Name(which)),
+                _ if fixed.path().starts_with("/sys/") => Some(BellKey::Node(node)),
+                _ => None,
+            },
+            ProcNode::Pid(pid, PidNode::Mounts | PidNode::MountInfo) => mounts(pid, None),
+            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Mounts | TaskFile::MountInfo)) => {
+                mounts(pid, Some(id))
+            }
+            _ => None,
+        }
+    }
+
     /// The network namespace of the reader, whose interfaces `/proc/net` and `/sys/class/net`
     /// show.
     fn own_net(&self) -> Rc<crate::socket::netif::NetNs> {
@@ -1116,6 +1172,9 @@ impl Walker<'_> {
     /// it, so that its root may change it: one of the IPC namespace, the last pid of the PID
     /// namespace, or the groups of the network namespace. The other values are the machine's.
     pub(super) fn owns_setting(&self, node: ProcNode) -> bool {
+        if Some(self.cred.uid) != self.cred.root() {
+            return false;
+        }
         let of = match node.changes() {
             Some(Change::Settings(settings)) if settings.iter().all(|one| one.of_ipc()) => {
                 self.tasks.spaces_of(self.pid).ipc.owner.clone()
@@ -1845,6 +1904,10 @@ impl Walker<'_> {
                     .map(|setting| self.tasks.setting_of(self.pid, *setting).to_string())
                     .collect();
                 line(&values.join("	"))
+            }
+            Some(FixedFile::UserLimit(setting)) => {
+                let ns = &self.cred.user_ns;
+                line(&ns.limit(setting, &self.tasks.settings))
             }
             Some(FixedFile::UtsName(which)) => {
                 name(&self.tasks.spaces_of(self.pid).uts.names.borrow()[which])

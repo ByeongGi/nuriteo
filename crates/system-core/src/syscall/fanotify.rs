@@ -13,6 +13,8 @@ use crate::file::fanotify::{
 };
 use crate::file::{FileKind, OpenFile};
 use crate::task::caps::cap;
+use crate::task::settings::Setting;
+use crate::task::userns::Charge;
 use crate::vfs::fanwatch::{ON_CHILD, Permit, Scope, Target};
 use crate::vfs::{Follow, MAY_READ, Vnode};
 use crate::wait::WaitKey;
@@ -103,16 +105,25 @@ impl Cx<'_> {
         if reports & REPORT_NAME != 0 && reports & REPORT_DIR_FID == 0 {
             return Err(Errno::EINVAL);
         }
+        let charge = Charge::of(&self.cred());
+        let held = self.vfs.watches.fan.groups();
+        if !charge.has_room(Setting::FanotifyGroups, &self.tasks.settings, &held) {
+            return Err(Errno::EMFILE);
+        }
         let id = self.new_file_id();
+        let most = self.size_of(Setting::FanotifyEvents);
         let mut group = Fanotify::new(
             id,
             flags & (reports | REPORT_TID | REPORT_PIDFD),
             !admin,
-            flags & UNLIMITED_QUEUE != 0,
+            (flags & UNLIMITED_QUEUE == 0).then_some(most),
         );
         group.opens = event_f_flags;
         group.made = flags & !(CLOEXEC | NONBLOCK);
         group.class = class;
+        group.counts_marks = flags & UNLIMITED_MARKS == 0;
+        let group = Rc::new(RefCell::new(group));
+        self.vfs.watches.fan.add_group(charge, &group);
         let cloexec = if flags & CLOEXEC == 0 {
             Cloexec::Keep
         } else {
@@ -124,7 +135,7 @@ impl Cx<'_> {
             open::O_NONBLOCK
         };
         self.install(
-            FileKind::Fanotify(Rc::new(RefCell::new(group))),
+            FileKind::Fanotify(group),
             OpenFlags::from_bits(open::O_RDWR | nonblock),
             cloexec,
         )
@@ -238,6 +249,10 @@ impl Cx<'_> {
         let marks = &mut self.vfs.watches.fan;
         if command == MARK_ADD {
             let survives = flags & MARK_IGNORED_SURV_MODIFY != 0;
+            // A mark there is can be changed when there is no room for another.
+            if !marks.has_room(target, &group, &self.tasks.settings) {
+                return Err(Errno::ENOSPC);
+            }
             marks.add(target, &group, mask, ignore, survives);
         } else {
             marks.remove(target, &group, mask, ignore)?;

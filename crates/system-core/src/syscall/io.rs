@@ -97,36 +97,41 @@ impl Cx<'_> {
     }
 
     fn read_at(&mut self, file: &OpenFile, buf: &mut [u8], offset: u64) -> Result<usize, Errno> {
-        let data: &[u8] = match &file.kind {
-            FileKind::Regular(id) => return self.vfs.read(*id, offset, buf),
+        match &file.kind {
+            FileKind::Regular(id) => self.vfs.read(*id, offset, buf),
             // What a setting is now, not what it was when the file was opened.
             FileKind::Proc(mount, node, _)
                 if node.is_setting() && !node.is_uuid() || node.changes().is_some() =>
             {
                 let info = self.system_info();
                 let data = self.walker().proc_content(*mount, *node, &info);
-                return Ok(copy_from(&data, buf, offset));
+                Ok(copy_from(&data, buf, offset))
             }
-            FileKind::Proc(_, _, data) => data,
-            FileKind::Device(_, Device::Null) => return Ok(0),
+            FileKind::Proc(mount, node, file) => {
+                if offset == 0
+                    && let Some(listener) = &file.listener
+                    && self.bell_of(*node) == Some(listener.key)
+                {
+                    let info = self.system_info();
+                    file.read_anew(self.walker().proc_content(*mount, *node, &info));
+                }
+                Ok(copy_from(&file.bytes(), buf, offset))
+            }
+            FileKind::Device(_, Device::Null) => Ok(0),
             FileKind::Device(_, Device::Zero | Device::Full) => {
                 buf.fill(0);
-                return Ok(buf.len());
+                Ok(buf.len())
             }
             FileKind::Device(_, Device::Random | Device::Urandom) => {
                 self.fill_random(buf);
-                return Ok(buf.len());
+                Ok(buf.len())
             }
-            FileKind::Device(_, Device::Loop(number)) => {
-                return self.loop_read(*number, offset, buf);
-            }
-            FileKind::Device(_, Device::LoopControl | Device::Userfaultfd) => {
-                return Err(Errno::EINVAL);
-            }
-            FileKind::Directory(_) => return Err(Errno::EISDIR),
-            FileKind::Path(_) => return Err(Errno::EBADF),
-            FileKind::Epoll(_) => return Err(Errno::EINVAL),
-            FileKind::PtyMaster(..) | FileKind::PtySlave(..) => return Err(Errno::EAGAIN),
+            FileKind::Device(_, Device::Loop(number)) => self.loop_read(*number, offset, buf),
+            FileKind::Device(_, Device::LoopControl | Device::Userfaultfd) => Err(Errno::EINVAL),
+            FileKind::Directory(_) => Err(Errno::EISDIR),
+            FileKind::Path(_) => Err(Errno::EBADF),
+            FileKind::Epoll(_) => Err(Errno::EINVAL),
+            FileKind::PtyMaster(..) | FileKind::PtySlave(..) => Err(Errno::EAGAIN),
             FileKind::PipeRead(..)
             | FileKind::PipeWrite(_)
             | FileKind::PipeBoth(_)
@@ -147,8 +152,7 @@ impl Cx<'_> {
             | FileKind::Socket(_) => {
                 unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
             }
-        };
-        Ok(copy_from(data, buf, offset))
+        }
     }
 
     /// Fills `buf` from the host in chunks it can serve in one call.

@@ -244,7 +244,9 @@ impl Cx<'_> {
                         let wanted = u32::from(entry.events.cast_unsigned())
                             | epoll::EPOLLERR
                             | epoll::EPOLLHUP;
-                        file.kind.poll() & wanted
+                        let found = file.kind.poll() & wanted;
+                        file.kind.polled();
+                        found
                     }
                 },
             };

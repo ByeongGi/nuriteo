@@ -10231,7 +10231,7 @@
       "nr": 32788,
       "extension": true,
       "status": "implemented",
-      "doc": "tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), or that it runs again (0): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts",
+      "doc": "tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), that it runs again (0), or that it runs no more of the program and is about to end (2): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts",
       "args": [
         {
           "name": "asleep",

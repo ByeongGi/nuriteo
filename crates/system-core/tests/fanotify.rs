@@ -891,3 +891,66 @@ fn truncate_opens_nothing() {
     assert_eq!((seen.len(), seen[0].mask), (1, MODIFY));
     assert_eq!(session.read_file("/tmp/file").as_deref(), Ok(&b"what"[..]));
 }
+
+/// Writes a setting: 0, or the error of the `open` or the `write`.
+fn set(kernel: &mut Kernel, task: TaskId, path: &str, value: &str) -> i64 {
+    let fd = call(kernel, task, &openat(path, open::O_WRONLY, 0)).0;
+    if fd < 0 {
+        return fd;
+    }
+    let mut frame = FrameBuilder::new(nr::WRITE, 1);
+    frame.arg(0, fd).input(1, value.as_bytes());
+    let ret = call(kernel, task, frame.arg(2, len(value.len()))).0;
+    close(kernel, task, fd);
+    ret.min(0)
+}
+
+#[test]
+fn a_user_has_so_many_groups_and_marks_and_a_namespace_may_allow_less() {
+    const CLONE_NEWUSER: i64 = 0x1000_0000;
+    const UNLIMITED_MARKS: u32 = 0x20;
+    let mut session = Session::new();
+    let root = root(&mut session);
+    let user = session.task;
+    let kernel = &mut session.kernel;
+    let groups = "/proc/sys/fs/fanotify/max_user_groups";
+    let marks = "/proc/sys/fs/fanotify/max_user_marks";
+    assert_eq!(set(kernel, user, groups, "3"), errno(Errno::EACCES));
+    assert_eq!(set(kernel, root, groups, "3"), 0);
+    assert_eq!(set(kernel, root, marks, "2"), 0);
+    let group = init(kernel, root, NONBLOCK);
+    assert!(init(kernel, root, NONBLOCK) >= 0);
+    let free = init(kernel, root, NONBLOCK | UNLIMITED_MARKS);
+    assert!(free >= 0);
+    assert_eq!(init(kernel, root, NONBLOCK), errno(Errno::EMFILE));
+    let of_user = init(kernel, user, REPORT_FID);
+    assert!(of_user >= 0, "another user has as many");
+    for path in ["/tmp", "/dev"] {
+        assert_eq!(mark(kernel, root, group, MARK_ADD, OPEN, path), 0);
+    }
+    assert_eq!(
+        mark(kernel, root, group, MARK_ADD, OPEN, "/"),
+        errno(Errno::ENOSPC)
+    );
+    assert_eq!(mark(kernel, root, group, MARK_ADD, MODIFY, "/tmp"), 0);
+    assert_eq!(mark(kernel, root, free, MARK_ADD, OPEN, "/"), 0);
+    assert_eq!(mark(kernel, root, group, MARK_REMOVE, OPEN, "/dev"), 0);
+    assert_eq!(mark(kernel, root, group, MARK_ADD, OPEN, "/"), 0);
+    // A group that closes makes room.
+    close(kernel, root, free);
+    assert!(init(kernel, root, NONBLOCK) >= 0);
+
+    // In a user namespace its own limit holds, and that of who made it.
+    close(kernel, user, of_user);
+    let mut unshare = FrameBuilder::new(nr::UNSHARE, 1);
+    assert_eq!(call(kernel, user, unshare.arg(0, CLONE_NEWUSER)).0, 0);
+    let own = "/proc/sys/user/max_fanotify_groups";
+    assert_eq!(set(kernel, user, groups, "9"), errno(Errno::EACCES));
+    assert!(init(kernel, user, REPORT_FID) >= 0);
+    assert_eq!(set(kernel, user, own, "1"), 0);
+    assert_eq!(init(kernel, user, REPORT_FID), errno(Errno::EMFILE));
+    assert_eq!(set(kernel, user, own, "100"), 0);
+    assert!(init(kernel, user, REPORT_FID) >= 0);
+    assert!(init(kernel, user, REPORT_FID) >= 0);
+    assert_eq!(init(kernel, user, REPORT_FID), errno(Errno::EMFILE));
+}

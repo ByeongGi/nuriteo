@@ -15,8 +15,11 @@ use system_storage::Ino;
 use super::{InodeId, MountId, Vfs, Vnode};
 use crate::abi::inotify;
 use crate::file::OpenFile;
+use crate::file::bell::{Bell, BellKey, Listener};
 use crate::file::fanotify::OPEN_EXEC;
 use crate::file::inotify::Inotify;
+use crate::task::settings::{Setting, Settings};
+use crate::task::userns::Charge;
 use crate::wait::WaitKey;
 
 /// Events the host queue holds before it reports overflow, as an inotify instance does at
@@ -97,37 +100,59 @@ pub(crate) struct Watches {
     pub(crate) host_ready: bool,
     /// Readable keys of inotify instances that got events, for the kernel to fire.
     pub(crate) wakes: Vec<WaitKey>,
-    /// The inotify instances there are, with the user that made each.
-    instances: Vec<(u32, Weak<RefCell<Inotify>>)>,
+    /// The inotify instances there are, each with whom it counts against.
+    instances: Vec<(Charge, Weak<RefCell<Inotify>>)>,
     /// The fanotify marks.
     pub(crate) fan: super::fanwatch::Marks,
+    /// What tells open files of `/proc` and `/sys` that they say something else now.
+    bells: BTreeMap<BellKey, Weak<RefCell<Bell>>>,
 }
 
 impl Watches {
-    /// The inotify instances of a user.
-    pub(crate) fn instances_of(&mut self, uid: u32) -> usize {
+    /// Has a file that is being opened hear of the changes of `key`; `id` is for the first.
+    pub(crate) fn listen(&mut self, key: BellKey, id: crate::wait::FileId) -> Listener {
+        self.bells.retain(|_, bell| bell.strong_count() > 0);
+        let known = self.bells.get(&key).and_then(Weak::upgrade);
+        let bell = known.unwrap_or_else(|| {
+            let bell = Rc::new(RefCell::new(Bell::new(id)));
+            self.bells.insert(key, Rc::downgrade(&bell));
+            bell
+        });
+        Listener::new(key, bell)
+    }
+
+    /// Tells the files that are open on `key` that it changed.
+    pub(crate) fn ring(&mut self, key: BellKey) {
+        if let Some(bell) = self.bells.get(&key).and_then(Weak::upgrade) {
+            bell.borrow_mut().ring(&mut self.wakes);
+        }
+    }
+
+    /// The inotify instances there are, each with whom it counts against.
+    pub(crate) fn instances(&mut self) -> Vec<(Charge, usize)> {
         self.instances
             .retain(|(_, inotify)| inotify.strong_count() > 0);
-        self.instances.iter().filter(|(of, _)| *of == uid).count()
+        let instances = self.instances.iter();
+        instances.map(|(by, _)| (by.clone(), 1)).collect()
     }
 
-    pub(crate) fn add_instance(&mut self, uid: u32, inotify: &Rc<RefCell<Inotify>>) {
-        self.instances.push((uid, Rc::downgrade(inotify)));
+    pub(crate) fn add_instance(&mut self, by: Charge, inotify: &Rc<RefCell<Inotify>>) {
+        self.instances.push((by, Rc::downgrade(inotify)));
     }
 
-    /// Whether the instances of a user have `most` watches or more.
-    pub(crate) fn has_marks(&mut self, uid: u32, most: usize) -> bool {
+    /// Whether who `charge` is may have one more watch.
+    pub(crate) fn has_room(&mut self, charge: &Charge, system: &Settings) -> bool {
         // An instance watches a node once: counting is for where that is not enough to know.
-        if self.instances_of(uid).saturating_mul(self.marks.len()) < most {
-            return false;
+        let most = self.instances().len().saturating_mul(self.marks.len());
+        if (most as u64) < charge.least(Setting::InotifyWatches, system) {
+            return true;
         }
-        let theirs = |mark: &&Mark| {
-            self.instances.iter().any(|(of, inotify)| {
-                *of == uid
-                    && matches!(&mark.owner, Owner::Inotify(owner) if Weak::ptr_eq(owner, inotify))
-            })
-        };
-        self.marks.values().flatten().filter(theirs).count() >= most
+        let held = self.instances.iter().map(|(by, inotify)| {
+            let theirs = |mark: &&Mark| matches!(&mark.owner, Owner::Inotify(owner) if Weak::ptr_eq(owner, inotify));
+            (by.clone(), self.marks.values().flatten().filter(theirs).count())
+        });
+        let held: Vec<(Charge, usize)> = held.collect();
+        charge.has_room(Setting::InotifyWatches, system, &held)
     }
 
     /// The marks of `owner`: the node of each, its descriptor and what it asks for.
@@ -353,13 +378,36 @@ impl Vfs {
     /// mount of the groups it is watched.
     pub(crate) fn notify_group(&mut self, id: u32, file: super::CgFile) {
         let changed = super::ProcNode::Cgroup(id, file);
-        let marks = self.watches.marks.keys();
-        let watched: Vec<Vnode> = marks
-            .filter(|node| matches!(node, Vnode::Proc(_, node) if *node == changed))
-            .copied()
-            .collect();
-        for node in watched {
+        self.watches.ring(BellKey::Node(changed));
+        for node in self.watched(|node| node == changed) {
             self.deliver(node, inotify::IN_MODIFY, 0, None, false);
+        }
+    }
+
+    /// The files of `/proc` and `/sys` that are watched, in any mount, and are as `wanted`.
+    fn watched(&self, wanted: impl Fn(super::ProcNode) -> bool) -> Vec<Vnode> {
+        let marks = self.watches.marks.keys().copied();
+        marks
+            .filter(|node| matches!(node, Vnode::Proc(_, node) if wanted(*node)))
+            .collect()
+    }
+
+    /// Reports the group `name` that was made in the control group `parent`, or removed.
+    pub(crate) fn notify_group_entry(&mut self, parent: u32, name: &[u8], mask: u32) {
+        let dir = super::ProcNode::Cgroup(parent, super::CgFile::Dir);
+        for node in self.watched(|node| node == dir) {
+            self.deliver(node, mask | inotify::IN_ISDIR, 0, Some(name), false);
+        }
+    }
+
+    /// The control group `id` is gone, and the watches on it and its files with it.
+    pub(crate) fn group_gone(&mut self, id: u32) {
+        let of_it = |node| matches!(node, super::ProcNode::Cgroup(group, _) if group == id);
+        for node in self.watched(of_it) {
+            self.deliver(node, inotify::IN_DELETE_SELF, 0, None, false);
+            while self.watches.marks.contains_key(&node) {
+                self.drop_mark(node, 0);
+            }
         }
     }
 

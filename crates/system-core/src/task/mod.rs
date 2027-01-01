@@ -33,7 +33,7 @@ use crate::vfs::{NsKind, Vnode};
 use cpu::{CpuClock, CpuTime};
 use ns::NsFile;
 use signal::{Actions, Pending, SigSet, Signal};
-use userns::{IdKind, UserNsRef};
+use userns::{Charge, IdKind, UserNsRef};
 
 /// A process id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -651,6 +651,8 @@ pub(crate) struct Task {
     pub(crate) fence: Option<u64>,
     /// It sleeps in its runner, and calls the kernel before it goes on.
     pub(crate) asleep: bool,
+    /// It runs no more of the program, and tells who joins it so before the kernel sees its end.
+    pub(crate) leaving: bool,
     pub(crate) cpu: CpuClock,
     /// The policy, priority and CPUs the task asked for.
     pub(crate) sched: crate::syscall::sched::Sched,
@@ -689,6 +691,7 @@ impl Task {
             raised: false,
             fence: None,
             asleep: false,
+            leaving: false,
             cpu: CpuClock::new(),
             sched: crate::syscall::sched::Sched::default(),
             slack: Slack::default(),
@@ -761,7 +764,7 @@ pub(crate) struct Tasks {
     spaces: ns::Spaces,
     /// The namespaces made since, by kind and who made them: as many as `/proc/sys/user`
     /// allows are there at a time.
-    ns_made: Vec<(NsKind, u32, std::rc::Weak<dyn std::any::Any>)>,
+    ns_made: Vec<(NsKind, Charge, std::rc::Weak<dyn std::any::Any>)>,
     /// The IPC namespaces made since, to see when one ends.
     ipc_made: Vec<(u64, std::rc::Weak<ns::IpcNs>)>,
     /// The mount namespace there is from boot.
@@ -1143,6 +1146,14 @@ impl Tasks {
     }
 
     /// A process that has not exited.
+    /// The threads of `process` that have not said that they end.
+    pub(crate) fn staying(&self, process: &Process) -> Vec<TaskId> {
+        let tasks = process.tasks.iter().copied();
+        tasks
+            .filter(|task| self.task(*task).is_some_and(|task| !task.leaving))
+            .collect()
+    }
+
     pub(crate) fn live(&self, pid: Pid) -> Option<&Process> {
         self.get(pid).filter(|process| !process.is_zombie())
     }
@@ -1286,14 +1297,11 @@ impl Tasks {
     ///
     /// # Errors
     /// `ENOSPC` when the user has as many of the kind as `/proc/sys/user` allows.
-    pub(crate) fn number_ns(&mut self, kind: NsKind, maker: u32) -> Result<u64, Errno> {
+    pub(crate) fn number_ns(&mut self, kind: NsKind, cred: &Cred) -> Result<u64, Errno> {
         self.ns_made.retain(|(_, _, made)| made.strong_count() > 0);
-        let held = self
-            .ns_made
-            .iter()
-            .filter(|(of, by, _)| *of == kind && *by == maker)
-            .count();
-        if held as u64 >= self.settings.get(Setting::most_of(kind)) {
+        let same = self.ns_made.iter().filter(|(of, ..)| *of == kind);
+        let held: Vec<(Charge, usize)> = same.map(|(_, by, _)| (by.clone(), 1)).collect();
+        if !Charge::of(cred).has_room(Setting::most_of(kind), &self.settings, &held) {
             return Err(Errno::ENOSPC);
         }
         self.next_ns += 1;
@@ -1301,37 +1309,37 @@ impl Tasks {
     }
 
     /// Counts a namespace [`Self::number_ns`] numbered for as long as it is there.
-    pub(crate) fn count_ns<T: 'static>(&mut self, kind: NsKind, maker: u32, made: &Rc<T>) {
+    pub(crate) fn count_ns<T: 'static>(&mut self, kind: NsKind, maker: &Cred, made: &Rc<T>) {
         let watch = Rc::downgrade(made);
-        self.ns_made.push((kind, maker, watch));
+        self.ns_made.push((kind, Charge::of(maker), watch));
     }
 
     /// A new, empty IPC namespace.
     pub(crate) fn new_ipc(&mut self, cred: &Cred) -> Result<Rc<ns::IpcNs>, Errno> {
         let made = Rc::new(ns::IpcNs {
-            ino: self.number_ns(NsKind::Ipc, cred.uid)?,
+            ino: self.number_ns(NsKind::Ipc, cred)?,
             owner: cred.user_ns.clone(),
             settings: Settings::default(),
         });
-        self.count_ns(NsKind::Ipc, cred.uid, &made);
+        self.count_ns(NsKind::Ipc, cred, &made);
         self.ipc_made.push((made.ino, Rc::downgrade(&made)));
         Ok(made)
     }
 
     /// A new user namespace under that of `cred`, made by its user.
     pub(crate) fn new_user(&mut self, cred: &Cred) -> Result<UserNsRef, Errno> {
-        let ino = self.number_ns(NsKind::User, cred.uid)?;
+        let ino = self.number_ns(NsKind::User, cred)?;
         let made = cred.user_ns.child(ino, cred.uid, cred.gid)?;
         self.ns_made
-            .push((NsKind::User, cred.uid, made.downgrade()));
+            .push((NsKind::User, Charge::of(cred), made.downgrade()));
         Ok(made)
     }
 
     /// A new network namespace, with a loopback that is down.
     pub(crate) fn new_net(&mut self, cred: &Cred) -> Result<Rc<NetNs>, Errno> {
-        let ino = self.number_ns(NsKind::Net, cred.uid)?;
+        let ino = self.number_ns(NsKind::Net, cred)?;
         let made = NetNs::made(ino, cred.user_ns.clone());
-        self.count_ns(NsKind::Net, cred.uid, &made);
+        self.count_ns(NsKind::Net, cred, &made);
         Ok(made)
     }
 
@@ -1342,11 +1350,11 @@ impl Tasks {
         root: u32,
     ) -> Result<Rc<ns::CgroupNs>, Errno> {
         let made = Rc::new(ns::CgroupNs {
-            ino: self.number_ns(NsKind::Cgroup, cred.uid)?,
+            ino: self.number_ns(NsKind::Cgroup, cred)?,
             owner: cred.user_ns.clone(),
             root,
         });
-        self.count_ns(NsKind::Cgroup, cred.uid, &made);
+        self.count_ns(NsKind::Cgroup, cred, &made);
         Ok(made)
     }
 
@@ -1357,13 +1365,13 @@ impl Tasks {
         from: &ns::TimeNs,
     ) -> Result<Rc<ns::TimeNs>, Errno> {
         let made = Rc::new(ns::TimeNs {
-            ino: self.number_ns(NsKind::Time, cred.uid)?,
+            ino: self.number_ns(NsKind::Time, cred)?,
             owner: cred.user_ns.clone(),
             monotonic: from.monotonic.clone(),
             boottime: from.boottime.clone(),
             entered: std::cell::Cell::new(false),
         });
-        self.count_ns(NsKind::Time, cred.uid, &made);
+        self.count_ns(NsKind::Time, cred, &made);
         Ok(made)
     }
 
@@ -1392,9 +1400,9 @@ impl Tasks {
         if parent.depth() >= ns::PID_DEPTH {
             return Err(Errno::ENOSPC);
         }
-        let ino = self.number_ns(NsKind::Pid, cred.uid)?;
+        let ino = self.number_ns(NsKind::Pid, cred)?;
         let made = ns::PidNs::made(ino, Some(Rc::clone(parent)), cred.user_ns.clone());
-        self.count_ns(NsKind::Pid, cred.uid, &made);
+        self.count_ns(NsKind::Pid, cred, &made);
         Ok(made)
     }
 
@@ -1413,11 +1421,11 @@ impl Tasks {
     /// mounts copied for it are made under.
     pub(crate) fn new_mnt(&mut self, cred: &Cred, root: Vnode) -> Result<Rc<ns::MntNs>, Errno> {
         let made = Rc::new(ns::MntNs {
-            ino: self.number_ns(NsKind::Mnt, cred.uid)?,
+            ino: self.number_ns(NsKind::Mnt, cred)?,
             owner: cred.user_ns.clone(),
             root: std::cell::Cell::new(root),
         });
-        self.count_ns(NsKind::Mnt, cred.uid, &made);
+        self.count_ns(NsKind::Mnt, cred, &made);
         self.mnt_made.push((made.ino, Rc::downgrade(&made)));
         Ok(made)
     }
@@ -1439,9 +1447,9 @@ impl Tasks {
 
     /// A new UTS namespace with the names of `from`.
     pub(crate) fn new_uts(&mut self, cred: &Cred, from: &ns::Uts) -> Result<Rc<ns::Uts>, Errno> {
-        let ino = self.number_ns(NsKind::Uts, cred.uid)?;
+        let ino = self.number_ns(NsKind::Uts, cred)?;
         let made = from.copy(ino, cred.user_ns.clone());
-        self.count_ns(NsKind::Uts, cred.uid, &made);
+        self.count_ns(NsKind::Uts, cred, &made);
         Ok(made)
     }
 

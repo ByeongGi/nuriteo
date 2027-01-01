@@ -310,3 +310,18 @@ fn a_request_in_vain_is_remembered_where_it_may_be() {
     );
     assert_eq!(request(&mut kernel, "b", Some("x")), errno(Errno::EACCES));
 }
+
+/// Who joined a thread goes on before the kernel has seen the last of it: the runner says so
+/// beforehand, and the process counts as one of a single thread.
+#[test]
+fn a_thread_that_is_about_to_end_does_not_keep_its_process_from_what_takes_one_thread() {
+    const CLONE_NEWUSER: i64 = 0x1000_0000;
+    let (mut kernel, _, user, _) = boot();
+    let thread = kernel.create_thread(user).expect("a thread");
+    let mut unshare = FrameBuilder::new(nr::UNSHARE, 1);
+    unshare.arg(0, CLONE_NEWUSER);
+    assert_eq!(call(&mut kernel, user, &unshare).0, errno(Errno::EINVAL));
+    let mut leaving = FrameBuilder::new(nr::NURITEO_ASLEEP, 1);
+    assert_eq!(call(&mut kernel, thread, leaving.arg(0, 2)).0, 0);
+    assert_eq!(call(&mut kernel, user, &unshare).0, 0);
+}

@@ -542,6 +542,9 @@ export class ElfHost {
   exit(code: number): never {
     this.#leaveRobust();
     syncAllShared(this);
+    // Who joins this thread goes on before the kernel sees its end, and may ask for what takes
+    // a process of one thread.
+    if (this.#process.thread) this.#ask(NR.nuriteo_asleep, 2);
     const { clearTid } = this;
     const cell = this.allows(clearTid, 4, RIGHT.write) ? this.cell(clearTid) : undefined;
     if (cell !== undefined) {

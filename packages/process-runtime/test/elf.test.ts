@@ -936,6 +936,28 @@ the child gone, the parent in it yet: both
 back into the first: 0, as before
 `;
 
+/** `threads news`: which files of the kernel say that they changed, and when they stop, as root. */
+const NEWS = `the name: readable
+another name: readable, and something new
+again: readable
+it is: another
+the mounts: readable
+watched: ok
+nothing yet: 0
+one is mounted: 1, a
+told once: 0
+one is made read-only: readable, and something new
+one is taken away: readable, and something new
+a group, not read yet: readable, and something new
+it says: populated 0,frozen 0
+read: readable
+a process is in it: readable, and something new
+it says: populated 1,frozen 0
+it ended with 0: readable, and something new
+it says: populated 0,frozen 0
+removed: ok
+`;
+
 /** `threads fanotify-root`: what groups that are given descriptors are told and asked, as root. */
 const FANOTIFY_OF_ROOT = `FAN_CLASS_NOTIF: 0 made
 both classes: -1 EINVAL
@@ -1648,6 +1670,8 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok a process shows its namespaces; root makes a UTS namespace with names of its own and joins another's"
   );
+  assert.equal(await run("news", [], await asRoot(machine)), NEWS);
+  console.log("  ok who polls the host name, the mounts or a control group's events is told when they change");
   assert.equal(await run("fanotify", []), FANOTIFY);
   if (process.platform === "linux") {
     // A host that keeps fanotify from its users has nothing to compare.

@@ -8,6 +8,8 @@
 //! - `memory.max` is kept by ending a process of a group that is over it ([`super::oom`]). What
 //!   a group uses is what the runners of its processes say is in use, and not what its files
 //!   take or the kernel keeps for it.
+//! - `memory.high` slows down who takes more in a group that is over it, by holding the
+//!   process for a while ([`super::oom`]).
 //! - `cpu.max` is kept by holding the group, as a frozen one is, for the rest of a period in
 //!   which it used its time up. What it used past that, until its threads noticed, comes off
 //!   the periods that follow ([`Bandwidth`]).
@@ -78,7 +80,7 @@ pub(crate) struct Bandwidth {
     held: i128,
 }
 
-const NANOS: i128 = 1_000_000_000;
+pub(crate) const NANOS: i128 = 1_000_000_000;
 
 pub(crate) fn nanos(time: Timespec) -> i128 {
     i128::from(time.tv_sec) * NANOS + i128::from(time.tv_nsec)
@@ -180,7 +182,7 @@ pub(crate) struct Group {
     /// `memory.max` in bytes; `None` is `max`.
     pub(crate) memory_max: Option<u64>,
     /// `memory.high`, `memory.low`, `memory.min` and `memory.swap.max`, of which only the first
-    /// does anything: the times the group was over it are counted.
+    /// does anything.
     pub(crate) memory_high: Option<u64>,
     pub(crate) memory_low: Option<u64>,
     pub(crate) memory_min: Option<u64>,
@@ -229,6 +231,8 @@ pub(crate) struct Cgroups {
     pub(crate) ns_delegate: bool,
     /// When the memory of groups near their limit is counted again.
     pub(crate) recount: Option<Timespec>,
+    /// The processes that wait for what they took over `memory.high`, and until when.
+    pub(crate) penalties: BTreeMap<super::Pid, Timespec>,
 }
 
 impl Cgroups {
@@ -244,6 +248,7 @@ impl Cgroups {
             next_program: 1,
             ns_delegate: true,
             recount: None,
+            penalties: BTreeMap::new(),
         }
     }
 
@@ -584,12 +589,23 @@ impl super::Tasks {
         changed
     }
 
+    /// Ends the waits for `memory.high` that are over by `now`, and returns whose they were.
+    pub(crate) fn end_penalties(&mut self, now: Timespec) -> Vec<super::Pid> {
+        let over = |until: &Timespec| *until <= now;
+        let waits = &mut self.cgroups.penalties;
+        let ended = waits.iter().filter(|(_, until)| over(until));
+        let ended = ended.map(|(pid, _)| *pid).collect();
+        waits.retain(|_, until| !over(until));
+        ended
+    }
+
     /// When a group next uses its time up or gets more.
     pub(crate) fn groups_wake(&self, now: Timespec) -> Option<Timespec> {
         let limited = self.cgroups.limited().filter_map(|(id, group)| {
             let used = nanos(self.cgroup_cpu(id, now).total);
             group.bandwidth.next(now, used, self.cgroup_running(id))
         });
-        limited.chain(self.cgroups.recount).min()
+        let penalties = self.cgroups.penalties.values().copied();
+        limited.chain(self.cgroups.recount).chain(penalties).min()
     }
 }
