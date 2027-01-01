@@ -66,6 +66,8 @@ enum FixedFile {
     CorePattern,
     /// The id given last, which can be set for the next to follow.
     NsLastPid,
+    /// The groups that may have a socket of ICMP messages.
+    PingGroups,
     /// What is written asks to forget what can be read again.
     DropCaches,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
@@ -87,6 +89,7 @@ pub(crate) enum Change {
     CoreFilter(Pid),
     /// How soon the process ends when memory runs out.
     OomAdj(Pid),
+    PingGroups,
     LastPid,
     DropCaches,
     /// A map of the user namespace of a process, and whether `setgroups` is allowed there.
@@ -253,6 +256,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
             Setting::PortFirst,
             Setting::PortLast,
         ])),
+    ),
+    (
+        "/proc/sys/net/ipv4/ping_group_range",
+        Some(FixedFile::PingGroups),
     ),
     ("/proc/sys/user", None),
     (
@@ -733,6 +740,7 @@ impl ProcNode {
             FixedFile::UtsName(which) => Some(Change::UtsName(which)),
             FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
+            FixedFile::PingGroups => Some(Change::PingGroups),
             FixedFile::DropCaches => Some(Change::DropCaches),
             _ => None,
         }
@@ -983,14 +991,15 @@ impl Walker<'_> {
     }
 
     /// Whether the reader is in a namespace that the value under `/proc/sys` is of, or above
-    /// it, so that its root may change it: one of the IPC namespace, or the last pid of the
-    /// PID namespace. The other values are the machine's.
+    /// it, so that its root may change it: one of the IPC namespace, the last pid of the PID
+    /// namespace, or the groups of the network namespace. The other values are the machine's.
     pub(super) fn owns_setting(&self, node: ProcNode) -> bool {
         let of = match node.changes() {
             Some(Change::Settings(settings)) if settings.iter().all(|one| one.of_ipc()) => {
                 self.tasks.spaces_of(self.pid).ipc.owner.clone()
             }
             Some(Change::LastPid) => self.reader().owner.clone(),
+            Some(Change::PingGroups) => self.own_net().owner.clone(),
             _ => crate::task::userns::UserNsRef::BOOT,
         };
         self.cred.user_ns.holds(&of)
@@ -1635,6 +1644,11 @@ impl Walker<'_> {
             Some(FixedFile::FileNr) => {
                 let most = self.tasks.settings.get(Setting::FileMax);
                 line(&format!("{}	0	{most}", self.vfs.open_files()))
+            }
+            Some(FixedFile::PingGroups) => {
+                let (first, last) = self.own_net().ping_groups.get();
+                let shown = |gid| self.cred.user_ns.gid(gid);
+                line(&format!("{}\t{}", shown(first), shown(last)))
             }
             Some(FixedFile::NsLastPid) => line(&self.tasks.last_id_in(&self.reader())),
             Some(FixedFile::Entropy) => line(&ENTROPY_BITS),

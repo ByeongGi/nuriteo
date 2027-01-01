@@ -290,6 +290,8 @@ pub(crate) struct NetNs {
     pub(crate) ino: u64,
     /// The user namespace it belongs to.
     pub(crate) owner: UserNsRef,
+    /// The first and the last group that may have a socket of ICMP messages: none at first.
+    pub(crate) ping_groups: Cell<(u32, u32)>,
     devices: RefCell<Vec<Interface>>,
     last_index: Cell<u32>,
 }
@@ -321,6 +323,7 @@ impl NetNs {
         Rc::new(Self {
             ino,
             owner,
+            ping_groups: Cell::new((1, 0)),
             devices: RefCell::new(vec![Interface::new("lo", 1, Link::Loopback)]),
             last_index: Cell::new(1),
         })

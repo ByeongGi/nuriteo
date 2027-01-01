@@ -118,6 +118,22 @@ impl Cx<'_> {
                     return Err(Errno::EINVAL);
                 }
             }
+            Change::PingGroups => {
+                let user_ns = self.cred().user_ns;
+                let known = |gid: &u64| {
+                    let gid = u32::try_from(*gid).ok()?;
+                    user_ns.known(IdKind::Group, gid)
+                };
+                let groups = &self.me().ns.net.ping_groups;
+                let range = match numbers(data, 2)?.as_slice() {
+                    [first, last] => known(first).zip(known(last)),
+                    [first, ..] => known(first).map(|first| (first, groups.get().1)),
+                    [] => None,
+                };
+                let (first, last) = range.ok_or(Errno::EINVAL)?;
+                // One that ends before it begins has no group in it, and is always the same.
+                groups.set(if last < first { (1, 0) } else { (first, last) });
+            }
             Change::LastPid => {
                 let last = numbers(data, 1)?[0];
                 let last = u32::try_from(last).map_err(|_| Errno::EINVAL)?;
