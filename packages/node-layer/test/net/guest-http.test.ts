@@ -19,6 +19,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 let connections = 0;
 const server = http.createServer((req, res) => {
+  res.on('finish', () => { req.socket.served = true; });
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/echo') {
     const hash = crypto.createHash('sha256');
@@ -49,6 +50,12 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/redirect') { res.statusCode = 302; res.setHeader('location', '/echo'); return res.end(); }
   if (url.pathname === '/slow') { res.write('first'); return; }
   if (url.pathname === '/connections') return res.end(String(connections));
+  // As a server does whose keep-alive timeout ran out while the request was on its way: no answer.
+  if (url.pathname === '/stale') {
+    if (!req.socket.served && !url.searchParams.has('always')) return res.end('fresh');
+    return url.searchParams.get('how') === 'reset' ? req.socket.resetAndDestroy() : req.socket.destroy();
+  }
+  if (url.pathname === '/silent') return;
   if (url.pathname === '/close') { res.end('bye'); server.close(); return; }
   res.setHeader('set-cookie', ['a=1', 'b=2']);
   res.end('hello ' + req.method);
@@ -176,6 +183,33 @@ try {
   const after = Number((await text(http, { target: "/connections" })).body);
   assert.equal(after, before, `20 sequential requests reuse one kept-alive connection (${before} -> ${after})`);
   console.log(`  ok keep-alive: 20 requests, 0 new connections (stats ${JSON.stringify(http.stats)})`);
+
+  for (const how of ["end", "reset"]) {
+    await text(http, { target: "/" });
+    const { retries, connects } = http.stats;
+    const again = await text(http, {
+      method: "POST",
+      target: `/stale?how=${how}`,
+      body: new TextEncoder().encode("abc")
+    });
+    assert.equal(again.body, "fresh", `a kept-alive connection the guest closed (${how}) is replaced`);
+    assert.deepEqual([http.stats.retries - retries, http.stats.connects - connects], [1, 1]);
+    await text(http, { target: "/" });
+    await assert.rejects(text(http, { target: `/stale?how=${how}&always` }), "a new connection is not tried again");
+    assert.equal(http.stats.retries - retries, 2, "one retry for a request");
+  }
+  await text(http, { target: "/" });
+  const unanswered = { ...http.stats };
+  const abandoned = new AbortController();
+  const silent = text(http, { target: "/silent", signal: abandoned.signal });
+  setTimeout(() => abandoned.abort(), 100);
+  await assert.rejects(silent);
+  assert.deepEqual(
+    [http.stats.reuses - unanswered.reuses, http.stats.retries - unanswered.retries],
+    [1, 0],
+    "an aborted request on a kept-alive connection is not sent again"
+  );
+  console.log("  ok a request whose kept-alive connection the guest closed, by FIN or RST, goes again on a new one");
 
   const many = await Promise.all(Array.from({ length: 50 }, () => text(http, { target: "/" })));
   assert.ok(

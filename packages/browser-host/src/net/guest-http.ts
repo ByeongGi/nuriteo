@@ -160,6 +160,7 @@ export class GuestHttp {
 
   async #exchange(port: number, wire: Wire, request: GuestRequest, reused: boolean): Promise<GuestResponse> {
     const { connection, reader } = wire;
+    const since = reader.received;
     if (reused) this.stats.reuses += 1;
     const abort = (): void => connection.reset();
     request.signal?.addEventListener("abort", abort, { once: true });
@@ -187,8 +188,8 @@ export class GuestHttp {
             ? Promise.resolve()
             : connection.write(body);
       sent.catch(() => connection.reset());
-      let head = parseHead(await reader.head());
-      while (head.status >= 100 && head.status < 200 && head.status !== 101) head = parseHead(await reader.head());
+      let head = parseHead(await reader.head(since));
+      while (head.status >= 100 && head.status < 200 && head.status !== 101) head = parseHead(await reader.head(since));
       const response = bodyStream(reader, framingOf(request.method, head), (reusable) => {
         forget();
         if (!reusable || !head.keepAlive) {
@@ -204,6 +205,10 @@ export class GuestHttp {
     } catch (error) {
       forget();
       connection.reset();
+      // A guest that closes a kept-alive connection with the request still unread resets it: that is no
+      // response either. Our own abort resets the connection too, and must not send the request again.
+      if (reused && error instanceof ConnectionReset && reader.received === since && request.signal?.aborted !== true)
+        throw new NoResponse();
       throw error;
     }
   }

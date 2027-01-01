@@ -66,6 +66,10 @@ try {
   const page = await browser.context.newPage();
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
+  const failures: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() >= 400) failures.push(`${response.status()} ${response.url()}`);
+  });
   await page.goto(`${server.origin}/?preview=on&project=${PROJECT}`);
   await studioReady(page);
   await openTerminal(page);
@@ -220,13 +224,20 @@ try {
     await page.keyboard.press("ControlOrMeta+Z");
     await delay(30);
   }
-  await frame.waitForFunction(
-    () =>
-      document.querySelector("vite-error-overlay") === null &&
-      /^beta:\d+$/u.test(document.querySelector("#app")?.textContent ?? ""),
-    undefined,
-    { polling: 100, timeout: 60_000 }
-  );
+  await frame
+    .waitForFunction(
+      () =>
+        document.querySelector("vite-error-overlay") === null &&
+        /^beta:\d+$/u.test(document.querySelector("#app")?.textContent ?? ""),
+      undefined,
+      { polling: 100, timeout: 60_000 }
+    )
+    .catch(async (error: unknown) => {
+      throw new Error(
+        `the fixed ${entry} never rendered: ${await frame.evaluate(() => document.body.innerHTML.slice(0, 600)).catch(String)}\n${failures.join("\n")}\n${(await screen(page)).slice(-600)}`,
+        { cause: error }
+      );
+    });
   check(`a syntax error typed into ${entry} shows Vite's overlay in the pane, and fixing it renders the app again`);
 
   // The undo keystrokes above can leave one more Vite reload on its way; a reload that lands after the
