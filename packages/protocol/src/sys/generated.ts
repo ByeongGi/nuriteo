@@ -1193,7 +1193,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 290 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 291 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1237,6 +1237,7 @@ export type Sys = {
   pivot_root(new_root: Path, put_old: Path): void;
   statfs(path: Path): Statfs;
   fstatfs(fd: number): Statfs;
+  truncate(path: Path, length: number): void;
   ftruncate(fd: number, length: number): void;
   fallocate(fd: number, mode: number, offset: number, len: number): void;
   faccessat(dirfd: number, path: Path, mode: number): void;
@@ -1811,6 +1812,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     44,
     (_room, [fd]) => [fd, output(Statfs.size)],
     (result) => Statfs.decode(outputAt(result, 0))
+  ),
+  truncate: spec<Sys["truncate"]>(
+    45,
+    (_room, [path, length]) => {
+      const path_ = cstring(path);
+      return [input(path_), length];
+    },
+    () => undefined
   ),
   ftruncate: spec<Sys["ftruncate"]>(
     46,

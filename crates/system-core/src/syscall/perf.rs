@@ -116,7 +116,7 @@ impl Cx<'_> {
     /// What `source` counts of `task` by now; `None` once the thread ended.
     fn perf_reading(&self, task: TaskId, source: Source) -> Option<Reading> {
         let cpu = &self.tasks.task(task)?.cpu;
-        let ran = cpu.used(self.host.monotonic());
+        let ran = cpu.used(self.host.monotonic()).total;
         let nanos = u64::try_from(ran.tv_sec).unwrap_or(0) * 1_000_000_000
             + u64::try_from(ran.tv_nsec).unwrap_or(0);
         Some((

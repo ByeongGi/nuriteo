@@ -163,6 +163,10 @@ impl Kernel {
             !self.waits.is_parked(task, slot),
             "{task:?} submitted to its busy {slot:?} slot"
         );
+        let now = self.host.monotonic();
+        if let Some(entry) = self.tasks.task_mut(task) {
+            entry.cpu.enter(now);
+        }
         self.pass_fence(task);
         let state = self.resumed_state(task, slot, &frame);
         let outcome = match self.run(task, slot, frame, state) {
@@ -170,7 +174,15 @@ impl Kernel {
             Ran::Parked => SysOutcome::Blocked,
             Ran::Gone => SysOutcome::Exited,
         };
-        self.settle();
+        // What the call set off is the caller's too, as on Linux what it wakes is.
+        let now = self.settle();
+        if let Some(entry) = self.tasks.task_mut(task) {
+            if matches!(outcome, SysOutcome::Exited) {
+                entry.cpu.replaced(now);
+            } else {
+                entry.cpu.leave(now);
+            }
+        }
         outcome
     }
 
@@ -737,11 +749,13 @@ impl Kernel {
             || number == nr::NURITEO_USERFAULT_WAIT
                 && crate::abi::raw_call(&frame).1[USERFAULT_INSIDE] != 0;
         let op = matches!(slot, Slot::Op(_)) || steady;
+        // A call that a fanotify group is asked about is ended by nothing but a kill.
+        let held = state.awaits_permit();
         let asks = matches!(
             number,
             nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
         ) || state.resume == Resume::Asked;
-        if !op && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
+        if !op && !held && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
             if asks {
                 self.tasks.trace.withdraw(task);
                 state = CallState::fresh();
@@ -765,6 +779,7 @@ impl Kernel {
         }
         if !op
             && !asks
+            && !held
             && matches!(result, Err(Stop::Block(_)))
             && self.sys().catchable(task).is_some()
         {
@@ -1132,7 +1147,8 @@ impl Kernel {
     }
 
     /// Reruns woken calls until none is runnable, then asks the host for the next deadline.
-    fn settle(&mut self) {
+    /// Returns the time at which it was done.
+    fn settle(&mut self) -> Timespec {
         loop {
             for key in std::mem::take(&mut self.vfs.watches.wakes) {
                 self.sys().wake(key);
@@ -1178,6 +1194,7 @@ impl Kernel {
             self.host.wake_at(at);
         }
         self.waits.armed = next;
+        now
     }
 }
 
