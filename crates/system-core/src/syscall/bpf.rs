@@ -7,7 +7,7 @@ use super::{Cx, Fd, SysResult};
 use crate::abi::{Cloexec, Errno, OpenFlags, open};
 use crate::file::FileKind;
 use crate::task::caps::cap;
-use crate::task::device::{ALLOW_MULTI, ALLOW_OVERRIDE, Program, REPLACE, access};
+use crate::task::device::{ALLOW_MULTI, ALLOW_OVERRIDE, About, Program, REPLACE, access};
 use crate::vfs::{CgFile, DevNumber, FileType, MAY_READ, MAY_WRITE, ProcNode, Vnode};
 
 const PROG_LOAD: u32 = 5;
@@ -19,6 +19,9 @@ const PROG_QUERY: u32 = 16;
 /// `BPF_PROG_TYPE_CGROUP_DEVICE`, and `BPF_CGROUP_DEVICE`, where one is attached.
 const PROG_TYPE_CGROUP_DEVICE: u32 = 15;
 const CGROUP_DEVICE: u32 = 6;
+/// `BPF_PROG_TYPE_CGROUP_SKB`, and where one would be attached: what comes in and goes out.
+const PROG_TYPE_CGROUP_SKB: u32 = 8;
+const CGROUP_INET: [u32; 2] = [0, 1];
 /// `BPF_F_QUERY_EFFECTIVE`: with the programs of the groups above.
 const QUERY_EFFECTIVE: u32 = 1;
 
@@ -49,10 +52,12 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         if cmd == PROG_LOAD {
-            if kind != PROG_TYPE_CGROUP_DEVICE {
-                return Err(Errno::EINVAL);
-            }
-            let program = self.tasks.cgroups.load(data)?;
+            let about = match kind {
+                PROG_TYPE_CGROUP_DEVICE => About::Devices,
+                PROG_TYPE_CGROUP_SKB => About::Packets,
+                _ => return Err(Errno::EINVAL),
+            };
+            let program = self.tasks.cgroups.load(about, data)?;
             return self.install_program(program);
         }
         let (words, _) = data.as_chunks::<4>();
@@ -75,6 +80,11 @@ impl Cx<'_> {
                 self.query(self.group_of(a)?, c & QUERY_EFFECTIVE != 0, index)
             }
             _ => {
+                if cmd == PROG_ATTACH && CGROUP_INET.contains(&c) {
+                    self.attachable(a, b, d, About::Packets)?;
+                    // No packet is shown to a program, so none is attached as if it were.
+                    return Err(Errno::EOPNOTSUPP);
+                }
                 if c != CGROUP_DEVICE {
                     return Err(Errno::EINVAL);
                 }
@@ -91,6 +101,24 @@ impl Cx<'_> {
         }
     }
 
+    /// The group and the program of an attachment that is asked for as it should be.
+    fn attachable(
+        &self,
+        group: u32,
+        program: u32,
+        flags: u32,
+        about: About,
+    ) -> Result<(u32, Rc<Program>), Errno> {
+        if flags & !(ALLOW_OVERRIDE | ALLOW_MULTI | REPLACE) != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let program = self.program_of(program)?;
+        if program.about != about {
+            return Err(Errno::EINVAL);
+        }
+        Ok((self.group_of(group)?, program))
+    }
+
     fn attach_program(
         &mut self,
         group: u32,
@@ -99,11 +127,7 @@ impl Cx<'_> {
         old: u32,
     ) -> Result<(), Errno> {
         let both = ALLOW_OVERRIDE | ALLOW_MULTI;
-        if flags & !(both | REPLACE) != 0 {
-            return Err(Errno::EINVAL);
-        }
-        let program = self.program_of(program)?;
-        let group = self.group_of(group)?;
+        let (group, program) = self.attachable(group, program, flags, About::Devices)?;
         let replaces = flags & REPLACE != 0;
         if flags & both == both || (replaces && flags & ALLOW_MULTI == 0) {
             return Err(Errno::EINVAL);

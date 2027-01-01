@@ -86,7 +86,14 @@ export async function asRoot(machine: Machine): Promise<Machine> {
 /** One entry of a root file system: what to make at `path`, which starts at the root without a slash. */
 export type RootEntry =
   | { readonly kind: "dir"; readonly path: string; readonly mode: number }
-  | { readonly kind: "file"; readonly path: string; readonly mode: number; readonly bytes: Uint8Array }
+  | {
+      readonly kind: "file";
+      readonly path: string;
+      readonly mode: number;
+      readonly bytes: Uint8Array;
+      /** Its attribute `security.capability`. */
+      readonly capability?: Uint8Array;
+    }
   | { readonly kind: "symlink"; readonly path: string; readonly target: string }
   | { readonly kind: "link"; readonly path: string; readonly target: string };
 
@@ -129,6 +136,7 @@ export async function installRoot(shell: AsyncSys, entries: readonly RootEntry[]
         rest = rest.subarray(await shell.write(fd, rest.subarray(0, 1 << 19)));
       // The mode as the package has it, whatever the umask took from it.
       await shell.fchmod(fd, entry.mode);
+      if (entry.capability) await shell.fsetxattr(fd, "security.capability", entry.capability, 0);
       await shell.close(fd);
     }
   }

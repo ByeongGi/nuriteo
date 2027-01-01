@@ -569,7 +569,7 @@ impl Cx<'_> {
     /// The mount namespace `req` asks about, which the caller must be let to look into when it
     /// is another than its own.
     fn asked_ns(&self, req: MountRequest) -> Result<u64, Errno> {
-        let own = self.proc().mnt.ino;
+        let own = self.mnt().ino;
         if req.ns == 0 || req.ns == own {
             return Ok(own);
         }
@@ -710,11 +710,7 @@ impl Cx<'_> {
             let id = self.numbered(req.id, ns)?;
             itself = Some(id);
             walker.root = self.vfs.mount_entry(id).root;
-        } else if let Some(root) = self
-            .vfs
-            .root_of_ns(ns)
-            .filter(|_| ns != self.proc().mnt.ino)
-        {
+        } else if let Some(root) = self.vfs.root_of_ns(ns).filter(|_| ns != self.mnt().ino) {
             walker.root = root;
         }
         let back = flags & LISTMOUNT_REVERSE != 0;

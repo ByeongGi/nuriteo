@@ -29,6 +29,9 @@ const TYPE_MASK: i32 = 0xf;
 /// Bytes of `struct sockaddr_nl`.
 const SOCKADDR_NL: usize = 12;
 
+const IPPROTO_ICMP: i32 = 1;
+const IPPROTO_ICMPV6: i32 = 58;
+
 impl Cx<'_> {
     /// The socket behind `fd`; other files fail with `ENOTSOCK`.
     pub(super) fn socket_of(&self, fd: Fd) -> Result<(Rc<OpenFile>, SocketRef), Errno> {
@@ -152,6 +155,22 @@ impl Cx<'_> {
     }
 
     pub(super) fn socket(&mut self, domain: i32, ty: i32, protocol: i32) -> SysResult {
+        // There are no sockets of ICMP messages, which a caller learns that could have one.
+        let icmp = match domain.cast_unsigned() {
+            so::AF_INET => IPPROTO_ICMP,
+            so::AF_INET6 => IPPROTO_ICMPV6,
+            _ => -1,
+        };
+        if protocol == icmp && (ty & TYPE_MASK).cast_unsigned() == so::SOCK_DGRAM {
+            let (first, last) = self.me().ns.net.ping_groups.get();
+            let cred = self.cred();
+            let range = first..=last;
+            if !range.contains(&cred.gid)
+                && !cred.groups.as_slice().iter().any(|gid| range.contains(gid))
+            {
+                return Err(Errno::EACCES);
+            }
+        }
         let (domain, kind, protocol, flags) = Self::socket_args(domain, ty, protocol)?;
         let sock = self.new_socket(domain, kind, protocol);
         if domain == Domain::Netlink {
@@ -291,7 +310,7 @@ impl Cx<'_> {
                     return Err(Errno::EINVAL);
                 }
                 let dir = Vfs::stored(parent.dir)?;
-                let perm = 0o777 & !self.proc().place.umask.get().bits();
+                let perm = 0o777 & !self.place().umask.get().bits();
                 let now = self.now();
                 let cred = self.fs_cred();
                 let inode =

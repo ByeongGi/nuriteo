@@ -291,6 +291,7 @@ impl Cred {
             effective: caps::ALL,
             inheritable: 0,
             bounding: caps::ALL,
+            ambient: 0,
             keep: false,
             ..self.caps
         };
@@ -561,6 +562,22 @@ pub(crate) struct Place {
     pub(crate) umask: Cell<Mode>,
 }
 
+impl Place {
+    /// Lets go of a place: the directories nothing is in any more, if this was the last there.
+    pub(crate) fn leave(place: Rc<Self>) -> Option<[Vnode; 2]> {
+        let last = Rc::try_unwrap(place).ok()?;
+        Some([last.cwd.get(), last.root.get()])
+    }
+}
+
+/// Where a thread is that is not where its process is, as `unshare` with `CLONE_FS` or
+/// `CLONE_NEWNS`, and `setns`, leave one that has siblings.
+#[derive(Debug, Clone)]
+pub(crate) struct Apart {
+    pub(crate) place: Rc<Place>,
+    pub(crate) mnt: Rc<ns::MntNs>,
+}
+
 impl Process {
     pub(crate) fn cwd(&self) -> Vnode {
         self.place.cwd.get()
@@ -570,17 +587,11 @@ impl Process {
         self.place.root.get()
     }
 
-    /// Whether another process is where this one is, and goes where it goes.
-    pub(crate) fn shares_place(&self) -> bool {
-        Rc::strong_count(&self.place) > 1
-    }
-
     /// Lets go of the place, as a process that ends: the directories nothing is in then.
     pub(crate) fn leave_place(&mut self) -> Option<[Vnode; 2]> {
         let kept = Rc::new(Place::clone(&self.place));
         let place = std::mem::replace(&mut self.place, kept);
-        let last = Rc::try_unwrap(place).ok()?;
-        Some([last.cwd.get(), last.root.get()])
+        Place::leave(place)
     }
 
     /// The command name Linux keeps: the executable's base name, at most 15 bytes.
@@ -656,6 +667,8 @@ pub(crate) struct Task {
     pub(crate) comm: Option<Vec<u8>>,
     /// The namespaces the task is in.
     pub(crate) ns: ns::Spaces,
+    /// Where it is, when that is not where its process is.
+    pub(crate) apart: Option<Apart>,
 }
 
 impl Task {
@@ -684,6 +697,7 @@ impl Task {
             keys: keys::Rings::default(),
             comm: None,
             ns,
+            apart: None,
         }
     }
 }
@@ -971,6 +985,10 @@ impl Tasks {
         up.children.push(pid);
         let from = self.processes.get(&maker).expect("the maker exists");
         from.pid_ns_children.admit(pid.0, &birth.tids);
+        let at = child.apart.unwrap_or_else(|| Apart {
+            place: Rc::clone(&from.place),
+            mnt: Rc::clone(&from.mnt),
+        });
         let process = Process {
             generation: self.reuses,
             pid,
@@ -978,11 +996,11 @@ impl Tasks {
             pgid: from.pgid,
             sid: from.sid,
             place: if child.shares_place {
-                Rc::clone(&from.place)
+                at.place
             } else {
-                Rc::new(Place::clone(&from.place))
+                Rc::new(Place::clone(&at.place))
             },
-            mnt: Rc::clone(&from.mnt),
+            mnt: at.mnt,
             pid_ns: Rc::clone(&from.pid_ns_children),
             pid_ns_children: Rc::clone(&from.pid_ns_children),
             cgroup: birth.cgroup.unwrap_or(from.cgroup),
@@ -1180,6 +1198,47 @@ impl Tasks {
             .map_or(&self.spaces, |task| &task.ns)
     }
 
+    /// Where a thread of a process is: the first when none is named, which is where the
+    /// process is said to be.
+    fn apart_of(&self, process: &Process, thread: Option<TaskId>) -> Option<&Apart> {
+        let thread = thread.or_else(|| process.tasks.first().copied())?;
+        self.task(thread)?.apart.as_ref()
+    }
+
+    pub(crate) fn place_of<'a>(
+        &'a self,
+        process: &'a Process,
+        thread: Option<TaskId>,
+    ) -> &'a Rc<Place> {
+        let apart = self.apart_of(process, thread);
+        apart.map_or(&process.place, |apart| &apart.place)
+    }
+
+    pub(crate) fn mnt_of<'a>(
+        &'a self,
+        process: &'a Process,
+        thread: Option<TaskId>,
+    ) -> &'a Rc<ns::MntNs> {
+        let apart = self.apart_of(process, thread);
+        apart.map_or(&process.mnt, |apart| &apart.mnt)
+    }
+
+    /// The places of everything in the mount namespace `mnt`; one that is shared comes as
+    /// often as it is.
+    pub(crate) fn places_in<'a>(
+        &'a self,
+        mnt: &'a Rc<ns::MntNs>,
+    ) -> impl Iterator<Item = &'a Place> {
+        let processes = self
+            .processes()
+            .map(|process| (&process.place, &process.mnt));
+        let apart = self.tasks.values().filter_map(|task| task.apart.as_ref());
+        processes
+            .chain(apart.map(|apart| (&apart.place, &apart.mnt)))
+            .filter(move |(_, inside)| Rc::ptr_eq(inside, mnt))
+            .map(|(place, _)| &**place)
+    }
+
     /// The namespace of `kind` with the inode number `ino` that a thread is in.
     pub(crate) fn ns_by_ino(&self, kind: NsKind, ino: u64) -> Option<NsFile> {
         let spaces =
@@ -1203,8 +1262,14 @@ impl Tasks {
                 .find(|ns| ns.ino == ino)
                 .map(|ns| NsFile::Time(Rc::clone(ns))),
             NsKind::Mnt => all()
-                .find(|process| process.mnt.ino == ino)
-                .map(|process| NsFile::Mnt(Rc::clone(&process.mnt))),
+                .map(|process| &process.mnt)
+                .chain(
+                    self.tasks
+                        .values()
+                        .filter_map(|task| task.apart.as_ref().map(|apart| &apart.mnt)),
+                )
+                .find(|mnt| mnt.ino == ino)
+                .map(|mnt| NsFile::Mnt(Rc::clone(mnt))),
             NsKind::Pid | NsKind::PidForChildren => all()
                 .flat_map(|process| [&process.pid_ns, &process.pid_ns_children])
                 .find(|ns| ns.ino == ino)
@@ -1650,6 +1715,8 @@ pub(crate) struct Child {
     /// Whether it has the root, the working directory and the umask of its parent, and not
     /// copies of them: whoever makes the child holds the directories of a copy for it.
     pub(crate) shares_place: bool,
+    /// Where the thread that starts it is, when that is not where its process is.
+    pub(crate) apart: Option<Apart>,
     pub(crate) actions: Actions,
     pub(crate) mask: SigSet,
     pub(crate) start: Timespec,

@@ -2,13 +2,15 @@
 //!
 //! The values live beside the namespace, in memory, for as long as their inode does; the
 //! stores do not keep them, so those of a file on the stored filesystem do not outlive the
-//! kernel. `user.*` is the files' users'; `trusted.*` and `security.*` are root's to set.
+//! kernel. `user.*` is the files' users'; `trusted.*` and `security.*` are root's to set, but
+//! for the capabilities of a file, which the root of a user namespace gives within it.
 //! There are no access control lists, so `system.*` is not supported.
 
 use super::{Cx, Follow, SysResult, count};
 use crate::abi::{DirFd, Errno, Fd, inotify};
 use crate::storage::SetAttr;
-use crate::task::caps::cap;
+use crate::task::caps::{FileCaps, cap};
+use crate::task::userns::IdKind;
 use crate::vfs::{FileType, InodeId, MAY_READ, MAY_WRITE, Vnode, flag};
 
 const XATTR_CREATE: i32 = 1;
@@ -81,6 +83,10 @@ impl Cx<'_> {
         let cred = self.fs_cred();
         let attr = self.vfs.inode_attr(id);
         match space(name)? {
+            Space::Security if name == FileCaps::NAME => cred
+                .can_over(attr.uid, attr.gid, cap::SETFCAP)
+                .then_some(())
+                .ok_or(Errno::EPERM),
             Space::Trusted | Space::Security if !cred.can(cap::SYS_ADMIN) => Err(Errno::EPERM),
             Space::Trusted | Space::Security => Ok(()),
             // The mode of a link or a special file says who may use it, not who may
@@ -113,6 +119,10 @@ impl Cx<'_> {
             return Err(Errno::E2BIG);
         }
         let id = self.vfs.canon(Self::xattr_inode(node)?);
+        let caps = (name == FileCaps::NAME)
+            .then(|| self.caps_to_keep(value))
+            .transpose()?;
+        let value = caps.as_deref().unwrap_or(value);
         self.may_set_xattr(id, name)?;
         let held = self.vfs.xattrs_of(id).contains_key(name);
         if held && flags & XATTR_CREATE != 0 {
@@ -141,7 +151,35 @@ impl Cx<'_> {
             _ => {}
         }
         let all = self.vfs.xattrs_of(id);
-        report(all.get(name).ok_or(Errno::ENODATA)?, out)
+        let value = all.get(name).ok_or(Errno::ENODATA)?;
+        if name == FileCaps::NAME {
+            return report(&self.caps_to_show(value)?, out);
+        }
+        report(value, out)
+    }
+
+    /// The capabilities of a file as the kernel keeps them, which a user namespace gives for
+    /// itself: with its root in them, by the kernel's number (Linux `cap_convert_nscap`).
+    fn caps_to_keep(&self, value: &[u8]) -> Result<Vec<u8>, Errno> {
+        if value.len() < 20 {
+            return Err(Errno::EINVAL);
+        }
+        let caps = FileCaps::decode(value).ok_or(Errno::EINVAL)?;
+        let users = self.cred().user_ns;
+        let root = users.known(IdKind::User, caps.root).ok_or(Errno::EINVAL)?;
+        Ok(FileCaps::for_root(value, (root != 0).then_some(root)))
+    }
+
+    /// And as the caller is shown them: those of its own root, or of a namespace above, have
+    /// no root in them (Linux `cap_inode_getsecurity`).
+    fn caps_to_show(&self, value: &[u8]) -> Result<Vec<u8>, Errno> {
+        let caps = FileCaps::decode(value).ok_or(Errno::EINVAL)?;
+        let users = self.cred().user_ns;
+        match users.show(IdKind::User, caps.root) {
+            Some(root) if root != 0 => Ok(FileCaps::for_root(value, Some(root))),
+            _ if users.has_root(caps.root) => Ok(FileCaps::for_root(value, None)),
+            _ => Err(Errno::EOVERFLOW),
+        }
     }
 
     /// The names of the attributes, each ended by a NUL; a user is not shown `trusted.*`.

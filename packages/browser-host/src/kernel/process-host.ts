@@ -29,7 +29,7 @@ export type Runner = {
 
 /** What a runner may ask of the host for its process: more threads, each a kernel task with its own channel. */
 export type RunnerHooks = {
-  readonly openThread: () => OpenedChannel;
+  readonly openThread: (maker?: TaskId) => OpenedChannel;
   /** Closes the channel of a thread whose worker is gone; `exited` when it called `exit` first. */
   readonly closeThread: (thread: OpenedChannel, exited: boolean) => void;
 };
@@ -195,8 +195,8 @@ export class ProcessHost {
       runner: undefined
     };
     const hooks: RunnerHooks = {
-      openThread: () => {
-        const thread = this.thread(pid);
+      openThread: (maker = pid) => {
+        const thread = this.thread(this.kernel.pidOf(maker) === pid ? maker : pid);
         process.threads.set(thread.task, thread);
         return thread;
       },

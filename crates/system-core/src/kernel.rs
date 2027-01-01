@@ -497,8 +497,10 @@ impl Kernel {
             vfs: &self.vfs,
             tasks: &self.tasks,
             pid: parent,
+            task: TaskId::main(parent),
             cred: from.cred.clone(),
             root: root_dir,
+            scope: crate::vfs::Scope::default(),
         };
         let mut hops = 0;
         let found = walker
@@ -515,6 +517,7 @@ impl Kernel {
             barriers: 0,
             joins: None,
             shares_place: false,
+            apart: None,
             actions: Actions::default(),
             mask: SigSet::EMPTY,
             start: self.host.monotonic(),
@@ -551,7 +554,8 @@ impl Kernel {
             self.sys().refuse_task(full);
             return None;
         }
-        // The host names the first thread; a traced one that makes a thread says so before.
+        // A host may name the first thread whoever it is; a traced one that makes a thread says
+        // so before.
         let sibling = self.sys().cloner(pid).unwrap_or(sibling);
         let entry = self.tasks.task(sibling)?;
         if !entry.sched.may_start() {
@@ -560,7 +564,7 @@ impl Kernel {
         let (mask, seccomp) = (entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
-        let spaces = entry.ns.clone();
+        let (spaces, apart) = (entry.ns.clone(), entry.apart.clone());
         let now = self.host.monotonic();
         let keys = self.sys().thread_rings(sibling);
         let thread = self.tasks.add_task(pid, mask, now);
@@ -573,6 +577,7 @@ impl Kernel {
         made.sched = sched;
         made.slack = slack;
         made.ns = spaces;
+        made.apart = apart;
         self.sys().cloned(sibling, thread);
         Some(thread)
     }
@@ -601,8 +606,10 @@ impl Kernel {
             vfs: &self.vfs,
             tasks: &self.tasks,
             pid: Pid::INIT,
+            task: TaskId::main(Pid::INIT),
             cred: self.tasks.get(Pid::INIT).expect("init lives").cred.clone(),
             root: self.vfs.root(),
+            scope: crate::vfs::Scope::default(),
         };
         let mut hops = 0;
         let parent = walker.walk(self.vfs.root(), path, &mut hops)?;
