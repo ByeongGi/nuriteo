@@ -272,6 +272,34 @@ impl SessionService {
         self.within_deadline(self.authenticate_inner(&digest)).await
     }
 
+    /// Whether the session is still good, without counting as use of it: what checks an open
+    /// connection on a timer must not keep an unattended session from going idle.
+    pub(crate) async fn validate(
+        &self,
+        token: &SessionToken,
+    ) -> Result<Session, SessionServiceError> {
+        self.within_deadline(async {
+            let mut connection = self
+                .pool
+                .acquire()
+                .await
+                .map_err(|_| SessionServiceError::DatabaseUnavailable)?;
+            let mut transaction = connection
+                .begin()
+                .await
+                .map_err(|_| SessionServiceError::DatabaseUnavailable)?;
+            let session = self
+                .authenticate_in_transaction(&mut transaction, token)
+                .await?;
+            transaction
+                .rollback()
+                .await
+                .map_err(|_| SessionServiceError::DatabaseUnavailable)?;
+            Ok(session)
+        })
+        .await
+    }
+
     /// Locks and validates an authenticated principal in a caller-owned
     /// transaction. Security-sensitive services use this instead of carrying a
     /// stale `Session` snapshot across their mutation transaction.

@@ -132,6 +132,28 @@ fn serve_fails_closed_before_binding_without_configuration() {
 }
 
 #[test]
+fn serve_says_which_network_rule_it_refuses_and_why() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+        .arg("serve")
+        .env("NURITEO_EXTERNAL_URL", "http://127.0.0.1:3000")
+        .env("NURITEO_NETWORK_GATEWAY_ALLOW", "public:443 169.0.0.0/8:80")
+        .output()
+        .expect("nuriteo-server binary should start");
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let (category, mistake) = stderr.split_once('\n').unwrap();
+    assert_eq!(category, "nuriteo-server: serve failed (configuration)");
+    assert!(
+        mistake.starts_with(
+            "nuriteo-server: configuration NURITEO_NETWORK_GATEWAY_ALLOW: network rule \
+             \"169.0.0.0/8:80\" also opens 169.254.0.0/16"
+        ),
+        "{mistake}"
+    );
+}
+
+#[test]
 fn healthcheck_fails_closed_when_the_endpoint_is_unavailable() {
     let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
         .arg("healthcheck")

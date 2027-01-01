@@ -14,7 +14,7 @@ pub use router::{
     build_router_with_setup_service, build_router_with_site_deployments,
     build_router_with_team_service,
 };
-pub(crate) use server::run_server;
+pub(crate) use server::{ServeError, network_gateway_mistake, run_server};
 pub use shutdown::{
     LifecycleState, Shutdown, ShutdownReason, ShutdownReport, Supervisor, SupervisorConfig,
     SupervisorError, WorkerError,

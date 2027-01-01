@@ -236,10 +236,36 @@ async fn network_gateway_needs_a_writer_and_keeps_to_its_policy() {
             StatusCode::FORBIDDEN,
         ),
         (Some(&writer), None, StatusCode::FORBIDDEN),
+        (Some(&writer), Some("null"), StatusCode::FORBIDDEN),
+        (
+            Some(&writer),
+            Some("http://localhost:3000.attacker.example"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Some(&writer),
+            Some("http://app.localhost:3000"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            Some(&writer),
+            Some("http://localhost:3001"),
+            StatusCode::FORBIDDEN,
+        ),
         (Some(&reader), Some(DEFAULT_ORIGIN), StatusCode::FORBIDDEN),
         (Some(&outsider), Some(DEFAULT_ORIGIN), StatusCode::NOT_FOUND),
     ] {
-        assert_eq!(refused(&url, browser, origin).await, status);
+        assert_eq!(refused(&url, browser, origin).await, status, "{origin:?}");
+    }
+    for origins in [
+        [DEFAULT_ORIGIN, DEFAULT_ORIGIN],
+        [DEFAULT_ORIGIN, "https://attacker.example"],
+    ] {
+        assert_eq!(
+            refused_with(&url, Some(&writer), &origins).await,
+            StatusCode::FORBIDDEN,
+            "{origins:?}"
+        );
     }
 
     let mut socket = connect(&url, &writer).await;
@@ -311,10 +337,12 @@ async fn network_gateway_needs_a_writer_and_keeps_to_its_policy() {
         report,
         json!({
             "connections": 1,
+            "failed_connections": 0,
             "refusals": 3,
             "sent_bytes": 5,
             "received_bytes": 4,
             "destinations": [format!("{open} x1")],
+            "unlisted_connections": 0,
         })
     );
 
@@ -323,6 +351,196 @@ async fn network_gateway_needs_a_writer_and_keeps_to_its_policy() {
     let mut socket = connect(&url, &writer).await;
     socket.send(Message::Binary(vec![99].into())).await.unwrap();
     assert_eq!(close_code(&mut socket).await, Some(1008));
+}
+
+fn open_frame(id: u8, to: std::net::SocketAddr) -> Message {
+    let std::net::IpAddr::V4(ip) = to.ip() else {
+        panic!("the tests use IPv4")
+    };
+    let mut frame = vec![1, id, 0, 0, 0, 4];
+    frame.extend_from_slice(&to.port().to_be_bytes());
+    frame.extend_from_slice(&ip.octets());
+    Message::Binary(frame.into())
+}
+
+/// Everything in the audit log about the gateway, oldest first.
+async fn gateway_events(pool: &DatabasePool) -> Vec<(String, Value)> {
+    sqlx::query_as::<_, (String, String)>(
+        "SELECT action_code, metadata::text FROM audit_events \
+         WHERE action_code LIKE 'network_gateway.%' ORDER BY occurred_at, id",
+    )
+    .fetch_all(&mut *pool.acquire().await.unwrap())
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(action, metadata)| (action, serde_json::from_str(&metadata).unwrap()))
+    .collect()
+}
+
+/// Waits for an event of this kind, and gives the last one.
+async fn gateway_event(pool: &DatabasePool, action: &str) -> Value {
+    for _ in 0..100 {
+        let events = gateway_events(pool).await;
+        if let Some((_, metadata)) = events.into_iter().rev().find(|(found, _)| found == action) {
+            return metadata;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no {action} in the audit log");
+}
+
+async fn idle_expiry(pool: &DatabasePool, user: UserId) -> String {
+    sqlx::query_scalar("SELECT max(idle_expires_at)::text FROM sessions WHERE user_id=$1::uuid")
+        .bind(user.to_string())
+        .fetch_one(&mut *pool.acquire().await.unwrap())
+        .await
+        .unwrap()
+}
+
+/// What ends a gateway session from outside, and what the audit log has of it all.
+#[tokio::test]
+#[ignore = "requires tests/fixtures/postgres-project-realtime/run.sh"]
+async fn network_gateway_sessions_end_with_access_and_are_recorded() {
+    use nuriteo_server::network_gateway::{GatewayConfig, GatewayLimits, NetworkGateway, Policy};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let pool = prepared_pool().await;
+    let fixture = seed_fixture(&pool).await;
+    let path = fixture.realtime_path().replace("/realtime", "/network");
+    let outside = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let open = outside.local_addr().unwrap();
+    let recheck = Duration::from_millis(300);
+    let gateway = NetworkGateway::new(
+        GatewayConfig {
+            policy: Policy::parse([open.to_string().as_str()], []).unwrap(),
+            limits: GatewayLimits {
+                recheck_interval: recheck,
+                recheck_grace: Duration::from_secs(1),
+                audit_interval: Duration::from_millis(200),
+                ..GatewayLimits::default()
+            },
+        },
+        None,
+    );
+    let realtime = RealtimeLimits {
+        recheck_interval: recheck,
+        ..RealtimeLimits::default()
+    };
+    let router = router_with(pool.clone(), DEFAULT_ORIGIN, realtime, Some(gateway));
+    let address = serve(router.clone()).await;
+    let url = format!("ws://{address}{path}");
+    let writer = login(&router, DEFAULT_ORIGIN, "writer@example.test").await;
+
+    // Checks of open sockets do not keep the login session from going idle.
+    let mut socket = connect(&url, &writer).await;
+    let mut room = connect(
+        &format!("ws://{address}{}", fixture.realtime_path()),
+        &writer,
+    )
+    .await;
+    assert_eq!(next_binary(&mut socket).await[0], 16);
+    let before = idle_expiry(&pool, fixture.writer).await;
+    tokio::time::sleep(recheck * 4).await;
+    assert_eq!(idle_expiry(&pool, fixture.writer).await, before);
+
+    // A session that is open is recorded as it goes, and again only when something happened.
+    socket.send(open_frame(1, open)).await.unwrap();
+    let (mut accepted, _) = outside.accept().await.unwrap();
+    assert_eq!(next_binary(&mut socket).await, [17, 1, 0, 0, 0]);
+    let active = gateway_event(&pool, "network_gateway.session_active").await;
+    assert_eq!(active["connections"], 1);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let actives = gateway_events(&pool)
+        .await
+        .iter()
+        .filter(|(action, _)| action == "network_gateway.session_active")
+        .count();
+    assert_eq!(actives, 1);
+
+    // A page that asks and never reads cannot hold up losing its session. The echoes fill every
+    // buffer between here and the gateway, whose loop then waits for room to answer in.
+    let flood = vec![7_u8; 1 << 20];
+    let filling = tokio::spawn(async move {
+        loop {
+            if accepted.write_all(&flood).await.is_err() {
+                return accepted;
+            }
+        }
+    });
+    let (mut sink, unread) = socket.split();
+    let asking = tokio::spawn(async move {
+        // Credit for the flood, and names that are refused, each with an answer to wait for.
+        let credit = [&[5, 1, 0, 0, 0][..], &u32::MAX.to_le_bytes()].concat();
+        let _ = sink.send(Message::Binary(credit.into())).await;
+        let name = [&[6, 9, 0, 0, 0][..], b"closed.example"].concat();
+        while sink
+            .send(Message::Binary(name.clone().into()))
+            .await
+            .is_ok()
+        {}
+    });
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!filling.is_finished(), "the page holds the connection up");
+    logout(&router, DEFAULT_ORIGIN, &writer).await;
+    let mut accepted = tokio::time::timeout(Duration::from_secs(3), filling)
+        .await
+        .expect("the connection outlived the login")
+        .unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(1), accepted.read(&mut [0; 1])).await;
+    assert!(matches!(ended, Ok(Ok(0) | Err(_))));
+    assert_eq!(close_code(&mut room).await, Some(4401));
+    let closed = gateway_event(&pool, "network_gateway.session_closed").await;
+    assert_eq!(closed["connections"], 1);
+    asking.abort();
+    drop(unread);
+
+    // Logging out ends a session that does read with its reason.
+    let writer = login(&router, DEFAULT_ORIGIN, "writer@example.test").await;
+    let mut socket = connect(&url, &writer).await;
+    logout(&router, DEFAULT_ORIGIN, &writer).await;
+    assert_eq!(close_code(&mut socket).await, Some(4401));
+
+    // A session whose end cannot be recorded tries again; one whose begin cannot does not begin.
+    let writer = login(&router, DEFAULT_ORIGIN, "writer@example.test").await;
+    let mut socket = connect(&url, &writer).await;
+    assert_eq!(next_binary(&mut socket).await[0], 16);
+    let closed_before = closed_count(&pool).await;
+    let sql = async |statement: &'static str| {
+        sqlx::query(statement)
+            .execute(&mut *pool.acquire().await.unwrap())
+            .await
+            .unwrap();
+    };
+    sql("ALTER TABLE audit_events RENAME TO audit_events_away").await;
+    socket.close(None).await.unwrap();
+    assert_eq!(
+        refused(&url, Some(&writer), Some(DEFAULT_ORIGIN)).await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sql("ALTER TABLE audit_events_away RENAME TO audit_events").await;
+    for _ in 0..100 {
+        if closed_count(&pool).await > closed_before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(closed_count(&pool).await, closed_before + 1);
+
+    // When nobody can tell whether the access is still there, it ends soon.
+    let mut socket = connect(&url, &writer).await;
+    assert_eq!(next_binary(&mut socket).await[0], 16);
+    sql("ALTER TABLE sessions RENAME TO sessions_away").await;
+    assert_eq!(close_code(&mut socket).await, Some(1011));
+    sql("ALTER TABLE sessions_away RENAME TO sessions").await;
+}
+
+async fn closed_count(pool: &DatabasePool) -> usize {
+    gateway_events(pool)
+        .await
+        .iter()
+        .filter(|(action, _)| action == "network_gateway.session_closed")
+        .count()
 }
 
 /// Serves a real Core router for the browser test and waits until it ends.
@@ -496,16 +714,20 @@ async fn connect(url: &str, browser: &Browser) -> Socket {
 }
 
 async fn refused(url: &str, browser: Option<&Browser>, origin: Option<&str>) -> StatusCode {
+    refused_with(url, browser, origin.as_slice()).await
+}
+
+async fn refused_with(url: &str, browser: Option<&Browser>, origins: &[&str]) -> StatusCode {
     let mut request = url.into_client_request().unwrap();
     if let Some(browser) = browser {
         request
             .headers_mut()
             .insert(COOKIE, browser.cookie.parse().unwrap());
     }
-    if let Some(origin) = origin {
+    for origin in origins {
         request
             .headers_mut()
-            .insert(ORIGIN, origin.parse().unwrap());
+            .append(ORIGIN, origin.parse().unwrap());
     }
     match connect_async(request).await {
         Err(WsError::Http(response)) => StatusCode::from_u16(response.status().as_u16()).unwrap(),

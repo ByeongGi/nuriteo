@@ -18,5 +18,8 @@ NURITEO_PROJECT_REALTIME_TEST_NAME=network_gateway_needs_a_writer_and_keeps_to_i
   crates/nuriteo-server/tests/fixtures/postgres-project-realtime/run.sh
 ```
 
+`network_gateway_sessions_end_with_access_and_are_recorded` is the other test of
+it: what ends its sessions from outside, and what the audit log has of them.
+
 `run.sh browser` serves the same Core router for the two-browser Playwright
 test (`apps/web/test/studio/realtime-collaboration-browser.test.ts`).

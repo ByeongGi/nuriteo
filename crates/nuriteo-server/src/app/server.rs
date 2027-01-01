@@ -7,7 +7,7 @@ use crate::access_token::AccessTokenManagementService;
 use crate::admin::{AdminHttpPolicy, AdminHttpService};
 use crate::ai::AiHttpService;
 use crate::auth::{AuthPolicy, AuthService};
-use crate::config::{Config, Environment, FileReader, load_secret};
+use crate::config::{Config, ConfigError, Environment, FileReader, load_secret};
 use crate::database::{
     DatabasePool, DatabaseRuntimeConfig, SchemaReadiness, check_schema_readiness,
 };
@@ -130,6 +130,18 @@ impl fmt::Display for ServeError {
 }
 
 impl std::error::Error for ServeError {}
+
+/// What is wrong with the network gateway's settings, for the operator who wrote them. Other
+/// settings are only named by their category, but a rule that is refused for what it would open
+/// says nothing without the rule and the reason.
+pub(crate) fn network_gateway_mistake(
+    environment: &impl Environment,
+    files: &impl FileReader,
+) -> Option<ConfigError> {
+    Config::load(environment, files)
+        .err()
+        .filter(ConfigError::is_of_network_gateway)
+}
 
 pub(crate) async fn run_server(
     environment: &impl Environment,
@@ -319,7 +331,9 @@ pub(crate) async fn run_server(
             return Ok(projects);
         };
         let own_host = global.public.external_url.host_str().map(ToOwned::to_owned);
-        projects.with_network_gateway(NetworkGateway::new(gateway, own_host))
+        let gateway = NetworkGateway::new(gateway, own_host);
+        gateway.log_rules();
+        projects.with_network_gateway(gateway)
     }) {
         Ok(projects) => projects,
         Err(_) => {

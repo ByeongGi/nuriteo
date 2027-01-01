@@ -17,7 +17,7 @@ use super::frame::ClientControl;
 use super::room::{CloseReason, MemberHandle, MemberIdentity, Room};
 use super::{RealtimeHub, RealtimeLimits, lock};
 use crate::project::http_routes::BrowserHeaders;
-use crate::project::http_service::RealtimeGrant;
+use crate::project::http_service::{RealtimeGrant, SessionUse};
 
 /// Messages waiting for a slow socket before the room gives up on it.
 const OUTBOX_CAPACITY: usize = 512;
@@ -52,7 +52,7 @@ impl Credentials {
 }
 
 impl Credentials {
-    /// What the Session may do in the project now.
+    /// What the Session may do in the project now. Asking does not keep the Session from going idle.
     pub(crate) async fn grant(
         &self,
         service: &ProjectHttpService,
@@ -67,7 +67,9 @@ impl Credentials {
             cookie_headers: &cookies,
             csrf_headers: &[],
         };
-        service.realtime_grant(request, owner, project_id).await
+        service
+            .realtime_grant(request, SessionUse::Check, owner, project_id)
+            .await
     }
 }
 
