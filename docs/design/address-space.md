@@ -292,6 +292,8 @@ node packages/process-runtime/test/shared-memory-bench.ts <다른 체크아웃>
 
 파일의 공유 매핑을 키우거나 옮기면(`mremap`, `remap_file_pages`) 되쓰고 나서 새 자리에 다시 매핑한다. 사적 매핑은 바이트를 옮기고 장부도 따라 옮긴다. 공유 창의 자리를 고르는 규칙은 [공유 메모리](shared-memory.md)에 있다.
 
+파일의 끝을 지나 같은 페이지에 쓴 바이트는 되써지지 않는다. 파일이 자라면 그때 쓰인다.
+
 `msync(MS_INVALIDATE)`는 되쓴 뒤 파일을 다시 읽어 그동안 `write`로 바뀐 페이지를 매핑에 옮긴다.
 
 `/proc/self/pagemap`은 읽을 때 실행기가 만든다. 있는 페이지인지와 파일이거나 공유인지만 말하고 프레임 번호는 권한 없는 Linux 프로그램이 보는 것처럼 0이다. 다른 프로세스의 것은 `EACCES`다.

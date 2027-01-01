@@ -3604,7 +3604,7 @@
       "name": "fallocate",
       "nr": 47,
       "status": "implemented",
-      "doc": "mode 0 grows the file to offset + len; FALLOC_FL_KEEP_SIZE alone does nothing, since no space is reserved; FALLOC_FL_PUNCH_HOLE and FALLOC_FL_ZERO_RANGE write zeros; other modes are EOPNOTSUPP",
+      "doc": "mode 0 grows the file to offset + len and takes the room, which FALLOC_FL_KEEP_SIZE takes past the end too; the stored filesystem reserves nothing; FALLOC_FL_PUNCH_HOLE gives the blocks back, FALLOC_FL_ZERO_RANGE leaves room that reads as zeros; other modes are EOPNOTSUPP, as on tmpfs",
       "args": [
         {
           "name": "fd",

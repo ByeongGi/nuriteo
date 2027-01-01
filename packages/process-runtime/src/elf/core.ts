@@ -9,9 +9,7 @@
  * file, whose name is in a note. What the program keeps out (`MADV_DONTDUMP`), and the memory
  * shared with other processes (elf/window.ts) whatever the filter, is left out.
  *
- * Pages of zeros are holes. A file in memory (`/tmp`) has no holes though, so of a long run of
- * them, such as the stack a thread never came to, there are only the addresses too: a debugger
- * says that it has no such memory, where Linux's core reads as zeros.
+ * Pages of zeros, such as the stack a thread never came to, are holes of the file.
  */
 import { input, output } from "../../../protocol/src/kernel-channel/frame.ts";
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
@@ -29,8 +27,6 @@ const NT_FILE = 0x4649_4c45;
 const HEAD = 24;
 /** `MMF_DUMP_*` as bits of `coredump_filter`. */
 const FILTER = { own: 1, file: 4, sharedFile: 8, elfHeader: 16 } as const;
-/** Zeros in a row from which on they are left out. */
-const LONG = 4 << 20;
 /** The most bytes of one write. */
 const PIECE = 1 << 16;
 
@@ -80,9 +76,9 @@ function write(host: ElfHost, fd: number, limit: number, filter: number, known: 
   const hidden = host.space.hiddenWithin(0, host.machine.limit);
   const pieces = piecesOf(host, [low, end, ...hidden.flat()])
     .filter(({ start }) => start < low || start >= end)
-    .flatMap((piece) => {
+    .map((piece): Piece => {
       const kept = hidden.some(([from, to]) => piece.start >= from && piece.end <= to);
-      return withoutZeros(host, piece, kept ? 0 : heldOf(host, piece, filter));
+      return { ...piece, held: kept ? 0 : heldOf(host, piece, filter) };
     });
   const files = fileNote(pieces);
   const notes = EHDR + PHDR * (pieces.length + 1);
@@ -133,29 +129,6 @@ function heldOf(host: ElfHost, { start, end, reserved, file }: Mapped, filter: n
 }
 
 type Piece = Mapped & { readonly held: number };
-
-/** A mapping of which `held` bytes are to be in the core, in pieces where a long run of zeros is not. */
-function withoutZeros(host: ElfHost, mapped: Mapped, held: number): readonly Piece[] {
-  if (held < LONG) return [{ ...mapped, held }];
-  const found: Piece[] = [];
-  let from = mapped.start;
-  const cut = (to: number, zeros: boolean): void => {
-    if (to > from) found.push({ ...mapped, start: from, end: to, held: zeros ? 0 : to - from });
-    from = to;
-  };
-  let at = from;
-  while (at < mapped.end) {
-    let to = at;
-    while (to < mapped.end && isZero(host, to)) to += PAGE;
-    if (to - at >= LONG) {
-      cut(at, false);
-      cut(to, true);
-    }
-    at = Math.max(to, at + PAGE);
-  }
-  cut(mapped.end, false);
-  return found;
-}
 
 function isZero(host: ElfHost, page: number): boolean {
   const { buffer, byteOffset } = host.bytes;

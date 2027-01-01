@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use system_storage::{Device, DeviceError, FileKind, FileStore, Ino, crc32c};
+use system_storage::{Device, DeviceError, FileKind, FileStore, Ino, Seek, crc32c};
 
 #[derive(Debug, Clone)]
 pub struct Rng(u64);
@@ -286,13 +286,11 @@ pub fn digest<S: FileStore>(store: &mut S) -> String {
             match e.kind {
                 FileKind::Directory => stack.push((e.ino, format!("{child}/"))),
                 FileKind::Regular => {
-                    let mut buf = vec![0; usize::try_from(attr.size).expect("small")];
-                    let n = store.read(e.ino, 0, &mut buf).expect("read");
-                    assert_eq!(n, buf.len(), "{child} reads its whole size");
+                    let stored = store.stored(e.ino).expect("stored");
                     lines.push(format!(
-                        "{child} #{} {attr:?} crc={:08x}",
+                        "{child} #{} {attr:?} stored={stored} {}",
                         e.ino.0,
-                        crc32c(&buf)
+                        data_of(store, e.ino)
                     ));
                 }
                 FileKind::Symlink => {
@@ -306,6 +304,27 @@ pub fn digest<S: FileStore>(store: &mut S) -> String {
     lines.sort();
     for line in lines {
         writeln!(out, "{line}").expect("string write");
+    }
+    out
+}
+
+/// Where a file has data, and the checksum of each piece of it; its holes read as zeros.
+fn data_of<S: FileStore>(store: &mut S, ino: Ino) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(start) = store.seek(ino, at, Seek::Data).expect("seek data") {
+        let end = store.seek(ino, start, Seek::Hole).expect("seek hole");
+        let end = end.expect("the end of a file is a hole");
+        let mut buf = vec![0; usize::try_from(end - start).expect("small")];
+        let n = store.read(ino, start, &mut buf).expect("read");
+        assert_eq!(n, buf.len(), "a file is read up to its size");
+        write!(out, "[{start}..{end} crc={:08x}]", crc32c(&buf)).expect("string write");
+        if start > at {
+            let mut hole = [1; 9];
+            let n = store.read(ino, start - 1, &mut hole[..1]).expect("read");
+            assert_eq!((n, hole[0]), (1, 0), "a hole is zeros");
+        }
+        at = end;
     }
     out
 }

@@ -508,6 +508,45 @@ in a child: ok
 rounds in which neither thread saw the other: 0
 `;
 
+/** `threads holes`: files with holes, and offsets past what 31 and 32 bits count. */
+const HOLES = `nothing: 0 bytes, 0 blocks, then ENXIO
+no data: ENXIO, no hole: ENXIO
+past 4 GiB: 4
+two ends: 5368717416 bytes, 16 blocks, 0-4096 5368717312-5368717416 then ENXIO
+from the hole, data: 5368717312, hole: 3221225472, in the data, data: 5368717319, hole: 5368717416, at the end: ENXIO, before the start: ENXIO
+read across: 6 ..tail----------
+position: 5368717402, on by 10: 5368717412, read: 4 tail, write: 4, then at 5368717420, 3 GiB back from the end: 2147491948
+pwritev: 4, over 2 GiB: 4 abcd
+and the middle: 5368717420 bytes, 32 blocks, 0-4096 2147479552-2147487744 5368717312-5368717420 then ENXIO
+mapped: tailmore, privately: tailmore
+before its end, read: 6 ilmore
+stored, read: 6 mapped
+copy_file_range: 8, from 5368717420, to 6442450952
+sendfile: 4, from 5368717416, at 7516192772
+splice: 4 and 4, to 9663676418
+they hold: tailmoretailmore
+the copy: 9663676418 bytes, 32 blocks, 6442450944-6442455040 7516192768-7516196864 9663672320-9663676418 then ENXIO
+six pages: 24576 bytes, 48 blocks, 0-24576 then ENXIO
+a hole of a page and its edges: 0
+with a hole: 24576 bytes, 40 blocks, 0-4096 8192-24576 then ENXIO
+the edges: x..x
+a hole past the end: 0
+without its last: 24576 bytes, 32 blocks, 0-4096 8192-20480 then ENXIO
+room past the end: 0
+with room: 24576 bytes, 64 blocks, 0-4096 8192-20480 then ENXIO
+the size it has: 0
+without what is past it: 24576 bytes, 48 blocks, 0-4096 8192-20480 then ENXIO
+room and size: 0
+a page longer: 28672 bytes, 56 blocks, 0-4096 8192-20480 then ENXIO
+shorter: 0, and longer: 0
+a hole at the end: 4294967297 bytes, 8 blocks, 0-4096 then ENXIO
+nothing that is moved: EOPNOTSUPP, EOPNOTSUPP, a hole that changes the size: EOPNOTSUPP
+sealed, room: EPERM, a hole: 0, sealed again: EPERM
+room past the last offset: EFBIG, before the first: EINVAL, a size below none: EINVAL
+up to the limit: 4, signals 0, at it: EFBIG, signals 1, a size past it: EFBIG, signals 2, room past it: EFBIG, signals 3, the size it is: 0
+at the limit: 4294967306 bytes, 8 blocks, 4294967296-4294967306 then ENXIO
+`;
+
 /** `threads userfault`: pages a thread puts in place when another misses them. */
 const USERFAULTS = `a request before UFFDIO_API: EINVAL, another version: EINVAL, this one: ok, again: EINVAL, of another file: ENOTTY
 to watch with no mode: EINVAL, what is not mapped: EINVAL, memory: ok, to put a page where none is watched: ENOENT
@@ -1342,7 +1381,8 @@ async function linuxOnly(): Promise<void> {
   for (const [mode, expected] of [
     ["seal", SEALED],
     ["barrier", BARRIERS],
-    ["userfault", USERFAULTS]
+    ["userfault", USERFAULTS],
+    ["holes", HOLES]
   ] as const) {
     assert.equal(await run(mode, []), expected);
     if (process.platform !== "linux") continue;
@@ -1352,6 +1392,7 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok sealed mappings stay, a thread has the others take a fence, and one puts in place what another misses"
   );
+  console.log("  ok holes of files take no room, and offsets go past 4 GiB in every call that has one");
   assert.equal(await run("machine", []), MACHINE);
   if (process.platform === "linux") {
     const host = spawnSync(fixtures.threadsNative, ["machine"], { encoding: "utf8" }).stdout;
