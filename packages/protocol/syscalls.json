@@ -9610,7 +9610,7 @@
       "nr": 32787,
       "extension": true,
       "status": "implemented",
-      "doc": "what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, or of smaps when the address in reply is 1, and then call with op 5; reply has the address and the length, and the bytes to write. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler",
+      "doc": "what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result, 6 the core was written when value is 1, or could not be), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, or of smaps when the address in reply is 1, and then call with op 5; reply has the address and the length, and the bytes to write. With bit 4 alone it writes the core of the process (nuriteo_core), whose other threads wait, and then calls with op 6. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler",
       "args": [
         {
           "name": "op",
@@ -9757,6 +9757,31 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_core",
+      "nr": 32793,
+      "extension": true,
+      "status": "implemented",
+      "doc": "makes the file of the core of the calling process, which nuriteo_trace told to write one: named by /proc/sys/kernel/core_pattern, in the place of one that is there. buf gets the descriptor of the file, RLIMIT_CORE and /proc/<pid>/coredump_filter, 8 bytes each, and then the ELF notes the kernel knows: the registers of every thread that came to nuriteo_trace, the process, the signal and the auxiliary vector. ERANGE, with nothing made, when they do not fit. The runner writes the file and calls nuriteo_trace with op 6",
+      "args": [
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
     }
   ]
 }

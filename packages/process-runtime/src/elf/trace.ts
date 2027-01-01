@@ -8,6 +8,7 @@ import type { CallResult } from "../../../protocol/src/kernel-channel/client-slo
 import { input, output } from "../../../protocol/src/kernel-channel/frame.ts";
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
+import { writeCore } from "./core.ts";
 import { changedFiles } from "./files.ts";
 import { mapsOf, openMaps } from "./host.ts";
 import type { ElfHost } from "./host.ts";
@@ -19,9 +20,10 @@ const { open: O } = SYSCALL_FLAGS;
 /** Where the thread is, as `nuriteo_trace` takes it. */
 export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4 } as const;
 const SERVED = 5;
+const DUMPED = 6;
 
-/** What the kernel answers: the low two bits, and the two flags above them. */
-const NEXT = { mask: 3, read: 1, write: 2, maps: 3, registers: 4, untraced: 8 } as const;
+/** What the kernel answers: the low two bits, and the flags above them. */
+const NEXT = { mask: 3, read: 1, write: 2, maps: 3, registers: 4, untraced: 8, dump: 16 } as const;
 /** The reply: an address and a length, and then registers or the bytes to write. */
 const REPLY = { size: 4112, length: 8, data: 16 } as const;
 const REGISTERS = 528;
@@ -67,6 +69,9 @@ export class Tracing {
       } else if ((next & NEXT.mask) === NEXT.maps) {
         const lines = mapsOf(this.#host, addr === 1);
         answer = this.#tell(SERVED, lines.byteLength, lines);
+      } else if (next === NEXT.dump) {
+        // The process ends when it is written, and the call does not return.
+        answer = this.#tell(DUMPED, writeCore(this.#host) ? 1 : 0, new Uint8Array(0));
       } else {
         if ((next & NEXT.registers) !== 0) machine.state.set(data.subarray(0, REGISTERS));
         if ((next & NEXT.untraced) !== 0) this.active = false;

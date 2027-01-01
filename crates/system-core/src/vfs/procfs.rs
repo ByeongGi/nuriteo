@@ -49,6 +49,8 @@ enum FixedFile {
     Settings(&'static [Setting]),
     /// The open files, 0, and the most there may be.
     FileNr,
+    /// What the file of a core dump is called.
+    CorePattern,
     /// The id given last, which can be set for the next to follow.
     NsLastPid,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
@@ -64,6 +66,9 @@ enum FixedFile {
 pub(crate) enum Change {
     Settings(&'static [Setting]),
     UtsName(usize),
+    CorePattern,
+    /// `coredump_filter` of a process.
+    CoreFilter(Pid),
     LastPid,
 }
 
@@ -145,6 +150,14 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ),
     ("/proc/sys/kernel", None),
     ("/proc/sys/kernel/cap_last_cap", Some(FixedFile::CapLastCap)),
+    (
+        "/proc/sys/kernel/core_pattern",
+        Some(FixedFile::CorePattern),
+    ),
+    (
+        "/proc/sys/kernel/core_uses_pid",
+        Some(FixedFile::Settings(&[Setting::CoreUsesPid])),
+    ),
     ("/proc/sys/kernel/domainname", Some(FixedFile::UtsName(1))),
     ("/proc/sys/kernel/hostname", Some(FixedFile::UtsName(0))),
     (
@@ -341,6 +354,8 @@ pub(crate) enum PidNode {
     Statm,
     /// `comm`: the name of the process.
     Comm,
+    /// `coredump_filter`: which memory a core dump has.
+    CoredumpFilter,
     /// `timerslack_ns`: how late the timers of the main thread may be.
     Timerslack,
     /// The auxiliary vector the process's runner told of.
@@ -388,11 +403,12 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 18] = [
+const PID_ENTRIES: [(&[u8], PidNode); 19] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
     (b"comm", PidNode::Comm),
+    (b"coredump_filter", PidNode::CoredumpFilter),
     (b"cwd", PidNode::Cwd),
     (b"environ", PidNode::Environ),
     (b"exe", PidNode::Exe),
@@ -572,14 +588,17 @@ impl ProcNode {
         }
     }
 
-    /// What a write to this file under `/proc/sys` changes; `None` for one that takes none.
+    /// What a write to this file changes; `None` for one that takes none.
     pub(crate) fn changes(self) -> Option<Change> {
-        let Self::Fixed(fixed) = self else {
-            return None;
+        let fixed = match self {
+            Self::Fixed(fixed) => fixed,
+            Self::Pid(pid, PidNode::CoredumpFilter) => return Some(Change::CoreFilter(pid)),
+            _ => return None,
         };
         match fixed.file()? {
             FixedFile::Settings(settings) => Some(Change::Settings(settings)),
             FixedFile::UtsName(which) => Some(Change::UtsName(which)),
+            FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
             _ => None,
         }
@@ -647,6 +666,7 @@ impl ProcNode {
                 | PidNode::Statm
                 | PidNode::Comm
                 | PidNode::Timerslack
+                | PidNode::CoredumpFilter
                 | PidNode::Status
                 | PidNode::Cgroup
                 | PidNode::Task(..),
@@ -705,6 +725,7 @@ impl PidNode {
             Self::Comm => 13,
             Self::Timerslack => 0x102,
             Self::Mem => 0x104,
+            Self::CoredumpFilter => 0x105,
             Self::Ns => 14,
             Self::Cgroup => 15,
             Self::Tasks => 0x100,
@@ -814,6 +835,7 @@ impl Walker<'_> {
                 | PidNode::Cgroup
                 | PidNode::Task(..),
             ) => 0o444,
+            ProcNode::Pid(_, PidNode::CoredumpFilter) => 0o644,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
             ProcNode::Pid(pid, PidNode::Fd(fd)) => self.fd_link_perm(pid, fd),
         };
@@ -1061,6 +1083,7 @@ impl Walker<'_> {
             | PidNode::Statm
             | PidNode::Comm
             | PidNode::Timerslack
+            | PidNode::CoredumpFilter
             | PidNode::Cgroup
             | PidNode::Tasks
             | PidNode::Task(..)
@@ -1111,6 +1134,10 @@ impl Walker<'_> {
                     PidNode::Cgroup => {
                         let path = self.tasks.cgroups.path(process.cgroup);
                         [b"0::".as_slice(), &path, b"\n"].concat()
+                    }
+                    PidNode::CoredumpFilter if process.is_zombie() => Vec::new(),
+                    PidNode::CoredumpFilter => {
+                        format!("{:08x}\n", process.core_filter).into_bytes()
                     }
                     PidNode::Timerslack => {
                         // Of the main thread, as its `/proc/<pid>` is.
@@ -1180,6 +1207,7 @@ impl Walker<'_> {
             Some(FixedFile::UtsName(which)) => {
                 name(&self.tasks.uts_of(self.pid).names.borrow()[which])
             }
+            Some(FixedFile::CorePattern) => name(&self.tasks.core_pattern.get()),
             Some(FixedFile::FileNr) => {
                 let most = self.tasks.settings.get(Setting::FileMax);
                 line(&format!("{}	0	{most}", self.vfs.open_files()))
@@ -1567,7 +1595,7 @@ impl Facts<'_> {
             ] {
                 line(key, &kb(value));
             }
-            line("CoreDumping", &0);
+            line("CoreDumping", &u8::from(process.dump.is_some()));
             line("THP_enabled", &0);
         }
         let sigpending = process

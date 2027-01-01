@@ -4,6 +4,7 @@ pub(crate) mod aio;
 pub(crate) mod arena;
 mod cgroup;
 mod clock;
+mod coredump;
 mod cred;
 mod fanotify;
 mod fd;
@@ -472,6 +473,7 @@ impl Cx<'_> {
             Syscall::RtSigpending(a) => cx.sigpending(a.set, a.sigsetsize),
             Syscall::Sigaltstack(a) => cx.sigaltstack(a.ss, a.old_ss),
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
+            Syscall::NuriteoCore(a) => cx.core(a.buf),
             Syscall::NuriteoSpawn(a) => cx.spawn(a).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoFork(a) => cx.fork(a.token, a.flags).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),

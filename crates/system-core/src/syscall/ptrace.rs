@@ -62,7 +62,11 @@ const REPLY_HEAD: usize = 16;
 
 /// The answers of a runner to its mail.
 const SERVED: u32 = 5;
+/// The core is written, when the value is 1, or could not be.
+const DUMPED: u32 = 6;
 const MAPS: i64 = 3;
+/// Beside the first two bits, which say nothing then.
+const DUMP: i64 = 16;
 
 /// What a call about the caller's own memory through `/proc/<pid>/mem` or `maps` returns: its
 /// runner has the memory, and does what the program asked. Linux's `ENOTSUPP`, which no program
@@ -488,22 +492,28 @@ impl Cx<'_> {
     }
 
     fn get_regs(&self, task: TaskId, set: i64, out: &mut [u8]) -> SysResult {
-        let regs = self.regs(task)?;
         let len = match set {
-            // The program counter has the place of `x0`, which is always 0.
-            NT_PRSTATUS => {
-                out[..F].copy_from_slice(&regs[..F]);
-                out[..8].copy_from_slice(&regs[PC..PC + 8]);
-                F
-            }
-            NT_PRFPREG => {
-                out[..F].copy_from_slice(&regs[F..PC]);
-                out[F..F + 4].copy_from_slice(&regs[FCSR..FCSR + 4]);
-                F + 8
-            }
+            NT_PRSTATUS => self.general_regs(task, out)?,
+            NT_PRFPREG => self.float_regs(task, out)?,
             _ => return Err(Errno::EINVAL),
         };
         Ok(super::count(len))
+    }
+
+    /// `struct user_regs_struct`: the program counter has the place of `x0`, which is always 0.
+    pub(super) fn general_regs(&self, task: TaskId, out: &mut [u8]) -> Result<usize, Errno> {
+        let regs = self.regs(task)?;
+        out[..F].copy_from_slice(&regs[..F]);
+        out[..8].copy_from_slice(&regs[PC..PC + 8]);
+        Ok(F)
+    }
+
+    /// `struct __riscv_d_ext_state`.
+    pub(super) fn float_regs(&self, task: TaskId, out: &mut [u8]) -> Result<usize, Errno> {
+        let regs = self.regs(task)?;
+        out[..F].copy_from_slice(&regs[F..PC]);
+        out[F..F + 4].copy_from_slice(&regs[FCSR..FCSR + 4]);
+        Ok(F + 8)
     }
 
     fn set_regs(&mut self, task: TaskId, set: i64, data: &[u8]) -> SysResult {
@@ -593,6 +603,8 @@ impl Cx<'_> {
                     state[..state.len().min(done)].to_vec()
                 };
                 self.sys().served(task, data);
+            } else if op == DUMPED {
+                self.sys().dumped(task, value == 1);
             } else if state.len() == REGS {
                 self.sys().arrive(task, op, value, state);
             } else {
@@ -600,13 +612,23 @@ impl Cx<'_> {
             }
             self.state.resume = Resume::Asked;
         }
+        self.tasks.trace.set_here(task, true);
         let mut say = |addr: u64, len: usize, data: &[u8]| {
             reply[..8].copy_from_slice(&addr.to_le_bytes());
             reply[8..REPLY_HEAD].copy_from_slice(&(len as u64).to_le_bytes());
             reply[REPLY_HEAD..REPLY_HEAD + data.len()].copy_from_slice(data);
         };
-        match self.sys().advance(task) {
-            Next::Wait => Err(Stop::Block(Vec::new())),
+        let next = self.sys().advance(task);
+        if matches!(next, Next::Wait) {
+            // The one that writes a core does not wait for ever for the others.
+            let dump = self.tasks.dump_of(task).filter(|dump| dump.task == task);
+            self.state.deadline = dump.map(|dump| dump.until);
+            return Err(Stop::Block(Vec::new()));
+        }
+        self.tasks.trace.set_here(task, false);
+        match next {
+            Next::Wait => unreachable!("handled above"),
+            Next::Dump => Ok(DUMP),
             // Nobody reads the answer.
             Next::Gone => Ok(GO),
             Next::Read { addr, len } => {

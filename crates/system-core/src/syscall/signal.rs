@@ -377,7 +377,9 @@ impl Cx<'_> {
     /// `nuriteo_sigtake`: the next signal the runner must run a handler for.
     pub(super) fn sigtake(&mut self, out: &mut [u8]) -> SysResult {
         let task = self.task;
-        let Some(delivery) = self.sys().take(task) else {
+        let dumping = self.tasks.dump_of(task).is_some();
+        let taken = if dumping { None } else { self.sys().take(task) };
+        let Some(delivery) = taken else {
             // No signal, and a handler that no signal has: the runner is to call
             // `nuriteo_trace`.
             if self.sys().owes(task) {

@@ -234,7 +234,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 `/proc/<pid>/auxv`는 프로그램이 시작할 때 받은 보조 벡터다. 벡터는 실행기가 스택에 놓으므로, 실행기가 `nuriteo_auxv`로 그 사본을 커널에 알리고 커널이 프로세스마다 간직한다. `fork`한 자식은 부모의 것을 갖고, `execve`하면 새 이미지의 실행기가 알릴 때까지 비어 있다. 소유자만 읽는다(0400). riscv64가 아닌 프로그램은 보조 벡터가 없어 빈 파일이다.
 
-`/proc/sys`에는 커널이 실제로 따르는 값만 있다(`vfs/procfs.rs`의 `FIXED`). 그 가운데 한도(`task/settings.rs`의 `Setting`)는 root가 바꿀 수 있고 바꾼 때부터 그대로 듣는다. 범위를 벗어난 값은 `EINVAL`이다. System V IPC와 메시지 큐의 한도는 IPC 네임스페이스마다 따로다. 나머지는 읽기만 된다. `kernel/`의 `hostname`, `domainname`, `ostype`, `osrelease`, `version`, `ngroups_max`(32), `cap_last_cap`, `pid_max`, `tainted`, System V IPC의 한도(`sem`, `shmmax`, `shmall`, `shmmni`, `msgmax`, `msgmnb`, `msgmni`), 열 때마다 새 값을 주는 `random/uuid`, `fs/`의 `nr_open`, `pipe-max-size`, `net/core/somaxconn`, `net/ipv4/ip_local_port_range`다. `/proc/net/dev`는 두 인터페이스를 보이되 커널이 세지 않는 계수는 0이다. `/proc/filesystems`는 커널이 가진 파일 시스템 종류다. `/proc/cpuinfo`는 읽는 프로그램의 기계에 따라 다르다. riscv64 프로그램(ELF)에는 riscv64 Linux의 형식으로 에뮬레이터의 hart를 보인다(`processor`, `hart`, `isa`는 `rv64imafdc`, `mmu`는 `sv39`). 그 밖의 프로그램에는 커널이 도는 기계(WebAssembly)를 보인다. `/proc/<pid>/maps`는 프로세스가 자기 것을 열 때만 내용이 있다. 주소 공간은 커널이 아니라 실행기가 가졌기 때문이다. 프로그램이 `/proc/self/maps`(또는 자기 pid의 것)를 읽으려고 열면 실행기가 매핑된 범위를 줄로 써서 `nuriteo_maps`로 넘기고, 커널은 그 내용을 담은 그 파일을 연다. 힙은 `[heap]`, 주 스레드의 스택은 `[stack]`으로 이름 붙는다. 이 기계에는 페이지 보호가 없어서 매핑된 범위는 `rwxp`, 예약만 된 범위는 `---p`다. 파일 이름과 오프셋은 싣지 않는다. 다른 프로세스의 `maps`는 Linux의 커널 스레드처럼 빈 파일로 읽힌다. `auxv`는 없다.
+`/proc/sys`에는 커널이 실제로 따르는 값만 있다(`vfs/procfs.rs`의 `FIXED`). 그 가운데 한도(`task/settings.rs`의 `Setting`)는 root가 바꿀 수 있고 바꾼 때부터 그대로 듣는다. 범위를 벗어난 값은 `EINVAL`이다. System V IPC와 메시지 큐의 한도는 IPC 네임스페이스마다 따로다. 나머지는 읽기만 된다. `kernel/`의 `hostname`, `domainname`, `ostype`, `osrelease`, `version`, `ngroups_max`(32), `cap_last_cap`, `pid_max`, `tainted`, System V IPC의 한도(`sem`, `shmmax`, `shmall`, `shmmni`, `msgmax`, `msgmnb`, `msgmni`), 열 때마다 새 값을 주는 `random/uuid`, `fs/`의 `nr_open`, `pipe-max-size`, `net/core/somaxconn`, `net/ipv4/ip_local_port_range`다. `/proc/net/dev`는 두 인터페이스를 보이되 커널이 세지 않는 계수는 0이다. `/proc/filesystems`는 커널이 가진 파일 시스템 종류다. `/proc/cpuinfo`는 읽는 프로그램의 기계에 따라 다르다. riscv64 프로그램(ELF)에는 riscv64 Linux의 형식으로 에뮬레이터의 hart를 보인다(`processor`, `hart`, `isa`는 `rv64imafdc`, `mmu`는 `sv39`). 그 밖의 프로그램에는 커널이 도는 기계(WebAssembly)를 보인다. `/proc/<pid>/maps`와 `mem`은 주소 공간을 가진 실행기가 답한다(6.15절). 매핑된 범위가 줄마다 있고 힙은 `[heap]`, 주 스레드의 스택은 `[stack]`, 파일 매핑은 파일의 이름과 오프셋이 붙는다. 이 기계에는 페이지 보호가 없어서 파일이 아닌 범위는 `rwxp`, 예약만 된 범위는 `---p`다. riscv64가 아닌 프로그램의 `maps`는 Linux의 커널 스레드처럼 빈 파일로 읽힌다. `auxv`는 없다.
 
 부팅이 씨앗(seed)으로 만드는 것은 `/etc`의 `passwd`, `group`, `hosts`, `hostname`, `resolv.conf`, `os-release`, `/usr/share/zoneinfo/UTC`를 가리키는 `/etc/localtime`, 그리고 `/bin`, `/usr/bin`, `/root`, `/home/user`, `/workspace`(uid 1000 소유)다(`crates/system-core/src/vfs/seed.rs`). 프로그램은 호스트가 `Kernel::install_program`으로 `/bin`과 `/usr/bin`에 둔다. 그 이름에 이미 무언가 있으면 그대로 둔다. root가 놓은 배포판의 파일이나 링크가 내장 프로그램과 이름이 같으면 디스크에 있는 것, 곧 배포판의 것이 돈다.
 
@@ -321,7 +321,7 @@ PTY는 커널의 파일 종류다. `/dev/ptmx`를 열면 마스터가 생기고 
 
 ### 6.8 시그널
 
-Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigtimedwait`, 프로세스 그룹과 세션으로의 전달을 구현한다. 처리기가 등록된 시그널이 재운 호출에 오면 커널이 그 호출을 `EINTR`로 끝내고, 이미 옮긴 바이트가 있으면 그 수를 돌려준다. 기본 동작이 종료인 시그널이면 프로세스를 끝낸다. JS에서 시그널이 처리기에 닿는 방식은 8.4절에 있다. 커널은 코어 파일을 쓰지 않는다.
+Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigtimedwait`, 프로세스 그룹과 세션으로의 전달을 구현한다. 처리기가 등록된 시그널이 재운 호출에 오면 커널이 그 호출을 `EINTR`로 끝내고, 이미 옮긴 바이트가 있으면 그 수를 돌려준다. 기본 동작이 종료인 시그널이면 프로세스를 끝낸다. JS에서 시그널이 처리기에 닿는 방식은 8.4절에 있다. 기본 동작이 코어인 시그널에는 riscv64 프로그램이 코어를 남길 수 있다(6.15절).
 - `sigqueue`(`rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `siginfo`를 준 `pidfd_send_signal`)는 보내는 쪽이 만든 `siginfo`를 그대로 싣는다. 다른 프로세스에는 `si_code`가 음수이고 `SI_TKILL`이 아닐 때만 보낼 수 있다(`EPERM`). `kill`이나 커널이 보낸 것처럼 꾸밀 수 있는 것은 자신에게 보낼 때뿐이다. 실시간 시그널은 보낸 수만큼 순서대로 쌓이고 표준 시그널은 하나만 남는다. 받는 프로세스에 쌓인 수가 보내는 쪽의 `RLIMIT_SIGPENDING`에 이르면 `EAGAIN`이다. signalfd는 값을 `ssi_int`와 `ssi_ptr`로 알린다.
 
 - 임대(`F_SETLEASE`, `syscall/lease.rs`): 읽기 임대는 아무도 쓰려고 열지 않은 파일에, 쓰기 임대는 혼자 연 파일에 준다. 어긋나게 여는 쪽은 임대를 가진 쪽이 `SIGIO`를 받고 내놓을 때까지 기다린다. `O_NONBLOCK`이면 `EAGAIN`이다. `/proc/sys/fs/lease-break-time`초(45)가 지나면 커널이 거둔다.
@@ -480,7 +480,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - 닫히면 기다리던 연산은 버려진다. 태스크가 끝나면 그 태스크가 제출한 연산도 버려진다.
 - 검증: 커널 테스트(`tests/uring.rs`), 시스템 콜을 직접 부르는 픽스처(`threads uring`, Linux의 출력과 비교), Alpine 루트에서 gcc로 liburing에 링크한 프로그램(`elf-root.test.ts`).
 
-### 6.15 ptrace
+### 6.15 ptrace, gdb, 코어 덤프
 
 `ptrace`, `process_vm_readv`, `process_vm_writev`가 있다(`syscall/ptrace.rs`, `task/ptrace.rs`, ELF 호스트의 `elf/trace.ts`). Alpine의 `strace`와 `gdb`가 그대로 돈다. 대상은 riscv64 프로그램이다.
 
@@ -511,11 +511,19 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - 추적자가 끝나면 추적은 풀리고, `EXITKILL`이 있으면 대상이 `SIGKILL`로 끝난다.
 - `/proc/<pid>/status`에 `TracerPid`와 `t (tracing stop)`이 보인다.
 
+**코어 덤프.** 기본 동작이 코어인 시그널로 프로그램이 끝나면 ELF 코어를 남긴다(`task/coredump.rs`, `syscall/coredump.rs`, `elf/core.ts`). `RLIMIT_CORE`의 기본값은 0이므로 `ulimit -c`로 올려야 한다. 한도가 4096보다 작거나 `PR_SET_DUMPABLE`이 0이거나 `core_pattern`이 비었으면 남기지 않는다.
+
+- 커널에는 메모리도 레지스터도 없으므로 프로세스를 바로 끝내지 않는다. 모든 스레드가 추적받는 스레드처럼 레지스터를 들고 `nuriteo_trace`에 와서 멈춘다. 다 모이면 시그널을 받은 스레드의 호스트가 답으로 "코어를 써라"를 받고, `nuriteo_core`로 파일과 커널이 아는 노트를 받아 메모리를 쓴 뒤 알린다. 그때 프로세스가 끝나고 상태에 코어 비트(`WCOREDUMP`, `CLD_DUMPED`)가 선다. 쓰지 못했으면 비트가 없다.
+- `SIGKILL`은 덤프를 기다리지 않는다. 5초 안에 오지 않는 스레드와 끊을 수 없는 일(`fork`)을 하는 스레드는 빼고 쓴다.
+- 이름은 `/proc/sys/kernel/core_pattern`(기본값 `core`)과 `core_uses_pid`를 따른다. `%p %P %i %I %u %g %d %s %t %h %e %f %E %c %%`를 안다. 파일은 프로세스의 권한으로 만들고, 있던 것은 지우고 새로 만든다.
+- 노트는 스레드마다 `NT_PRSTATUS`와 `NT_FPREGSET`, 그리고 `NT_PRPSINFO`, `NT_SIGINFO`, `NT_AUXV`, `NT_FILE`이다. 무엇을 쓸지는 `/proc/<pid>/coredump_filter`가 정하고, 기본값(`0x33`)이면 프로세스의 메모리만 쓴다. 바꾸지 않은 파일 매핑은 주소만 남고 디버거가 `NT_FILE`의 파일에서 읽는다. 프로그램이 `MADV_DONTDUMP`로 뺀 메모리(비밀 키 따위)는 내용이 들어가지 않고, `fork`한 자식에서도 그렇다.
+- 0인 페이지는 구멍이다. `/tmp`처럼 메모리에 있는 파일 시스템은 구멍을 두지 않으므로, 4 MiB가 넘게 이어지는 0은 주소만 남긴다. Linux의 코어에서는 0으로 읽히는 자리다.
+- `core_pattern`이 `|`로 시작하면(프로그램에 넘기는 것) 코어를 남기지 않는다. 다른 프로세스와 나누는 메모리(`elf/window.ts`)도 들어가지 않는다. Linux의 기본값은 이름 없는 공유 메모리를 넣는다. riscv64가 아닌 프로그램은 코어를 남기지 않는다.
+
 **없는 것과 Linux와 다른 것.**
 
 - `PTRACE_SINGLESTEP`은 `EIO`다. riscv64 Linux에도 없다. `GETREGS`와 `PEEKUSER`도 `EIO`다.
 - `PTRACE_O_TRACESECCOMP`는 `EINVAL`이다. `strace --seccomp-bpf`는 필터 없이 돈다고 알리고 그대로 간다.
-- 코어 덤프는 아직 쓰지 않는다.
 - gdb의 `catch syscall`은 gdb가 riscv64에서 지원하지 않는다. 하드웨어 감시점도 없다.
 - 스레드 정보는 `libthread_db` 없이 본다. gdb는 스레드를 `LWP`로 부르고, 스레드 지역 변수는 읽지 못한다.
 - riscv64가 아닌 프로그램(내장 명령, Node, WASI)은 추적할 수 없다(`EPERM`).
@@ -524,7 +532,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - `vfork`의 부모는 자식을 기다리지 않으므로 `VFORK_DONE`이 바로 온다.
 - `process_vm_writev`는 읽기 전용 쪽에도 쓴다.
 
-검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`), 픽스처(`threads ptrace`와 `threads breakpoint`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`)와 `gdb`(중단점, `bt`, 변수를 읽고 바꾸기, `next`, `step`, `finish`, 다른 스레드가 바꾸는 변수의 `watch`, 도는 프로세스에 `-p`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
+검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`, `coredump.rs`), 픽스처(`threads ptrace`와 `threads breakpoint`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`)와 `gdb`(중단점, `bt`, 변수를 읽고 바꾸기, `next`, `step`, `finish`, 다른 스레드가 바꾸는 변수의 `watch`, 도는 프로세스에 `-p`, 코어 덤프의 `bt`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
 
 ## 7. 전송
 
@@ -802,7 +810,7 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고, `vite build`가 호스�
 - **트랩.** 부모가 `trap 'cmd' INT`를 걸면 dash의 하위 셸은 `SIGINT`가 기본 동작이라 곧바로 끝나고, 부모의 트랩이 그 뒤에 한 번 돈다. bash의 하위 셸은 자식을 기다린다. `trap '' INT`로 무시한 신호는 하위 셸과 자식에서도 무시된다. 시작할 때 무시된 신호는 비대화형 셸에서 트랩으로 바꿀 수 없다.
 - **비동기 목록.** 작업 제어가 없으면 `SIGINT`와 `SIGQUIT`를 무시한다. dash는 그 자식도 무시하고, bash는 복합 명령이 실행하는 자식을 기본 동작으로 되돌린다. `wait`는 트랩이 걸린 신호에 128+N으로 돌아온다.
 - **내장 명령만 도는 루프.** 시스템 콜이 없어도 셸이 매 반복과 매 파이프라인 앞에서 신호 칸을 확인하므로 `while :; do :; done`도 `SIGINT`로 끝난다.
-- **대화형 셸의 보고.** 포그라운드 작업이 `SIGINT`로 죽었을 때만 줄을 바꾼다. 신호를 잡고 130으로 끝난 작업에는 줄을 바꾸지 않는다. 그 밖의 신호는 bash처럼 `Killed`, `Terminated`, `Segmentation fault` 따위를 출력하고 `SIGPIPE`는 출력하지 않는다. 커널이 코어 파일을 쓰지 않으므로 `(core dumped)`는 붙이지 않는다. 백그라운드 작업은 `Done`, `Exit N`, 신호 이름으로 보고한다.
+- **대화형 셸의 보고.** 포그라운드 작업이 `SIGINT`로 죽었을 때만 줄을 바꾼다. 신호를 잡고 130으로 끝난 작업에는 줄을 바꾸지 않는다. 그 밖의 신호는 bash처럼 `Killed`, `Terminated`, `Segmentation fault` 따위를 출력하고 `SIGPIPE`는 출력하지 않는다. 프로그램이 코어를 남겼어도 `(core dumped)`는 붙이지 않는다. 백그라운드 작업은 `Done`, `Exit N`, 신호 이름으로 보고한다.
 - **터미널 설정과 행업.** 대화형 셸은 줄을 읽기 전마다 지금의 터미널 설정을 저장한다(readline과 같다). 정상으로 끝난 포그라운드 작업이 바꾼 설정은 셸의 설정이 되고, 멈추거나 시그널로 죽은 작업 뒤에는 셸의 설정을 되돌린다(bash의 `wait_for`와 같다). 그래서 `stty tostop`이 다음 줄에도 남는다. 터미널이 끊기면 셸은 bash 5.2처럼 한다. 프롬프트에서 끊기면 모든 작업에 `SIGHUP`을 보내고 멈춘 작업에는 `SIGCONT`도 보낸다. 명령이 도는 중에 끊기면 실행 중인 백그라운드 작업은 건드리지 않는다. 어느 쪽이든 멈춘 작업에는 `SIGTERM`과 `SIGCONT`를 보내고, `EXIT` 트랩을 돌린 뒤 `SIGHUP`으로 죽는다. 커널은 Linux처럼 세션 리더가 끊긴 터미널의 포그라운드 그룹을 기억했다가, 리더가 끝날 때 그 그룹에 `SIGHUP`과 `SIGCONT`를 보낸다(`tty_old_pgrp`, 대조 스크립트 `pty_hangup_jobs`). bash는 Debian bookworm의 `script`로 띄운 pty에서 같은 순서로 대조했다(2026-12-13, 실측). 비대화형 셸의 `set -m`은 아직 작업 제어를 켜지 않는다. dash와 bash는 켠다.
 
 ### 8.9 코어 유틸리티
