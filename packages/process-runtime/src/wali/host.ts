@@ -225,12 +225,7 @@ export class Wali {
     this.#module = module;
     this.#arena = new Arena(
       {
-        // After another thread grew the memory, `buffer` here may still be the one before, and
-        // the arena would hand out pages twice. Growing by nothing takes the one of now.
-        size: () => {
-          memory.grow(0);
-          return memory.buffer.byteLength;
-        },
+        size: () => memory.buffer.byteLength,
         grow: (pages) => {
           try {
             memory.grow(pages);
