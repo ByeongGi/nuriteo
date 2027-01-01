@@ -33,15 +33,21 @@ export type StorageConfig =
   | { readonly kind: "memory" };
 
 /**
- * The outbound relay (design 9.1): guest connections outside the kernel become browser `fetch`es
- * under `policy`. `native` is node-native.wasm, whose llhttp reads the guest's requests. Without
+ * The outbound relays (design 9.1): guest connections outside the kernel become browser `fetch`es
+ * under `policy`, or go through the network gateway when there is one. `native` is node-native.wasm, whose llhttp reads the guest's requests. Without
  * a network config, outbound connects fail with ENETUNREACH.
  */
 export type NetworkConfig = {
-  readonly native: WebAssembly.Module;
+  /** Without it the gateway is the only way out. */
+  readonly native?: WebAssembly.Module;
   readonly policy?: Partial<RelayPolicy>;
   /** A port to the shared package cache (net/package-cache.ts), transferred with `boot`; registry tarballs come from it. */
   readonly packageCache?: MessagePort;
+  /**
+   * A port to a network gateway (net/gateway-wire.ts), transferred with `boot`: it carries the
+   * guest's TCP connections, UDP datagrams and name lookups to real addresses.
+   */
+  readonly gateway?: MessagePort;
 };
 
 /** Messages to the kernel worker. Each but `panic` gets exactly one `reply` with its `id`. */
@@ -216,26 +222,30 @@ function allowEntries(value: unknown): readonly AllowEntry[] {
   });
 }
 
+function optionalPort(record: Fields, key: string): MessagePort | undefined {
+  const port = record[key];
+  if (port === undefined) return undefined;
+  if (typeof port !== "object" || port === null || typeof (port as MessagePort).postMessage !== "function")
+    throw new TypeError(`${key} needs a transferred MessagePort`);
+  return port as MessagePort;
+}
+
 /** A policy from the page with DEFAULT_POLICY's value for each field it leaves out. */
 function networkConfig(value: unknown): NetworkConfig & { readonly policy: RelayPolicy } {
   const record = fields(value);
   const { native } = record;
-  if (!(native instanceof WebAssembly.Module)) throw new TypeError("network needs node-native.wasm compiled");
-  const packageCache = record["packageCache"];
-  if (
-    packageCache !== undefined &&
-    (typeof packageCache !== "object" ||
-      packageCache === null ||
-      typeof (packageCache as MessagePort).postMessage !== "function")
-  )
-    throw new TypeError("packageCache needs a transferred MessagePort");
+  const gateway = optionalPort(record, "gateway");
+  const packageCache = optionalPort(record, "packageCache");
+  if (native === undefined ? gateway === undefined : !(native instanceof WebAssembly.Module))
+    throw new TypeError("network needs node-native.wasm compiled, or a gateway");
   const policy = record["policy"] === undefined ? {} : fields(record["policy"]);
   const relay = policy["serverRelay"] === undefined ? undefined : fields(policy["serverRelay"]);
   if (relay !== undefined && typeof relay["endpoint"] !== "string")
     throw new TypeError("serverRelay needs an endpoint URL");
   return {
-    native,
-    ...(packageCache === undefined ? {} : { packageCache: packageCache as MessagePort }),
+    ...(native instanceof WebAssembly.Module ? { native } : {}),
+    ...(packageCache === undefined ? {} : { packageCache }),
+    ...(gateway === undefined ? {} : { gateway }),
     policy: {
       allow: policy["allow"] === undefined ? DEFAULT_POLICY.allow : allowEntries(policy["allow"]),
       methods:

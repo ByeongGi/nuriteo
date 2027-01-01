@@ -557,6 +557,47 @@ const ROOT_PACKAGES = {
     file: "go-1.22.10-r0.apk",
     sha256: "0cca7f3c40b9adb15053a3372d73f4e6076705a67fc8397eb71b0c44beb6f2d6",
     community: true
+  },
+  "ca-certificates-bundle": {
+    file: "ca-certificates-bundle-20261020-r0.apk",
+    sha256: "cdd7253e595b6e2d6a42317a5e50123636f7f80dee0bef34fdd6cbfd2479fcea"
+  },
+  libunistring: {
+    file: "libunistring-1.2-r0.apk",
+    sha256: "31059699024ed3e07223374859607cf4499e5905879bc8bc1ec9bf1ac14f655d"
+  },
+  libidn2: {
+    file: "libidn2-2.3.7-r0.apk",
+    sha256: "08dc787ad4b877b7fa399d0c56d6b2532263ace9d2c4b719630012e4faf1e27c"
+  },
+  libpsl: {
+    file: "libpsl-0.21.5-r1.apk",
+    sha256: "f0a88fa8cc90e04dead990a159f33669c4ad84311e344af020f736b91ffac64d"
+  },
+  libcurl: {
+    file: "libcurl-8.14.1-r2.apk",
+    sha256: "28a22315b90983dc25e98722b2dfe0436c6213830b1bce5efe1e3f70c795275f"
+  },
+  curl: {
+    file: "curl-8.14.1-r2.apk",
+    sha256: "64720908163d7d13334dde05386de5fd9e2c90b6b0dbb20b65206ac7e9e9ee5a"
+  },
+  "py3-parsing": {
+    file: "py3-parsing-3.1.2-r1.apk",
+    sha256: "509a19b7f2e611a3c4dace6c66063a5ebd64cad1f9ec73a83ccb43b41c661160"
+  },
+  "py3-packaging": {
+    file: "py3-packaging-24.0-r1.apk",
+    sha256: "c7848a3c7f832d64a0bb8bcfcf9a8ca6e2ba09f99c38c4f60fe08ea5f43fe1f8"
+  },
+  "py3-setuptools": {
+    file: "py3-setuptools-70.3.0-r0.apk",
+    sha256: "08086211e2f269a2c4e3673a7ee435a37cd20b75c828fac035f94d3109dd13d8"
+  },
+  "py3-pip": {
+    file: "py3-pip-24.0-r2.apk",
+    sha256: "711cde030665b3ab84c462d8ea4a3c16915062bdba39dd9ab61fe9d36b4c6431",
+    community: true
   }
 } as const;
 
@@ -711,6 +752,46 @@ export const SERVER_ROOT: readonly RootPackage[] = [
   "mariadb-common",
   "mariadb-client",
   "mariadb"
+];
+
+/** curl, git with its network helpers, and pip with Python: programs that talk to servers elsewhere. */
+export const NETWORK_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  "zlib",
+  "zstd-libs",
+  "libcrypto3",
+  "libssl3",
+  "ca-certificates-bundle",
+  "brotli-libs",
+  "c-ares",
+  "nghttp2-libs",
+  "libunistring",
+  "libidn2",
+  "libpsl",
+  "libcurl",
+  "curl",
+  "libexpat",
+  "pcre2",
+  "git",
+  "libbz2",
+  "libffi",
+  "gdbm",
+  "xz-libs",
+  "mpdecimal",
+  "libgcc",
+  "libstdc++",
+  "ncurses-terminfo-base",
+  "libncursesw",
+  "libpanelw",
+  "readline",
+  "sqlite-libs",
+  "python3",
+  "py3-parsing",
+  "py3-packaging",
+  "py3-setuptools",
+  "py3-pip"
 ];
 
 /** The Go toolchain on the shell and the C library; it needs no C compiler to build Go alone. */
