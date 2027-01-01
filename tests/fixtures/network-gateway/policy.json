@@ -1,0 +1,77 @@
+{
+  "rules": {
+    "valid": [
+      "public:443", "public:*", "example.com:443", "*.example.com:80", "a_b.example:1", "localhost:80",
+      "192.168.1.0/24:5432", "10.0.0.1:22", "10.0.0.0/8:8000-8010", "[fd00::/8]:22", "[::1]:3000", "[fc00::/7]:*"
+    ],
+    "invalid": [
+      "", "public", "public:", ":443", "public:0", "public:65536", "public:443-80", "public:80,443", "public:http",
+      "Example.com:443", "example.com.:443", "*:443", "*.*.example.com:443", "exa mple.com:443", "-a.example:1",
+      "https://example.com:443", "user@example.com:443", "0.0.0.0/0:443", "0.0.0.0/7:443", "[::/0]:443", "[::/6]:443",
+      "::1:80", "fd00::/8:22", "[10.0.0.1]:80", "[example.com]:80", "10.0.0.1/33:80", "10.0.0.256:80", "10.0.0:80",
+      "2130706433:80", "10.0.0.0/8/8:80", "[::ffff:10.0.0.1]:80", "[fd00::/129]:1"
+    ]
+  },
+  "public": {
+    "yes": [
+      "1.1.1.1", "8.8.8.8", "9.255.255.255", "11.0.0.0", "100.63.255.255", "100.128.0.0", "126.255.255.255",
+      "169.253.255.255", "172.15.255.255", "172.32.0.0", "192.167.255.255", "192.169.0.0", "198.17.255.255",
+      "198.20.0.0", "223.255.255.255", "2606:4700:4700::1111", "2a00:1450::1", "::ffff:8.8.8.8"
+    ],
+    "no": [
+      "0.0.0.0", "0.1.2.3", "10.0.0.1", "100.64.0.1", "100.100.100.200", "100.127.255.255", "127.0.0.1",
+      "127.255.255.254", "168.63.129.16", "169.254.169.254", "172.16.0.1", "172.31.255.255", "192.0.0.192",
+      "192.0.2.1", "192.88.99.1", "192.168.0.1", "198.18.0.1", "198.19.255.255", "198.51.100.1", "203.0.113.1",
+      "224.0.0.1", "239.255.255.255", "240.0.0.1", "255.255.255.255", "::", "::1", "::127.0.0.1", "fe80::1",
+      "fec0::1", "fc00::1", "fd00:ec2::254", "ff02::1", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::1",
+      "100::1", "2001::1", "2001:db8::1", "2002:7f00:1::1", "2002:a9fe:a9fe::", "3fff::1", "4000::1",
+      "::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:10.0.0.1"
+    ]
+  },
+  "connect": [
+    { "what": "a public address by the public rule", "allow": ["public:443"], "address": "1.1.1.1", "port": 443, "refusal": null },
+    { "what": "another port", "allow": ["public:443"], "address": "1.1.1.1", "port": 25, "refusal": "not-allowed" },
+    { "what": "nothing allowed", "allow": [], "address": "1.1.1.1", "port": 443, "refusal": "not-allowed" },
+    { "what": "loopback is not public", "allow": ["public:*"], "address": "127.0.0.1", "port": 80, "refusal": "not-public" },
+    { "what": "cloud metadata", "allow": ["public:*"], "address": "169.254.169.254", "port": 80, "refusal": "not-public" },
+    { "what": "cloud metadata as mapped IPv6", "allow": ["public:*"], "address": "::ffff:169.254.169.254", "port": 80, "refusal": "not-public" },
+    { "what": "a private address", "allow": ["public:*"], "address": "192.168.0.10", "port": 443, "refusal": "not-public" },
+    { "what": "a private address an operator opened", "allow": ["192.168.0.0/24:443"], "address": "192.168.0.10", "port": 443, "refusal": null },
+    { "what": "the same through mapped IPv6", "allow": ["192.168.0.0/24:443"], "address": "::ffff:192.168.0.10", "port": 443, "refusal": null },
+    { "what": "its neighbour", "allow": ["192.168.0.0/24:443"], "address": "192.168.1.10", "port": 443, "refusal": "not-public" },
+    { "what": "its other port", "allow": ["192.168.0.0/24:443"], "address": "192.168.0.10", "port": 22, "refusal": "not-public" },
+    { "what": "a name that was looked up", "allow": ["example.com:443"], "address": "1.1.1.1", "port": 443, "names": ["example.com"], "refusal": null },
+    { "what": "its address without a lookup", "allow": ["example.com:443"], "address": "1.1.1.1", "port": 443, "refusal": "not-allowed" },
+    { "what": "an address another name gave", "allow": ["example.com:443"], "address": "1.1.1.1", "port": 443, "names": ["example.org"], "refusal": "not-allowed" },
+    { "what": "a name below a domain", "allow": ["*.example.com:443"], "address": "1.1.1.1", "port": 443, "names": ["a.b.example.com"], "refusal": null },
+    { "what": "the domain itself is not below it", "allow": ["*.example.com:443"], "address": "1.1.1.1", "port": 443, "names": ["example.com"], "refusal": "not-allowed" },
+    { "what": "a name that only ends alike", "allow": ["*.example.com:443"], "address": "1.1.1.1", "port": 443, "names": ["badexample.com"], "refusal": "not-allowed" },
+    { "what": "an allowed name that turned private (rebinding)", "allow": ["example.com:80"], "address": "127.0.0.1", "port": 80, "names": ["example.com"], "refusal": "not-public" },
+    { "what": "a private name needs its block too", "allow": ["git.corp:443", "10.0.0.0/8:443"], "address": "10.1.2.3", "port": 443, "names": ["git.corp"], "refusal": null },
+    { "what": "a denied block wins over public", "allow": ["public:*"], "deny": ["1.1.1.0/24:*"], "address": "1.1.1.1", "port": 443, "refusal": "denied" },
+    { "what": "a denied block wins over an allowed one", "allow": ["10.0.0.0/8:*"], "deny": ["10.0.0.1:*"], "address": "10.0.0.1", "port": 80, "refusal": "denied" },
+    { "what": "a denial of one port leaves the others", "allow": ["public:*"], "deny": ["public:25"], "address": "1.1.1.1", "port": 443, "refusal": null },
+    { "what": "a denied port", "allow": ["public:*"], "deny": ["public:25"], "address": "1.1.1.1", "port": 25, "refusal": "denied" },
+    { "what": "a denied name", "allow": ["public:443"], "deny": ["evil.example:443"], "address": "1.1.1.1", "port": 443, "names": ["evil.example"], "refusal": "denied" },
+    { "what": "the gateway's own public address", "allow": ["public:*"], "address": "1.1.1.1", "port": 443, "own": true, "refusal": "own-address" },
+    { "what": "its own address an operator opened", "allow": ["1.1.1.1:443"], "address": "1.1.1.1", "port": 443, "own": true, "refusal": null },
+    { "what": "an IPv6 block", "allow": ["[fd00:1::/32]:22"], "address": "fd00:1::5", "port": 22, "refusal": null },
+    { "what": "IPv6 outside its block", "allow": ["[fd00:1::/32]:22"], "address": "fd00:2::5", "port": 22, "refusal": "not-public" }
+  ],
+  "resolve": [
+    { "allow": ["public:443"], "name": "anything.example", "asks": true },
+    { "allow": ["example.com:443"], "name": "example.com", "asks": true },
+    { "allow": ["example.com:443"], "name": "secret.attacker.example", "asks": false },
+    { "allow": ["10.0.0.0/8:443"], "name": "git.corp", "asks": false },
+    { "allow": ["*.example.com:443"], "name": "a.example.com", "asks": true },
+    { "allow": ["public:443"], "deny": ["*.evil.example:*"], "name": "a.evil.example", "asks": false },
+    { "allow": ["public:443"], "deny": ["*.evil.example:25"], "name": "a.evil.example", "asks": true }
+  ],
+  "reveal": [
+    { "allow": ["public:443"], "address": "1.1.1.1", "shown": true },
+    { "allow": ["public:443"], "address": "10.0.0.1", "shown": false },
+    { "allow": ["public:443"], "address": "::ffff:10.0.0.1", "shown": false },
+    { "allow": ["public:443", "10.0.0.0/8:22"], "address": "10.0.0.1", "shown": true },
+    { "allow": ["public:443"], "deny": ["1.1.1.1:*"], "address": "1.1.1.1", "shown": false }
+  ]
+}

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use std::cell::RefCell;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
 
 use system_storage::{FileStore, MemStore};
@@ -14,8 +14,9 @@ use crate::abi::{
 use crate::file::uring::{Done, Entry, Op, Ring, Work};
 use crate::file::{FdTable, OpenFile};
 use crate::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
-use crate::socket::addr::SockAddr;
+use crate::socket::addr::{SockAddr, canonical};
 use crate::socket::net::{Net, Proto};
+use crate::socket::netif::{RELAY_V4, RELAY_V6};
 use crate::socket::queue::Record;
 use crate::socket::{Link, Pending, Phase, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
@@ -332,6 +333,41 @@ impl Kernel {
         }
         self.settle();
         n
+    }
+
+    /// Delivers a UDP datagram that came from `from`, outside the kernel, to the guest's `port`.
+    /// As on a network, it is lost when no socket there takes it or its buffer is full.
+    pub fn net_datagram(&mut self, port: u16, from: SocketAddr, data: &[u8]) {
+        let local = match from {
+            SocketAddr::V4(_) => IpAddr::V4(RELAY_V4),
+            SocketAddr::V6(_) => IpAddr::V6(RELAY_V6),
+        };
+        let receiver = self.net.find(
+            NsKind::Net.boot_ino(),
+            Proto::Udp,
+            SocketAddr::new(local, port),
+            |sock| {
+                sock.remote
+                    .as_ref()
+                    .and_then(SockAddr::inet)
+                    .is_none_or(|peer| canonical(peer) == from)
+            },
+        );
+        let Some(receiver) = receiver else { return };
+        let mut woken = Vec::new();
+        {
+            let mut r = receiver.borrow_mut();
+            if r.rx.bytes() + data.len() > r.opts.rcvbuf as usize {
+                return;
+            }
+            let record = Record::new(data.to_vec(), Some(SockAddr::Inet(from)), Vec::new());
+            r.rx.push(record);
+            r.queues.wake_readers(&mut woken);
+        }
+        for key in woken {
+            self.sys().wake(key);
+        }
+        self.settle();
     }
 
     /// Opens a connection from the host to the guest's TCP listener for `dest`, as a client at
@@ -656,7 +692,7 @@ impl Kernel {
         let asks = matches!(
             number,
             nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
-        );
+        ) || state.resume == Resume::Asked;
         if !op && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
             if asks {
                 self.tasks.trace.withdraw(task);

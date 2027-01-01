@@ -17,6 +17,7 @@
  *   threads mutexes        a priority-inheritance mutex, and a robust one whose owner ends
  *   threads shared         what is written to a shared mapping of a file reaches the file
  *   threads ptrace         a traced child: its calls, registers, memory, signals and fork
+ *   threads breakpoint     a traced child stops at breakpoints its parent plants in its code
  */
 #ifdef __linux__
 #define _GNU_SOURCE
@@ -1977,6 +1978,19 @@ static int own_maps(void) {
   printf("the program's code is there: %s\n", mapping_of((void *)own_maps) == NULL ? "no" : "yes");
   munmap(block, 1 << 20);
   printf("and gone when unmapped: %s\n", mapping_of(block + 4096) == NULL ? "yes" : "no");
+  const char *code = mapping_of((void *)own_maps);
+  printf("and named by its file: %s\n", code != NULL && strstr(code, "/threads") != NULL ? "yes" : "no");
+  int program = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+  const long page = sysconf(_SC_PAGESIZE);
+  char *file = mmap(NULL, 3 * page, PROT_READ, MAP_PRIVATE, program, 0);
+  close(program);
+  munmap(file + page, page);
+  printf("a file it maps, but for the middle:");
+  for (int i = 0; i < 3; i++) {
+    const char *name = mapping_of(file + i * page);
+    printf(" %s", name != NULL && strstr(name, "/threads") != NULL ? "yes" : "no");
+  }
+  printf("\n");
   int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
   struct stat info;
   int stated = fstat(fd, &info);
@@ -3590,6 +3604,161 @@ static int tracing(void) {
   printf("ends by: %d\n", WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
   return 0;
 }
+
+/* Breakpoints: the instruction that traps, and where the program counter is when it did. */
+#if defined(__riscv)
+/* c.ebreak, which fits over an instruction of any length. */
+static const unsigned char breakpoint[] = {0x02, 0x90};
+#define TRAP_NOW() __asm__ volatile(".option push\n.option norvc\nebreak\n.option pop")
+#elif defined(__aarch64__)
+static const unsigned char breakpoint[] = {0x00, 0x00, 0x20, 0xd4};
+#define TRAP_NOW() __asm__ volatile("brk #0")
+#else
+static const unsigned char breakpoint[] = {0xcc};
+#define TRAP_NOW() __asm__ volatile("int3")
+#endif
+
+/*
+ * The first argument of the function `pid` stopped at the start of, which is at `at`, or -1 when
+ * it is not there. The program counter is put there where the machine leaves it past the
+ * breakpoint, and the argument becomes `next`.
+ */
+static long at_breakpoint(pid_t pid, unsigned long at, long next) {
+#if defined(__riscv)
+  unsigned long regs[32];
+  unsigned long *pc = &regs[0], *argument = &regs[10];
+  const unsigned long past = 0;
+#elif defined(__aarch64__)
+  unsigned long regs[34];
+  unsigned long *pc = &regs[32], *argument = &regs[0];
+  const unsigned long past = 0;
+#else
+  struct user_regs_struct regs;
+  unsigned long *pc = (unsigned long *)&regs.rip, *argument = (unsigned long *)&regs.rdi;
+  const unsigned long past = sizeof breakpoint;
+#endif
+  struct iovec set = {&regs, sizeof regs};
+  if (ptrace(PTRACE_GETREGSET, pid, (void *)1, &set) != 0 || *pc != at + past) return -1;
+  long value = (long)*argument;
+  *pc = at;
+  *argument = (unsigned long)next;
+  return ptrace(PTRACE_SETREGSET, pid, (void *)1, &set) == 0 ? value : -1;
+}
+
+/* Whether the signal says where it came from as the machine does. */
+static int says_breakpoint(pid_t pid, unsigned long at) {
+  siginfo_t info;
+  if (ptrace(PTRACE_GETSIGINFO, pid, 0, &info) != 0 || info.si_signo != SIGTRAP) return 0;
+#if defined(__x86_64__)
+  (void)at;
+  return info.si_code == SI_KERNEL;
+#else
+  return info.si_code == TRAP_BRKPT && (unsigned long)info.si_addr == at;
+#endif
+}
+
+static volatile long marked_sum;
+__attribute__((noinline)) static void marked(long value) { marked_sum += value * 3; }
+__attribute__((noinline)) static void marked_too(long value) { marked_sum += value * 5; }
+
+static void breakpoint_child(void) {
+  /* Often enough for a machine that translates code to have translated these. */
+  for (long i = 0; i < 100000; i++) {
+    marked(i);
+    marked_too(i);
+  }
+  marked_sum = 0;
+  ptrace(PTRACE_TRACEME, 0, 0, 0);
+  raise(SIGSTOP);
+  marked(1);
+  marked_too(1);
+  marked(1);
+  _exit((int)marked_sum);
+}
+
+static void leave_by_signal(int signal) { _exit(signal == SIGTRAP ? 5 : 6); }
+
+static int breakpoints(void) {
+  int status = 0;
+  pid_t pid = fork();
+  if (pid == 0) breakpoint_child();
+  printf("stops itself: %d\n", stop_of(pid) == SIGSTOP);
+  unsigned long at = (unsigned long)marked;
+  union {
+    long word;
+    unsigned char bytes[8];
+  } old, planted;
+  errno = 0;
+  old.word = planted.word = ptrace(PTRACE_PEEKTEXT, pid, at, 0);
+  printf("code: %d\n", errno == 0 && memcmp(old.bytes, (void *)at, 8) == 0);
+  memcpy(planted.bytes, breakpoint, sizeof breakpoint);
+  printf("planted: %ld\n", ptrace(PTRACE_POKETEXT, pid, at, planted.word));
+  printf("only there: %d\n", memcmp(old.bytes, (void *)at, 8) == 0);
+  ptrace(PTRACE_CONT, pid, 0, 0);
+  int stop = stop_of(pid);
+  printf("hit: %d, says so: %d\n", stop == SIGTRAP, says_breakpoint(pid, at));
+  printf("called with: %ld\n", at_breakpoint(pid, at, 2));
+  unsigned long floats[128];
+  struct iovec set = {floats, sizeof floats};
+  long got = ptrace(PTRACE_GETREGSET, pid, (void *)2, &set);
+  long put = ptrace(PTRACE_SETREGSET, pid, (void *)2, &set);
+  printf("floating-point registers: %ld %ld\n", got, put);
+  printf("taken away: %ld\n", ptrace(PTRACE_POKETEXT, pid, at, old.word));
+
+  /* The other through the file of the memory, which a page that is only read does not stop. */
+  char name[64];
+  snprintf(name, sizeof name, "/proc/%d/mem", (int)pid);
+  int memory = open(name, O_RDWR | O_CLOEXEC);
+  unsigned long other = (unsigned long)marked_too;
+  ssize_t count = pread(memory, old.bytes, 8, (off_t)other);
+  printf("memory read: %zd %d\n", count, memcmp(old.bytes, (void *)other, 8) == 0);
+  count = pwrite(memory, breakpoint, sizeof breakpoint, (off_t)other);
+  printf("memory written: %d\n", count == (ssize_t)sizeof breakpoint);
+  count = pread(memory, planted.bytes, 8, 8);
+  int failed = errno;
+  printf("nothing there: %zd %d\n", count, failed == EIO);
+  ptrace(PTRACE_CONT, pid, 0, 0);
+  stop = stop_of(pid);
+  printf("hit: %d, says so: %d\n", stop == SIGTRAP, says_breakpoint(pid, other));
+  printf("called with: %ld\n", at_breakpoint(pid, other, 4));
+  lseek(memory, (off_t)other, SEEK_SET);
+  count = write(memory, old.bytes, 8);
+  printf("restored: %zd, now at %d\n", count, lseek(memory, 0, SEEK_CUR) == (off_t)other + 8);
+  ptrace(PTRACE_CONT, pid, 0, 0);
+  waitpid(pid, &status, 0);
+  printf("ends: %d, %d\n", WIFEXITED(status), WEXITSTATUS(status));
+  printf("its memory is gone: %zd\n", pread(memory, old.bytes, 8, (off_t)other));
+  close(memory);
+
+  pid = fork();
+  if (pid == 0) {
+    struct rlimit none = {0, 0};
+    setrlimit(RLIMIT_CORE, &none);
+    TRAP_NOW();
+    _exit(0);
+  }
+  waitpid(pid, &status, 0);
+  printf("with no tracer it ends: %d\n", WIFSIGNALED(status) && WTERMSIG(status) == SIGTRAP);
+  pid = fork();
+  if (pid == 0) {
+    signal(SIGTRAP, leave_by_signal);
+    TRAP_NOW();
+    _exit(0);
+  }
+  waitpid(pid, &status, 0);
+  printf("or a handler runs: %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+
+  /* Its own memory through the file: the code of this program is not written by a store. */
+  memory = open("/proc/self/mem", O_RDWR | O_CLOEXEC);
+  marked_sum = 0;
+  long seven = 7;
+  count = pwrite(memory, &seven, sizeof seven, (off_t)(unsigned long)&marked_sum);
+  printf("its own: %zd %ld\n", count, marked_sum);
+  count = pread(memory, &seven, 4, (off_t)at);
+  printf("its own code: %zd %d\n", count, memcmp(&seven, (void *)at, 4) == 0);
+  close(memory);
+  return 0;
+}
 #endif
 
 int main(int argc, char **argv) {
@@ -3695,6 +3864,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "together") == 0) return shared_memory();
   if (strcmp(mode, "order") == 0) return store_order();
   if (strcmp(mode, "ptrace") == 0) return tracing();
+  if (strcmp(mode, "breakpoint") == 0) return breakpoints();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

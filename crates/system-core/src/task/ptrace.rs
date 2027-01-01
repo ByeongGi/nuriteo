@@ -47,8 +47,11 @@ pub(crate) mod event {
 pub(crate) const REGS: usize = 528;
 /// The most bytes one request reads.
 pub(crate) const READ_MAX: usize = 1 << 16;
-/// The most bytes one request writes: what the reply of `nuriteo_trace` has room for.
+/// The most bytes a runner is given to write at once: what the reply of `nuriteo_trace` has room
+/// for. A longer request goes to it in pieces.
 pub(crate) const WRITE_MAX: usize = 4096;
+/// The most bytes a runner answers with: the lines of `/proc/<pid>/maps` can be many.
+pub(crate) const ANSWER_MAX: usize = 1 << 19;
 
 /// What an interrupted call returns for its runner to start it again: with a handler that has
 /// `SA_RESTART` or none, only without a handler, and the same for a sleep, which goes on with
@@ -131,12 +134,26 @@ pub(crate) struct Mail {
     pub(crate) work: MailWork,
     /// Its runner has it.
     sent: bool,
+    /// Bytes of a write that are written.
+    done: usize,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum MailWork {
     Read(usize),
     Write(Vec<u8>),
+    /// The lines of its `/proc/<pid>/maps`, or of `smaps` at address 1.
+    Maps,
+}
+
+impl Mail {
+    /// The piece of a write its runner is at.
+    fn piece(&self) -> &[u8] {
+        match &self.work {
+            MailWork::Write(data) => &data[self.done..data.len().min(self.done + WRITE_MAX)],
+            MailWork::Read(_) | MailWork::Maps => &[],
+        }
+    }
 }
 
 /// A call that was interrupted for the thread to stop, and goes on where it was when its runner
@@ -162,6 +179,12 @@ pub(crate) struct Desk {
     suspended: Option<Suspended>,
     /// The flags of the `clone` it is about to make.
     cloning: Option<u32>,
+    /// Its process ends when its core is written.
+    called: bool,
+    /// Its runner is in `nuriteo_trace`: the thread does nothing.
+    here: bool,
+    /// The signal its tracer let through that ends its process.
+    fatal: Option<Siginfo>,
 }
 
 /// A thread that ended before its process did and whose tracer has not waited for it.
@@ -203,11 +226,36 @@ pub(crate) enum Next {
         addr: u64,
         data: Vec<u8>,
     },
+    /// Write the core of the process.
+    Dump,
+    /// Say what is mapped, with what `smaps` tells of it when `kind` is 1.
+    Maps {
+        kind: u64,
+    },
     /// The process ended.
     Gone,
 }
 
+impl Desk {
+    /// Whether its registers are known and stay as they are.
+    pub(crate) fn is_here(&self) -> bool {
+        self.here && !self.regs.is_empty()
+    }
+}
+
 impl Trace {
+    /// Has `task` come with its registers.
+    pub(crate) fn call_in(&mut self, task: TaskId) {
+        self.desks.entry(task).or_default().called = true;
+    }
+
+    /// The runner of `task` came to `nuriteo_trace`, or leaves it.
+    pub(crate) fn set_here(&mut self, task: TaskId, here: bool) {
+        if let Some(desk) = self.desks.get_mut(&task) {
+            desk.here = here;
+        }
+    }
+
     pub(crate) fn is_idle(&self) -> bool {
         self.desks.is_empty()
     }
@@ -273,6 +321,7 @@ impl Trace {
     fn tidy(&mut self, task: TaskId) {
         if self.desks.get(&task).is_some_and(|desk| {
             desk.tracee.is_none()
+                && !desk.called
                 && desk.mail.is_empty()
                 && desk.steps.is_empty()
                 && desk.resumed.is_none()
@@ -358,6 +407,7 @@ impl Sys<'_> {
             return false;
         };
         !desk.mail.is_empty()
+            || self.tasks.dump_of(task).is_some()
             || desk.tracee.as_ref().is_some_and(|tracee| tracee.trap)
             || desk.tracee.is_some()
                 && (!desk.steps.is_empty() || self.deliverable(task).next().is_some())
@@ -384,6 +434,7 @@ impl Sys<'_> {
                 addr,
                 work,
                 sent: false,
+                done: 0,
             });
         self.nudge(task);
     }
@@ -402,8 +453,17 @@ impl Sys<'_> {
         let Some(desk) = self.tasks.trace.desk_mut(task) else {
             return;
         };
-        if desk.mail.front().is_none_or(|mail| !mail.sent) {
+        let Some(mail) = desk.mail.front_mut().filter(|mail| mail.sent) else {
             return;
+        };
+        let mut data = data;
+        if let MailWork::Write(all) = &mail.work {
+            let whole = data.len() == mail.piece().len();
+            mail.done += data.len();
+            if whole && mail.done < all.len() {
+                return;
+            }
+            data = vec![0; mail.done];
         }
         let mail = desk.mail.pop_front().expect("checked above");
         self.reply_to(mail.from, data);
@@ -425,7 +485,7 @@ impl Sys<'_> {
         desk.dirty = false;
         // One held back from before the thread replaced its image has no runner to serve it.
         for mail in &mut desk.mail {
-            mail.sent = false;
+            (mail.sent, mail.done) = (false, 0);
         }
         match op {
             1 => desk.steps.push_back(Step::Entry),
@@ -469,12 +529,21 @@ impl Sys<'_> {
                 let addr = mail.addr;
                 return match &mail.work {
                     MailWork::Read(len) => Next::Read { addr, len: *len },
-                    MailWork::Write(data) => Next::Write {
-                        addr,
-                        data: data.clone(),
+                    MailWork::Write(_) => Next::Write {
+                        addr: addr.wrapping_add(mail.done as u64),
+                        data: mail.piece().to_vec(),
                     },
+                    MailWork::Maps => Next::Maps { kind: addr },
                 };
             }
+            if self.tasks.dump_of(task).is_some() {
+                return if self.all_in(task) {
+                    Next::Dump
+                } else {
+                    Next::Wait
+                };
+            }
+            let desk = self.tasks.trace.desk_mut(task).expect("found above");
             if desk.tracee.as_ref().is_some_and(|t| t.halt.is_some()) {
                 return Next::Wait;
             }
@@ -497,8 +566,14 @@ impl Sys<'_> {
 
     fn step(&mut self, task: TaskId, step: Step) {
         if let Step::Die(signal) = step {
+            let fatal = self
+                .tasks
+                .trace
+                .desk_mut(task)
+                .and_then(|desk| desk.fatal.take());
+            let sent = fatal.unwrap_or_else(|| info(signal, 0, 0, 0));
             if let Some(pid) = self.tasks.pid_of(task) {
-                self.exit(pid, ExitStatus::Signaled(signal));
+                self.die(pid, task, signal, sent);
             }
             return;
         }
@@ -693,6 +768,9 @@ impl Sys<'_> {
                 DefaultAction::Stop => self.stop(pid, signal),
                 DefaultAction::Terminate | DefaultAction::Core => {
                     self.push_front(task, Step::Die(signal));
+                    if let Some(desk) = self.tasks.trace.desk_mut(task) {
+                        desk.fatal = Some(sent);
+                    }
                     let asked = self
                         .tasks
                         .trace

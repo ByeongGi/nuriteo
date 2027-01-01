@@ -6,7 +6,6 @@
     "shmat-address": "`shmat` places a segment in the window of shared memory, not at an address the program chooses",
     "c-library": "the C library's answer, without the kernel: musl 1.2.5 as zig builds it. `posix_fadvise` returns -1, `sigtimedwait` begins again after a signal, the `sched_*` calls it does not have, `fchmod` and `chmod` through `/proc/self/fd`, `readlink` with no room, `realpath` of an unreachable directory, `sbrk`, `pathconf`, `gethostname`, `mq_notify` and `sendmsg` with addresses of nothing, `mq_open` of an empty name, `nftw` that reports a file again by another link",
     "ptrace": "pid 1 of the machine is the kernel's own and no program: it cannot be traced",
-    "core-dumps": "nothing dumps core: the bit in the wait status is never set, and there is no `core_pattern`",
     "loop-devices": "loop devices are read-only and are not in `/sys/block`: a test that prepares a filesystem on one cannot",
     "clone-kinds": "a child is a thread, or a process with copies of all it has: `clone` shares no memory, descriptors or working directory between processes",
     "settings": "settings under `/proc/sys` that are not there, for nothing in the kernel would go by them: the tag of an interface, the limits of keys, and the levels of a console the kernel does not write to",
@@ -39,7 +38,6 @@
     "every-pid": "asks twice for each of the 4194304 pids there may be, which takes longer than 30 seconds"
   },
   "failures": {
-    "abort/abort01": "core-dumps",
     "bind/bind02": "ports",
     "chmod/chmod09": "c-library",
     "clone/clone02": "clone-kinds",
@@ -81,7 +79,6 @@
     "kcmp/kcmp03": "clone-kinds",
     "keyctl/keyctl02": "settings",
     "keyctl/keyctl05": "modules",
-    "kill/kill11": "core-dumps",
     "linkat/linkat02": "loop-devices",
     "madvise/madvise02": "page-protection",
     "madvise/madvise10": "mapped-files",
@@ -144,9 +141,7 @@
     "statmount/statmount09": "ioctls",
     "syslog/syslog11": "settings",
     "times/times03": "cpu-time",
-    "umount2/umount2_01": "loop-devices",
-    "waitid/waitid10": "core-dumps",
-    "waitpid/waitpid01": "core-dumps"
+    "umount2/umount2_01": "loop-devices"
   },
   "notApplicable": {
     "acct/acct01": "na-options",
@@ -311,7 +306,6 @@
     "lstat/lstat03": "na-filesystems",
     "madvise/madvise06": "na-swap",
     "madvise/madvise07": "na-options",
-    "madvise/madvise08": "na-settings",
     "madvise/madvise09": "na-swap",
     "madvise/madvise11": "na-options",
     "madvise/madvise12": "na-features",

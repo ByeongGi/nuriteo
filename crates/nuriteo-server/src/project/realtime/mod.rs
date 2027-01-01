@@ -37,6 +37,7 @@ use super::ProjectId;
 use super::http_routes::{BrowserHeaders, map_error, parse_owner, parse_project_id, validation};
 use super::http_service::ProjectHttpService;
 use room::{ConnectionId, MemberHandle, MemberIdentity, Room};
+pub(crate) use socket::Credentials;
 
 pub(crate) const REALTIME: &str =
     "/api/v1/workspaces/{owner_type}/{owner_id}/projects/{project_id}/realtime";

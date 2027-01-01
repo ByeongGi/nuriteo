@@ -58,6 +58,8 @@ enum FixedFile {
     Settings(&'static [Setting]),
     /// The open files, 0, and the most there may be.
     FileNr,
+    /// What the file of a core dump is called.
+    CorePattern,
     /// The id given last, which can be set for the next to follow.
     NsLastPid,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
@@ -74,6 +76,9 @@ enum FixedFile {
 pub(crate) enum Change {
     Settings(&'static [Setting]),
     UtsName(usize),
+    CorePattern,
+    /// `coredump_filter` of a process.
+    CoreFilter(Pid),
     LastPid,
     /// A map of the user namespace of a process, and whether `setgroups` is allowed there.
     IdMap(Pid, IdKind),
@@ -160,6 +165,14 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ),
     ("/proc/sys/kernel", None),
     ("/proc/sys/kernel/cap_last_cap", Some(FixedFile::CapLastCap)),
+    (
+        "/proc/sys/kernel/core_pattern",
+        Some(FixedFile::CorePattern),
+    ),
+    (
+        "/proc/sys/kernel/core_uses_pid",
+        Some(FixedFile::Settings(&[Setting::CoreUsesPid])),
+    ),
     ("/proc/sys/kernel/domainname", Some(FixedFile::UtsName(1))),
     ("/proc/sys/kernel/hostname", Some(FixedFile::UtsName(0))),
     (
@@ -401,12 +414,16 @@ pub(crate) enum PidNode {
     /// The address space, which the process's runner has: empty unless the process reads its
     /// own, when its runner says what it holds (`nuriteo_maps`).
     Maps,
+    /// `mem`: the memory itself, which the process's runner reads and writes.
+    Mem,
     /// `smaps`: the same, with what is known of each range.
     Smaps,
     /// `statm`: the memory figures in pages.
     Statm,
     /// `comm`: the name of the process.
     Comm,
+    /// `coredump_filter`: which memory a core dump has.
+    CoredumpFilter,
     /// `timerslack_ns`: how late the timers of the main thread may be.
     Timerslack,
     /// The auxiliary vector the process's runner told of.
@@ -439,10 +456,19 @@ pub(crate) enum PidNode {
 pub(crate) enum TaskFile {
     Dir,
     Comm,
+    Maps,
+    Mem,
     Stat,
+    Status,
 }
 
-const TASK_ENTRIES: [(&[u8], TaskFile); 2] = [(b"comm", TaskFile::Comm), (b"stat", TaskFile::Stat)];
+const TASK_ENTRIES: [(&[u8], TaskFile); 5] = [
+    (b"comm", TaskFile::Comm),
+    (b"maps", TaskFile::Maps),
+    (b"mem", TaskFile::Mem),
+    (b"stat", TaskFile::Stat),
+    (b"status", TaskFile::Status),
+];
 
 const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"cpuinfo", ProcInfo::Cpuinfo),
@@ -454,17 +480,19 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 23] = [
+const PID_ENTRIES: [(&[u8], PidNode); 25] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
     (b"comm", PidNode::Comm),
+    (b"coredump_filter", PidNode::CoredumpFilter),
     (b"cwd", PidNode::Cwd),
     (b"environ", PidNode::Environ),
     (b"exe", PidNode::Exe),
     (b"fd", PidNode::Fds),
     (b"gid_map", PidNode::GidMap),
     (b"maps", PidNode::Maps),
+    (b"mem", PidNode::Mem),
     (b"mountinfo", PidNode::MountInfo),
     (b"mounts", PidNode::Mounts),
     (b"ns", PidNode::Ns),
@@ -567,6 +595,28 @@ impl ProcNode {
         Self::Pid(pid, node)
     }
 
+    pub(crate) fn is_detailed(self) -> bool {
+        matches!(self, Self::Pid(_, PidNode::Smaps))
+    }
+
+    /// The process whose `/proc/<pid>/maps` or `smaps`, or that of a thread, this is.
+    pub(crate) fn maps(self) -> Option<Pid> {
+        match self {
+            Self::Pid(pid, PidNode::Maps | PidNode::Smaps | PidNode::Task(_, TaskFile::Maps)) => {
+                Some(pid)
+            }
+            _ => None,
+        }
+    }
+
+    /// The process whose `/proc/<pid>/mem`, or that of a thread, this is.
+    pub(crate) fn memory(self) -> Option<Pid> {
+        match self {
+            Self::Pid(pid, PidNode::Mem | PidNode::Task(_, TaskFile::Mem)) => Some(pid),
+            _ => None,
+        }
+    }
+
     pub(crate) fn parent(self) -> Self {
         match self {
             Self::Root
@@ -626,19 +676,19 @@ impl ProcNode {
 
     /// What a write to this file changes; `None` for one that takes none.
     pub(crate) fn changes(self) -> Option<Change> {
-        match self {
+        let fixed = match self {
+            Self::Fixed(fixed) => fixed,
+            Self::Pid(pid, PidNode::CoredumpFilter) => return Some(Change::CoreFilter(pid)),
             Self::Pid(pid, PidNode::UidMap) => return Some(Change::IdMap(pid, IdKind::User)),
             Self::Pid(pid, PidNode::GidMap) => return Some(Change::IdMap(pid, IdKind::Group)),
             Self::Pid(pid, PidNode::Setgroups) => return Some(Change::Setgroups(pid)),
             Self::Pid(pid, PidNode::TimensOffsets) => return Some(Change::Clocks(pid)),
-            _ => {}
-        }
-        let Self::Fixed(fixed) = self else {
-            return None;
+            _ => return None,
         };
         match fixed.file()? {
             FixedFile::Settings(settings) => Some(Change::Settings(settings)),
             FixedFile::UtsName(which) => Some(Change::UtsName(which)),
+            FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
             _ => None,
         }
@@ -705,6 +755,7 @@ impl ProcNode {
                 | PidNode::Environ
                 | PidNode::Auxv
                 | PidNode::Maps
+                | PidNode::Mem
                 | PidNode::Smaps
                 | PidNode::Mounts
                 | PidNode::MountInfo
@@ -712,6 +763,7 @@ impl ProcNode {
                 | PidNode::Statm
                 | PidNode::Comm
                 | PidNode::Timerslack
+                | PidNode::CoredumpFilter
                 | PidNode::Status
                 | PidNode::Cgroup
                 | PidNode::UidMap
@@ -719,7 +771,7 @@ impl ProcNode {
                 | PidNode::ProjidMap
                 | PidNode::Setgroups
                 | PidNode::TimensOffsets
-                | PidNode::Task(_, TaskFile::Comm | TaskFile::Stat),
+                | PidNode::Task(..),
             ) => FileType::Regular,
         }
     }
@@ -778,10 +830,12 @@ impl PidNode {
             Self::Statm => 12,
             Self::Comm => 13,
             Self::Timerslack => 0x102,
+            Self::Mem => 0x104,
+            Self::CoredumpFilter => 0x105,
             Self::Ns => 14,
             Self::Cgroup => 15,
-            Self::UidMap => 0x104,
-            Self::GidMap => 0x105,
+            Self::UidMap => 0x10a,
+            Self::GidMap => 0x10b,
             Self::ProjidMap => 0x106,
             Self::Setgroups => 0x107,
             Self::TimensOffsets => 0x108,
@@ -927,6 +981,7 @@ impl Walker<'_> {
             | ProcNode::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::NsLink(_)) => 0o777,
             ProcNode::Pid(_, PidNode::Ns) => 0o511,
             ProcNode::Pid(_, PidNode::Environ | PidNode::Auxv) => 0o400,
+            ProcNode::Pid(_, PidNode::Mem | PidNode::Task(_, TaskFile::Mem)) => 0o600,
             ProcNode::Info(_)
             | ProcNode::Pid(
                 _,
@@ -941,8 +996,9 @@ impl Walker<'_> {
                 | PidNode::Timerslack
                 | PidNode::Status
                 | PidNode::Cgroup
-                | PidNode::Task(_, TaskFile::Comm | TaskFile::Stat),
+                | PidNode::Task(..),
             ) => 0o444,
+            ProcNode::Pid(_, PidNode::CoredumpFilter) => 0o644,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
             ProcNode::Pid(pid, PidNode::Fd(fd)) => self.fd_link_perm(pid, fd),
         };
@@ -1005,9 +1061,14 @@ impl Walker<'_> {
                 if let Some(fixed) = Fixed::child(PROC, name) {
                     return Some(ProcNode::Fixed(fixed));
                 }
-                let pid = Pid::new(self.viewer().named(parse_number(name)?));
-                self.process(pid)?;
-                Some(ProcNode::Pid(pid, PidNode::Dir))
+                let number = self.viewer().named(parse_number(name)?);
+                if self.process(Pid::new(number)).is_some() {
+                    return Some(ProcNode::Pid(Pid::new(number), PidNode::Dir));
+                }
+                // A thread is there by its number too, though it is not listed.
+                let id = TaskId::from_raw(number);
+                let pid = self.tasks.pid_of(id)?;
+                Some(ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)))
             }
             ProcNode::Pid(pid, PidNode::Dir) => {
                 self.process(pid)?;
@@ -1233,6 +1294,7 @@ impl Walker<'_> {
             | PidNode::Auxv
             | PidNode::Fds
             | PidNode::Maps
+            | PidNode::Mem
             | PidNode::Smaps
             | PidNode::Mounts
             | PidNode::MountInfo
@@ -1240,6 +1302,7 @@ impl Walker<'_> {
             | PidNode::Statm
             | PidNode::Comm
             | PidNode::Timerslack
+            | PidNode::CoredumpFilter
             | PidNode::Cgroup
             | PidNode::Tasks
             | PidNode::Task(..)
@@ -1326,6 +1389,10 @@ impl Walker<'_> {
                             + &line("boottime", ns.boottime.get());
                         lines.into_bytes()
                     }
+                    PidNode::CoredumpFilter if process.is_zombie() => Vec::new(),
+                    PidNode::CoredumpFilter => {
+                        format!("{:08x}\n", process.core_filter).into_bytes()
+                    }
                     PidNode::Timerslack => {
                         // Of the main thread, as its `/proc/<pid>` is.
                         let slack = self
@@ -1337,23 +1404,19 @@ impl Walker<'_> {
                     PidNode::Task(id, TaskFile::Comm) => {
                         [self.tasks.comm_of(id).as_slice(), b"\n"].concat()
                     }
-                    PidNode::Task(id, TaskFile::Stat) => match self.tasks.task(id) {
-                        Some(task) => {
-                            let mut facts = self.facts(process, info);
-                            let halted = self
-                                .tasks
-                                .trace
-                                .tracee(id)
-                                .is_some_and(|tracee| tracee.halt.is_some());
-                            facts.state = RunState::of(process, Some(task), halted);
-                            facts.leader = Some(task);
-                            facts.stat_of(id.as_u32()).into_bytes()
-                        }
-                        None => Vec::new(),
-                    },
+                    PidNode::Task(id, file @ (TaskFile::Stat | TaskFile::Status)) => {
+                        let Some(facts) = self.thread_facts(process, id, info) else {
+                            return Vec::new();
+                        };
+                        let text = match file {
+                            TaskFile::Stat => facts.stat_of(id.as_u32()),
+                            _ => facts.status_of(id.as_u32()),
+                        };
+                        text.into_bytes()
+                    }
                     PidNode::Dir
                     | PidNode::Tasks
-                    | PidNode::Task(_, TaskFile::Dir)
+                    | PidNode::Task(_, TaskFile::Dir | TaskFile::Maps | TaskFile::Mem)
                     | PidNode::Cwd
                     | PidNode::Exe
                     | PidNode::Fds
@@ -1361,6 +1424,7 @@ impl Walker<'_> {
                     | PidNode::Ns
                     | PidNode::NsLink(_)
                     | PidNode::Maps
+                    | PidNode::Mem
                     | PidNode::Smaps
                     | PidNode::Mounts
                     | PidNode::MountInfo => Vec::new(),
@@ -1425,6 +1489,7 @@ impl Walker<'_> {
             Some(FixedFile::UtsName(which)) => {
                 name(&self.tasks.spaces_of(self.pid).uts.names.borrow()[which])
             }
+            Some(FixedFile::CorePattern) => name(&self.tasks.core_pattern.get()),
             Some(FixedFile::FileNr) => {
                 let most = self.tasks.settings.get(Setting::FileMax);
                 line(&format!("{}	0	{most}", self.vfs.open_files()))
@@ -1445,6 +1510,24 @@ impl Walker<'_> {
 
     /// Load averages, runnable and total threads, and the last id allocated. The kernel keeps
     /// no run-queue history, so the averages stay at zero, as `sysinfo` reports them.
+    /// The facts of the thread `id` of `process`.
+    fn thread_facts<'a>(
+        &'a self,
+        process: &'a Process,
+        id: TaskId,
+        info: &SystemInfo,
+    ) -> Option<Facts<'a>> {
+        let task = self.tasks.task(id)?;
+        let tracee = self.tasks.trace.tracee(id);
+        let halted = tracee.is_some_and(|tracee| tracee.halt.is_some());
+        Some(Facts {
+            state: RunState::of(process, Some(task), halted),
+            leader: Some(task),
+            tracer: tracee.map(|tracee| tracee.tracer),
+            ..self.facts(process, info)
+        })
+    }
+
     fn facts<'a>(&'a self, process: &'a Process, info: &SystemInfo) -> Facts<'a> {
         let leader = process
             .tasks
@@ -1735,6 +1818,11 @@ impl Facts<'_> {
     /// `/proc/<pid>/status` in Linux 6.12 field order; the `Vm` block is left out for a
     /// zombie, as Linux leaves it out for a task without memory.
     fn status(&self) -> String {
+        self.status_of(self.process.pid.as_u32())
+    }
+
+    /// The lines of `status` for the thread `id` of the process, whose facts these are.
+    fn status_of(&self, id: u32) -> String {
         let process = self.process;
         let pid = self.seen(process.pid);
         let cred = &process.cred;
@@ -1751,7 +1839,7 @@ impl Facts<'_> {
         );
         line("Tgid", &pid);
         line("Ngid", &0);
-        line("Pid", &pid);
+        line("Pid", &self.viewer.number(id));
         line("PPid", &self.seen(process.parent));
         line(
             "TracerPid",
@@ -1794,7 +1882,7 @@ impl Facts<'_> {
             ] {
                 line(key, &kb(value));
             }
-            line("CoreDumping", &0);
+            line("CoreDumping", &u8::from(process.dump.is_some()));
             line("THP_enabled", &0);
         }
         let sigpending = process

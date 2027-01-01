@@ -3,6 +3,7 @@
 pub(crate) mod caps;
 pub(crate) mod cgroup;
 pub(crate) mod control;
+pub(crate) mod coredump;
 pub(crate) mod cpu;
 pub(crate) mod landlock;
 pub(crate) mod ns;
@@ -380,6 +381,8 @@ pub(crate) enum ExitStatus {
     Exited(u8),
     /// Killed by a signal.
     Signaled(Signal),
+    /// Killed by a signal, and its core was written.
+    Dumped(Signal),
 }
 
 impl ExitStatus {
@@ -388,6 +391,7 @@ impl ExitStatus {
         match self {
             Self::Exited(code) => i32::from(code) << 8,
             Self::Signaled(signal) => signal.raw(),
+            Self::Dumped(signal) => signal.raw() | 0x80,
         }
     }
 
@@ -396,6 +400,7 @@ impl ExitStatus {
         match self {
             Self::Exited(code) => (sig::CLD_EXITED.cast_signed(), i32::from(code)),
             Self::Signaled(signal) => (sig::CLD_KILLED.cast_signed(), signal.raw()),
+            Self::Dumped(signal) => (sig::CLD_DUMPED.cast_signed(), signal.raw()),
         }
     }
 }
@@ -461,8 +466,12 @@ pub(crate) struct Process {
     pub(crate) ioprio: u16,
     /// `personality`: kept and inherited.
     pub(crate) personality: u32,
-    /// `PR_SET_DUMPABLE`: kept and reported. No core is dumped either way.
+    /// `PR_SET_DUMPABLE`: whether it may leave a core.
     pub(crate) dumpable: bool,
+    /// `/proc/<pid>/coredump_filter`.
+    pub(crate) core_filter: u32,
+    /// It ends as soon as its core is written.
+    pub(crate) dump: Option<Box<coredump::Dump>>,
     /// `PR_SET_PDEATHSIG`: the signal this process gets when its parent ends.
     pub(crate) parent_death: Option<Signal>,
     /// `PR_SET_CHILD_SUBREAPER`: the process its descendants go to when their parent ends,
@@ -638,6 +647,7 @@ pub(crate) struct Tasks {
     reuses: u32,
     /// The settings of the system under `/proc/sys`.
     pub(crate) settings: Settings,
+    pub(crate) core_pattern: coredump::Pattern,
     /// Ids were given up to the highest, or from one that was asked for, so one that comes
     /// next may still be in use.
     wrapped: bool,
@@ -677,6 +687,7 @@ impl Tasks {
             next: 1,
             reuses: 0,
             settings: Settings::default(),
+            core_pattern: coredump::Pattern::default(),
             wrapped: false,
             unsupported: unsupported::Log::default(),
             trace: ptrace::Trace::default(),
@@ -716,6 +727,8 @@ impl Tasks {
                 ioprio: 0,
                 personality: 0,
                 dumpable: true,
+                core_filter: coredump::FILTER,
+                dump: None,
                 parent_death: None,
                 subreaper: false,
                 no_huge_pages: false,
@@ -862,6 +875,8 @@ impl Tasks {
             ioprio: from.ioprio,
             personality: from.personality,
             dumpable: from.dumpable,
+            core_filter: from.core_filter,
+            dump: None,
             // A child does not inherit it.
             parent_death: None,
             // Nor this: a child of a subreaper is not one.

@@ -4,6 +4,7 @@ pub(crate) mod aio;
 pub(crate) mod arena;
 mod cgroup;
 mod clock;
+mod coredump;
 mod cred;
 mod fanotify;
 mod fd;
@@ -114,8 +115,8 @@ pub(crate) fn dispatch(
         next_id,
         state,
         woken,
-        fifo_wait: None,
-        lease_wait: None,
+        open_wait: None,
+        opening: false,
     };
     // The objects of an IPC namespace that ended since the last call go with it.
     for ended in cx.tasks.ended_ipc() {
@@ -198,6 +199,18 @@ pub(crate) fn dispatch(
         Syscall::Sendmsg(a) => cx.sendmsg(a.fd, &a.msg, a.flags),
         Syscall::Recvfrom(a) => cx.recvfrom(a.fd, a.buf, a.flags, a.src_addr),
         Syscall::Recvmsg(a) => cx.recvmsg(a.fd, a.msg, a.flags),
+        Syscall::Pread64(a) if let Some(pid) = cx.memory_behind(a.fd) => {
+            cx.read_memory(a.fd, pid, &mut [a.buf], Some(a.offset))
+        }
+        Syscall::Preadv(mut a) if let Some(pid) = cx.memory_behind(a.fd) => {
+            cx.read_memory(a.fd, pid, &mut a.iov, Some(a.offset))
+        }
+        Syscall::Pwrite64(a) if let Some(pid) = cx.memory_behind(a.fd) => {
+            cx.write_memory(a.fd, pid, &[a.buf], Some(a.offset))
+        }
+        Syscall::Pwritev(a) if let Some(pid) = cx.memory_behind(a.fd) => {
+            cx.write_memory(a.fd, pid, &a.iov, Some(a.offset))
+        }
         call => cx.immediate(call).map_err(Stop::Fail),
     }
 }
@@ -460,6 +473,7 @@ impl Cx<'_> {
             Syscall::RtSigpending(a) => cx.sigpending(a.set, a.sigsetsize),
             Syscall::Sigaltstack(a) => cx.sigaltstack(a.ss, a.old_ss),
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
+            Syscall::NuriteoCore(a) => cx.core(a.buf),
             Syscall::NuriteoSpawn(a) => cx.spawn(a).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoFork(a) => cx.fork(&a).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
@@ -566,10 +580,11 @@ struct Cx<'k> {
     next_id: &'k mut u64,
     state: &'k mut CallState,
     woken: &'k mut Vec<WaitKey>,
-    /// The named pipe whose other end this call's `open` must wait for.
-    fifo_wait: Option<crate::vfs::InodeId>,
-    /// What the open of a file with a lease waits for.
-    lease_wait: Option<WaitKey>,
+    /// What this call's `open` must wait for: the other end of a named pipe, the holder of a
+    /// lease, or the runner of the process whose `maps` it opens.
+    open_wait: Option<Vec<WaitKey>>,
+    /// The call is an `open` that can wait.
+    opening: bool,
 }
 
 impl Cx<'_> {

@@ -155,6 +155,7 @@ impl ProjectHttpService {
                 cursor: CursorSigner::new(key),
                 content: None,
                 environment: None,
+                network_gateway: None,
                 realtime: Arc::new(crate::project::realtime::RealtimeHub::new(
                     crate::project::realtime::RealtimeLimits::default(),
                 )),

@@ -4,6 +4,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
+use super::socket::relay_ip;
 use super::{CallResult, Cx, Stop, count};
 use crate::abi::{
     Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
@@ -314,21 +315,28 @@ impl Cx<'_> {
             return Err(Errno::EMSGSIZE.into());
         }
         let from = Rc::clone(&sock.borrow().ns);
+        // `None` is the namespace of what is outside the kernel.
         let (ns, route_source) = match from.route(canonical(dest).ip())? {
-            Route::Outside => return Err(Errno::ENETUNREACH.into()),
-            Route::Here(source) => (from.ino, source),
-            Route::There(ns, source) => (ns.ino, source),
+            Route::Outside => {
+                self.outside(sock, dest)?;
+                (None, relay_ip(dest))
+            }
+            Route::Here(source) => (Some(from.ino), source),
+            Route::There(ns, source) => (Some(ns.ino), source),
         };
         if flags & so::MSG_MORE != 0 {
             sock.borrow_mut().begun = Some((dest, data.to_vec()));
             return Ok(count(sent));
         }
         if !sock.borrow().bound {
-            let source = super::socket::as_named(route_source, domain);
+            let any = match domain {
+                Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                Domain::Inet | Domain::Unix | Domain::Netlink => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            };
             let request = crate::socket::net::BindRequest {
                 ns: from.ino,
                 proto: Proto::Udp,
-                addr: SocketAddr::new(source, 0),
+                addr: SocketAddr::new(any, 0),
                 v6only,
                 reuseaddr: false,
                 reuseport: false,
@@ -336,10 +344,6 @@ impl Cx<'_> {
                 ports: self.ephemeral_ports(),
             };
             let port = self.net.bind(sock, request)?;
-            let any = match domain {
-                Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-                Domain::Inet | Domain::Unix | Domain::Netlink => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            };
             let mut s = sock.borrow_mut();
             s.local = Some(SockAddr::Inet(SocketAddr::new(any, port)));
             s.bound = true;
@@ -357,6 +361,10 @@ impl Cx<'_> {
                 local.ip()
             };
             SocketAddr::new(ip, local.port())
+        };
+        let Some(ns) = ns else {
+            self.host.net_datagram(from.port(), canonical(dest), data);
+            return Ok(count(sent));
         };
         let receiver = self.net.find(ns, Proto::Udp, dest, |other| {
             other

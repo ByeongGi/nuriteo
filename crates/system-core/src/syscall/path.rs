@@ -311,7 +311,7 @@ impl Cx<'_> {
         {
             let writes = want & MAY_WRITE != 0 || flags.has(open::O_TRUNC);
             if let Some(key) = self.break_leases(id, writes, flags.has(open::O_NONBLOCK))? {
-                self.lease_wait = Some(key);
+                self.open_wait = Some(vec![key]);
                 return Err(Errno::EINTR);
             }
         }
@@ -326,6 +326,24 @@ impl Cx<'_> {
             }
             (FileType::Regular, Vnode::Proc(proc)) if let Some(of) = proc.sysvipc() => {
                 FileKind::Proc(proc, self.sysvipc(of).into())
+            }
+            (FileType::Regular, Vnode::Proc(proc))
+                if let Some(pid) = proc.maps().filter(|_| self.opening) =>
+            {
+                match self.maps_of(pid, proc.is_detailed()) {
+                    Ok(Ok(lines)) => FileKind::Proc(proc, lines.into()),
+                    Ok(Err(ret)) => return Ok(ret),
+                    Err(Stop::Block(keys)) => {
+                        self.open_wait = Some(keys);
+                        return Err(Errno::EAGAIN);
+                    }
+                    Err(Stop::Fail(errno)) => return Err(errno),
+                    Err(Stop::Replaced) => unreachable!("only an execve replaces the caller"),
+                }
+            }
+            (FileType::Regular, Vnode::Proc(proc)) if let Some(pid) = proc.memory() => {
+                self.may_open_memory(pid)?;
+                FileKind::Proc(proc, Vec::new().into())
             }
             // A riscv64 program is told of the machine it runs on, which is the emulator's.
             (FileType::Regular, Vnode::Proc(proc))
@@ -433,14 +451,14 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `openat` that waits where `open` of a named pipe waits for its other end, or for a
-    /// lease of the file.
+    /// `openat` that waits where `open` of a named pipe waits for its other end, for a lease of
+    /// the file, and for the runner of another process to say what its `maps` holds.
     pub(super) fn open_waiting(&mut self, a: OpenatArgs<'_>) -> CallResult {
+        self.opening = true;
         match self.openat(a) {
-            Err(errno) => match (self.fifo_wait.take(), self.lease_wait.take()) {
-                (Some(fifo), _) => Err(Stop::Block(vec![WaitKey::Fifo(fifo)])),
-                (None, Some(lease)) => Err(Stop::Block(vec![lease])),
-                (None, None) => Err(errno.into()),
+            Err(errno) => match self.open_wait.take() {
+                Some(keys) => Err(Stop::Block(keys)),
+                None => Err(errno.into()),
             },
             Ok(fd) => Ok(fd),
         }
@@ -504,7 +522,7 @@ impl Cx<'_> {
                     }
                     self.woken.push(WaitKey::Fifo(id));
                 }
-                self.fifo_wait = Some(id);
+                self.open_wait = Some(vec![WaitKey::Fifo(id)]);
                 return Err(Errno::EINTR);
             }
         };

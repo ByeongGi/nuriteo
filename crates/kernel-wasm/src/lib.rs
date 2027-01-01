@@ -423,6 +423,24 @@ pub extern "C" fn kernel_net_give(conn: u32, len: u32) -> u32 {
     })
 }
 
+/// Delivers a datagram to the guest's UDP `port`: the first `from_len` bytes of
+/// [`kernel_buffer`] are the address it came from, and the `len` bytes after them what it holds.
+/// Returns how many replies wait.
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn kernel_net_datagram(port: u32, from_len: u32, len: u32) -> u32 {
+    with_scratch(|scratch| {
+        let (from, rest) = scratch.split_at(length(from_len).min(scratch.len()));
+        let data = rest.get(..length(len)).unwrap_or(rest);
+        with_driver(|driver| {
+            if let (Some(from), Ok(port)) = (decode_sockaddr(from), u16::try_from(port)) {
+                driver.net_datagram(port, from, data);
+            }
+            count(driver.pending())
+        })
+    })
+}
+
 /// Opens a host connection to the guest listener for the address in the first `dest_len` bytes
 /// of [`kernel_buffer`], from the peer address in the `peer_len` bytes after it. Returns the
 /// connection id, or `-errno`.

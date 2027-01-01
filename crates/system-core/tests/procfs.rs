@@ -700,6 +700,8 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
         names(session.list("/proc/sys/kernel")),
         [
             "cap_last_cap",
+            "core_pattern",
+            "core_uses_pid",
             "domainname",
             "hostname",
             "msgmax",

@@ -5,6 +5,7 @@
  * process for file access, and interactive terminals. This is the piece a product
  * page holds; it knows nothing of editors or React.
  */
+import { configureResolver } from "../net/resolver-config.ts";
 import { compileEmulator } from "./cpu-emulator.ts";
 import { AsyncClient, attachChannel, ERRNO, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
@@ -59,6 +60,8 @@ export type WorkbenchOptions = {
   readonly policy?: Partial<RelayPolicy>;
   /** A port to the shared package cache (net/package-cache.ts); the relay takes registry tarballs from it. */
   readonly packageCache?: MessagePort;
+  /** A port to the network gateway (net/gateway-wire.ts); with it programs reach real addresses. */
+  readonly gateway?: MessagePort;
 };
 
 /** Why a workbench could not start or stopped, in the terms a person can act on. */
@@ -176,7 +179,8 @@ export class KernelWorkbench {
       const network = {
         native,
         ...(options.policy === undefined ? {} : { policy: options.policy }),
-        ...(options.packageCache === undefined ? {} : { packageCache: options.packageCache })
+        ...(options.packageCache === undefined ? {} : { packageCache: options.packageCache }),
+        ...(options.gateway === undefined ? {} : { gateway: options.gateway })
       };
       await KernelWorkbench.#boot(
         client,
@@ -192,6 +196,8 @@ export class KernelWorkbench {
         },
         options.lockWaitMs ?? 3_000
       );
+      const root = (await client.spawn(undefined, { root: true })).endpoint;
+      await configureResolver(asyncSys(new AsyncClient(attachChannel(root))), options.gateway !== undefined);
       const modules = await startModuleService({
         endpoint: (await client.spawn()).endpoint,
         serviceWorkerUrl: assets.moduleServiceWorker,
@@ -242,9 +248,9 @@ export class KernelWorkbench {
         if (error.failure !== "held-elsewhere")
           throw new WorkbenchError({ kind: "storage", reason: error.failure, message: error.message });
         if (performance.now() >= deadline) throw new WorkbenchError({ kind: "held-elsewhere" });
-        // The first request transferred the package cache port to the worker, which keeps it for the retry.
-        if (attempt.network?.packageCache !== undefined) {
-          const { packageCache: _transferred, ...network } = attempt.network;
+        // The first request transferred the network's ports to the worker, which keeps them for the retry.
+        if (attempt.network !== undefined) {
+          const { packageCache: _cache, gateway: _gateway, ...network } = attempt.network;
           attempt = { ...attempt, network };
         }
         await sleep(200);

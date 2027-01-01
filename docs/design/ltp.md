@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 986 |
-| 해당 없음 | 305 |
-| 실패 | 108 |
+| 통과 | 991 |
+| 해당 없음 | 304 |
+| 실패 | 104 |
 | 견주지 않음 | 14 |
 
-해당 없는 것을 빼면 1108개 가운데 986개(89%)가 통과한다.
+해당 없는 것을 빼면 1109개 가운데 991개(89%)가 통과한다.
 
 ### 3.1 실패
 
@@ -51,7 +51,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 4 | `mounts` | `nosymfollow`와 `pivot_root`의 일부가 없다 |
 | 4 | `propagation` | 마운트가 전파되지 않는다. shared, slave, unbindable은 받되 private과 같다 |
-| 4 | `core-dumps` | 코어 덤프가 없다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
 | 3 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그, 키의 한도, 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
 | 3 | `shmat-address` | `shmat`이 프로그램이 고른 주소에 붙이지 않는다 |
@@ -80,7 +79,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 27 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
 | 7 | `na-swap` | 스왑이 없다 |
 | 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |
-| 3 | `na-settings` | 없는 `/proc/sys` 값을 읽는다 |
+| 2 | `na-settings` | 없는 `/proc/sys` 값을 읽는다 |
 
 견주지 않는 14개 가운데 열둘은 대기가 얼마나 늦게 끝나는지나 두 시각이 얼마나 떨어졌는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄우고, 하나(`munmap04`)는 매핑 8192개를 만드느라 30초를 거의 다 쓴다.
 

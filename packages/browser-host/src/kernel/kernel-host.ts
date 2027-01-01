@@ -54,6 +54,8 @@ export type KernelNet = {
   take(conn: number, max?: number): Outbound | undefined;
   /** Offers bytes from the remote end; returns how many the guest took. Offer the rest after `recvReady`. */
   give(conn: number, data: Uint8Array): number;
+  /** A datagram from `from` arrived for the guest's UDP `port`. */
+  datagram(port: number, from: SockAddr, data: Uint8Array): void;
   /** Connects to the guest listener for `dest` as `peer` would: the connection, or the errno (`ECONNREFUSED`, `EAGAIN`). */
   accept(dest: SockAddr, peer: SockAddr): { readonly conn: number } | { readonly errno: number };
   /** Every TCP socket listening now. */
@@ -78,6 +80,10 @@ export type NetRelay = {
   recvReady(conn: number): void;
   /** The guest aborted `conn`; forget it. */
   reset(conn: number): void;
+  /** Whether datagrams to addresses of `family` have a way out; asked mid-call. A relay without it has none. */
+  routes?(family: "inet" | "inet6"): boolean;
+  /** The guest sent a datagram from its UDP `port` to a non-loopback `dest`. */
+  datagram?(port: number, dest: SockAddr, data: Uint8Array): void;
 };
 
 const ENETUNREACH = 101;
@@ -169,6 +175,8 @@ export class KernelHost implements KernelHandler<HostEvent> {
       reset: (conn) => this.#netEvent("reset", conn),
       take: (conn, max = 1 << 20) => this.#alive(() => this.#settled(() => this.#module.netTake(conn, max))),
       give: (conn, data) => this.#alive(() => this.#settled(() => this.#module.netGive(conn, data))) ?? data.byteLength,
+      datagram: (port, from, data) =>
+        this.#alive(() => this.#settled(() => this.#module.netDatagram(port, from, data))),
       accept: (dest, peer) => {
         const ret = this.#alive(() => this.#settled(() => this.#module.netAccept(dest, peer))) ?? -ENETUNREACH;
         return ret < 0 ? { errno: -ret } : { conn: ret };
@@ -190,6 +198,8 @@ export class KernelHost implements KernelHandler<HostEvent> {
       netSendReady: (conn) => later(() => relay.sendReady(conn)),
       netRecvReady: (conn) => later(() => relay.recvReady(conn)),
       netReset: (conn) => later(() => relay.reset(conn)),
+      netRoutes: (family) => relay.routes?.(family) ?? false,
+      netDatagram: (port, dest, data) => later(() => relay.datagram?.(port, dest, data)),
       portEvent: (event) => later(() => options.onPortEvent?.(event))
     };
     const module = await KernelModule.instantiate(source, {

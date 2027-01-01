@@ -17,6 +17,7 @@ use super::{
     InstanceSettingBootstrap, LoadReport, PublicConfig, ServerConfig, SettingConstraint,
     instance_setting_definition,
 };
+use crate::network_gateway::{GatewayConfig, GatewayLimits, Policy};
 use crate::save::CleanupWorkerPolicy;
 
 const MAX_FILE_BYTES: usize = 64 * 1024;
@@ -114,6 +115,7 @@ pub(super) fn from_sources(
         })
         .transpose()?;
     let cleanup = load_cleanup(&values, &file.startup)?;
+    let network_gateway = load_network_gateway(&values, &file.startup)?;
     let instance_settings = load_instance_setting_bootstrap(&values, file.instance_settings)?;
 
     Ok(LoadReport {
@@ -131,6 +133,7 @@ pub(super) fn from_sources(
                 sites,
             },
             cleanup,
+            network_gateway,
         },
         instance_settings,
         warnings,
@@ -199,6 +202,61 @@ fn load_cleanup(
             10_000,
         )?),
     })
+}
+
+/// The rules are checked even when the gateway is off, so a mistake shows before it is turned on.
+fn load_network_gateway(
+    values: &Values,
+    file: &BTreeMap<&'static str, String>,
+) -> Result<Option<GatewayConfig>, ConfigError> {
+    let enabled = resolve(values, file, NETWORK_GATEWAY_ENABLED, "false")
+        .and_then(|value| validation::boolean(NETWORK_GATEWAY_ENABLED, &value))?;
+    let rules = |name| {
+        let text = optional(values, file, name)?.unwrap_or_default();
+        let rules: Vec<String> = text
+            .split([',', ' ', '\n'])
+            .filter(|rule| !rule.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Policy::parse(rules.iter().map(String::as_str), []).map_err(|_| {
+            ConfigError::invalid(
+                name,
+                "has a rule that is not target:ports, such as public:443, *.example.com:443, \
+                 192.168.1.0/24:5432 or [fd00::/8]:22",
+            )
+        })?;
+        Ok(rules)
+    };
+    let allow = rules(NETWORK_GATEWAY_ALLOW)?;
+    let deny = rules(NETWORK_GATEWAY_DENY)?;
+    let number = |name, default, maximum| {
+        resolve(values, file, name, default)
+            .and_then(|value| validation::bounded_u64(name, &value, 1, maximum))
+    };
+    let connections = number(NETWORK_GATEWAY_CONNECTIONS, "64", 512)?;
+    let hourly_mib = number(NETWORK_GATEWAY_HOURLY_MIB, "1024", 1_048_576)?;
+    if !enabled {
+        return Ok(None);
+    }
+    if allow.is_empty() {
+        return Err(ConfigError::invalid(
+            NETWORK_GATEWAY_ALLOW,
+            "must allow something when the network gateway is enabled",
+        ));
+    }
+    let policy = Policy::parse(
+        allow.iter().map(String::as_str),
+        deny.iter().map(String::as_str),
+    )
+    .map_err(|_| ConfigError::invalid(NETWORK_GATEWAY_ALLOW, "has an invalid rule"))?;
+    Ok(Some(GatewayConfig {
+        policy,
+        limits: GatewayLimits {
+            connections_per_user: usize::try_from(connections).unwrap_or(usize::MAX),
+            bytes_per_hour: hourly_mib * 1024 * 1024,
+            ..GatewayLimits::default()
+        },
+    }))
 }
 
 struct Values(BTreeMap<String, String>);
@@ -419,6 +477,7 @@ struct FileConfig {
     logging: FileLoggingSection,
     public: FilePublicSection,
     cleanup: FileCleanupSection,
+    network_gateway: FileNetworkGatewaySection,
     instance_settings: BTreeMap<String, toml::Value>,
 }
 
@@ -494,6 +553,25 @@ impl FileConfig {
             CLEANUP_STATUS_TIMEOUT_MS,
             self.cleanup.status_timeout_ms,
         );
+        let gateway = self.network_gateway;
+        let list = |rules: Option<Vec<String>>| rules.filter(|rules| !rules.is_empty());
+        insert(&mut values, NETWORK_GATEWAY_ENABLED, gateway.enabled);
+        insert(
+            &mut values,
+            NETWORK_GATEWAY_ALLOW,
+            list(gateway.allow).map(|rules| rules.join(" ")),
+        );
+        insert(
+            &mut values,
+            NETWORK_GATEWAY_DENY,
+            list(gateway.deny).map(|rules| rules.join(" ")),
+        );
+        insert(
+            &mut values,
+            NETWORK_GATEWAY_CONNECTIONS,
+            gateway.connections,
+        );
+        insert(&mut values, NETWORK_GATEWAY_HOURLY_MIB, gateway.hourly_mib);
         let mut instance_settings = BTreeMap::new();
         for (key, value) in self.instance_settings {
             let value = match (
@@ -563,6 +641,16 @@ struct FilePublicSection {
     external_url: Option<String>,
     preview_base_domain: Option<String>,
     sites_base_url: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct FileNetworkGatewaySection {
+    enabled: Option<bool>,
+    allow: Option<Vec<String>>,
+    deny: Option<Vec<String>>,
+    connections: Option<u64>,
+    hourly_mib: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]

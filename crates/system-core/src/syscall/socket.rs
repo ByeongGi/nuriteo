@@ -654,13 +654,7 @@ impl Cx<'_> {
             self.net.relays.remove(&conn);
             return Err(errno.into());
         }
-        let source = match dest {
-            SocketAddr::V4(_) if sock.borrow().domain == Domain::Inet6 => {
-                IpAddr::V6(RELAY_V4.to_ipv6_mapped())
-            }
-            SocketAddr::V4(_) => IpAddr::V4(RELAY_V4),
-            SocketAddr::V6(_) => IpAddr::V6(RELAY_V6),
-        };
+        let source = as_named(relay_ip(dest), sock.borrow().domain);
         if !sock.borrow().bound {
             self.bind_inet(sock, SocketAddr::new(source, 0))?;
         }
@@ -679,15 +673,42 @@ impl Cx<'_> {
         let domain = sock.borrow().domain;
         let dest = loopback_default(connect_addr(domain, addr, sock.borrow().opts.v6only)?);
         let ns = Rc::clone(&sock.borrow().ns);
-        let (Route::Here(source) | Route::There(_, source)) = ns.route(canonical(dest).ip())?
-        else {
-            return Err(Errno::ENETUNREACH);
+        let source = match ns.route(canonical(dest).ip())? {
+            Route::Here(source) | Route::There(_, source) => source,
+            Route::Outside => {
+                self.outside(sock, dest)?;
+                relay_ip(dest)
+            }
         };
+        // A socket that turns from one interface to another, as from loopback to the outside,
+        // gets the other's address, so its binding is made again; `bind`'s own choice stays.
+        let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
+        if local.is_some_and(|local| {
+            let ip = canonical(local).ip();
+            !ip.is_unspecified() && ip != source
+        }) {
+            self.release_port(sock);
+        }
         self.source_bind(sock, source)?;
         let mut s = sock.borrow_mut();
         s.remote = Some(SockAddr::Inet(dest));
         s.error = None;
         Ok(0)
+    }
+
+    /// Whether a UDP socket can send to `dest`, outside the kernel: the host has a way there, and
+    /// the socket is not bound to loopback, from where Linux routes nothing out (`EINVAL`).
+    pub(super) fn outside(&self, sock: &SocketRef, dest: SocketAddr) -> Result<(), Errno> {
+        if !self.host.net_routes(canonical(dest).ip()) {
+            return Err(Errno::ENETUNREACH);
+        }
+        let s = sock.borrow();
+        let local = s.local.as_ref().and_then(SockAddr::inet);
+        // Before it is connected elsewhere, a source that `bind` did not choose is no source.
+        if s.port_locked && local.is_some_and(|local| canonical(local).ip().is_loopback()) {
+            return Err(Errno::EINVAL);
+        }
+        Ok(())
     }
 
     /// Resolves a Unix address to the socket bound there.
@@ -1101,6 +1122,14 @@ fn connect_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr
             Ok(SocketAddr::V6(addr))
         }
         Domain::Unix | Domain::Netlink => unreachable!("these sockets connect by name"),
+    }
+}
+
+/// The address a socket sends to `dest`, outside the kernel, from: `eth0`'s.
+pub(super) fn relay_ip(dest: SocketAddr) -> IpAddr {
+    match canonical(dest).ip() {
+        IpAddr::V4(_) => IpAddr::V4(RELAY_V4),
+        IpAddr::V6(_) => IpAddr::V6(RELAY_V6),
     }
 }
 

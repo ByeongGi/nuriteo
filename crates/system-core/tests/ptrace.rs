@@ -47,6 +47,7 @@ const SERVED: i64 = 5;
 const GO: i64 = 0;
 const READ: i64 = 1;
 const WRITE: i64 = 2;
+const MAPS: i64 = 3;
 const NEW_REGS: i64 = 4;
 const UNTRACED: i64 = 8;
 
@@ -628,4 +629,101 @@ fn a_parent_that_does_not_trace_is_told_of_the_job() {
     assert_eq!(rig.call(parent, &wait).0, 0, "its tracer has not let it in");
     rig.let_go(CONT, child, STOP);
     assert_eq!(rig.call(parent, &wait).0, number(child));
+}
+
+fn opens(path: &str, flags: u32) -> FrameBuilder {
+    let mut frame = plain(nr::OPENAT, &[i64::from(at::AT_FDCWD)]);
+    frame.input(1, &cstr(path)).arg(2, i64::from(flags));
+    frame
+}
+
+fn reads(fd: i64, len: i64) -> FrameBuilder {
+    let mut frame = plain(nr::READ, &[fd]);
+    frame
+        .output(1, usize::try_from(len).expect("small"))
+        .arg(2, len);
+    frame
+}
+
+#[test]
+fn the_file_of_a_memory_is_the_memory() {
+    let mut rig = Rig::new();
+    let (first, child) = (rig.first, rig.traced(0));
+    let path = format!("/proc/{}/mem", child.as_u32());
+    let fd = rig.call(first, &opens(&path, open::O_RDWR)).0;
+    assert!(fd >= 0, "{fd}");
+
+    let mut at = plain(nr::PREAD64, &[fd, 0, 8, 0x2000]);
+    at.output(1, 8);
+    assert!(rig.submit(first, &at).is_none());
+    let (ret, out) = rig.reply(child).expect("the runner is asked");
+    assert_eq!((ret, word(&out, 0), word(&out, 1)), (READ, 0x2000, 8));
+    assert_eq!(rig.arrive(child, SERVED, 8, b"contents"), None);
+    let (ret, out) = rig.reply(first).expect("answered");
+    assert_eq!((ret, &out[..8]), (8, &b"contents"[..]));
+
+    // More than one request carries is written piece by piece.
+    let data: Vec<u8> = (0..10_000u32).map(|n| (n % 251) as u8).collect();
+    let mut write = plain(nr::PWRITE64, &[fd, 0, len(data.len()), 0x3000]);
+    write.input(1, &data);
+    assert!(rig.submit(first, &write).is_none());
+    let mut done = 0;
+    let mut asked = rig.reply(child);
+    while done < data.len() {
+        let (ret, out) = asked.expect("the runner is asked");
+        let n = usize::try_from(word(&out, 1)).expect("small");
+        assert_eq!((ret, word(&out, 0)), (WRITE, 0x3000 + done as u64));
+        assert_eq!(out[16..16 + n], data[done..done + n]);
+        done += n;
+        asked = rig.submit(child, &trace(SERVED, len(n), &[]));
+    }
+    assert_eq!(rig.reply(first).expect("answered").0, 10_000);
+
+    // Nothing is mapped there.
+    assert!(rig.submit(first, &at).is_none());
+    rig.reply(child).expect("the runner is asked");
+    rig.arrive(child, SERVED, 0, &[]);
+    assert_eq!(rig.reply(first).expect("answered").0, errno(Errno::EIO));
+
+    // The memory of the caller is with the caller's own runner.
+    let own = rig.call(first, &opens("/proc/self/mem", open::O_RDWR)).0;
+    assert_eq!(rig.call(first, &reads(own, 8)).0, -524);
+
+    // And that of a process that ended is gone.
+    rig.kill(first, child, 9);
+    assert_eq!(rig.call(first, &at).0, 0);
+}
+
+#[test]
+fn the_runner_of_a_process_says_what_it_maps() {
+    let mut rig = Rig::new();
+    let (first, child) = (rig.first, rig.traced(0));
+    let maps = opens(&format!("/proc/{}/maps", child.as_u32()), 0);
+    assert!(rig.submit(first, &maps).is_none());
+    assert_eq!(rig.reply(child).expect("the runner is asked").0, MAPS);
+    let lines = "00010000-00011000 r-xp 00000000 00:00 0\n".repeat(400);
+    rig.arrive(child, SERVED, len(lines.len()), lines.as_bytes());
+    let fd = rig.reply(first).expect("it is open").0;
+    let (ret, out) = rig.call(first, &reads(fd, 40));
+    assert_eq!((ret, &out[..40]), (40, &lines.as_bytes()[..40]));
+
+    let own = opens("/proc/self/maps", 0);
+    assert_eq!(rig.call(first, &own).0, -524);
+    let thread = opens(&format!("/proc/self/task/{}/maps", first.as_u32()), 0);
+    assert_eq!(rig.call(first, &thread).0, -524);
+
+    // Another user's is not opened.
+    let mut image = ProcessImage {
+        path: b"/bin/rooted".to_vec(),
+        ..ProcessImage::default()
+    };
+    image.kind = ImageKind::Elf;
+    let root = rig
+        .kernel
+        .create_process_as(Pid::INIT, image, true)
+        .expect("init exists");
+    for file in ["mem", "maps"] {
+        let theirs = opens(&format!("/proc/{}/{file}", root.as_u32()), 0);
+        assert_eq!(rig.call(first, &theirs).0, errno(Errno::EACCES), "{file}");
+    }
 }

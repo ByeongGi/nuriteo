@@ -222,7 +222,8 @@ impl Sys<'_> {
             let Some(process) = self.tasks.live(pid) else {
                 return;
             };
-            if process.life == Life::Stopped {
+            // Its threads come in for its core, and no other signal but `SIGKILL` matters.
+            if process.life == Life::Stopped || process.dump.is_some() {
                 self.flag_stopped(pid);
                 return;
             }
@@ -230,12 +231,13 @@ impl Sys<'_> {
                 break;
             };
             let shielded = self.shielded(pid, signal);
-            self.dequeue(task, signal);
+            let sent = self.dequeue(task, signal);
             match signal.default_action() {
                 DefaultAction::Ignore | DefaultAction::Continue => {}
                 _ if shielded => {}
                 DefaultAction::Terminate | DefaultAction::Core => {
-                    self.exit(pid, ExitStatus::Signaled(signal));
+                    let sent = sent.unwrap_or_else(|| info(signal, 0, 0, 0));
+                    self.die(pid, task, signal, sent);
                     return;
                 }
                 DefaultAction::Stop if signal != Signal::STOP && self.orphaned(pid, None) => {}
@@ -682,6 +684,9 @@ impl Sys<'_> {
         let now = self.host.monotonic();
         if self.tasks.remove_task(task, now) {
             self.exit(pid, status);
+        } else if let Some(dump) = self.tasks.get(pid).and_then(|it| it.dump.as_deref()) {
+            // One thread less to wait for.
+            self.waits.fire(WaitKey::Signal(dump.task));
         }
     }
 
@@ -710,6 +715,11 @@ impl Sys<'_> {
             }
         }
         let process = self.tasks.get_mut(pid).expect("it has not ended");
+        // A thread that calls `exit_group` while the core is made does not change what of.
+        let status = match (process.dump.take(), status) {
+            (Some(dump), ExitStatus::Exited(_)) => ExitStatus::Signaled(dump.signal),
+            _ => status,
+        };
         let tasks = std::mem::take(&mut process.tasks);
         let fds = std::mem::take(&mut process.fds);
         process.life = Life::Zombie(status);

@@ -17,6 +17,7 @@ use super::frame::ClientControl;
 use super::room::{CloseReason, MemberHandle, MemberIdentity, Room};
 use super::{RealtimeHub, RealtimeLimits, lock};
 use crate::project::http_routes::BrowserHeaders;
+use crate::project::http_service::RealtimeGrant;
 
 /// Messages waiting for a slow socket before the room gives up on it.
 const OUTBOX_CAPACITY: usize = 512;
@@ -27,13 +28,13 @@ const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 /// The cookie and Origin headers of the upgrade request, kept to check the
 /// Session again while the connection is open.
-pub(super) struct Credentials {
+pub(crate) struct Credentials {
     cookies: Vec<String>,
     origins: Vec<String>,
 }
 
 impl Credentials {
-    pub(super) fn copy(browser: &BrowserHeaders<'_>) -> Self {
+    pub(crate) fn copy(browser: &BrowserHeaders<'_>) -> Self {
         let request = browser.request(BrowserMethod::Get);
         Self {
             cookies: request
@@ -47,6 +48,26 @@ impl Credentials {
                 .map(|value| (*value).to_owned())
                 .collect(),
         }
+    }
+}
+
+impl Credentials {
+    /// What the Session may do in the project now.
+    pub(crate) async fn grant(
+        &self,
+        service: &ProjectHttpService,
+        owner: ProjectOwner,
+        project_id: ProjectId,
+    ) -> Result<RealtimeGrant, ProjectHttpError> {
+        let cookies: Vec<&str> = self.cookies.iter().map(String::as_str).collect();
+        let origins: Vec<&str> = self.origins.iter().map(String::as_str).collect();
+        let request = BrowserRequestHeaders {
+            method: BrowserMethod::Get,
+            origins: &origins,
+            cookie_headers: &cookies,
+            csrf_headers: &[],
+        };
+        service.realtime_grant(request, owner, project_id).await
     }
 }
 
@@ -174,27 +195,9 @@ fn receive(
 /// Whether the member may still edit, or why it must leave (`None` for a
 /// transient failure).
 async fn check_access(connection: &Connection) -> Result<bool, Option<CloseReason>> {
-    let cookies: Vec<&str> = connection
-        .credentials
-        .cookies
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let origins: Vec<&str> = connection
-        .credentials
-        .origins
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let request = BrowserRequestHeaders {
-        method: BrowserMethod::Get,
-        origins: &origins,
-        cookie_headers: &cookies,
-        csrf_headers: &[],
-    };
     match connection
-        .service
-        .realtime_grant(request, connection.owner, connection.project_id)
+        .credentials
+        .grant(&connection.service, connection.owner, connection.project_id)
         .await
     {
         Ok(grant) if grant.user_id.to_string() == connection.identity.user_id => Ok(grant.can_edit),

@@ -187,6 +187,144 @@ async fn realtime_room_is_session_bound_role_checked_and_limited() {
     assert_eq!(close_code(&mut erin).await, Some(1008));
 }
 
+#[tokio::test]
+#[ignore = "requires tests/fixtures/postgres-project-realtime/run.sh"]
+async fn network_gateway_needs_a_writer_and_keeps_to_its_policy() {
+    use nuriteo_server::network_gateway::{GatewayConfig, GatewayLimits, NetworkGateway, Policy};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let pool = prepared_pool().await;
+    let fixture = seed_fixture(&pool).await;
+    let path = fixture.realtime_path().replace("/realtime", "/network");
+
+    // Off unless the operator turned it on, for whoever asks.
+    let off = router(pool.clone(), DEFAULT_ORIGIN, RealtimeLimits::default());
+    let writer = login(&off, DEFAULT_ORIGIN, "writer@example.test").await;
+    let url = format!("ws://{}{path}", serve(off).await);
+    assert_eq!(
+        refused(&url, Some(&writer), Some(DEFAULT_ORIGIN)).await,
+        StatusCode::NOT_FOUND
+    );
+
+    let outside = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let open = outside.local_addr().unwrap();
+    let gateway = NetworkGateway::new(
+        GatewayConfig {
+            policy: Policy::parse([open.to_string().as_str(), "public:443"], []).unwrap(),
+            limits: GatewayLimits {
+                sessions_per_user: 1,
+                recheck_interval: Duration::from_millis(300),
+                ..GatewayLimits::default()
+            },
+        },
+        Some("localhost".into()),
+    );
+    let router = router_with(
+        pool.clone(),
+        DEFAULT_ORIGIN,
+        RealtimeLimits::default(),
+        Some(gateway),
+    );
+    let url = format!("ws://{}{path}", serve(router.clone()).await);
+    let reader = login(&router, DEFAULT_ORIGIN, "reader@example.test").await;
+    let outsider = login(&router, DEFAULT_ORIGIN, "outsider@example.test").await;
+    for (browser, origin, status) in [
+        (None, Some(DEFAULT_ORIGIN), StatusCode::UNAUTHORIZED),
+        (
+            Some(&writer),
+            Some("https://attacker.example"),
+            StatusCode::FORBIDDEN,
+        ),
+        (Some(&writer), None, StatusCode::FORBIDDEN),
+        (Some(&reader), Some(DEFAULT_ORIGIN), StatusCode::FORBIDDEN),
+        (Some(&outsider), Some(DEFAULT_ORIGIN), StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(refused(&url, browser, origin).await, status);
+    }
+
+    let mut socket = connect(&url, &writer).await;
+    assert_eq!(next_binary(&mut socket).await[0], 16, "the gateway's hello");
+    assert_eq!(
+        refused(&url, Some(&writer), Some(DEFAULT_ORIGIN)).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let open_frame = |id: u8, ip: [u8; 4], port: u16| {
+        let mut frame = vec![1, id, 0, 0, 0, 4];
+        frame.extend_from_slice(&port.to_be_bytes());
+        frame.extend_from_slice(&ip);
+        Message::Binary(frame.into())
+    };
+    for (id, ip, port) in [
+        (1, [127, 0, 0, 1], 22),
+        (2, [169, 254, 169, 254], 80),
+        (3, [10, 0, 0, 1], 443),
+    ] {
+        socket.send(open_frame(id, ip, port)).await.unwrap();
+        assert_eq!(
+            next_binary(&mut socket).await,
+            [18, id, 0, 0, 0, 4],
+            "refused by policy"
+        );
+    }
+    socket
+        .send(open_frame(4, [127, 0, 0, 1], open.port()))
+        .await
+        .unwrap();
+    let (mut accepted, _) = outside.accept().await.unwrap();
+    assert_eq!(next_binary(&mut socket).await, [17, 4, 0, 0, 0]);
+    let hello = [&[2, 4, 0, 0, 0][..], b"hello"].concat();
+    socket.send(Message::Binary(hello.into())).await.unwrap();
+    let mut heard = [0; 5];
+    accepted.read_exact(&mut heard).await.unwrap();
+    assert_eq!(&heard, b"hello");
+    assert_eq!(next_binary(&mut socket).await, [5, 4, 0, 0, 0, 5, 0, 0, 0]);
+    accepted.write_all(b"back").await.unwrap();
+    assert_eq!(
+        next_binary(&mut socket).await,
+        [&[2, 4, 0, 0, 0][..], b"back"].concat()
+    );
+
+    // Losing the write role ends the session and every connection in it.
+    set_role(&pool, &fixture, fixture.writer, Some("read")).await;
+    assert_eq!(close_code(&mut socket).await, Some(4403));
+    let ended = tokio::time::timeout(Duration::from_secs(5), accepted.read(&mut heard)).await;
+    assert!(matches!(ended, Ok(Ok(0) | Err(_))));
+
+    let mut events = Vec::new();
+    for _ in 0..50 {
+        events = sqlx::query_as::<_, (String, String)>(
+            "SELECT action_code, metadata::text FROM audit_events \
+             WHERE action_code LIKE 'network_gateway.%' ORDER BY occurred_at",
+        )
+        .fetch_all(&mut *pool.acquire().await.unwrap())
+        .await
+        .unwrap();
+        if events.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(events[0].0, "network_gateway.session_opened");
+    assert_eq!(events[1].0, "network_gateway.session_closed");
+    let report: Value = serde_json::from_str(&events[1].1).unwrap();
+    assert_eq!(
+        report,
+        json!({
+            "connections": 1,
+            "refusals": 3,
+            "sent_bytes": 5,
+            "received_bytes": 4,
+            "destinations": [format!("{open} x1")],
+        })
+    );
+
+    // Not a frame at all.
+    set_role(&pool, &fixture, fixture.writer, Some("write")).await;
+    let mut socket = connect(&url, &writer).await;
+    socket.send(Message::Binary(vec![99].into())).await.unwrap();
+    assert_eq!(close_code(&mut socket).await, Some(1008));
+}
+
 /// Serves a real Core router for the browser test and waits until it ends.
 /// `NURITEO_REALTIME_PAGE_ORIGIN` is the origin the test page is served from;
 /// the fixture writes the port, room path and Session cookies to
@@ -257,6 +395,15 @@ struct Browser {
 }
 
 fn router(pool: DatabasePool, origin: &str, limits: RealtimeLimits) -> Router {
+    router_with(pool, origin, limits, None)
+}
+
+fn router_with(
+    pool: DatabasePool,
+    origin: &str,
+    limits: RealtimeLimits,
+    gateway: Option<nuriteo_server::network_gateway::NetworkGateway>,
+) -> Router {
     let external_url = Url::parse(origin).unwrap();
     let auth = AuthService::production(
         pool.clone(),
@@ -274,6 +421,10 @@ fn router(pool: DatabasePool, origin: &str, limits: RealtimeLimits) -> Router {
     .unwrap()
     .with_realtime_limits(limits)
     .unwrap();
+    let projects = match gateway {
+        Some(gateway) => projects.with_network_gateway(gateway).unwrap(),
+        None => projects,
+    };
     let mfa = MfaHttpService::production(pool, &external_url, keyring(), SessionPolicy::default())
         .unwrap();
     build_router_with_mfa_service(

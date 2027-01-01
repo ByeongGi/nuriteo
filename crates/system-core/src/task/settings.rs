@@ -46,6 +46,8 @@ pub(crate) enum Setting {
     MaxTimeNs,
     MaxUserNs,
     MaxUtsNs,
+    /// Whether the name of a core gets the pid of its process when `core_pattern` has it not.
+    CoreUsesPid,
     /// The longest message, the bytes of a new queue, and the most queues.
     MsgMax,
     MsgMnb,
@@ -103,6 +105,7 @@ impl Setting {
             | Self::MaxTimeNs
             | Self::MaxUserNs
             | Self::MaxUtsNs => (16_384, 0, INT),
+            Self::CoreUsesPid => (0, 0, INT),
             // The runners have room for a text of this many bytes.
             Self::MsgMax => (8192, 0, 8192),
             Self::MsgMnb => (16_384, 0, INT),

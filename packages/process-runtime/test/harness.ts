@@ -7,6 +7,7 @@ import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { asyncSys, waitStatus } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, SpawnAction, WaitStatus } from "../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../browser-host/src/kernel/kernel-worker-client.ts";
+import type { NetworkConfig, StorageConfig } from "../../browser-host/src/kernel/kernel-worker-protocol.ts";
 import { withTimeout } from "../../protocol/test/kernel-channel/harness.ts";
 import { BIN, PROGRAMS } from "./programs.ts";
 
@@ -51,16 +52,18 @@ export async function bootMachine(
   entry: URL = PROCESS_WORKER,
   programs: readonly string[] = [...PROGRAMS.keys()],
   shared?: unknown,
-  warm = TEST_WARM
+  warm = TEST_WARM,
+  more: { readonly network?: NetworkConfig; readonly storage?: StorageConfig } = {}
 ): Promise<Machine> {
   if (!fs.existsSync(KERNEL_WASM)) throw new Error(`${KERNEL_WASM.pathname} is missing; run pnpm build:kernel-wasm`);
   const worker = new Worker(new URL("../../browser-host/src/kernel/kernel-worker.ts", import.meta.url));
   const client = new KernelWorkerClient({
-    postMessage: (command) => worker.postMessage(command),
+    postMessage: (command, transfer) => worker.postMessage(command, transfer as Parameters<Worker["postMessage"]>[1]),
     onMessage: (listener) => worker.on("message", listener)
   });
   await client.boot(new Uint8Array(fs.readFileSync(KERNEL_WASM)), {
-    runner: { entry: entry.href, programs, shared, warm }
+    runner: { entry: entry.href, programs, shared, warm },
+    ...more
   });
   const { pid, sys: shell, reader } = await hostProcess(client);
   for (const fd of [0, 1, 2]) {

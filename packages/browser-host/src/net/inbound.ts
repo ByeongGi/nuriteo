@@ -70,7 +70,9 @@ export class InboundNet {
         connect: (conn, addr) => other.connect(conn, addr),
         sendReady: (conn) => (this.#conns.has(conn) ? this.#pumpDown(conn) : other.sendReady(conn)),
         recvReady: (conn) => (this.#conns.has(conn) ? this.#pumpUp(conn) : other.recvReady(conn)),
-        reset: (conn) => (this.#conns.has(conn) ? this.#forget(conn, true) : other.reset(conn))
+        reset: (conn) => (this.#conns.has(conn) ? this.#forget(conn, true) : other.reset(conn)),
+        routes: (family) => other.routes?.(family) ?? false,
+        datagram: (port, dest, data) => other.datagram?.(port, dest, data)
       };
     };
   }

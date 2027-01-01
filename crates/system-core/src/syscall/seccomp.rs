@@ -124,22 +124,7 @@ impl Cx<'_> {
             // Nobody traces, and nobody listens.
             ret::TRACE | ret::USER_NOTIF => ret::ERRNO | Errno::ENOSYS.as_raw().unsigned_abs(),
             ret::TRAP => {
-                // `si_call_addr`, `si_syscall` and `si_arch` lie where the sender's pid, uid
-                // and the value of a queued signal do.
-                let word = |at: usize| {
-                    u32::from_le_bytes(data[at..at + 4].try_into().expect("four bytes"))
-                };
-                let sent = Siginfo {
-                    si_signo: Signal::SYS.raw(),
-                    si_errno: detail.cast_signed(),
-                    si_code: SYS_SECCOMP,
-                    si_pid: word(8).cast_signed(),
-                    si_uid: word(12),
-                    si_status: word(0).cast_signed(),
-                    si_value_high: word(4).cast_signed(),
-                    ..Siginfo::default()
-                };
-                self.force(Signal::SYS, sent);
+                self.force(Signal::SYS, refused(data, detail));
                 ret::TRAP
             }
             ret::KILL_THREAD => {
@@ -148,9 +133,11 @@ impl Cx<'_> {
             }
             // SECCOMP_RET_KILL_PROCESS, and what no kernel knows.
             _ => {
-                let pid = self.pid;
-                self.sys().exit(pid, ExitStatus::Signaled(Signal::SYS));
-                return Ok(0);
+                let (pid, task) = (self.pid, self.task);
+                self.sys()
+                    .die(pid, task, Signal::SYS, refused(data, detail));
+                // With a core to write it lives on until its runner looks at its signals.
+                ret::TRAP
             }
         };
         Ok(i64::from(answer))
@@ -160,5 +147,21 @@ impl Cx<'_> {
     fn end_thread(&mut self, signal: Signal) {
         let task = self.task;
         self.sys().end_task(task, ExitStatus::Signaled(signal));
+    }
+}
+
+/// The `SIGSYS` of a refused call: `si_call_addr`, `si_syscall` and `si_arch` lie where the
+/// sender's pid, uid and the value of a queued signal do.
+fn refused(data: &[u8; DATA_SIZE], detail: u32) -> Siginfo {
+    let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().expect("four bytes"));
+    Siginfo {
+        si_signo: Signal::SYS.raw(),
+        si_errno: detail.cast_signed(),
+        si_code: SYS_SECCOMP,
+        si_pid: word(8).cast_signed(),
+        si_uid: word(12),
+        si_status: word(0).cast_signed(),
+        si_value_high: word(4).cast_signed(),
+        ..Siginfo::default()
     }
 }

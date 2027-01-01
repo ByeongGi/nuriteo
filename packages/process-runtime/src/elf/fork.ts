@@ -16,7 +16,7 @@ const { open: O, signal: SIG } = SYSCALL_FLAGS;
 
 const MAGIC = 0x4b52_4f46;
 /** The numbers of the header, eight bytes each, after the magic and the range count. */
-const FIELDS = 17;
+const FIELDS = 18;
 const HEADER = 8 + FIELDS * 8 + 8 + CPU_STATE.size;
 const CHUNK = 1 << 19;
 const EVERY_SIGNAL = (1n << 64n) - 1n;
@@ -85,6 +85,8 @@ function without(ranges: readonly Mapped[], hole: readonly [number, number] | un
 
 /** Ranges start on pages, so the lowest bit of a start is free to say that the range is only reserved. */
 const RESERVED = 1;
+/** A range that is not one more that is mapped, but is kept out of core dumps. */
+const HIDDEN = 2;
 
 /**
  * `clone` without shared memory: starts a child that is a copy of this process and returns its
@@ -114,10 +116,11 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
   }
   sys.close(read);
   const ranges = without(space.mapped, host.scratch);
-  const head = new Uint8Array(HEADER + ranges.length * 8);
+  const hidden = space.hiddenWithin(0, machine.limit);
+  const head = new Uint8Array(HEADER + (ranges.length + hidden.length) * 8);
   const fields = new DataView(head.buffer);
   fields.setUint32(0, MAGIC, true);
-  fields.setUint32(4, ranges.length, true);
+  fields.setUint32(4, ranges.length + hidden.length, true);
   const { sp, size, disabled } = host.altstack;
   const numbers = [
     cloned.flags,
@@ -132,7 +135,8 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
     space.sharedTable,
     space.held,
     space.guard,
-    machine.limit
+    machine.limit,
+    space.fileTable
   ];
   numbers.forEach((value, index) => fields.setBigUint64(8 + index * 8, BigInt(value), true));
   fields.setBigUint64(8 + FIELDS * 8, mask, true);
@@ -140,6 +144,10 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
   ranges.forEach(([start, end, reserved], index) => {
     fields.setUint32(HEADER + index * 8, reserved ? start | RESERVED : start, true);
     fields.setUint32(HEADER + index * 8 + 4, end, true);
+  });
+  hidden.forEach(([start, end], index) => {
+    fields.setUint32(HEADER + (ranges.length + index) * 8, start | HIDDEN, true);
+    fields.setUint32(HEADER + (ranges.length + index) * 8 + 4, end, true);
   });
   try {
     writeAll(sys, write, head);
@@ -224,7 +232,11 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   const ranges = new DataView(take(count * 8).buffer);
   for (let index = 0; index < count; index += 1) {
     const [marked, end] = [ranges.getUint32(index * 8, true), ranges.getUint32(index * 8 + 4, true)];
-    const start = (marked & ~RESERVED) >>> 0;
+    const start = (marked & ~(RESERVED | HIDDEN)) >>> 0;
+    if ((marked & HIDDEN) !== 0) {
+      space.hide(start, end - start, true);
+      continue;
+    }
     // No memory for the copy: the child ends as one the kernel had to kill for memory.
     if (!space.claim(start, end, (marked & RESERVED) !== 0)) throw new Orphaned();
   }
@@ -236,8 +248,12 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   }
   // The pages its parent may not read the child may not either, now that they are filled.
   if (number(15) !== 0) machine.guard(space.adoptGuard(number(15)));
-  // A thread of the parent may have held the table's lock when the memory was copied.
-  if (space.sharedTable !== 0) Atomics.store(machine.words, space.sharedTable / 4, 0);
+  // And the table of the files mapped, which came with the memory.
+  if (number(17) !== 0) space.adoptFileTable(number(17));
+  // A thread of the parent may have held a table's lock when the memory was copied.
+  for (const table of [space.sharedTable, space.fileTable]) {
+    if (table !== 0) Atomics.store(machine.words, table / 4, 0);
+  }
   sys.close(read);
   host.cloneChild({ flags, stack, tls, ctid }, sys.gettid());
   sys.rt_sigprocmask(SIG.SIG_SETMASK, mask);
