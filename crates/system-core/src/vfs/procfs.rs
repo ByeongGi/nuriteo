@@ -44,6 +44,8 @@ pub(crate) enum ProcNode {
     Queues(u64),
     /// A message queue in it, by the number of the kernel's object.
     Queue(u64, u64),
+    /// The file of a namespace that is mounted, by its inode number: no part of `/proc`.
+    Ns(super::NsKind, u64),
 }
 
 /// What a file that is always there says.
@@ -800,6 +802,7 @@ impl ProcNode {
             Self::Interface(_, 0) => Self::Fixed(Fixed::at(NET_AT).expect("it is listed")),
             Self::Interface(index, _) => Self::Interface(index, 0),
             Self::Queues(ns) | Self::Queue(ns, _) => Self::Queues(ns),
+            Self::Ns(..) => self,
         }
     }
 
@@ -899,7 +902,7 @@ impl ProcNode {
             Self::Cgroup(_, file) => file.name().as_bytes().to_vec(),
             // The name of its directory is known to its namespace; see [`Walker::proc_name`].
             // A queue's name is known to the table of them; see [`Walker::proc_name`].
-            Self::Interface(_, 0) | Self::Queues(_) | Self::Queue(..) => Vec::new(),
+            Self::Interface(_, 0) | Self::Queues(_) | Self::Queue(..) | Self::Ns(..) => Vec::new(),
             Self::Interface(_, file) => INTERFACE_FILES[usize::from(file) - 1].as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd) | PidNode::FdInfo(fd)) => fd.to_string().into_bytes(),
@@ -936,7 +939,7 @@ impl ProcNode {
             Self::Fixed(_) => FileType::Regular,
             Self::Cgroup(_, file) => file.kind(),
             Self::Interface(_, 0) | Self::Queues(_) => FileType::Directory,
-            Self::Interface(..) | Self::Queue(..) => FileType::Regular,
+            Self::Interface(..) | Self::Queue(..) | Self::Ns(..) => FileType::Regular,
             Self::SelfLink
             | Self::ThreadSelfLink
             | Self::MountsLink
@@ -999,6 +1002,7 @@ impl ProcNode {
             Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
             Self::Queues(_) => 0x1800_0000,
             Self::Queue(_, id) => 0x1800_0001 + id,
+            Self::Ns(_, ino) => ino,
             Self::Interface(index, file) => 0x1000_0000 + (u64::from(index) << 8) + u64::from(file),
             Self::Cgroup(group, file) => 0x2000_0000 + (u64::from(group) << 8) + file.ordinal(),
             Self::Pid(pid, node) => {
@@ -1232,6 +1236,7 @@ impl Walker<'_> {
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
             | ProcNode::Interface(..)
+            | ProcNode::Ns(..)
             | ProcNode::Queues(_) => Cred::ROOT,
         };
         let kind = node.kind();
@@ -1248,7 +1253,7 @@ impl Walker<'_> {
             ProcNode::Interface(_, 0) => 0o755,
             ProcNode::Queues(_) => 0o1777,
             ProcNode::Queue(_, id) => self.queue(id).map_or(0, |(_, queue)| queue.borrow().mode),
-            ProcNode::Interface(..) => 0o444,
+            ProcNode::Interface(..) | ProcNode::Ns(..) => 0o444,
             ProcNode::Pid(
                 _,
                 PidNode::UidMap
@@ -1442,7 +1447,10 @@ impl Walker<'_> {
                 let queue = self.vfs.mqueues.get(&named)?;
                 Some(ProcNode::Queue(ns, queue.borrow().queues.id.0))
             }
-            ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(..) => None,
+            ProcNode::Cgroup(..)
+            | ProcNode::Interface(..)
+            | ProcNode::Queue(..)
+            | ProcNode::Ns(..) => None,
             ProcNode::SelfLink
             | ProcNode::ThreadSelfLink
             | ProcNode::MountsLink
@@ -1559,7 +1567,10 @@ impl Walker<'_> {
                     })
                     .collect()
             }
-            ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(..) => Vec::new(),
+            ProcNode::Cgroup(..)
+            | ProcNode::Interface(..)
+            | ProcNode::Queue(..)
+            | ProcNode::Ns(..) => Vec::new(),
             ProcNode::SelfLink
             | ProcNode::ThreadSelfLink
             | ProcNode::MountsLink
@@ -1599,6 +1610,7 @@ impl Walker<'_> {
                 | ProcNode::Interface(..)
                 | ProcNode::Queues(_)
                 | ProcNode::Queue(..)
+                | ProcNode::Ns(..)
                 | ProcNode::Cgroup(..) => None,
             };
         };
@@ -1859,7 +1871,9 @@ impl Walker<'_> {
             | ProcNode::Root
             | ProcNode::SelfLink
             | ProcNode::ThreadSelfLink
-            | ProcNode::MountsLink => Vec::new(),
+            | ProcNode::MountsLink
+            // Opening it gives the namespace.
+            | ProcNode::Ns(..) => Vec::new(),
         }
     }
 
@@ -2462,6 +2476,10 @@ impl Walker<'_> {
             }
             Vnode::Proc(_, ProcNode::Cgroup(group, CgFile::Dir)) => {
                 return self.tasks.cgroups.path(group, self.cg_root());
+            }
+            // Linux names it without a slash.
+            Vnode::Proc(_, ProcNode::Ns(kind, ino)) => {
+                return super::AnonNode::Ns(kind, ino).name();
             }
             Vnode::Proc(id, root) => {
                 let mut at = root;

@@ -152,7 +152,7 @@ impl Cx<'_> {
         };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
             Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue => (0, 0, 0, 0),
-            Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
+            Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs | Fs::Nsfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => return self.statfs_memory(id, f_type, fsid, sealed),
             // The room is that of the layer that is written.
             Fs::Overlay => {

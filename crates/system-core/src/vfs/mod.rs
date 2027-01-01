@@ -75,6 +75,7 @@ const SQUASHFS_MAGIC: i64 = 0x7371_7368;
 /// `f_type` of ext2, ext3 and ext4.
 const EXT_SUPER_MAGIC: i64 = 0xef53;
 const MQUEUE_MAGIC: i64 = 0x1980_0202;
+const NSFS_MAGIC: i64 = 0x6e73_6673;
 const CGROUP2_SUPER_MAGIC: i64 = 0x6367_7270;
 const OVERLAYFS_SUPER_MAGIC: i64 = 0x794c_7630;
 
@@ -106,6 +107,8 @@ pub(crate) enum Fs {
     AnonInodefs,
     /// sockfs: the inodes of sockets; never mounted on a path.
     Sockfs,
+    /// nsfs: the files of namespaces, each mounted by itself with a bind.
+    Nsfs,
 }
 
 impl Fs {
@@ -143,6 +146,7 @@ impl Fs {
             Self::Pipefs => (magic::PIPEFS_MAGIC, 0),
             Self::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
             Self::Sockfs => (magic::SOCKFS_MAGIC, 0),
+            Self::Nsfs => (NSFS_MAGIC, 0),
         }
     }
 
@@ -163,6 +167,7 @@ impl Fs {
             Self::Pipefs => "pipefs",
             Self::AnonInodefs => "anon_inodefs",
             Self::Sockfs => "sockfs",
+            Self::Nsfs => "nsfs",
         }
     }
 }
@@ -571,6 +576,7 @@ pub(crate) struct Vfs {
     anon: anon::AnonInodes,
     pipefs: MountId,
     anonfs: MountId,
+    nsfs: MountId,
     sockfs: MountId,
     /// The loop devices, each with the file it has.
     loops: [Option<loopdev::Loop>; loopdev::LOOPS as usize],
@@ -662,6 +668,7 @@ impl Vfs {
             anon: anon::AnonInodes::default(),
             pipefs: Self::ROOT_MOUNT,
             anonfs: Self::ROOT_MOUNT,
+            nsfs: Self::ROOT_MOUNT,
             sockfs: Self::ROOT_MOUNT,
             loops: Default::default(),
             ptys: BTreeMap::new(),
@@ -702,6 +709,7 @@ impl Vfs {
         let root = |_| Vnode::Anon(AnonNode::Root);
         vfs.pipefs = vfs.push_mount(Fs::Pipefs, root, None, None);
         vfs.anonfs = vfs.push_mount(Fs::AnonInodefs, root, None, None);
+        vfs.nsfs = vfs.push_mount(Fs::Nsfs, root, None, None);
         vfs.sockfs = vfs.push_mount(Fs::Sockfs, root, None, None);
         vfs.shm.mount = vfs.tmpfs(0o1777, (0, 0), Limits::default(), now);
         vfs.booted = true;
