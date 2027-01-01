@@ -16,6 +16,7 @@ mod handle;
 mod inotify;
 mod io;
 pub(crate) mod ipc;
+mod keys;
 mod landlock;
 pub(crate) mod lease;
 mod loopdev;
@@ -491,6 +492,11 @@ impl Cx<'_> {
             Syscall::Seccomp(a) => cx
                 .seccomp(a.operation, a.flags, a.args)
                 .map(|tid| cx.pid_ret(tid)),
+            Syscall::AddKey(a) => cx.add_key(&a),
+            Syscall::RequestKey(a) => cx.request_key(&a),
+            Syscall::Keyctl(a) => cx.keyctl(&a),
+            Syscall::NuriteoKeyctlGet(a) => cx.keyctl_get(a.option, a.key, a.buf),
+            Syscall::NuriteoKeyData(a) => cx.key_data(a.data),
             Syscall::LandlockCreateRuleset(a) => cx.landlock_create_ruleset(a.attr, a.flags),
             Syscall::LandlockAddRule(a) => {
                 cx.landlock_add_rule(a.ruleset_fd, a.rule_type, a.attr, a.flags)

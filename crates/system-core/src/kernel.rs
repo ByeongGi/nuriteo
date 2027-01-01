@@ -486,6 +486,7 @@ impl Kernel {
             cred: root.then_some(Cred::ROOT),
             seccomp: crate::task::seccomp::Seccomp::Off,
             landlock: crate::task::landlock::Domain::default(),
+            keys: crate::task::keys::Rings::default(),
             sched: crate::syscall::sched::Sched::default(),
             slack: crate::task::Slack::default(),
             auxv: std::rc::Rc::from([]),
@@ -522,11 +523,13 @@ impl Kernel {
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
         let spaces = entry.ns.clone();
         let now = self.host.monotonic();
+        let keys = self.sys().thread_rings(sibling);
         let thread = self.tasks.add_task(pid, mask, now);
         // A thread starts under the filters and in the Landlock domain of the one that made it.
         let made = self.tasks.task_mut(thread).expect("just added");
         made.seccomp = seccomp;
         made.landlock = landlock;
+        made.keys = keys;
         made.comm = comm;
         made.sched = sched;
         made.slack = slack;

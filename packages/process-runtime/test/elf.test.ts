@@ -884,6 +884,128 @@ the mark removed, and a file made: nothing
 removing it: 0
 `;
 
+/** `threads keys`: keys and keyrings, as a user has them on Linux. */
+const KEYS = `a session of its own: a key
+a ring: keyring ring 3f010000, mine 1, whole 1
+a user key: user one 3f010000, mine 1, whole 1
+a logon key: logon svc:one 3d010000, mine 1, whole 1
+a big key: big_key large 3f010000, mine 1, whole 1
+listed ring: I--Q--- perm 3f010000 keyring   ring: 3
+listed user key: I--Q--- perm 3f010000 user      one: 7
+listed logon key: I--Q--- perm 3d010000 logon     svc:one: 6
+listed big key: I--Q--- perm 3f010000 big_key   large: 10 [buff]
+no such type: errno 19
+a type of the kernel: errno 1
+a ring of the kernel: errno 1
+no name: errno 22
+no payload: errno 22
+a payload nowhere: errno 14
+a ring with a payload: errno 22
+a logon key of no service: errno 22
+a key in a key: errno 20
+a key in no ring: errno 126
+a key in ring 0: errno 22
+read: 7 payload
+read into 3: 7 ....
+read a logon key: errno 95
+read a big key: 10
+read a ring: 12
+update: 0
+update a ring: errno 95
+adding it again updates it: 1
+a ring is replaced: 1
+link: 0
+link into a key: errno 20
+a ring in itself: errno 35
+a ring in the other: 0
+and the other in it: errno 35
+unlink: 0
+unlink again: errno 2
+move: 0
+move with a flag nobody knows: errno 22
+found below: 1
+not found: errno 126
+search for no type: errno 126
+requested: 1
+requested in vain: errno 126
+requested of no type: errno 126
+requested with nobody to make it: 1
+and again: errno 126
+the ring has it: 8
+bits there are not: errno 22
+no bits of reading: 0
+read by who has it: 7
+describe it: errno 13
+its label: errno 126
+update it: errno 13
+link it: errno 13
+no bits of finding: 0
+read by its owner: errno 13
+search for it: errno 13
+request it: errno 13
+all bits: 0
+to another user: errno 13
+to itself: 0
+a time: 0
+listed with a time: I--Q--- 16m 3f3f0000 user      one: 7
+no time: 0
+a second: 0
+read what expired: errno 127
+search for it: errno 127
+request it: errno 126
+listed after its time: I--Q--- expd 3f3f0000 user      one: 7
+added again it is the same: 1
+and can be read: 7
+revoke: 0
+revoke again: errno 128
+read what was revoked: errno 128
+search for it: errno 128
+added again it is another: 1
+invalidate: 0
+it is not found: 1
+clear: 0
+clear a key: errno 20
+the ring is empty: 0
+restrict by a rule alone: errno 22
+restrict by a type of no rules: errno 2
+restrict: 0
+restrict again: errno 17
+add to it: errno 1
+charged: 1 key, 22 bytes
+no thread ring yet: errno 126
+the thread's: keyring _tid 3f010000, mine 1, whole 1
+the process's: keyring _pid 3f010000, mine 1, whole 1
+the session's: keyring _ses 3f030000, mine 1, whole 1
+the user's: a key
+a group's: errno 22
+where requests go: 0
+where they went: 2
+nowhere: errno 22
+a thread has its own ring: 1, and shares: 1 1
+a child, the thread's: errno 126
+a child, the process's: errno 126
+a child, the session's: 1
+a child's own session: a key
+what it had is out of reach: errno 13
+the parent's is as it was: 1
+a named session: keyring a name of this test 3f130000, mine 1, whole 1
+a name of the kernel: errno 1
+given to the parent: 0
+the parent has it: a key
+a ring that outlives sessions: a key
+another user's: errno 1
+able to: 2 f3 03 00
+instantiate without authority: errno 1
+negate without authority: errno 1
+reject with no error: errno 22
+assume authority: errno 126
+give up authority: 0
+no such operation: errno 95
+a session again: a key
+after exec, in the session: 1
+after exec, the process: errno 126
+`;
+
 /** `threads memory`: `/proc/self/statm` follows what the process maps. */
 const MEMORY = `it has pages, and no more resident than mapped: yes
 a mapping of 8192 pages, written: size grew by them yes, resident by them yes
@@ -1376,6 +1498,14 @@ async function linuxOnly(): Promise<void> {
   }
   console.log(
     "  ok fanotify tells a user of what is made, written, renamed and removed in a directory, by handle and name"
+  );
+  assert.equal(await run("keys", []), KEYS);
+  if (process.platform === "linux") {
+    const native = spawnSync(fixtures.threadsNative, ["keys"], { encoding: "utf8" }).stdout;
+    assert.equal(native, KEYS, "keys on the host");
+  }
+  console.log(
+    "  ok a user adds, finds, links, limits and ends keys; a fork, a thread and an exec have the rings they should"
   );
   assert.equal(await run("memory", []), MEMORY);
   if (process.platform === "linux") {

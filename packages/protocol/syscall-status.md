@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 279 |
-| enosys | 61 |
+| implemented | 284 |
+| enosys | 58 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -41,12 +41,14 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8018 | `nuriteo_get_deadline` | implemented | the runtime, deadline and period of a SCHED_DEADLINE thread for sched_getattr; zeros for any other policy |
 | 0x8019 | `nuriteo_core` | implemented | makes the file of the core of the calling process, which nuriteo_trace told to write one: named by /proc/sys/kernel/core_pattern, in the place of one that is there. buf gets the descriptor of the file, RLIMIT_CORE and /proc/<pid>/coredump_filter, 8 bytes each, and then the ELF notes the kernel knows: the registers of every thread that came to nuriteo_trace, the process, the signal and the auxiliary vector. ERANGE, with nothing made, when they do not fit. The runner writes the file and calls nuriteo_trace with op 6 |
 | 0x801a | `nuriteo_program` | implemented | opens the program the calling process was started with, or executed last, for reading and with O_CLOEXEC: the file itself, whatever became of its name and whether or not its user may read it, which is how the runner of a new image loads it. ENOENT for a process whose program is no file |
-| 0x801b | `nuriteo_shared_refill` | implemented | the caller's program reached for page, which was past the end of the file whose pages it holds: 0 when it still is, else the page past the last the file reaches now, and 2^20 times the first page that the caller is to fill from the file and call nuriteo_shared_ready for, or 0 for none. Waits while another process fills them |
-| 0x801c | `nuriteo_mapped` | implemented | tells the kernel that the caller's runner has mapped the file fd from offset at addr, or with fd -2 the file that is mapped at behind. kind is 1 for a private mapping, 2 for a shared one the program can never write, 3 for a shared one it may, and 0 when no file is mapped there any more. The file stays open while it is mapped; ENODEV for one that is not regular, which is not followed. Returns how many bytes of the mapping the file has |
-| 0x801d | `nuriteo_map_read` | implemented | reads the file the caller has mapped at addr, from where addr is in it, up to the end of the mapping |
-| 0x801e | `nuriteo_map_write` | implemented | writes what the caller's program stored at addr to the file it has mapped shared there; what is past the end of the file is not written |
-| 0x801f | `nuriteo_map_path` | implemented | the name of the file the caller has mapped at addr, as /proc/<pid>/maps shows it |
-| 0x8020 | `nuriteo_map_cuts` | implemented | the mappings of the caller whose files were made shorter since it last asked, each as three 64-bit addresses: from where to clear the last page the file has, where the pages past its end begin, and where the mapping ends. nuriteo_sigtake says with a 2 in the handler of no signal that there are any. Returns the bytes written |
+| 0x801d | `nuriteo_shared_refill` | implemented | the caller's program reached for page, which was past the end of the file whose pages it holds: 0 when it still is, else the page past the last the file reaches now, and 2^20 times the first page that the caller is to fill from the file and call nuriteo_shared_ready for, or 0 for none. Waits while another process fills them |
+| 0x801e | `nuriteo_mapped` | implemented | tells the kernel that the caller's runner has mapped the file fd from offset at addr, or with fd -2 the file that is mapped at behind. kind is 1 for a private mapping, 2 for a shared one the program can never write, 3 for a shared one it may, and 0 when no file is mapped there any more. The file stays open while it is mapped; ENODEV for one that is not regular, which is not followed. Returns how many bytes of the mapping the file has |
+| 0x801f | `nuriteo_map_read` | implemented | reads the file the caller has mapped at addr, from where addr is in it, up to the end of the mapping |
+| 0x8020 | `nuriteo_map_write` | implemented | writes what the caller's program stored at addr to the file it has mapped shared there; what is past the end of the file is not written |
+| 0x8021 | `nuriteo_map_path` | implemented | the name of the file the caller has mapped at addr, as /proc/<pid>/maps shows it |
+| 0x8022 | `nuriteo_map_cuts` | implemented | the mappings of the caller whose files were made shorter since it last asked, each as three 64-bit addresses: from where to clear the last page the file has, where the pages past its end begin, and where the mapping ends. nuriteo_sigtake says with a 2 in the handler of no signal that there are any. Returns the bytes written |
+| 0x801b | `nuriteo_keyctl_get` | implemented | what KEYCTL_DESCRIBE, KEYCTL_READ, KEYCTL_GET_SECURITY and KEYCTL_CAPABILITIES put in their buffer, as much of it as buf has room for; returns the length of all of it |
+| 0x801c | `nuriteo_key_data` | implemented | keeps the beginning of a payload for the next add_key of the calling thread, which brings the rest: with its names a payload of nearly 1 MiB does not fit in a frame |
 
 ## Linux calls
 
@@ -269,9 +271,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 214 | `brk` | enosys |
 | 215 | `munmap` | enosys |
 | 216 | `mremap` | enosys |
-| 217 | `add_key` | enosys |
-| 218 | `request_key` | enosys |
-| 219 | `keyctl` | enosys |
+| 217 | `add_key` | implemented |
+| 218 | `request_key` | implemented |
+| 219 | `keyctl` | implemented |
 | 220 | `clone` | enosys |
 | 221 | `execve` | enosys |
 | 222 | `mmap` | enosys |

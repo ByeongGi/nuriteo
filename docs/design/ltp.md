@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1049 |
-| 해당 없음 | 282 |
-| 실패 | 68 |
+| 통과 | 1079 |
+| 해당 없음 | 253 |
+| 실패 | 67 |
 | 견주지 않음 | 14 |
 
-해당 없는 것을 빼면 1131개 가운데 1049개(93%)가 통과한다.
+해당 없는 것을 빼면 1160개 가운데 1079개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -48,7 +48,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 4 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
-| 3 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그, 키의 한도, 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
+| 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
 | 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
 | 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
 | 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
@@ -67,7 +67,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 46 | `na-calls` | 없는 시스템 콜이다 |
+| 17 | `na-calls` | 없는 시스템 콜이다 |
 | 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 51 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 38 | `na-architecture` | 다른 아키텍처의 것이다 |

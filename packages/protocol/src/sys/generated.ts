@@ -1192,7 +1192,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 279 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 284 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1392,6 +1392,9 @@ export type Sys = {
   shutdown(fd: number, how: number): void;
   sendmsg(fd: number, msg: SendMessage, flags: number): number;
   recvmsg(fd: number, msg: ReceiveRequest, flags: number): ReceivedMessage;
+  add_key(type: Path, description: Path | null, payload: Uint8Array, ringid: number): number;
+  request_key(type: Path, description: Path, callout: Path | null, dest: number): number;
+  keyctl(option: number, arg2: number, arg3: number, arg4: number, data: Uint8Array): number;
   swapon(path: Path, flags: number): void;
   swapoff(path: Path): void;
   rt_tgsigqueueinfo(tgid: number, tid: number, sig: number, info: Siginfo): void;
@@ -1474,6 +1477,8 @@ export type Sys = {
   nuriteo_map_write(addr: number, data: Uint8Array): number;
   nuriteo_map_path(addr: number, len: number): Uint8Array;
   nuriteo_map_cuts(len: number): Uint8Array;
+  nuriteo_keyctl_get(option: number, key: number): { readonly length: number; readonly buf: Uint8Array };
+  nuriteo_key_data(data: Uint8Array): void;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -2874,6 +2879,48 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => receivedMessage(result, 0)
   ),
+  add_key: spec<Sys["add_key"]>(
+    217,
+    (room, [type, description, payload, ringid]) => {
+      const type_ = cstring(type);
+      const description_ = description === null ? null : cstring(description);
+      const payload_ = fitBytes(payload, room - type_.byteLength - (description_?.byteLength ?? 0));
+      return [input(type_), description_ === null ? 0 : input(description_), input(payload_), payload_.byteLength, ringid];
+    },
+    (result) => result.value,
+    {
+      index: 2,
+      rest: ([type, description, payload, ringid], n) => {
+        const left = advanceBytes(payload, n);
+        return left === undefined ? undefined : [type, description, left, ringid];
+      }
+    }
+  ),
+  request_key: spec<Sys["request_key"]>(
+    218,
+    (_room, [type, description, callout, dest]) => {
+      const type_ = cstring(type);
+      const description_ = cstring(description);
+      const callout_ = callout === null ? null : cstring(callout);
+      return [input(type_), input(description_), callout_ === null ? 0 : input(callout_), dest];
+    },
+    (result) => result.value
+  ),
+  keyctl: spec<Sys["keyctl"]>(
+    219,
+    (room, [option, arg2, arg3, arg4, data]) => {
+      const data_ = fitBytes(data, room);
+      return [option, arg2, arg3, arg4, input(data_), data_.byteLength];
+    },
+    (result) => result.value,
+    {
+      index: 4,
+      rest: ([option, arg2, arg3, arg4, data], n) => {
+        const left = advanceBytes(data, n);
+        return left === undefined ? undefined : [option, arg2, arg3, arg4, left];
+      }
+    }
+  ),
   swapon: spec<Sys["swapon"]>(
     224,
     (_room, [path, flags]) => {
@@ -3449,17 +3496,17 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (result) => result.value
   ),
   nuriteo_shared_refill: spec<Sys["nuriteo_shared_refill"]>(
-    32795,
+    32797,
     (_room, [page]) => [page],
     (result) => result.value
   ),
   nuriteo_mapped: spec<Sys["nuriteo_mapped"]>(
-    32796,
+    32798,
     (_room, [fd, addr, length, offset, kind, behind]) => [fd, addr, length, offset, kind, behind],
     (result) => result.value
   ),
   nuriteo_map_read: spec<Sys["nuriteo_map_read"]>(
-    32797,
+    32799,
     (room, [addr, len]) => {
       const len_ = fit(len, room);
       return [addr, output(len_), len_];
@@ -3467,7 +3514,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (result) => written(result, 0)
   ),
   nuriteo_map_write: spec<Sys["nuriteo_map_write"]>(
-    32798,
+    32800,
     (room, [addr, data]) => {
       const data_ = fitBytes(data, room);
       return [addr, input(data_), data_.byteLength];
@@ -3482,7 +3529,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     }
   ),
   nuriteo_map_path: spec<Sys["nuriteo_map_path"]>(
-    32799,
+    32801,
     (room, [addr, len]) => {
       const len_ = fit(len, room);
       return [addr, output(len_), len_];
@@ -3490,11 +3537,24 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (result) => written(result, 0)
   ),
   nuriteo_map_cuts: spec<Sys["nuriteo_map_cuts"]>(
-    32800,
+    32802,
     (room, [len]) => {
       const len_ = fit(len, room);
       return [output(len_), len_];
     },
     (result) => written(result, 0)
+  ),
+  nuriteo_keyctl_get: spec<Sys["nuriteo_keyctl_get"]>(
+    32795,
+    (_room, [option, key]) => [option, key, output(1048575), 1048575],
+    (result) => ({ length: result.value, buf: outputAt(result, 0).slice() })
+  ),
+  nuriteo_key_data: spec<Sys["nuriteo_key_data"]>(
+    32796,
+    (room, [data]) => {
+      const data_ = fitBytes(data, room);
+      return [input(data_), data_.byteLength];
+    },
+    () => undefined
   )
 };

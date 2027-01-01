@@ -48,6 +48,14 @@ pub(crate) enum Setting {
     MaxUtsNs,
     /// Whether the name of a core gets the pid of its process when `core_pattern` has it not.
     CoreUsesPid,
+    /// The keys and their bytes of a user who is not root, and of root.
+    KeysMax,
+    KeysBytes,
+    KeysRootMax,
+    KeysRootBytes,
+    /// The seconds after its end a key is let go of, and those a persistent keyring lasts.
+    KeysGcDelay,
+    KeysPersistent,
     /// The longest message, the bytes of a new queue, and the most queues.
     MsgMax,
     MsgMnb,
@@ -106,6 +114,12 @@ impl Setting {
             | Self::MaxUserNs
             | Self::MaxUtsNs => (16_384, 0, INT),
             Self::CoreUsesPid => (0, 0, INT),
+            Self::KeysMax => (200, 1, INT),
+            Self::KeysBytes => (20_000, 1, INT),
+            Self::KeysRootMax => (1_000_000, 1, INT),
+            Self::KeysRootBytes => (25_000_000, 1, INT),
+            Self::KeysGcDelay => (300, 0, INT),
+            Self::KeysPersistent => (259_200, 0, INT),
             // The runners have room for a text of this many bytes.
             Self::MsgMax => (8192, 0, 8192),
             Self::MsgMnb => (16_384, 0, INT),
