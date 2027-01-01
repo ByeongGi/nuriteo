@@ -165,6 +165,9 @@ impl Cx<'_> {
         }
         if let Some(new) = new {
             process.limits.set(resource, new);
+            if resource == rlimit::RLIMIT_CPU {
+                self.tasks.note_timed(pid);
+            }
         }
         Ok(0)
     }

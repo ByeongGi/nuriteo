@@ -207,10 +207,11 @@ function hasExports(exports: WebAssembly.Exports): exports is WebAssembly.Export
   );
 }
 
-function wallClockNs(): bigint {
+/** The wall clock when the worker's monotonic clock read zero. */
+function wallStartNs(): bigint {
   const origin = performance.timeOrigin;
   const whole = Math.trunc(origin);
-  return BigInt(whole) * 1_000_000n + BigInt(Math.round((origin - whole + performance.now()) * 1e6));
+  return BigInt(whole) * 1_000_000n + BigInt(Math.round((origin - whole) * 1e6));
 }
 
 export class KernelModule {
@@ -247,10 +248,13 @@ export class KernelModule {
       return new Uint8Array(buffer, ptr, len);
     };
     const panic: PanicCell = { message: undefined };
+    const wallStart = wallStartNs();
     let deviceError: unknown;
     const imports = {
       nuriteo_kernel_host: {
-        now_ns: wallClockNs,
+        // Counted from the monotonic clock: two readings rounded apart would let a wait for a
+        // wall time end a nanosecond before it.
+        now_ns: () => wallStart + services.monotonicNs(),
         monotonic_ns: services.monotonicNs,
         random: (ptr: number, len: number) => {
           for (let at = 0; at < len; at += RANDOM_CHUNK)

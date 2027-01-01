@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 285 |
+| implemented | 286 |
 | enosys | 57 |
 | not_planned | 6 |
 
@@ -49,6 +49,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8022 | `nuriteo_map_cuts` | implemented | the mappings of the caller whose files were made shorter since it last asked, each as three 64-bit addresses: from where to clear the last page the file has, where the pages past its end begin, and where the mapping ends. nuriteo_sigtake says with a 2 in the handler of no signal that there are any. Returns the bytes written |
 | 0x801b | `nuriteo_keyctl_get` | implemented | what KEYCTL_DESCRIBE, KEYCTL_READ, KEYCTL_GET_SECURITY and KEYCTL_CAPABILITIES put in their buffer, as much of it as buf has room for; returns the length of all of it |
 | 0x801c | `nuriteo_key_data` | implemented | keeps the beginning of a payload for the next add_key of the calling thread, which brings the rest: with its names a payload of nearly 1 MiB does not fit in a frame |
+| 0x8023 | `nuriteo_writefile` | implemented | openat(dirfd, path, O_WRONLY | O_CREAT | O_CLOEXEC, mode), with O_TRUNC when offset is 0, + pwrite64 at offset + close, in one round trip: no process sees the file between the truncation and the write, and one that watches it with inotify is told of one change. Returns the bytes written; what one call did not carry goes at its offset in the next |
 
 ## Linux calls
 

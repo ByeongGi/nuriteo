@@ -8,7 +8,7 @@ mod common;
 use common::{Session, cstr, errno};
 use system_core::abi::{
     Errno, FRAME_HEADER_LENGTH, FrameBuilder, Iovec, Stat, Status, at, clock, decode_request,
-    ioctl, nr, open, rlimit, syscall_info,
+    inotify, ioctl, nr, open, rlimit, syscall_info,
 };
 
 /// Byte offset of argument `index` in a frame header.
@@ -261,6 +261,64 @@ fn readfile_returns_a_prefix_when_the_buffer_is_too_small() {
         0,
         "no descriptor leaks"
     );
+}
+
+fn writefile(path: &str, mode: i64, data: &[u8], offset: i64) -> FrameBuilder {
+    let mut builder = FrameBuilder::new(nr::NURITEO_WRITEFILE, 1);
+    builder
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr(path))
+        .arg(2, mode)
+        .input(3, data)
+        .arg(4, i64::try_from(data.len()).expect("small"))
+        .arg(5, offset);
+    builder
+}
+
+#[test]
+fn writefile_replaces_a_file_as_one_change_to_who_watches_it() {
+    let mut session = Session::new();
+    session.write_file("/tmp/note", b"the old and longer text");
+    let mut init = FrameBuilder::new(nr::INOTIFY_INIT1, 1);
+    init.arg(0, i64::from(open::O_NONBLOCK));
+    let queue = session.ret(&init);
+    let mut add = FrameBuilder::new(nr::INOTIFY_ADD_WATCH, 1);
+    add.arg(0, queue)
+        .input(1, &cstr("/tmp/note"))
+        .arg(2, i64::from(inotify::IN_MODIFY));
+    assert_eq!(session.ret(&add), 1);
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, queue).output(1, 256).arg(2, 256);
+
+    assert_eq!(session.ret(&writefile("/tmp/note", 0o600, b"new", 0)), 3);
+    assert_eq!(session.ret(&read), 16, "one event, of a file with no name");
+    assert_eq!(session.ret(&read), errno(Errno::EAGAIN));
+    assert_eq!(session.read_file("/tmp/note").as_deref(), Ok(&b"new"[..]));
+
+    // A piece that is not the first leaves what is before it.
+    assert_eq!(session.ret(&writefile("/tmp/note", 0o600, b"er", 3)), 2);
+    assert_eq!(session.read_file("/tmp/note").as_deref(), Ok(&b"newer"[..]));
+    assert_eq!(session.ret(&writefile("/tmp/note", 0o600, b"", 0)), 0);
+    assert_eq!(session.read_file("/tmp/note").as_deref(), Ok(&b""[..]));
+}
+
+#[test]
+fn writefile_reports_what_open_and_write_do_and_leaks_no_descriptor() {
+    let mut session = Session::new();
+    for (path, offset, expected) in [
+        ("/tmp/none/file", 0, Errno::ENOENT),
+        ("/tmp", 0, Errno::EISDIR),
+        ("/root/x", 0, Errno::EACCES),
+        ("/tmp/new", -1, Errno::EINVAL),
+        ("/tmp/new", 1 << 40, Errno::EFBIG),
+    ] {
+        assert_eq!(
+            session.ret(&writefile(path, 0o644, b"x", offset)),
+            errno(expected),
+            "{path} at {offset}"
+        );
+    }
+    assert_eq!(session.open("/etc/hostname", open::O_RDONLY), 0);
 }
 
 #[test]

@@ -1192,7 +1192,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 285 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 286 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1480,6 +1480,7 @@ export type Sys = {
   nuriteo_map_cuts(len: number): Uint8Array;
   nuriteo_keyctl_get(option: number, key: number): { readonly length: number; readonly buf: Uint8Array };
   nuriteo_key_data(data: Uint8Array): void;
+  nuriteo_writefile(dirfd: number, path: Path, mode: number, buf: Uint8Array, offset: number): number;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -3565,5 +3566,21 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [input(data_), data_.byteLength];
     },
     () => undefined
+  ),
+  nuriteo_writefile: spec<Sys["nuriteo_writefile"]>(
+    32803,
+    (room, [dirfd, path, mode, buf, offset]) => {
+      const path_ = cstring(path);
+      const buf_ = fitBytes(buf, room - path_.byteLength);
+      return [dirfd, input(path_), mode, input(buf_), buf_.byteLength, offset];
+    },
+    (result) => result.value,
+    {
+      index: 3,
+      rest: ([dirfd, path, mode, buf, offset], n) => {
+        const left = advanceBytes(buf, n);
+        return left === undefined ? undefined : [dirfd, path, mode, left, offset + n];
+      }
+    }
   )
 };

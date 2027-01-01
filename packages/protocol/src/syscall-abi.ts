@@ -356,7 +356,8 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_map_path": 0x8021,
   "nuriteo_map_cuts": 0x8022,
   "nuriteo_keyctl_get": 0x801b,
-  "nuriteo_key_data": 0x801c
+  "nuriteo_key_data": 0x801c,
+  "nuriteo_writefile": 0x8023
 });
 
 export const ERRNO = Object.freeze({

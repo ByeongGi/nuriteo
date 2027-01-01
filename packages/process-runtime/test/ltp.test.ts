@@ -47,6 +47,13 @@ const ENV = [
 ];
 /** LTP gives a test 30 s by itself and kills it then; this is for one that LTP cannot kill. */
 const TIMEOUT_MS = 40_000;
+/**
+ * Tests that set a clock ten seconds back in a time namespace, which a clock that has not come
+ * that far refuses, as on Linux. A machine's monotonic clock counts from the start of this
+ * process, so only a test among the first, or one run by its name, comes too early.
+ */
+const SET_BACK: ReadonlySet<string> = new Set(["clock_gettime/clock_gettime03", "timerfd/timerfd04"]);
+const SET_BACK_MS = 11_000;
 const SHUTDOWN_MS = 5_000;
 const TCONF = 32;
 const RESULTS = fileURLToPath(new URL("../../../target/ltp-results.json", import.meta.url));
@@ -117,6 +124,7 @@ type Result = {
 const after = (ms: number): Promise<undefined> => new Promise((resolve) => setTimeout(resolve, ms, undefined));
 
 async function run(test: LtpTest): Promise<Result> {
+  if (SET_BACK.has(test.name)) await after(Math.max(0, SET_BACK_MS - performance.now()));
   // Two terminals: the tests that open one want a second.
   const machine = await bootMachine(undefined, [], { rv64 }, 2);
   let output = "";

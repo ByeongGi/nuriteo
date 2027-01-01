@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::{CallResult, Cx, Stop, SysResult};
-use crate::abi::{Errno, FutexArgs, FutexTimeout, NuriteoFutexWord, Timespec, futex};
+use crate::abi::{Errno, FutexArgs, FutexTimeout, NuriteoFutexWord, futex};
 use crate::wait::{FutexKey, WaitKey};
 
 /// Bits that select the clock and the key scope rather than the operation.
@@ -177,7 +177,11 @@ impl Cx<'_> {
             }
         };
         if absolute {
-            self.state.deadline = Some(self.monotonic_deadline(timeout, realtime));
+            self.state.deadline = Some(if realtime {
+                self.wall_deadline(timeout)
+            } else {
+                timeout
+            });
         } else {
             self.deadline(Some(timeout));
         }
@@ -196,15 +200,6 @@ impl Cx<'_> {
         }
         self.state.futex = Some(self.futexes.enqueue(key, bitset));
         Err(Stop::Block(vec![WaitKey::Futex(key)]))
-    }
-
-    /// The monotonic deadline of an absolute wait on the monotonic or realtime clock.
-    fn monotonic_deadline(&self, at: Timespec, realtime: bool) -> Timespec {
-        if !realtime {
-            return at;
-        }
-        let ahead = crate::time::remaining(at, self.now());
-        crate::time::add(self.host.monotonic(), ahead)
     }
 
     /// A parked wait running again: woken, interrupted, timed out, or still waiting.

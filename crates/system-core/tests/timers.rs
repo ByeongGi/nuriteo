@@ -11,7 +11,7 @@ use system_core::abi::{
     clock, epoll, nr, open, rlimit, signal, timer,
 };
 use system_core::host::{TestClock, TestHost};
-use system_core::{Kernel, TaskId};
+use system_core::{Kernel, Pid, TaskId};
 
 const SECOND: i64 = 1_000_000_000;
 const MILLI: i64 = 1_000_000;
@@ -295,6 +295,43 @@ fn an_absolute_time_on_the_wall_clock_that_passed_expires_at_once() {
     assert!(take(&mut kernel, task, signal::SIGALRM).is_some());
 }
 
+/// The test clock moves each time it is read, as a busy machine's does between two readings.
+#[test]
+fn a_wait_for_a_wall_time_does_not_end_before_it() {
+    use system_core::wait::{Slot, SysOutcome};
+    let wall = |seconds: i64| (TestHost::EPOCH_SECS + seconds) * SECOND;
+    let due = |clock: &TestClock| {
+        let at = clock.wake_request().expect("something is waited for");
+        at.tv_sec * SECOND + at.tv_nsec
+    };
+
+    let (mut kernel, clock, task) = boot();
+    let id = create(&mut kernel, task, clock::CLOCK_REALTIME, None);
+    let set = settime(&mut kernel, task, id, timer::TIMER_ABSTIME, wall(5), 0);
+    assert_eq!(set.0, 0);
+    assert!((5 * SECOND..5 * SECOND + MILLI).contains(&due(&clock)));
+
+    let (mut kernel, clock, task) = boot();
+    let of_wall_time = [i64::from(clock::CLOCK_REALTIME), 0];
+    let fd = raw(&mut kernel, task, nr::TIMERFD_CREATE, &of_wall_time);
+    let set = timerfd_set(&mut kernel, task, fd, TFD_TIMER_ABSTIME, wall(5), 0);
+    assert_eq!(set, 0);
+    assert!((5 * SECOND..5 * SECOND + MILLI).contains(&due(&clock)));
+
+    let (mut kernel, clock, task) = boot();
+    let mut sleep = FrameBuilder::new(nr::CLOCK_NANOSLEEP, 1);
+    sleep
+        .arg(0, i64::from(clock::CLOCK_REALTIME))
+        .arg(1, i64::from(timer::TIMER_ABSTIME))
+        .input(2, &spec(wall(5), 0)[16..])
+        .output(3, 16);
+    assert_eq!(
+        kernel.submit(task, Slot::Sync, sleep.build()),
+        SysOutcome::Blocked
+    );
+    assert!((5 * SECOND..5 * SECOND + MILLI).contains(&due(&clock)));
+}
+
 #[test]
 fn a_deleted_timer_is_gone() {
     let (mut kernel, clock, task) = boot();
@@ -315,6 +352,31 @@ fn a_deleted_timer_is_gone() {
         id,
         "the id is free"
     );
+}
+
+#[test]
+fn a_signal_a_timer_sent_goes_with_what_the_timer_was_set_to() {
+    let (mut kernel, clock, task) = boot();
+    block(&mut kernel, task, signal::SIGALRM);
+    let id = create(&mut kernel, task, clock::CLOCK_MONOTONIC, None);
+    let expired = |kernel: &mut Kernel| {
+        assert_eq!(settime(kernel, task, id, 0, MILLI, MILLI).0, 0);
+        clock.advance(5 * MILLI);
+        kernel.tick();
+    };
+    expired(&mut kernel);
+    assert_eq!(settime(&mut kernel, task, id, 0, SECOND, 0).0, 0);
+    assert_eq!(take(&mut kernel, task, signal::SIGALRM), None, "set anew");
+    expired(&mut kernel);
+    assert_eq!(raw(&mut kernel, task, nr::TIMER_DELETE, &[id]), 0);
+    assert_eq!(take(&mut kernel, task, signal::SIGALRM), None, "deleted");
+    // The next timer has its id, and none of its expirations.
+    assert_eq!(create(&mut kernel, task, clock::CLOCK_MONOTONIC, None), id);
+    assert_eq!(settime(&mut kernel, task, id, 0, MILLI, 0).0, 0);
+    clock.advance(2 * MILLI);
+    kernel.tick();
+    let info = take(&mut kernel, task, signal::SIGALRM).expect("the new timer's signal");
+    assert_eq!(info.si_uid, 0, "once");
 }
 
 #[test]
@@ -1086,6 +1148,19 @@ fn a_process_past_its_cpu_limit_is_told_every_second_and_killed_at_the_hard_one(
     clock.advance(SECOND);
     kernel.tick();
     assert_eq!(kernel.pid_of(task), None, "killed at the hard limit");
+}
+
+#[test]
+fn a_forked_child_has_its_parents_cpu_limit_and_is_told_of_it() {
+    let (mut kernel, clock, parent) = boot();
+    block(&mut kernel, parent, signal::SIGXCPU);
+    limit(&mut kernel, parent, rlimit::RLIMIT_CPU, Some((1, 3)));
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0, 0, 17]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    block(&mut kernel, child, signal::SIGXCPU);
+    clock.advance(SECOND + MILLI);
+    kernel.tick();
+    assert!(take(&mut kernel, child, signal::SIGXCPU).is_some());
 }
 
 #[test]

@@ -212,8 +212,7 @@ impl Cx<'_> {
         if let Some(until) = timeout
             && self.state.deadline.is_none()
         {
-            let now = self.host.monotonic();
-            self.state.deadline = Some(time::add(now, time::remaining(until, self.now())));
+            self.state.deadline = Some(self.wall_deadline(until));
         }
         if self.expired() {
             return Errno::ETIMEDOUT.into();
