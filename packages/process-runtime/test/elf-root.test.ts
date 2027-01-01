@@ -185,7 +185,7 @@ const WATCHED = `#include <pthread.h>
 #include <stdio.h>
 #include <unistd.h>
 int shared;
-volatile int spins;
+volatile unsigned long spins;
 void *loop(void *arg) {
   int mine = 0;
   for (int i = 0; i < 3; i++) mine += i;
