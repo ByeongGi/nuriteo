@@ -132,7 +132,7 @@ pub(crate) fn dispatch(
         cx.vfs.end_namespace(ended);
     }
     cx.note_pending();
-    if (cx.vfs.watches.fan.asks() || cx.state.permits.is_waiting())
+    if (cx.vfs.watches.fan.asks() || cx.state.awaits_permit())
         && let Some(fd) = reads(&call)
     {
         cx.permit_read(fd)?;

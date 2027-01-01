@@ -375,7 +375,7 @@ impl Cx<'_> {
 
     fn permit(&mut self, node: Vnode, perm: u32) -> Result<(), Errno> {
         // A call that waited goes on by its answer, whatever became of the marks.
-        if !self.vfs.watches.fan.asks() && !self.state.permits.is_waiting() {
+        if !self.vfs.watches.fan.asks() && !self.state.awaits_permit() {
             return Ok(());
         }
         let next = &mut *self.next_id;
@@ -384,7 +384,8 @@ impl Cx<'_> {
             *next += 1;
             id
         };
-        match (self.vfs).permit(node, perm, &mut self.state.permits, new_id) {
+        let permits = self.state.permits.get_or_insert_default();
+        match (self.vfs).permit(node, perm, permits, new_id) {
             Permit::Allowed => Ok(()),
             Permit::Denied => Err(Errno::EPERM),
             Permit::Waits(id) => {
@@ -404,7 +405,7 @@ impl Cx<'_> {
             return Ok(());
         }
         let asked = self.permit(file.kind.vnode(), ACCESS_PERM);
-        if self.state.permits.is_waiting() {
+        if self.state.awaits_permit() {
             self.pin(fd, &file);
         }
         self.or_asked(asked.map(|()| 0).map_err(Stop::Fail))
@@ -414,7 +415,7 @@ impl Cx<'_> {
     /// `done`, or the wait for the answer of a fanotify group when that is what ended the call.
     pub(super) fn or_asked(&mut self, done: CallResult) -> CallResult {
         match self.open_wait.take() {
-            Some(keys) if self.state.permits.is_waiting() => Err(Stop::Block(keys)),
+            Some(keys) if self.state.awaits_permit() => Err(Stop::Block(keys)),
             _ => done,
         }
     }

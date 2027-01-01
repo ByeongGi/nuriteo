@@ -180,8 +180,9 @@ pub(crate) struct CallState {
     pub(crate) futex: Option<u64>,
     /// The io_uring operation the call is, in a [`Slot::Op`].
     pub(crate) op: Option<Box<crate::file::uring::Op>>,
-    /// What fanotify groups were asked for the call.
-    pub(crate) permits: crate::vfs::fanwatch::Permits,
+    /// What fanotify groups were asked for the call. It is made when one is asked: this state is
+    /// part of every call, and hardly any has it.
+    pub(crate) permits: Option<Box<crate::vfs::fanwatch::Permits>>,
 }
 
 impl CallState {
@@ -197,8 +198,14 @@ impl CallState {
             seen: 0,
             futex: None,
             op: None,
-            permits: crate::vfs::fanwatch::Permits::default(),
+            permits: None,
         }
+    }
+
+    /// Whether the call waits for the answer of a fanotify group. Linux lets only a kill end
+    /// that.
+    pub(crate) fn awaits_permit(&self) -> bool {
+        (self.permits.as_ref()).is_some_and(|permits| permits.is_waiting())
     }
 }
 

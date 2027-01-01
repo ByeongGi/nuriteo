@@ -69,7 +69,10 @@ impl Cx<'_> {
                 return Err(Errno::EISDIR);
             };
             match walker.entry(parent.dir, name) {
-                Some(made) if self.state.permits.made.contains(&made) => {
+                Some(made)
+                    if (self.state.permits.as_ref())
+                        .is_some_and(|permits| permits.made.contains(&made)) =>
+                {
                     break (made, Some(parent.dir), true);
                 }
                 Some(_) if flags.has(open::O_EXCL) => return Err(Errno::EEXIST),
@@ -115,7 +118,8 @@ impl Cx<'_> {
         self.landlock_open(node, found_in, flags)?;
         if created {
             if self.vfs.watches.fan.asks() {
-                self.state.permits.made.push(node);
+                let permits = self.state.permits.get_or_insert_default();
+                permits.made.push(node);
             }
             self.permit_open(node)?;
         }

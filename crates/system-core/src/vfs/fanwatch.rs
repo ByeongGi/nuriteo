@@ -62,7 +62,7 @@ pub(crate) struct Permits {
 }
 
 impl Permits {
-    /// Whether the call waits for an answer. Linux lets only a kill end that.
+    /// Whether the call waits for an answer.
     pub(crate) fn is_waiting(&self) -> bool {
         self.waiting.is_some()
     }

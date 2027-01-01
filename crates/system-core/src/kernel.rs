@@ -726,7 +726,7 @@ impl Kernel {
         }
         let op = matches!(slot, Slot::Op(_));
         // A call that a fanotify group is asked about is ended by nothing but a kill.
-        let held = state.permits.is_waiting();
+        let held = state.awaits_permit();
         let asks = matches!(
             number,
             nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
