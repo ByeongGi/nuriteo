@@ -670,7 +670,7 @@ impl Cx<'_> {
         let (pid, ended) = match &file.kind {
             FileKind::PidFd(process) => (process.borrow().pid, process.borrow().ended),
             // The directory of a process in `/proc` names it too.
-            FileKind::Directory(Vnode::Proc(node)) => {
+            FileKind::Directory(Vnode::Proc(_, node)) => {
                 (node.process_dir().ok_or(Errno::EBADF)?, false)
             }
             _ => return Err(Errno::EBADF),

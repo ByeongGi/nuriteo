@@ -69,7 +69,7 @@ impl Cx<'_> {
     fn xattr_inode(node: Vnode) -> Result<InodeId, Errno> {
         match node {
             Vnode::Inode(id) => Ok(id),
-            Vnode::Anon(_) | Vnode::Proc(_) => Err(Errno::EOPNOTSUPP),
+            Vnode::Anon(_) | Vnode::Proc(..) => Err(Errno::EOPNOTSUPP),
         }
     }
 

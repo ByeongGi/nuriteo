@@ -82,6 +82,15 @@ fn extension(session: &mut virt::Session, path: &str, len: usize) -> (i64, Vec<u
     (ret, stat.to_vec(), data[..n].to_vec())
 }
 
+/// What one way of reading found, without the time of the last access: the other way read the
+/// file before.
+fn unread((ret, mut stat, data): (i64, Vec<u8>, Vec<u8>)) -> (i64, Vec<u8>, Vec<u8>) {
+    if let Some(atime) = stat.get_mut(72..88) {
+        atime.fill(0);
+    }
+    (ret, stat, data)
+}
+
 /// The lowest free descriptor, found by opening and closing `/`.
 fn lowest_free(session: &mut virt::Session) -> i64 {
     let fd = session
@@ -107,8 +116,8 @@ fn readfile_equals_its_composition_on_random_states() {
         for path in PATHS {
             for &len in LENS {
                 let free = lowest_free(&mut session);
-                let want = composed(&mut session, path, len);
-                let got = extension(&mut session, path, len);
+                let want = unread(composed(&mut session, path, len));
+                let got = unread(extension(&mut session, path, len));
                 assert_eq!(got, want, "seed {seed} path {path} len {len}");
                 assert_eq!(
                     lowest_free(&mut session),

@@ -70,21 +70,33 @@ impl Cx<'_> {
         if total > 0 {
             self.vfs.notify_path(file.kind.vnode(), inotify::IN_ACCESS);
         }
+        // At its end too, where nothing is read.
+        if let FileKind::Regular(id) = file.kind {
+            self.accessed(&file, id);
+        }
         Ok(count(total))
+    }
+
+    /// Notes that `id` was read through `file`, unless that was opened not to.
+    pub(super) fn accessed(&mut self, file: &OpenFile, id: crate::vfs::InodeId) {
+        if !file.flags.get().has(crate::abi::open::O_NOATIME) {
+            let now = self.now();
+            self.vfs.accessed(id, now);
+        }
     }
 
     fn read_at(&mut self, file: &OpenFile, buf: &mut [u8], offset: u64) -> Result<usize, Errno> {
         let data: &[u8] = match &file.kind {
             FileKind::Regular(id) => return self.vfs.read(*id, offset, buf),
             // What a setting is now, not what it was when the file was opened.
-            FileKind::Proc(node, _)
+            FileKind::Proc(mount, node, _)
                 if node.is_setting() && !node.is_uuid() || node.changes().is_some() =>
             {
                 let info = self.system_info();
-                let data = self.walker().proc_content(*node, &info);
+                let data = self.walker().proc_content(*mount, *node, &info);
                 return Ok(copy_from(&data, buf, offset));
             }
-            FileKind::Proc(_, data) => data,
+            FileKind::Proc(_, _, data) => data,
             FileKind::Device(_, Device::Null) => return Ok(0),
             FileKind::Device(_, Device::Zero | Device::Full) => {
                 buf.fill(0);
@@ -181,11 +193,11 @@ impl Cx<'_> {
             FileKind::Regular(id) => id,
             // A file of a control group takes a setting; the others of `/proc` and `/sys`
             // take nothing.
-            FileKind::Proc(crate::vfs::ProcNode::Cgroup(group, setting), _) => {
+            FileKind::Proc(_, crate::vfs::ProcNode::Cgroup(group, setting), _) => {
                 self.cgroup_write(group, setting, buf)?;
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
-            FileKind::Proc(node, _) if let Some(change) = node.changes() => {
+            FileKind::Proc(_, node, _) if let Some(change) = node.changes() => {
                 // As Linux, only what is written at the start is a value.
                 if offset == 0 {
                     self.change_setting(change, buf)?;
@@ -602,7 +614,7 @@ impl Cx<'_> {
         let node = match file.kind {
             FileKind::Regular(id) => Vnode::Inode(id),
             FileKind::Directory(node @ Vnode::Inode(_)) => node,
-            FileKind::Directory(Vnode::Proc(_) | Vnode::Anon(_))
+            FileKind::Directory(Vnode::Proc(..) | Vnode::Anon(_))
             | FileKind::Device(..)
             | FileKind::Proc(..)
             | FileKind::Path(_)
