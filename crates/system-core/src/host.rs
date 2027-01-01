@@ -25,6 +25,15 @@ pub trait Host {
     fn cpu_count(&self) -> u32;
     /// Bytes of memory, as `sysinfo` and `/proc/meminfo` report.
     fn memory_bytes(&self) -> u64;
+    /// Bytes the kernel itself can have, where its files in memory and its own tables are.
+    fn kernel_bytes(&self) -> u64 {
+        self.memory_bytes()
+    }
+    /// Whether the kernel has so little memory left that it should take on nothing new; asked
+    /// at each call.
+    fn low_memory(&mut self) -> bool {
+        false
+    }
     /// Starts a runner for the new process `pid`, whose main task id equals the pid.
     ///
     /// A runner that fails later is reported with [`HostEvent::StartFailed`].

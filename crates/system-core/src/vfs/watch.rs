@@ -387,7 +387,7 @@ impl Vfs {
             let id = InodeId { mount, ino };
             self.last_link.remove(&id);
             self.memfds.remove(&id);
-            self.xattrs.remove(&id);
+            self.forget_xattrs(id);
             self.flags.remove(&id);
             self.seals.remove(&id);
             self.fifos.remove(&id);
