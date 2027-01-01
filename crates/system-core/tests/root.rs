@@ -1623,6 +1623,19 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
     );
     mkdir(kernel, root, "/sys/fs/cgroup/job/inner");
     assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cgroup.controllers"),
+        "\n"
+    );
+    assert_eq!(
+        set(
+            kernel,
+            root,
+            "/sys/fs/cgroup/cgroup.subtree_control",
+            "+pids +memory +cpu"
+        ),
+        18
+    );
+    assert_eq!(
         read_all(kernel, user, "/sys/fs/cgroup/job/pids.max"),
         "max\n"
     );
@@ -1636,20 +1649,7 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
     );
     assert_eq!(
         read_all(kernel, user, "/sys/fs/cgroup/job/cgroup.controllers"),
-        "\n"
-    );
-    assert_eq!(
-        set(
-            kernel,
-            root,
-            "/sys/fs/cgroup/cgroup.subtree_control",
-            "+pids +memory"
-        ),
-        13
-    );
-    assert_eq!(
-        read_all(kernel, user, "/sys/fs/cgroup/job/cgroup.controllers"),
-        "memory pids\n"
+        "cpu memory pids\n"
     );
     assert_eq!(chdir(kernel, user, "/sys/fs/cgroup/job/inner"), 0);
     assert_eq!(getcwd(kernel, user), "/sys/fs/cgroup/job/inner");
@@ -1722,8 +1722,8 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
     let outside = root_process(kernel);
     assert_eq!(
         set(kernel, outside, "/sys/fs/cgroup/job/cgroup.procs", "0"),
-        errno(Errno::EAGAIN),
-        "no room to move in"
+        1,
+        "a full group takes what is moved in, as on Linux"
     );
     assert_eq!(set(kernel, root, "/sys/fs/cgroup/job/pids.max", "max"), 3);
     assert!(raw(kernel, child, nr::NURITEO_FORK, &[0, 0, 17]) > 0);

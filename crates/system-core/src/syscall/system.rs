@@ -117,6 +117,7 @@ impl Cx<'_> {
                 let process = self.tasks.get_mut(pid).ok_or(Errno::ESRCH)?;
                 process.core_filter = filter;
             }
+            Change::OomAdj(pid) => self.set_oom_adj(pid, data)?,
             Change::CorePattern => self.tasks.core_pattern.set(data),
             // Files are in memory and nowhere else, so that there is nothing to forget.
             Change::DropCaches => {

@@ -322,9 +322,19 @@ pub(crate) struct OpenFile {
     pub(crate) tree: Cell<Option<u64>>,
     /// For a file about a process in `/proc`, which of the processes of that id it was.
     pub(crate) generation: u32,
+    /// For a file of a control group, who opened it.
+    pub(crate) opener: Option<Box<Opener>>,
     /// It was given to a fanotify group with an event: what is done to it is no event.
     pub(crate) quiet: bool,
     pub(crate) kind: FileKind,
+}
+
+/// Who opened a file of a control group: what is written through it is done by their rights, so
+/// that one with more rights that was handed the descriptor does not lend them.
+#[derive(Debug)]
+pub(crate) struct Opener {
+    pub(crate) cred: crate::task::Cred,
+    pub(crate) cgroup_ns: Rc<crate::task::ns::CgroupNs>,
 }
 
 impl OpenFile {

@@ -7801,6 +7801,8 @@ pub struct NuriteoMemoryArgs {
     pub size: i64,
     /// `resident` argument.
     pub resident: i64,
+    /// `touched` argument.
+    pub touched: i64,
 }
 
 /// Arguments of `nuriteo_set_comm`.
@@ -10397,6 +10399,7 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_MEMORY => Syscall::NuriteoMemory(NuriteoMemoryArgs {
             size: a[0],
             resident: a[1],
+            touched: a[2],
         }),
         nr::NURITEO_SET_COMM => Syscall::NuriteoSetComm(NuriteoSetCommArgs {
             name: r.input(a[0], len(a[1]))?,

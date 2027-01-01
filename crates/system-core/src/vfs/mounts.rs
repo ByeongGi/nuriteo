@@ -120,7 +120,7 @@ impl Vfs {
     /// The mount every path starts from.
     pub(crate) const ROOT_MOUNT: MountId = MountId(0);
 
-    fn mount_ref(&self, id: MountId) -> &Mount {
+    pub(super) fn mount_ref(&self, id: MountId) -> &Mount {
         &self.mounts[index(id)]
     }
 
