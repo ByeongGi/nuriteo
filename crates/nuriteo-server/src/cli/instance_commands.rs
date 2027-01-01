@@ -13,7 +13,7 @@ use clap::error::ErrorKind;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
-use crate::app::run_server;
+use crate::app::{ServeError, network_gateway_mistake, run_server};
 
 use crate::backup::{
     BackupCreateCoordinator, BackupDestination, BackupDestinationRuntime, BackupEngine,
@@ -408,6 +408,12 @@ pub(crate) async fn serve<E: Write>(stderr: &mut E) -> io::Result<CommandStatus>
         Ok(()) => Ok(CommandStatus::Success),
         Err(error) => {
             writeln!(stderr, "{BINARY_NAME}: serve failed ({})", error.category())?;
+            if error == ServeError::Configuration
+                && let Some(mistake) =
+                    network_gateway_mistake(&SystemEnvironment, &SystemFileReader)
+            {
+                writeln!(stderr, "{BINARY_NAME}: {mistake}")?;
+            }
             Ok(CommandStatus::Failure)
         }
     }

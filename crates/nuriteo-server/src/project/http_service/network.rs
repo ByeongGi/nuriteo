@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::Acquire;
 use time::OffsetDateTime;
 
@@ -28,8 +28,34 @@ pub(crate) struct NetworkSession {
     pub(crate) correlation_id: String,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum NetworkEvent<'a> {
+    Opened,
+    /// What a session that is still open did since it began, so that a crash does not lose it.
+    Active(&'a Report),
+    Closed(&'a Report),
+}
+
+fn described(report: &Report) -> Value {
+    let destinations: Vec<String> = report
+        .destinations
+        .iter()
+        .map(|(destination, count)| format!("{destination} x{count}"))
+        .collect();
+    json!({
+        "connections": report.connections,
+        "failed_connections": report.failures,
+        "refusals": report.refusals,
+        "sent_bytes": report.sent,
+        "received_bytes": report.received,
+        "destinations": destinations,
+        "unlisted_connections": report.unlisted,
+    })
+}
+
 impl ProjectHttpService {
-    /// Turns the network gateway on; without it its route answers 404.
+    /// Turns the network gateway on; without it its route answers 404. Needs a Tokio runtime, in
+    /// which the gateway keeps the address of the application's own host.
     pub fn with_network_gateway(
         mut self,
         gateway: NetworkGateway,
@@ -39,7 +65,7 @@ impl ProjectHttpService {
             .as_mut()
             .and_then(Arc::get_mut)
             .ok_or(ProjectHttpError::Internal)?;
-        runtime.network_gateway = Some(Arc::new(gateway));
+        runtime.network_gateway = Some(gateway.start());
         Ok(self)
     }
 
@@ -50,33 +76,18 @@ impl ProjectHttpService {
             .ok_or(ProjectHttpError::NotFound)
     }
 
-    /// Records that a session began (`report` is `None`) or ended, with what it reached. The
-    /// addresses are in the record and the names are not: a name is the guest's own text, and the
-    /// audit log refuses text that looks like a credential.
+    /// Records what became of a session, with what it reached. The addresses are in the record and
+    /// the names are not: a name is the guest's own text, and the audit log refuses text that looks
+    /// like a credential.
     pub(crate) async fn audit_network(
         &self,
         session: &NetworkSession,
-        report: Option<&Report>,
+        event: NetworkEvent<'_>,
     ) -> Result<(), ProjectHttpError> {
-        let (action, metadata) = match report {
-            None => ("network_gateway.session_opened", json!({})),
-            Some(report) => {
-                let destinations: Vec<String> = report
-                    .destinations
-                    .iter()
-                    .map(|(destination, count)| format!("{destination} x{count}"))
-                    .collect();
-                (
-                    "network_gateway.session_closed",
-                    json!({
-                        "connections": report.connections,
-                        "refusals": report.refusals,
-                        "sent_bytes": report.sent,
-                        "received_bytes": report.received,
-                        "destinations": destinations,
-                    }),
-                )
-            }
+        let (action, metadata) = match event {
+            NetworkEvent::Opened => ("network_gateway.session_opened", json!({})),
+            NetworkEvent::Active(report) => ("network_gateway.session_active", described(report)),
+            NetworkEvent::Closed(report) => ("network_gateway.session_closed", described(report)),
         };
         let runtime = self.runtime()?;
         let unavailable = |_| ProjectHttpError::AuditUnavailable;

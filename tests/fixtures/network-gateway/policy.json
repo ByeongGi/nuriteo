@@ -2,14 +2,21 @@
   "rules": {
     "valid": [
       "public:443", "public:*", "example.com:443", "*.example.com:80", "a_b.example:1", "localhost:80",
-      "192.168.1.0/24:5432", "10.0.0.1:22", "10.0.0.0/8:8000-8010", "[fd00::/8]:22", "[::1]:3000", "[fc00::/7]:*"
+      "192.168.1.0/24:5432", "10.0.0.1:22", "10.0.0.0/8:8000-8010", "[fd00::/8]:22", "[::1]:3000", "[fc00::/7]:*",
+      "public:443/tcp", "public:*/udp", "10.0.0.0/8:53/udp", "[fd00::/8]:22/tcp", "169.254.169.254:80", "[2600::/8]:443"
     ],
     "invalid": [
       "", "public", "public:", ":443", "public:0", "public:65536", "public:443-80", "public:80,443", "public:http",
       "Example.com:443", "example.com.:443", "*:443", "*.*.example.com:443", "exa mple.com:443", "-a.example:1",
       "https://example.com:443", "user@example.com:443", "0.0.0.0/0:443", "0.0.0.0/7:443", "[::/0]:443", "[::/6]:443",
       "::1:80", "fd00::/8:22", "[10.0.0.1]:80", "[example.com]:80", "10.0.0.1/33:80", "10.0.0.256:80", "10.0.0:80",
-      "2130706433:80", "10.0.0.0/8/8:80", "[::ffff:10.0.0.1]:80", "[fd00::/129]:1"
+      "2130706433:80", "10.0.0.0/8/8:80", "[::ffff:10.0.0.1]:80", "[fd00::/129]:1",
+      "public:443/sctp", "public:443/", "public:443/TCP", "public/tcp:443", "public:443/tcp/udp", "127.1:80", "0x7f.1:80", "0x7f000001:80"
+    ],
+    "tooWide": [
+      "169.0.0.0/8:80", "100.0.0.0/8:*", "168.0.0.0/8:443", "172.0.0.0/8:443", "192.0.0.0/8:443", "192.0.0.0/16:443",
+      "198.0.0.0/8:443", "203.0.0.0/8:443", "169.254.0.0/15:80", "[2000::/7]:443", "[2000::/8]:443", "[2001::/16]:443",
+      "[fe00::/7]:443", "[fe00::/8]:443", "[::/8]:443", "[::/64]:443"
     ]
   },
   "public": {
@@ -54,9 +61,22 @@
     { "what": "a denied port", "allow": ["public:*"], "deny": ["public:25"], "address": "1.1.1.1", "port": 25, "refusal": "denied" },
     { "what": "a denied name", "allow": ["public:443"], "deny": ["evil.example:443"], "address": "1.1.1.1", "port": 443, "names": ["evil.example"], "refusal": "denied" },
     { "what": "the gateway's own public address", "allow": ["public:*"], "address": "1.1.1.1", "port": 443, "own": true, "refusal": "own-address" },
+    { "what": "its own address by its name", "allow": ["example.com:443"], "address": "1.1.1.1", "port": 443, "names": ["example.com"], "own": true, "refusal": "own-address" },
+    { "what": "its own address in a block an operator opened", "allow": ["10.0.0.0/8:*"], "address": "10.0.0.5", "port": 8080, "own": true, "refusal": "own-address" },
+    { "what": "the same when public", "allow": ["1.1.1.0/24:*"], "address": "1.1.1.1", "port": 443, "own": true, "refusal": "own-address" },
+    { "what": "its own address by an exact rule for another port", "allow": ["1.1.1.1:443", "1.1.1.0/24:*"], "address": "1.1.1.1", "port": 80, "own": true, "refusal": "own-address" },
+    { "what": "a denial of its own address wins over the exact rule", "allow": ["1.1.1.1:443"], "deny": ["1.1.1.1:443"], "address": "1.1.1.1", "port": 443, "own": true, "refusal": "denied" },
     { "what": "its own address an operator opened", "allow": ["1.1.1.1:443"], "address": "1.1.1.1", "port": 443, "own": true, "refusal": null },
     { "what": "an IPv6 block", "allow": ["[fd00:1::/32]:22"], "address": "fd00:1::5", "port": 22, "refusal": null },
-    { "what": "IPv6 outside its block", "allow": ["[fd00:1::/32]:22"], "address": "fd00:2::5", "port": 22, "refusal": "not-public" }
+    { "what": "IPv6 outside its block", "allow": ["[fd00:1::/32]:22"], "address": "fd00:2::5", "port": 22, "refusal": "not-public" },
+    { "what": "port 0, which no rule covers", "allow": ["public:*", "10.0.0.0/8:*"], "address": "10.0.0.1", "port": 0, "refusal": "not-public" },
+    { "what": "port 0 of a public address", "allow": ["public:*"], "address": "1.1.1.1", "port": 0, "refusal": "not-allowed" },
+    { "what": "a denied name by its address alone, which a denial of names does not stop", "allow": ["public:443"], "deny": ["evil.example:*"], "address": "1.1.1.1", "port": 443, "refusal": null },
+    { "what": "TCP under a rule for TCP", "allow": ["public:443/tcp"], "address": "1.1.1.1", "port": 443, "refusal": null },
+    { "what": "UDP under a rule for TCP", "allow": ["public:443/tcp"], "address": "1.1.1.1", "port": 443, "udp": true, "refusal": "not-allowed" },
+    { "what": "UDP under a rule for both", "allow": ["public:443"], "address": "1.1.1.1", "port": 443, "udp": true, "refusal": null },
+    { "what": "a denial of UDP leaves TCP", "allow": ["public:*"], "deny": ["public:443/udp"], "address": "1.1.1.1", "port": 443, "refusal": null },
+    { "what": "a denial of UDP", "allow": ["public:*"], "deny": ["public:443/udp"], "address": "1.1.1.1", "port": 443, "udp": true, "refusal": "denied" }
   ],
   "resolve": [
     { "allow": ["public:443"], "name": "anything.example", "asks": true },
@@ -65,7 +85,18 @@
     { "allow": ["10.0.0.0/8:443"], "name": "git.corp", "asks": false },
     { "allow": ["*.example.com:443"], "name": "a.example.com", "asks": true },
     { "allow": ["public:443"], "deny": ["*.evil.example:*"], "name": "a.evil.example", "asks": false },
-    { "allow": ["public:443"], "deny": ["*.evil.example:25"], "name": "a.evil.example", "asks": true }
+    { "allow": ["public:443"], "deny": ["*.evil.example:25"], "name": "a.evil.example", "asks": true },
+    { "allow": ["public:443"], "deny": ["*.evil.example:*/udp"], "name": "a.evil.example", "asks": true },
+    { "allow": ["public:443"], "name": "gitea", "asks": false },
+    { "allow": ["public:443", "gitea:443"], "name": "gitea", "asks": true },
+    { "allow": ["public:443"], "name": "2130706433", "asks": false },
+    { "allow": ["public:443"], "name": "127.1", "asks": false },
+    { "allow": ["public:443"], "name": "127.0.0.1", "asks": false },
+    { "allow": ["public:443"], "name": "0x7f.1", "asks": false },
+    { "allow": ["public:443"], "name": "0x7f000001", "asks": false },
+    { "allow": ["public:443"], "name": "127.0.0.0x1", "asks": false },
+    { "allow": ["public:443"], "name": "1.0x", "asks": false },
+    { "allow": ["public:443"], "name": "0x7f.1.example", "asks": true }
   ],
   "reveal": [
     { "allow": ["public:443"], "address": "1.1.1.1", "shown": true },

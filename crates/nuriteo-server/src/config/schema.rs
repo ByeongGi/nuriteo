@@ -98,7 +98,7 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
         Some("network_gateway.allow"),
         "list",
         None,
-        "target:ports rules separated by commas or spaces; targets are public, host names, *.domain, and CIDR blocks",
+        "target:ports rules separated by commas or spaces, for one protocol with /tcp or /udp at the end; targets are public, host names, *.domain, and CIDR blocks that hold no special range",
         "server.networkGateway.allow",
     ),
     field(

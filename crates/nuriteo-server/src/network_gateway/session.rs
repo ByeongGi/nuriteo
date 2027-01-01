@@ -10,18 +10,26 @@ use std::time::Instant;
 
 use bytes::{Bytes, BytesMut};
 use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpStream, UdpSocket};
+use tokio::io::Interest;
+use tokio::io::unix::AsyncFd;
+use tokio::net::TcpStream;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Duration, sleep_until, timeout};
 
-use super::policy::host_name;
+use super::own::{Own, has_ipv6, is_local_ip};
+use super::policy::{Policy, Protocol, Refusal, host_name};
 use super::wire::{CHUNK, Failure, NotAFrame, Reply, Request, WINDOW};
-use super::{Admission, LookupFailed, NetworkGateway, Place, Usage, has_ipv6, is_local_ip, lock};
+use super::{Admission, LookupFailed, NetworkGateway, Place, Usage, lock};
 
 /// A name's addresses are its own for this long after its last lookup; then it is looked up again.
 const NAME_LIFETIME: Duration = Duration::from_secs(600);
 const MAX_KNOWN_ADDRESSES: usize = 4096;
+/// Names one address is known by. A guest can have a server of its own that gives one address for
+/// any number of names.
+const MAX_NAMES: usize = 16;
+/// Names a log line has of an address; the others are counted.
+const MAX_LOGGED_NAMES: usize = 3;
 /// Addresses one lookup gives the guest.
 const MAX_ADDRESSES: usize = 32;
 const MAX_LOOKUPS: usize = 32;
@@ -35,11 +43,15 @@ const MAX_DESTINATIONS: usize = 64;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Report {
     pub(crate) connections: u64,
+    /// Connections the policy let through and the other end did not take.
+    pub(crate) failures: u64,
     pub(crate) refusals: u64,
     pub(crate) sent: u64,
     pub(crate) received: u64,
     /// Connections by destination. An address and not a name, which the guest chose.
     pub(crate) destinations: BTreeMap<String, u64>,
+    /// Connections to destinations past the ones listed.
+    pub(crate) unlisted: u64,
 }
 
 impl Report {
@@ -49,7 +61,19 @@ impl Report {
             || self.destinations.contains_key(&destination)
         {
             *self.destinations.entry(destination).or_default() += 1;
+        } else {
+            self.unlisted += 1;
         }
+    }
+}
+
+/// The report of a session that may still be open.
+#[derive(Clone)]
+pub(crate) struct LiveReport(Arc<Mutex<Report>>);
+
+impl LiveReport {
+    pub(crate) fn read(&self) -> Report {
+        lock(&self.0).clone()
     }
 }
 
@@ -74,6 +98,40 @@ impl Shared {
         // The channel closes only when the session ends, and then nobody needs the answer.
         let _ = self.replies.send(reply.encode()).await;
     }
+
+    fn refused(&self, protocol: Protocol, to: SocketAddr, reason: &str) {
+        lock(&self.report).refusals += 1;
+        let Some(unwritten) = self.usage.line() else {
+            return;
+        };
+        let (names, more_names) = logged_names(known_names(&self.names, to.ip()));
+        tracing::info!(
+            event_name = "network_gateway.refused",
+            session = &*self.id,
+            protocol = protocol.as_str(),
+            destination = %to,
+            names,
+            more_names,
+            reason,
+            unwritten,
+            "network gateway refused a destination"
+        );
+    }
+
+    /// An allowed destination that was not there, which is what scanning its ports looks like.
+    fn failed(&self, to: SocketAddr, reason: Failure) {
+        lock(&self.report).failures += 1;
+        if let Some(unwritten) = self.usage.line() {
+            tracing::info!(
+                event_name = "network_gateway.connect_failed",
+                session = &*self.id,
+                destination = %to,
+                ?reason,
+                unwritten,
+                "a network gateway connection was not made"
+            );
+        }
+    }
 }
 
 enum Done {
@@ -85,15 +143,20 @@ enum Done {
 /// A guest's port and the peer it sent to.
 type FlowKey = (u16, SocketAddr);
 
+/// One socket that both sends and receives. It is not Tokio's `UdpSocket`, which refuses to send
+/// until it has seen the socket writable, and would lose the first datagram to every peer.
+type FlowSocket = AsyncFd<std::net::UdpSocket>;
+
+struct Flow {
+    socket: Arc<FlowSocket>,
+    moved: Arc<Mutex<Moved>>,
+}
+
 pub(crate) struct Session {
     shared: Shared,
     _admission: Admission,
-    /// Addresses the application's own URL has.
-    own: Vec<IpAddr>,
     tunnels: HashMap<u32, Arc<Tunnel>>,
-    /// The sending half of each flow. Not Tokio's, which refuses to send until it has seen the
-    /// socket writable, and would lose the first datagram to every peer.
-    flows: HashMap<FlowKey, Arc<std::net::UdpSocket>>,
+    flows: HashMap<FlowKey, Flow>,
     lookups: usize,
     /// Dropping it ends every connection with the session.
     tasks: JoinSet<Done>,
@@ -107,20 +170,6 @@ impl Session {
         replies: mpsc::Sender<Bytes>,
         id: &str,
     ) -> Self {
-        let own = match &gateway.own_host {
-            Some(host) => match host.trim_matches(['[', ']']).parse::<IpAddr>() {
-                Ok(ip) => vec![ip],
-                Err(_) => timeout(
-                    gateway.limits.lookup_timeout,
-                    (gateway.resolver)(host.clone()),
-                )
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or_default(),
-            },
-            None => Vec::new(),
-        };
         let shared = Shared {
             usage: Arc::clone(&admission.0),
             gateway,
@@ -133,7 +182,6 @@ impl Session {
         Self {
             shared,
             _admission: admission,
-            own: own.iter().map(IpAddr::to_canonical).collect(),
             tunnels: HashMap::new(),
             flows: HashMap::new(),
             lookups: 0,
@@ -141,8 +189,8 @@ impl Session {
         }
     }
 
-    pub(crate) fn report(&self) -> Report {
-        lock(&self.shared.report).clone()
+    pub(crate) fn report(&self) -> LiveReport {
+        LiveReport(Arc::clone(&self.shared.report))
     }
 
     #[cfg(test)]
@@ -211,31 +259,35 @@ impl Session {
         }
     }
 
-    /// Asks the policy and the limits about `to`, the very address that is connected to next.
-    fn admit(&self, to: SocketAddr) -> Result<Place, Failure> {
-        let names = known_names(&self.shared.names, to.ip());
-        let own = self.own.contains(&to.ip()) || is_local_ip(to.ip());
+    /// Asks the limits and the policy about `to`, the very address that is connected to next.
+    pub(super) fn admit(&self, protocol: Protocol, to: SocketAddr) -> Result<Place, Failure> {
         let shared = &self.shared;
-        let refused = |reason: &str| {
-            lock(&shared.report).refusals += 1;
-            tracing::info!(
-                event_name = "network_gateway.refused",
-                session = &*shared.id,
-                destination = %to,
-                names = names.join(" "),
-                reason,
-                "network gateway refused a destination"
-            );
-        };
-        if let Err(refusal) = shared.gateway.policy.check(to.ip(), to.port(), &names, own) {
-            refused(refusal.as_str());
+        let usage = &shared.usage;
+        let has_token = || lock(&usage.meter).connects.take(Instant::now());
+        // Before the policy, so that being refused is no faster than being let through. A datagram
+        // has paid with its own token, and one that is refused must not use up the connections'.
+        if protocol == Protocol::Tcp && !has_token() {
+            shared.refused(protocol, to, "limit");
+            return Err(Failure::Limit);
+        }
+        let names = known_names(&shared.names, to.ip());
+        let of_host = shared.gateway.own_host.owns(to.ip());
+        let own = of_host != Own::No || is_local_ip(to.ip());
+        if let Err(refusal) = shared.gateway.policy.check(protocol, to, &names, own) {
+            let unsure = of_host == Own::Unknown && refusal == Refusal::OwnAddress;
+            let reason = if unsure {
+                "own-address-unknown"
+            } else {
+                refusal.as_str()
+            };
+            shared.refused(protocol, to, reason);
             return Err(Failure::Policy);
         }
         let place = || {
-            if !lock(&shared.usage.meter).connects.take(Instant::now()) || !shared.usage.count(0) {
+            if (protocol == Protocol::Udp && !has_token()) || !usage.count(0) {
                 return None;
             }
-            let of_user = Arc::clone(&shared.usage.connections);
+            let of_user = Arc::clone(&usage.connections);
             let of_all = Arc::clone(&shared.gateway.connections);
             Some(Place([
                 of_user.try_acquire_owned().ok()?,
@@ -243,7 +295,7 @@ impl Session {
             ]))
         };
         place().ok_or_else(|| {
-            refused("limit");
+            shared.refused(protocol, to, "limit");
             Failure::Limit
         })
     }
@@ -252,7 +304,7 @@ impl Session {
         if self.tunnels.contains_key(&id) {
             return;
         }
-        match self.admit(to) {
+        match self.admit(Protocol::Tcp, to) {
             Ok(place) => {
                 let tunnel = Arc::new(Tunnel::new());
                 self.tunnels.insert(id, Arc::clone(&tunnel));
@@ -268,6 +320,9 @@ impl Session {
     }
 
     async fn resolve(&mut self, id: u32, asked: &str) {
+        if !lock(&self.shared.usage.meter).lookups.take(Instant::now()) {
+            return self.shared.reply(Reply::LookupFailed { id }).await;
+        }
         let name = host_name(asked).filter(|name| self.shared.gateway.policy.may_resolve(name));
         let Some(name) = name else {
             lock(&self.shared.report).refusals += 1;
@@ -277,8 +332,7 @@ impl Session {
                 .reply(Reply::Resolved { id, addresses: &[] })
                 .await;
         };
-        let allowed = lock(&self.shared.usage.meter).lookups.take(Instant::now());
-        if !allowed || self.lookups >= MAX_LOOKUPS {
+        if self.lookups >= MAX_LOOKUPS {
             return self.shared.reply(Reply::LookupFailed { id }).await;
         }
         self.lookups += 1;
@@ -297,27 +351,34 @@ impl Session {
             return;
         }
         let key = (port, to);
-        let socket = match self.flows.get(&key) {
-            Some(socket) => Arc::clone(socket),
-            None => {
-                let Ok(place) = self.admit(to) else { return };
-                let Ok((socket, receiving)) = datagram_socket(to) else {
-                    return;
-                };
-                let socket = Arc::new(socket);
-                self.flows.insert(key, Arc::clone(&socket));
-                lock(&shared.report).connected(format!("udp {to}"));
-                let shared = shared.clone();
-                self.tasks.spawn(async move {
-                    hear(&shared, key, &receiving).await;
-                    drop(place);
-                    Done::Flow(key)
-                });
-                socket
-            }
+        if !self.flows.contains_key(&key) {
+            let Ok(place) = self.admit(Protocol::Udp, to) else {
+                return;
+            };
+            let Ok(socket) = datagram_socket(to).map(Arc::new) else {
+                return;
+            };
+            let moved = Arc::new(Mutex::new(Moved::nothing()));
+            lock(&shared.report).connected(format!("udp {to}"));
+            let record = Record::new(shared, Protocol::Udp, to, &moved);
+            let flow = Flow {
+                socket: Arc::clone(&socket),
+                moved,
+            };
+            self.flows.insert(key, flow);
+            let shared = shared.clone();
+            self.tasks.spawn(async move {
+                hear(&shared, key, &socket, &record.moved).await;
+                drop((record, place));
+                Done::Flow(key)
+            });
+        }
+        let Some(flow) = self.flows.get(&key) else {
+            return;
         };
-        if shared.usage.count(bytes.len()) && socket.send(bytes).is_ok() {
+        if shared.usage.count(bytes.len()) && flow.socket.get_ref().send(bytes).is_ok() {
             lock(&shared.report).sent += bytes.len() as u64;
+            lock(&flow.moved).sent += bytes.len() as u64;
         }
     }
 }
@@ -337,14 +398,52 @@ fn known_names(names: &Mutex<Names>, ip: IpAddr) -> Vec<String> {
         .collect()
 }
 
+/// A few of an address's names for a log line, and how many more there are.
+fn logged_names(mut names: Vec<String>) -> (String, usize) {
+    names.sort_unstable();
+    let more = names.len().saturating_sub(MAX_LOGGED_NAMES);
+    names.truncate(MAX_LOGGED_NAMES);
+    (names.join(" "), more)
+}
+
+/// Adds `name` to what one address is known by. When that is full the oldest name goes, but one
+/// that a rule denies goes last: forgetting it would open the address.
+fn remember(known: &mut HashMap<String, Instant>, name: &str, policy: &Policy) {
+    known.retain(|_, at| at.elapsed() < NAME_LIFETIME);
+    if known.len() >= MAX_NAMES && !known.contains_key(name) {
+        let oldest = known
+            .iter()
+            .min_by_key(|(name, at)| (policy.denies_name(name), **at))
+            .map(|(name, _)| name.clone());
+        if let Some(oldest) = oldest {
+            known.remove(&oldest);
+        }
+    }
+    known.insert(name.to_owned(), Instant::now());
+}
+
+/// Looks `name` up in one of the user's places. A lookup nobody waits for any more goes on and
+/// keeps its place, because the resolver's thread does: so a user whose lookups hang has used up
+/// their own places and nobody else's.
+async fn ask(shared: &Shared, name: String) -> Result<Vec<IpAddr>, LookupFailed> {
+    let place = Arc::clone(&shared.usage.lookups)
+        .acquire_owned()
+        .await
+        .map_err(|_| LookupFailed)?;
+    let lookup = (shared.gateway.resolver)(name);
+    tokio::spawn(async move {
+        let _place = place;
+        lookup.await
+    })
+    .await
+    .map_err(|_| LookupFailed)?
+}
+
 async fn look_up(shared: &Shared, id: u32, name: String) {
     let gateway = &shared.gateway;
-    let found = timeout(
-        gateway.limits.lookup_timeout,
-        (gateway.resolver)(name.clone()),
-    )
-    .await
-    .unwrap_or(Err(LookupFailed));
+    let found = timeout(gateway.limits.lookup_timeout, ask(shared, name.clone()))
+        .await
+        .unwrap_or(Err(LookupFailed));
     let Ok(found) = found else {
         return shared.reply(Reply::LookupFailed { id }).await;
     };
@@ -359,12 +458,15 @@ async fn look_up(shared: &Shared, id: u32, name: String) {
     }
     if addresses.is_empty() && !found.is_empty() {
         lock(&shared.report).refusals += 1;
-        tracing::info!(
-            event_name = "network_gateway.name_hidden",
-            session = &*shared.id,
-            name,
-            "a name has only addresses the network gateway does not reach"
-        );
+        if let Some(unwritten) = shared.usage.line() {
+            tracing::info!(
+                event_name = "network_gateway.name_hidden",
+                session = &*shared.id,
+                name,
+                unwritten,
+                "a name has only addresses the network gateway does not reach"
+            );
+        }
     }
     {
         let mut names = lock(&shared.names);
@@ -376,10 +478,7 @@ async fn look_up(shared: &Shared, id: u32, name: String) {
         }
         for ip in &addresses {
             if names.len() < MAX_KNOWN_ADDRESSES || names.contains_key(ip) {
-                names
-                    .entry(*ip)
-                    .or_default()
-                    .insert(name.clone(), Instant::now());
+                remember(names.entry(*ip).or_default(), &name, &gateway.policy);
             }
         }
     }
@@ -387,8 +486,8 @@ async fn look_up(shared: &Shared, id: u32, name: String) {
     shared.reply(Reply::Resolved { id, addresses }).await;
 }
 
-/// A socket that talks to `to` alone, to send with and to receive with.
-fn datagram_socket(to: SocketAddr) -> io::Result<(std::net::UdpSocket, UdpSocket)> {
+/// A socket that talks to `to` alone.
+fn datagram_socket(to: SocketAddr) -> io::Result<FlowSocket> {
     let any: SocketAddr = if to.is_ipv4() {
         (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
     } else {
@@ -397,21 +496,22 @@ fn datagram_socket(to: SocketAddr) -> io::Result<(std::net::UdpSocket, UdpSocket
     let socket = std::net::UdpSocket::bind(any)?;
     socket.connect(to)?;
     socket.set_nonblocking(true)?;
-    let receiving = UdpSocket::from_std(socket.try_clone()?)?;
-    Ok((socket, receiving))
+    AsyncFd::with_interest(socket, Interest::READABLE)
 }
 
 /// Passes on what a datagram peer answers until it has been quiet for long enough.
-async fn hear(shared: &Shared, (port, from): FlowKey, socket: &UdpSocket) {
+async fn hear(shared: &Shared, (port, from): FlowKey, socket: &FlowSocket, moved: &Mutex<Moved>) {
     let idle = DATAGRAM_IDLE.min(shared.gateway.limits.idle_timeout);
     let mut buffer = vec![0; MAX_DATAGRAM];
     loop {
-        match timeout(idle, socket.recv(&mut buffer)).await {
+        let heard = socket.async_io(Interest::READABLE, |socket| socket.recv(&mut buffer));
+        match timeout(idle, heard).await {
             Ok(Ok(length)) => {
                 if !shared.usage.count(length) {
                     return;
                 }
                 lock(&shared.report).received += length as u64;
+                lock(moved).received += length as u64;
                 let bytes = &buffer[..length];
                 shared.reply(Reply::Datagram { port, from, bytes }).await;
             }
@@ -510,43 +610,27 @@ async fn carry(shared: &Shared, id: u32, to: SocketAddr, tunnel: &Tunnel) {
         Ok(Err(error)) => {
             *lock(&tunnel.over) = true;
             let reason = failure(error.kind());
+            shared.failed(to, reason);
             return shared.reply(Reply::Failed { id, reason }).await;
         }
         Err(_) => {
             *lock(&tunnel.over) = true;
             let reason = Failure::TimedOut;
+            shared.failed(to, reason);
             return shared.reply(Reply::Failed { id, reason }).await;
         }
     };
-    let started = Instant::now();
     let _ = stream.set_nodelay(true);
     lock(&shared.report).connected(to.to_string());
+    let moved = Arc::new(Mutex::new(Moved::nothing()));
+    let _record = Record::new(shared, Protocol::Tcp, to, &moved);
     shared.reply(Reply::Opened { id }).await;
-    let moved = Mutex::new(Moved {
-        last: Instant::now(),
-        sent: 0,
-        received: 0,
-    });
     let closed = transfer(shared, id, tunnel, stream, &moved).await;
     if closed {
         *lock(&tunnel.over) = true;
     } else {
         finish(shared, id, tunnel).await;
     }
-    let (sent, received) = {
-        let moved = lock(&moved);
-        (moved.sent, moved.received)
-    };
-    tracing::info!(
-        event_name = "network_gateway.connection",
-        session = &*shared.id,
-        destination = %to,
-        names = known_names(&shared.names, to.ip()).join(" "),
-        sent,
-        received,
-        duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        "network gateway connection ended"
-    );
 }
 
 /// Tells the relay its connection was cut, unless it did that itself.
@@ -561,6 +645,63 @@ struct Moved {
     last: Instant,
     sent: u64,
     received: u64,
+}
+
+impl Moved {
+    fn nothing() -> Self {
+        Self {
+            last: Instant::now(),
+            sent: 0,
+            received: 0,
+        }
+    }
+}
+
+/// One connection or datagram flow for the log. Its line is written when this is dropped, so that
+/// one the end of the session cuts has its line too.
+struct Record {
+    shared: Shared,
+    protocol: Protocol,
+    to: SocketAddr,
+    /// What the address was known by when it was let through.
+    names: (String, usize),
+    started: Instant,
+    moved: Arc<Mutex<Moved>>,
+}
+
+impl Record {
+    fn new(shared: &Shared, protocol: Protocol, to: SocketAddr, moved: &Arc<Mutex<Moved>>) -> Self {
+        Self {
+            shared: shared.clone(),
+            protocol,
+            to,
+            names: logged_names(known_names(&shared.names, to.ip())),
+            started: Instant::now(),
+            moved: Arc::clone(moved),
+        }
+    }
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        let (sent, received) = {
+            let moved = lock(&self.moved);
+            (moved.sent, moved.received)
+        };
+        let (names, more_names) = &self.names;
+        tracing::info!(
+            event_name = "network_gateway.connection",
+            session = &*self.shared.id,
+            protocol = self.protocol.as_str(),
+            destination = %self.to,
+            names,
+            more_names,
+            sent,
+            received,
+            duration_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "network gateway connection ended"
+        );
+    }
 }
 
 /// Moves bytes both ways under credit; true when both ends closed in order.

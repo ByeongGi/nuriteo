@@ -9,7 +9,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use crate::network_gateway::GatewayConfig;
+use crate::network_gateway::{GatewayConfig, InvalidRule};
 use crate::save::CleanupWorkerPolicy;
 pub use instance_settings::{
     BootstrapSettingOrigin, INSTANCE_SETTING_DEFINITIONS, INSTANCE_SETTING_REGISTRY_VERSION,
@@ -117,6 +117,10 @@ pub enum ConfigError {
         name: &'static str,
         reason: &'static str,
     },
+    NetworkRule {
+        name: &'static str,
+        rule: InvalidRule,
+    },
     ReadFile {
         name: &'static str,
         kind: io::ErrorKind,
@@ -146,6 +150,14 @@ impl ConfigError {
     pub(super) const fn invalid(name: &'static str, reason: &'static str) -> Self {
         Self::Invalid { name, reason }
     }
+
+    pub(crate) fn is_of_network_gateway(&self) -> bool {
+        matches!(
+            self,
+            Self::NetworkRule { name, .. } | Self::Invalid { name, .. } | Self::Empty { name }
+                if name.starts_with("NURITEO_NETWORK_GATEWAY_")
+        )
+    }
 }
 
 impl fmt::Display for ConfigError {
@@ -168,6 +180,7 @@ impl fmt::Display for ConfigError {
                 write!(formatter, "configuration {name} is not valid Unicode")
             }
             Self::Invalid { name, reason } => write!(formatter, "configuration {name} {reason}"),
+            Self::NetworkRule { name, rule } => write!(formatter, "configuration {name}: {rule}"),
             Self::ReadFile { name, kind } => {
                 write!(
                     formatter,
