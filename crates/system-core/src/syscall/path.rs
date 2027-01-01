@@ -15,6 +15,7 @@ use crate::abi::{
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
+use crate::task::device::access::MKNOD;
 use crate::task::landlock::access;
 use crate::vfs::{
     AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
@@ -302,6 +303,7 @@ impl Cx<'_> {
         {
             return Err(Errno::EACCES);
         }
+        self.group_lets_open(attr.kind, attr.rdev, want)?;
         // A device, a FIFO or a socket of a read-only filesystem is still written to: what is
         // written is not kept there.
         let kept_there = matches!(attr.kind, FileType::Regular | FileType::Directory);
@@ -384,7 +386,7 @@ impl Cx<'_> {
                 match flags.access() {
                     Access::Read => {
                         pipe.borrow_mut().readers += 1;
-                        FileKind::PipeRead(pipe)
+                        FileKind::PipeRead(pipe, None)
                     }
                     Access::Write => {
                         pipe.borrow_mut().writers += 1;
@@ -512,11 +514,17 @@ impl Cx<'_> {
         let (readers, writers) = (pipe.borrow().readers, pipe.borrow().writers);
         let kind = match flags.access() {
             Access::Read if writers > 0 || !fifo.writers.is_empty() || nonblock => {
-                pipe.borrow_mut().readers += 1;
-                FileKind::PipeRead(pipe)
+                let mut ends = pipe.borrow_mut();
+                ends.readers += 1;
+                let before = (ends.writers == 0).then_some(ends.opened);
+                drop(ends);
+                FileKind::PipeRead(pipe, before)
             }
             Access::Write if readers > 0 || !fifo.readers.is_empty() => {
-                pipe.borrow_mut().writers += 1;
+                let mut ends = pipe.borrow_mut();
+                ends.writers += 1;
+                ends.opened += 1;
+                drop(ends);
                 FileKind::PipeWrite(pipe)
             }
             Access::Write if nonblock => return Err(Errno::ENXIO),
@@ -524,6 +532,7 @@ impl Cx<'_> {
                 let mut ends = pipe.borrow_mut();
                 ends.readers += 1;
                 ends.writers += 1;
+                ends.opened += 1;
                 drop(ends);
                 FileKind::PipeBoth(pipe)
             }
@@ -579,6 +588,13 @@ impl Cx<'_> {
         };
         self.landlock(parent.dir, None, made)?;
         walker.require_dir_writable(parent.dir)?;
+        match kind {
+            // The character device 0:0 is how overlayfs says that a file is gone.
+            Kind::CharDev(DevNumber::NONE) => {}
+            Kind::CharDev(device) => self.group_lets(FileType::CharDev, device, MKNOD)?,
+            Kind::BlockDev(device) => self.group_lets(FileType::BlockDev, device, MKNOD)?,
+            _ => {}
+        }
         let dir = Vfs::stored(parent.dir)?;
         let perm = a.mode & 0o7777 & !self.proc().place.umask.get().bits();
         let name = name.to_vec();
@@ -909,11 +925,12 @@ impl Cx<'_> {
                     self.vfs.require_writable_mount(node)?;
                     self.vfs.require_unflagged(node, flag::IMMUTABLE)?;
                 }
-                if self.walker().permits(node, mode.bits()) {
-                    Ok(0)
-                } else {
-                    Err(Errno::EACCES)
+                if !self.walker().permits(node, mode.bits()) {
+                    return Err(Errno::EACCES);
                 }
+                let attr = self.walker().attr(node);
+                self.group_lets_open(attr.kind, attr.rdev, mode.bits())?;
+                Ok(0)
             });
         self.proc_mut().cred = cred;
         allowed

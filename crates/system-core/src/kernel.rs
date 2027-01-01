@@ -694,10 +694,12 @@ impl Kernel {
             .tasks
             .pid_of(task)
             .and_then(|pid| self.tasks.get(pid))
-            .is_some_and(|process| process.life == Life::Stopped);
+            .is_some_and(|process| process.life == Life::Stopped || process.frozen);
         // A traced thread stops where its tracer sees it, and not in a call.
         if stopped && !self.tasks.trace.is_traced(task) && !self.sys().owes(task) {
             self.park(task, slot, frame, state, Vec::new());
+            // Its time may be over, which it sees when it goes on and nothing waits for.
+            self.waits.forget_deadline(task, slot);
             return Ran::Parked;
         }
         let (mut result, number) = self.attempt(task, &mut frame, &mut state);

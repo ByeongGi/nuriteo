@@ -114,7 +114,7 @@ impl Cx<'_> {
             FileKind::Path(_) => return Err(Errno::EBADF),
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => return Err(Errno::EAGAIN),
-            FileKind::PipeRead(_)
+            FileKind::PipeRead(..)
             | FileKind::PipeWrite(_)
             | FileKind::PipeBoth(_)
             | FileKind::EventFd(_)
@@ -126,6 +126,7 @@ impl Cx<'_> {
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
+            | FileKind::Program(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)
@@ -217,7 +218,7 @@ impl Cx<'_> {
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
             FileKind::Directory(_)
             | FileKind::Path(_)
-            | FileKind::PipeRead(_)
+            | FileKind::PipeRead(..)
             | FileKind::PipeWrite(_)
             | FileKind::PipeBoth(_)
             | FileKind::EventFd(_)
@@ -229,6 +230,7 @@ impl Cx<'_> {
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
+            | FileKind::Program(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)
@@ -275,6 +277,7 @@ impl Cx<'_> {
                 | FileKind::Fanotify(_)
                 | FileKind::Landlock(_)
                 | FileKind::FsContext(_)
+                | FileKind::Program(_)
                 | FileKind::Ns(_)
                 | FileKind::Perf(_)
                 | FileKind::Ring(_)
@@ -311,7 +314,7 @@ impl Cx<'_> {
             }
             (FileKind::Path(_), _) => unreachable!("file() rejects O_PATH"),
             (
-                FileKind::PipeRead(_)
+                FileKind::PipeRead(..)
                 | FileKind::PipeWrite(_)
                 | FileKind::PipeBoth(_)
                 | FileKind::Epoll(_)
@@ -324,6 +327,7 @@ impl Cx<'_> {
                 | FileKind::Fanotify(_)
                 | FileKind::Landlock(_)
                 | FileKind::FsContext(_)
+                | FileKind::Program(_)
                 | FileKind::Ns(_)
                 | FileKind::Perf(_)
                 | FileKind::Ring(_)
@@ -629,7 +633,7 @@ impl Cx<'_> {
             | FileKind::Device(..)
             | FileKind::Proc(..)
             | FileKind::Path(_)
-            | FileKind::PipeRead(_)
+            | FileKind::PipeRead(..)
             | FileKind::PipeWrite(_)
             | FileKind::PipeBoth(_)
             | FileKind::Epoll(_)
@@ -642,6 +646,7 @@ impl Cx<'_> {
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
+            | FileKind::Program(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)

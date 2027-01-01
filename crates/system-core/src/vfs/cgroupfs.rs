@@ -11,6 +11,8 @@ pub(crate) enum CgFile {
     Dir,
     Controllers,
     Events,
+    Freeze,
+    Kill,
     Procs,
     SubtreeControl,
     Threads,
@@ -24,9 +26,11 @@ pub(crate) enum CgFile {
 }
 
 /// The files of a group: the name, whether it can be written, and whether the root has it.
-const FILES: [(&str, CgFile, bool, bool); 12] = [
+const FILES: [(&str, CgFile, bool, bool); 14] = [
     ("cgroup.controllers", CgFile::Controllers, false, true),
     ("cgroup.events", CgFile::Events, false, false),
+    ("cgroup.freeze", CgFile::Freeze, true, false),
+    ("cgroup.kill", CgFile::Kill, true, false),
     ("cgroup.procs", CgFile::Procs, true, true),
     ("cgroup.subtree_control", CgFile::SubtreeControl, true, true),
     ("cgroup.threads", CgFile::Threads, false, true),
@@ -58,6 +62,7 @@ impl CgFile {
     pub(super) fn perm(self) -> u32 {
         match FILES.iter().find(|(_, file, ..)| *file == self) {
             None => 0o755,
+            Some((_, Self::Kill, ..)) => 0o200,
             Some((_, _, true, _)) => 0o644,
             Some(_) => 0o444,
         }
@@ -155,14 +160,16 @@ impl Walker<'_> {
             on.join(" ") + "\n"
         };
         let text = match file {
-            CgFile::Dir => String::new(),
+            CgFile::Dir | CgFile::Kill => String::new(),
+            CgFile::Freeze => format!("{}\n", u8::from(found.frozen)),
             // What the group above gave it; the root has every controller.
             CgFile::Controllers if group == ROOT => names(u8::MAX),
             CgFile::Controllers => names(groups.get(found.parent).map_or(0, |up| up.subtree)),
             CgFile::SubtreeControl => names(found.subtree),
             CgFile::Events => {
                 let populated = u8::from(self.tasks.cgroup_tasks(group) > 0);
-                format!("populated {populated}\nfrozen 0\n")
+                let frozen = u8::from(groups.is_frozen(group));
+                format!("populated {populated}\nfrozen {frozen}\n")
             }
             CgFile::Procs => self.tasks.cgroup_ids(group, false, &self.reader()),
             CgFile::Threads => self.tasks.cgroup_ids(group, true, &self.reader()),

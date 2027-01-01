@@ -58,7 +58,7 @@ impl Cx<'_> {
         self.vfs.pipe_inode_mut(ino).pipe = Rc::downgrade(&pipe);
         let nonblock = flags.bits() & open::O_NONBLOCK;
         let read = self.install(
-            FileKind::PipeRead(Rc::clone(&pipe)),
+            FileKind::PipeRead(Rc::clone(&pipe), None),
             OpenFlags::from_bits(open::O_RDONLY | nonblock),
             flags.cloexec(),
         )?;
@@ -84,12 +84,12 @@ impl Cx<'_> {
     pub(super) fn read_blocking(&mut self, fd: Fd, bufs: &mut [&mut [u8]]) -> CallResult {
         let file = self.file(fd)?;
         let pipe = match &file.kind {
-            FileKind::PipeRead(pipe) | FileKind::PipeBoth(pipe) => pipe,
+            FileKind::PipeRead(pipe, _) | FileKind::PipeBoth(pipe) => pipe,
             FileKind::EventFd(_) if bufs.is_empty() => return Ok(self.readv(fd, bufs, None)?),
             FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
             FileKind::TimerFd(timer) => return self.timerfd_read(fd, &file, timer, bufs),
             FileKind::SignalFd(signals) => return self.signalfd_read(fd, &file, signals, bufs),
-            FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) => {
+            FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) | FileKind::Program(_) => {
                 return Err(Errno::EINVAL.into());
             }
             FileKind::FsContext(context) => {
@@ -141,7 +141,8 @@ impl Cx<'_> {
             self.vfs.pipe_inode_mut(pipe.ino).atime = now;
             return Ok(count(data.len()));
         }
-        if ready & epoll::EPOLLHUP != 0 {
+        // To `poll` a writer that never was has not hung up, and to `read` it is the end.
+        if pipe.writers == 0 {
             return Ok(0);
         }
         if file.flags.get().has(open::O_NONBLOCK) {
@@ -167,6 +168,7 @@ impl Cx<'_> {
             | FileKind::Ring(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
+            | FileKind::Program(_)
             | FileKind::Ns(_) => {
                 return Err(Errno::EINVAL.into());
             }
@@ -260,7 +262,7 @@ impl Cx<'_> {
             return Err(Errno::EBADF.into());
         }
         let pipe_of = |file: &OpenFile| match &file.kind {
-            FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => {
+            FileKind::PipeRead(pipe, _) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => {
                 Some(Rc::clone(pipe))
             }
             _ => None,
@@ -314,7 +316,7 @@ impl Cx<'_> {
     /// `FIONREAD` on a pipe: unread bytes.
     pub(super) fn pipe_unread(file: &OpenFile) -> Option<usize> {
         match &file.kind {
-            FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => {
+            FileKind::PipeRead(pipe, _) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => {
                 Some(pipe.borrow().len())
             }
             _ => None,
@@ -323,7 +325,7 @@ impl Cx<'_> {
 
     /// `F_GETPIPE_SZ` and `F_SETPIPE_SZ`.
     pub(super) fn pipe_size(&mut self, file: &OpenFile, size: Option<u32>) -> SysResult {
-        let (FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe)) =
+        let (FileKind::PipeRead(pipe, _) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe)) =
             &file.kind
         else {
             return Err(Errno::EBADF);

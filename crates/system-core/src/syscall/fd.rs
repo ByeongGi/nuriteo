@@ -89,7 +89,7 @@ impl Cx<'_> {
         }
         let id = match &file.kind {
             FileKind::Regular(id) => *id,
-            FileKind::PipeRead(_) | FileKind::PipeWrite(_) | FileKind::PipeBoth(_) => {
+            FileKind::PipeRead(..) | FileKind::PipeWrite(_) | FileKind::PipeBoth(_) => {
                 return Err(Errno::ESPIPE);
             }
             FileKind::Directory(_) => return Err(Errno::EISDIR),
@@ -571,7 +571,7 @@ impl Cx<'_> {
                     && !matches!(
                         raw.kind,
                         FileKind::Regular(_)
-                            | FileKind::PipeRead(_)
+                            | FileKind::PipeRead(..)
                             | FileKind::PipeWrite(_)
                             | FileKind::PipeBoth(_)
                     )
