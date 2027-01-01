@@ -225,7 +225,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 시스템 전체의 값은 프로그램만 센다. 호스트가 직접 만들어 스스로 부리는 프로세스(이미지가 없다)는 클라이언트가 쉬는 동안에도 커널에 걸린 호출이 없어서 커널이 보기에는 늘 도는 것처럼 보인다. 그래서 다음 값에서는 뺀다.
 
-- `/proc/stat`의 `cpu` 줄: 사용자 시간은 프로그램들이 쓴 CPU 시간의 합이고(거둔 프로세스의 것도 남는다), 나머지가 idle이다. 어느 CPU가 돌렸는지는 모르므로 CPU마다 똑같이 나눈다. `procs_running`은 지금 도는 프로그램 스레드 수다. `/proc/uptime`의 idle도 같은 계산이다.
+- `/proc/stat`의 `cpu` 줄: 사용자 시간과 시스템 시간은 프로그램들이 쓴 것의 합이고(거둔 프로세스의 것도 남는다), 나머지가 idle이다. 어느 CPU가 돌렸는지는 모르므로 CPU마다 똑같이 나눈다. `procs_running`은 지금 도는 프로그램 스레드 수다. `/proc/uptime`의 idle도 같은 계산이다.
 - load average(`/proc/loadavg`, `sysinfo`의 `loads`): 도는 프로그램 스레드 수를 1분, 5분, 15분으로 감쇠한 평균이다. Linux는 5초마다 세는데 커널에는 주기적으로 부르는 시계가 없다. 그래서 스레드의 상태가 바뀔 때와 값을 읽을 때, 지난 5초 구간들을 한꺼번에 접는다. 두 변화 사이에는 수가 같으므로 늦게 접어도 값은 같다. 다만 호출 없이 계산만 하는 스레드가 생기거나 끝난 시점은 다음 변화 때 반영된다.
 - `/proc/loadavg`의 넷째 항목은 예외다. 걸린 호출이 없는 스레드 수와 전체 스레드 수이고, 호스트가 부리는 것도 센다.
 - `/proc/meminfo`와 `sysinfo`의 남은 메모리: 전체에서 메모리 파일시스템의 파일과, 실행기들이 알린 상주 바이트의 합(`AnonPages`)을 뺀 값이다.
@@ -262,11 +262,17 @@ bind 마운트(`MS_BIND`)는 파일 시스템의 디렉터리를 다른 디렉�
 
 파일 감시는 inotify 디스크립터다. 커널이 모든 쓰기를 보므로 편집기가 고친 파일을 개발 서버가 안다. Vite의 HMR과 Node의 `fs.watch`가 여기에 의존한다. 커널은 호스트의 감시 구독(`Kernel::watch`)도 받아 페이지 쪽 편집기 동기화에 쓴다.
 
-한 파일은 1 GiB까지 자란다. 그보다 크게 쓰면 `EFBIG`이다. 파일 내용이 wasm32 메모리(최대 4 GiB) 안에 있기 때문이다(`syscall/io.rs`).
+**구멍과 큰 파일.** 파일은 쓴 블록(4096바이트)만 차지한다. 쓰지 않은 자리는 0으로 읽히는 구멍이고, `SEEK_DATA`와 `SEEK_HOLE`이 그 경계를 알리며 `st_blocks`는 저장한 블록만 센다.
+
+- 한 파일은 2^53에서 4096바이트를 뺀 크기까지다. 그보다 길게 만들면 `EFBIG`, 그 너머로 `lseek`하면 `EINVAL`이다. Linux의 tmpfs는 2^63-1까지지만 호스트의 수가 배정밀도라 그 위의 크기와 오프셋을 정확히 말하지 못한다. 오프셋이 있는 모든 호출(`read`, `pwrite`, `mmap`, `ftruncate`, `sendfile`, `copy_file_range`, `splice`)이 4 GiB 너머에서도 같다. `RLIMIT_FSIZE`도 그렇다.
+- 메모리에 있는 파일 시스템(`MemStore`)은 내용을 256 KiB 조각으로 나누고, 조각마다 처음 저장한 페이지부터 마지막 페이지까지만 갖는다. 한 파일이 차지하는 메모리는 1 GiB까지이고 넘으면 `ENOSPC`다. 커널의 메모리는 wasm32라 모두 합해 4 GiB뿐이다.
+- `/`의 저장소(`Store`)는 전부터 내용을 익스텐트로 적었으므로 형식이 바뀌지 않았다. 구멍은 익스텐트가 없는 자리이고, 이미 있는 파일은 그대로 읽힌다. `st_blocks`는 한 바이트라도 저장한 블록의 수다.
+- 이미지를 마운트한 ext와 squashfs는 구멍을 알리지 않는다. 파일 전체가 데이터이고 `st_blocks`는 크기에서 온다.
+- 루프 장치의 이미지는 통째로 메모리에 읽으므로 1 GiB까지만 마운트된다(`EFBIG`).
 
 파일 잠금은 두 가지이고 서로를 보지 않는다. `fcntl`의 레코드 잠금은 프로세스가 가진 바이트 범위이고, `flock`은 열린 파일 기술(open file description)이 가진 파일 전체의 잠금이다. `dup`과 `fork`로 생긴 디스크립터는 `flock` 잠금을 함께 갖고, 마지막 디스크립터가 닫힐 때 풀린다(`vfs/locks.rs`). `F_OFD_SETLK` 계열은 레코드 잠금과 같은 바이트 범위 잠금인데 주인이 열린 파일 기술이다. 같은 프로세스의 다른 기술이나 그 프로세스의 레코드 잠금과도 부딪히고, 기술의 마지막 디스크립터가 닫힐 때 풀리며, `F_GETLK`은 그런 잠금의 `l_pid`를 -1로 알린다. 교착 검사는 프로세스가 주인인 잠금끼리만 한다.
 
-`fallocate`는 공간을 예약하지 않는다. 모드 0은 파일을 `offset + len`까지 늘리고, `FALLOC_FL_KEEP_SIZE`만 주면 아무 일도 하지 않으며, `FALLOC_FL_PUNCH_HOLE`과 `FALLOC_FL_ZERO_RANGE`는 0을 쓴다. 나머지 모드는 `EOPNOTSUPP`이다.
+`fallocate`는 메모리에 있는 파일이면 자리를 잡는다. 잡은 자리는 `st_blocks`에 들고, Linux의 tmpfs처럼 쓰기 전까지는 `SEEK_HOLE`에 구멍으로 보인다. `/`에서는 자리를 잡지 않는다. 저장소는 덮어쓰는 내용도 새 자리에 쓰므로 미리 잡아 둘 자리가 없다. 그래서 `fallocate`가 성공한 뒤의 쓰기도 `ENOSPC`가 될 수 있다. `FALLOC_FL_PUNCH_HOLE`은 온전히 들어가는 블록을 버리고 양 끝은 0으로 쓴다. `FALLOC_FL_ZERO_RANGE`는 구멍을 내고 자리를 잡는다. Linux의 tmpfs에는 없고 ext4에는 있는 모드다. 뒤의 바이트를 옮기는 `FALLOC_FL_COLLAPSE_RANGE`와 `FALLOC_FL_INSERT_RANGE`는 tmpfs처럼 `EOPNOTSUPP`이다.
 
 `sendfile`, `copy_file_range`, `splice`는 커널 호출이 아니라 ELF 실행기가 읽기와 쓰기로 옮긴다(`elf/host.ts`). 위치가 있는 쪽은 쓴 만큼만 위치를 옮기므로 오류나 가득 찬 목적지에서 잃는 바이트가 없다. `tee`와 `vmsplice`는 없다.
 
@@ -274,7 +280,7 @@ bind 마운트(`MS_BIND`)는 파일 시스템의 디렉터리를 다른 디렉�
 
 ### 6.4 영속 저장소
 
-커널이 마운트하는 파일 시스템은 `system_storage::FileStore` 트레이트 하나다(`crates/system-storage/src/fs.rs`). `/`는 `Store`이고 `/tmp`와 `/dev`는 `MemStore`다. 경로 해석, 권한 검사, `st_blocks`와 `st_dev` 계산, inotify 전달은 커널에 남는다. 시스템 콜은 백엔드를 묻지 않는다.
+커널이 마운트하는 파일 시스템은 `system_storage::FileStore` 트레이트 하나다(`crates/system-storage/src/fs.rs`). `/`는 `Store`이고 `/tmp`와 `/dev`는 `MemStore`다. 경로 해석, 권한 검사, `st_dev` 계산, inotify 전달은 커널에 남는다. 저장한 블록의 수, 구멍의 자리, 구멍 내기는 백엔드가 안다(`stored`, `seek`, `punch`, `reserve`). 시스템 콜은 백엔드를 묻지 않는다.
 
 **배치는 로그 구조다.** 파일 내용은 큰 팩 파일 몇 개에 이어 쓰고, inode 표와 디렉터리는 메모리에 두며 변경을 저널에 기록한다. `npm install`은 작은 파일 수만 개를 쓰는데, 이를 OPFS 파일 수만 개가 아니라 순차 쓰기로 바꾸기 위해서다. P2 실험(Chrome 158, 실제 패키지 저장소의 크기 분포로 파일 2만 개, 355 MB)에서 팩에 이어 쓰기는 0.19초, 파일마다 OPFS 파일을 두는 방식은 6.3~9.7초였다. 전부 읽기는 0.05초와 4.3~8.2초였다. 파일마다 두는 방식은 파일당 핸들 열기 0.3~0.5 ms가 한계였다.
 
@@ -375,7 +381,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 - `setfsuid`, `setfsgid`: 파일 접근을 검사하는 사용자와 그룹이다. 실효 id가 바뀔 때마다 그것을 따르고, 따로 정하면 경로 탐색, 파일 생성과 소유, 확장 속성이 그 id로 검사된다(`Cred::for_files`). 호출은 바꾸지 못해도 오류 없이 이전 값을 돌려준다. root가 파일에 대해 다른 사용자가 되면 파일에 대한 권능(`CAP_DAC_OVERRIDE` 등)을 잃는다.
 - `personality`: 값을 간직하고 자식이 물려받는다. 프로그램의 실행에는 영향이 없다.
 - `syslog`: 커널 로그는 부팅 때 쓴 한 줄이다. 전부 읽기와 버퍼 크기는 누구나, 나머지는 `CAP_SYSLOG`가 있어야 한다. 메시지를 기다리는 읽기는 0을 돌려준다.
-- `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 CPU 시간을 사용자 시간으로 준다. 프로세스와 스레드에는 호출 안에서 기다린 횟수(`ru_nvcsw`)도 준다. `/proc/<pid>/status`의 `voluntary_ctxt_switches`와 같은 수다. 나머지 항목은 0이다. 메모리와 페이지 폴트는 실행기의 것이어서 커널이 모른다.
+- `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 사용자 시간과 시스템 시간을 준다. 프로세스와 스레드에는 호출 안에서 기다린 횟수(`ru_nvcsw`)도 준다. `/proc/<pid>/status`의 `voluntary_ctxt_switches`와 같은 수다. 나머지 항목은 0이다. 메모리와 페이지 폴트는 실행기의 것이어서 커널이 모른다.
 - `swapon`, `swapoff`: 스왑이 없다. 권한이 없으면 `EPERM`, 있으면 `EINVAL`이다.
 - `clock_settime`, `settimeofday`, `adjtimex`, `clock_adjtime`: 벽시계는 이 커널의 것이다. 호스트 시계보다 얼마나 앞서는지를 기억하고(`time::WallClock`), `CAP_SYS_TIME`이 있는 프로세스가 정한다. 호스트의 시계는 건드리지 않는다. `CLOCK_REALTIME`만 정할 수 있고 다른 시계는 `EINVAL`이다. Linux처럼 시각이 유효한지를 먼저 보고 권한을 본다. 시계가 정해지면 벽시계의 절대 시각에 맞춘 timerfd와 POSIX 타이머가 함께 움직이고, `TFD_TIMER_CANCEL_ON_SET`을 건 timerfd의 다음 `read`는 `ECANCELED`다. 이미 자고 있는 절대 시각 `clock_nanosleep`과 시한이 있는 futex, 메시지 큐 대기는 움직이지 않는다. `adjtimex`는 누구나 읽고, 바꾸는 것은 관리자다. 바꾼 값(주파수, 상태, 틱)은 기억해 돌려줄 뿐이고 `ADJ_SETOFFSET`만 시계를 옮긴다. 시계를 서서히 맞추는 일(slew)은 없다. 시간대(`tz`)는 기억해 `gettimeofday`가 돌려준다.
 - `reboot`: `CAP_SYS_BOOT`이 있는 프로세스가 Linux의 매직 넘버와 함께 부른다. 권한을 먼저 보고(`EPERM`) 매직 넘버와 명령을 본다(`EINVAL`). 재시작, 정지, 전원 끄기는 Linux가 컨테이너 안에서 하듯 모든 프로세스를 `SIGKILL`로 끝낸다. 부른 프로세스도 끝난다. 커널의 init(pid 1)은 남고, 다시 시작하는 일은 호스트의 몫이다. Ctrl-Alt-Del 설정(`CAD_ON`, `CAD_OFF`)은 받고 아무 일도 하지 않는다. `KEXEC`과 `SW_SUSPEND`는 `EINVAL`이다.
@@ -417,7 +423,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 컨트롤러는 `cpu`, `memory`, `pids` 셋이다. 그룹에는 부모가 `cgroup.subtree_control`로 켠 컨트롤러의 파일만 있고, 끄면 그 값은 잊힌다. 자기에게 없는 것을 켜면 `ENOENT`, 아래에서 켜 둔 것을 끄면 `EBUSY`다. 나눠 주는 그룹은 프로세스를 직접 갖지 않는다(`EBUSY`). Linux처럼 `cpu`와 `pids`만은 프로세스가 있는 그룹에서도 켤 수 있는데, 그러면 그 그룹은 `domain threaded`, 아래 그룹은 `domain invalid`가 되어 프로세스를 받지 않는다(`EOPNOTSUPP`). 스레드를 따로 옮기는 스레드 모드는 없다: `cgroup.type`에 `threaded`를 쓰면 `EOPNOTSUPP`다.
   - 위임: 그룹과 그 파일은 만든 사용자의 것이고 `chown`과 `chmod`로 넘겨준다. 디렉터리와 `cgroup.procs`, `cgroup.subtree_control`을 받은 사용자는 그 아래에 그룹을 만들고 컨트롤러를 켠다. 프로세스를 옮기려면 두 그룹의 공통 조상의 `cgroup.procs`에도 쓸 수 있어야 하므로(`EACCES`) 바깥에서 들여오거나 내보내지 못한다. 부팅 때의 마운트는 systemd처럼 `nsdelegate`다: cgroup 네임스페이스 안에서는 그 루트 밖과 주고받지 못하고(`ENOENT`), 그 루트의 제한 파일은 root도 쓰지 못한다(`EPERM`). 처음 네임스페이스에서 이 옵션 없이 다시 붙이면 꺼진다. `cgroup.procs`에 쓰는 권한은 Linux처럼 그 파일을 연 쪽의 것으로 본다: 권한이 더 많은 프로세스가 디스크립터를 넘겨받아 대신 써도 늘지 않는다. 부팅 때 사용자에게 넘겨 둔 그룹은 없다.
   - `pids.max`: 그 그룹이나 위 그룹이 가득 차면 프로세스와 스레드를 새로 만드는 호출이 root에게도 `EAGAIN`이고 `pids.events`에 센다. 이미 있는 프로세스를 옮겨 오는 것은 막지 않는다. `pids.peak`는 가장 많았던 수다.
-  - `cpu.max`: 한 주기에 쓸 시간을 다 쓴 그룹은 그 주기가 끝날 때까지 얼린 그룹처럼 선다(`cgroup.events`에는 나오지 않는다). 여기서 CPU 시간은 스레드가 커널에서 기다리지 않는 동안의 시간이라, 호스트가 바빠서 못 돈 시간도 쓴 것으로 친다. 스레드는 명령과 명령 사이에서 신호를 보듯 이를 보므로 조금 더 쓸 수 있고, 더 쓴 만큼은 다음 주기에서 뺀다. 여러 주기에 걸친 몫은 그래서 맞는다(`task/cgroup.rs`의 `Bandwidth`). wasm 프로그램은 다음 시스템 호출에서야 선다. `cpu.stat`은 쓴 시간(끝났거나 옮겨 간 프로세스의 것까지), 주기 수, 멈춘 횟수와 시간이다.
+  - `cpu.max`: 한 주기에 쓸 시간을 다 쓴 그룹은 그 주기가 끝날 때까지 얼린 그룹처럼 선다(`cgroup.events`에는 나오지 않는다). 여기서 CPU 시간은 스레드가 커널에서 기다리지 않는 동안의 시간이라, 호스트가 바빠서 못 돈 시간도 쓴 것으로 친다. 스레드는 명령과 명령 사이에서 신호를 보듯 이를 보므로 조금 더 쓸 수 있고, 더 쓴 만큼은 다음 주기에서 뺀다. 여러 주기에 걸친 몫은 그래서 맞는다(`task/cgroup.rs`의 `Bandwidth`). wasm 프로그램은 다음 시스템 호출에서야 선다. `cpu.stat`은 쓴 시간(끝났거나 옮겨 간 프로세스의 것까지, 사용자 시간과 시스템 시간을 나눠서), 주기 수, 멈춘 횟수와 시간이다.
   - `cpu.weight`와 `cpu.weight.nice`는 받아서 돌려주기만 한다. 스레드를 어디서 얼마나 돌릴지는 호스트가 정한다.
   - `memory.max`(`task/oom.rs`): 그룹의 프로세스가 쓰는 메모리가 넘으면 `oom_score_adj`를 더해 가장 많이 쓰는 것이 `SIGKILL`로 끝난다(`memory.oom.group`이면 그룹 전체). 메모리는 러너의 것이라 커널은 페이지를 만지는 순간을 모른다. 그래서 매핑한 크기가 제한을 넘는 그룹에서만 러너에게 0이 아닌 페이지를 세게 하고(`nuriteo_sigtake`가 시키고 `nuriteo_memory`가 답한다), 센 값만 제한과 견준다. 매핑이 늘어 넘었을 수 있으면 바로, 아니면 돌고 있는 동안 0.25초마다 다시 센다. 그 사이에는 제한보다 많이 쓸 수 있다. 세는 것은 riscv64 프로그램뿐이고 wasm 프로그램은 제한으로 끝나지 않는다. 읽기만 했거나 0을 쓴 페이지는 세지 못하고, 공유 메모리는 프로세스마다 센다. 파일 내용(tmpfs 포함)과 커널이 쓰는 메모리는 세지 않으므로 `memory.stat`은 `anon`만 값이 있다.
   - `memory.high`는 넘은 횟수만 `memory.events`에 센다. 늦추지 않는다. `memory.low`, `memory.min`, `memory.swap.max`는 받아서 돌려주기만 한다: 되찾을 페이지도 스왑도 없다.
@@ -426,7 +432,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다.
   - `cgroup.freeze`에 1을 쓰면 그 그룹과 아래 그룹의 프로세스가 멈춘다(`Process.frozen`). 멈춘 신호(`SIGSTOP`)를 받은 프로세스와 같은 자리에서 기다리되 부모에게 알리지 않고 `SIGCONT`로 풀리지 않는다. 얼어 있는 그룹으로 옮겨 온 프로세스도 멈추고, `SIGKILL`은 듣는다. `cgroup.kill`에 1을 쓰면 그 아래가 모두 `SIGKILL`로 끝난다.
   - 그룹이 쓸 수 있는 장치는 `bpf`로 붙인 프로그램이 정한다(`task/device.rs`, `syscall/bpf.rs`). `BPF_PROG_TYPE_CGROUP_DEVICE` 프로그램을 읽어 들여(`BPF_PROG_LOAD`) 검사하고 실제로 돌린다. 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`, `BPF_PROG_GET_FD_BY_ID`가 있다. 명령은 산술, 비교, 앞으로 가는 점프, 문맥 읽기뿐이다. 맵, 헬퍼 호출, 스택, 뒤로 가는 점프를 쓰는 프로그램은 거절하고, `bpf`의 나머지 명령은 `ENOSYS`다.
-- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만든다. 일반 사용자로는 사용자 네임스페이스 안에서 돌고, 넘겨받은 그룹이 있으면 그 아래에 그룹을 만들어 제한과 `pause`, `resume`까지 된다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. 세션 키링(`keyctl`)은 없어서 crun이 그 말을 남기고 넘어간다. podman과 dockerd가 쓰는 네트워크 브리지와 netfilter는 없고, 그 둘은 돌려 보지 않았다.
+- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만든다. 일반 사용자로는 사용자 네임스페이스 안에서 돌고, 넘겨받은 그룹이 있으면 그 아래에 그룹을 만들어 제한과 `pause`, `resume`까지 된다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. crun은 컨테이너마다 세션 키링을 만든다. podman과 dockerd가 쓰는 네트워크 브리지와 netfilter는 없고, 그 둘은 돌려 보지 않았다.
 - 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `system-storage/src/squash.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 읽기 전용으로 붙인다. ext를 읽는 범위는 다음과 같다.
   - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호다. 체크섬은 검증하지 않는다.
   - squashfs는 4.0 판만 읽는다: 슈퍼블록, inode 표, 디렉터리, 조각(fragment), 저장하지 않은 0 블록, id 표, 확장 속성, 장치와 파이프와 소켓. 압축은 gzip(`flate2`의 순수 Rust 구현인 `zlib-rs`), zstd(`ruzstd`), lz4(직접 쓴 블록 해독기)다. xz, lzma, lzo로 압축한 이미지는 `EINVAL`이다: 관리되는 작은 순수 Rust 해독기가 없다. 이미지는 아무나 만든 것일 수 있으므로 길이와 위치를 모두 확인하고, 잘못된 곳은 `EIO`나 없는 파일로 보인다.
@@ -450,13 +456,20 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 장치는 파일의 `lo_offset`부터 `lo_sizelimit`까지를 읽기 전용으로 보여 준다. 장치에 쓰면 `EPERM`이다(`mke2fs /dev/loop0`은 안 된다. 이미지는 파일에 직접 만든다).
   - 붙어 있는 동안 `LOOP_CLR_FD`는 Linux처럼 자동 해제만 표시하고, 마지막 마운트가 떨어질 때 파일을 놓는다. 자동 해제는 마운트가 떨어질 때 일어난다(Linux는 장치의 마지막 `close`에도 한다).
   - `mknod`는 이제 root에게 블록 장치 노드도 만들어 준다. 드라이버가 없는 번호를 열면 `ENXIO`다.
-- fanotify(`file/fanotify.rs`, `vfs/fanwatch.rs`, `syscall/fanotify.rs`): 파일을 핸들로 알리는 그룹만 있다(`FAN_REPORT_FID`, `FAN_REPORT_DIR_FID`, `FAN_REPORT_NAME`). 사건에는 디스크립터가 없고(`FAN_NOFD`) `fanotify_event_info_fid` 레코드가 뒤따른다. 핸들은 `name_to_handle_at`이 주는 것과 같다.
-  - 권한 없는 사용자도 이런 그룹을 만들고 파일과 디렉터리에 마크를 건다(Linux 5.13부터와 같다). 남이 한 일의 pid는 0으로 온다. 파일시스템 마크(`FAN_MARK_FILESYSTEM`), `FAN_REPORT_TID`, `FAN_UNLIMITED_QUEUE`는 `CAP_SYS_ADMIN`이 있어야 한다.
-  - 사건이 누구에게 가는지는 Linux `fanotify_group_event_mask`를 따른다. 그룹마다 사건 하나가 가고, 파일의 마크, 디렉터리의 마크(`FAN_EVENT_ON_CHILD`), 파일시스템의 마크가 청한 비트를 합친 뒤 무시 마스크의 비트를 뺀다. 디렉터리가 대상인 사건은 `FAN_ONDIR`이 있는 마크에만 간다. 항목이 생기고 없어지고 옮겨지는 사건은 디렉터리의 사건이다.
+- fanotify(`file/fanotify.rs`, `vfs/fanwatch.rs`, `syscall/fanotify.rs`): 그룹은 파일을 두 가지로 알린다. 핸들로 알리는 그룹(`FAN_REPORT_FID`, `FAN_REPORT_DIR_FID`, `FAN_REPORT_NAME`)의 사건에는 디스크립터가 없고(`FAN_NOFD`) `fanotify_event_info_fid` 레코드가 뒤따른다. 핸들은 `name_to_handle_at`이 주는 것과 같다. 나머지 그룹은 파일의 디스크립터를 받는다.
+  - 권한 없는 사용자도 핸들로 알리는 그룹을 만들고 파일과 디렉터리에 마크를 건다(Linux 5.13부터와 같다). 남이 한 일의 pid는 0으로 온다. 디스크립터를 받는 그룹, 마운트 마크와 파일시스템 마크(`FAN_MARK_MOUNT`, `FAN_MARK_FILESYSTEM`), `FAN_REPORT_TID`, `FAN_REPORT_PIDFD`, `FAN_UNLIMITED_QUEUE`는 `CAP_SYS_ADMIN`이 있어야 한다.
+  - 사건이 누구에게 가는지는 Linux `fanotify_group_event_mask`를 따른다. 그룹마다 사건 하나가 가고, 파일의 마크, 디렉터리의 마크(`FAN_EVENT_ON_CHILD`), 마운트와 파일시스템의 마크가 청한 비트를 합친 뒤 무시 마스크의 비트를 뺀다. 디렉터리가 대상인 사건은 `FAN_ONDIR`이 있는 마크에만 간다. 항목이 생기고 없어지고 옮겨지는 사건은 디렉터리의 사건이다.
   - 레코드는 `fanotify_alloc_event`를 따른다. `FAN_REPORT_FID`만 있으면 대상의 핸들 하나다(항목 사건은 디렉터리의 핸들). 이름을 알리는 그룹은 디렉터리의 핸들과 이름을 받고, 파일에 일어난 사건이면 파일의 핸들이 더 붙는다. 디렉터리 자신에 일어난 사건의 이름은 `.`이다.
   - 큐에 있는 사건과 대상과 프로세스가 같으면 마스크를 합친다. 큐가 차면(16384) `FAN_Q_OVERFLOW` 하나를 넣는다.
-  - 무시 마스크(`FAN_MARK_IGNORED_MASK`)는 파일이 쓰이면 지워진다. `FAN_MARK_IGNORED_SURV_MODIFY`면 남는다.
-  - 없는 것: 디스크립터를 알리는 그룹(`CAP_SYS_ADMIN`이 있는 쪽에 `ENOSYS`를 주어 프로그램이 fanotify 없이 가게 한다), 마운트 마크(파일에 어느 마운트로 닿았는지 커널이 간직하지 않는다. `EINVAL`), 허가 사건, `FAN_REPORT_PIDFD`, `FAN_REPORT_TARGET_FID`, `FAN_RENAME`, `FAN_FS_ERROR`, `FAN_MARK_IGNORE`, `FAN_MARK_EVICTABLE`(모두 `EINVAL`). `FAN_OPEN_EXEC`는 받지만 알리지 않는다. 지워진 디렉터리의 `FAN_DELETE_SELF`에는 `FAN_ONDIR`이 붙지 않는다.
+  - 디스크립터를 받는 그룹의 사건은 읽힐 때까지 파일을 붙들고 있다. 그동안 이름이 지워져도 파일은 남고 마운트는 떨어지지 않는다(`EBUSY`). 디스크립터는 읽을 때 `event_f_flags`로 연다. 열 수 없으면(읽기 전용 마운트의 파일을 쓰기로 열 때의 `EROFS` 따위) 사건은 없어지고 `read`가 그 오류를 낸다. 그렇게 연 파일에 하는 일은 fanotify에도 inotify에도 사건이 아니다.
+  - 열린 파일에 일어난 일(열기, 읽기, 쓰기, 닫기)만 경로가 있다. `truncate`, `O_TRUNC`, `utimensat`, 속성 바꾸기, 항목이 생기고 없어지는 일은 파일이나 디렉터리에 일어난 일이고 경로가 없다. 디스크립터를 받는 그룹과 마운트 마크는 경로가 있는 사건만 받고, 다른 사건을 청하면 `EINVAL`이다. 마운트 마크는 그 마운트로 연 파일의 사건만 받는다. bind 마운트의 저쪽으로 연 것은 오지 않는다.
+  - 허가 사건(`FAN_OPEN_PERM`, `FAN_ACCESS_PERM`, `FAN_OPEN_EXEC_PERM`)은 물음이다. `FAN_CLASS_CONTENT`나 `FAN_CLASS_PRE_CONTENT`인 그룹만 청하고(`EINVAL`) `/proc`과 `/sys`의 파일에는 걸지 못한다(`EINVAL`). 파일을 열거나 읽거나 실행하려는 호출은 그룹이 `struct fanotify_response`를 쓸 때까지 기다린다(`Vfs::permit`, `WaitKey::Answer`). `FAN_DENY`면 `EPERM`이다. 그룹이 여럿이면 `FAN_CLASS_PRE_CONTENT`부터 차례로 묻고 하나라도 거절하면 거기서 끝난다. 기다리는 호출은 시그널 처리기가 끊지 못하고 `SIGKILL`만 끝낸다. 죽은 쪽의 물음은 읽히지 않는다. 그룹이 닫히면 기다리던 것은 모두 허락된다.
+  - 기다린 호출은 처음부터 다시 돈다. 답을 받은 물음은 호출의 상태(`Permits`)에 적어 두어 다시 묻지 않고, 그 호출이 만든 파일도 적어 두어 `O_EXCL`과 권한 0으로 만든 파일을 다시 찾았을 때 제 것으로 안다. `read`, `readv`, `pread64`, `preadv`, `getdents64`가 읽기를 묻고, 실행기가 이것들로 하는 `sendfile`, `splice`, `copy_file_range`와 io_uring의 읽기도 같다.
+  - `execve`는 실행 파일마다 `FAN_OPEN_EXEC_PERM`과 `FAN_OPEN_PERM`을 묻는다. 스크립트면 스크립트와 해석기에 모두 묻는다. `FAN_OPEN_EXEC`는 실행기가 프로그램의 파일을 열 때(`nuriteo_program`) `FAN_OPEN`과 함께 간다. Linux와 다른 점으로, 동적 링커(`ld.so`)는 실행기가 보통 파일로 열어 `FAN_OPEN`만 가고, 매핑한 파일을 실행기가 읽어 들이는 것은 읽기로 잡힌다.
+  - 무시 마스크(`FAN_MARK_IGNORED_MASK`)는 파일이 쓰이면 지워진다. 그 쓰기를 전하는 마크 모두가 그렇고 마운트와 파일시스템의 마크도 그렇다. `FAN_MARK_IGNORED_SURV_MODIFY`면 남는다.
+  - `FAN_REPORT_PIDFD`면 사건마다 그 프로세스의 pidfd가 레코드로 붙는다. 이미 거둔 프로세스거나 읽는 쪽의 pid 이름공간에 없으면 `FAN_NOPIDFD`다.
+  - 없는 것과 그 오류: `FAN_REPORT_TARGET_FID`, `FAN_REPORT_FD_ERROR`, `FAN_ENABLE_AUDIT`, `FAN_REPORT_PIDFD`와 `FAN_REPORT_TID`를 함께 주는 것은 `fanotify_init`의 `EINVAL`이다. `FAN_RENAME`, `FAN_FS_ERROR`, `FAN_PRE_ACCESS`, `FAN_MARK_IGNORE`, `FAN_MARK_EVICTABLE`은 `fanotify_mark`의 `EINVAL`이다. `O_TMPFILE`로 만든 파일을 여는 것은 묻지 않는다.
+- `/proc/<pid>/fdinfo/<fd>`(`vfs/fdinfo.rs`): `pos`, `flags`, `mnt_id`, `ino`와 inotify와 fanotify의 마크, eventfd의 값, signalfd의 마스크, pidfd의 pid를 보인다. 그 프로세스를 들여다볼 수 있는 쪽만 연다. 잠금, epoll이 보는 파일, timerfd의 설정은 아직 보이지 않는다.
 - 파일 핸들(`name_to_handle_at`, `open_by_handle_at`, `syscall/handle.rs`): 핸들은 저장되는 파일시스템의 inode를 번호로 가리킨다. 저장소는 번호를 다시 쓰지 않으므로 generation이 필요 없다. 형식은 `FILEID_INO64_GEN`(0x81)의 12바이트다. 이름을 바꾸거나 다른 이름(하드 링크)으로 불러도 핸들은 같다. 마운트 id는 `statx`의 `stx_mnt_id`와 같은 값이다. `/proc`, `/sys`, 파이프와 소켓은 `EOPNOTSUPP`다. `AT_HANDLE_FID`를 주면 열 수는 없고 견줄 수만 있는 핸들을 `/proc`에도 준다. `open_by_handle_at`은 `CAP_DAC_READ_SEARCH`가 있어야 하고(없으면 `EPERM`), 핸들의 파일을 `mount_fd`가 있는 파일시스템에서 찾는다. 다른 형식이거나 파일이 없어졌으면 `ESTALE`이다. 이름이 모두 지워져도 열려 있는 동안에는 열린다(Linux의 tmpfs와 같고 ext4와 다르다). 프로그램의 `struct file_handle`을 채우고 짧을 때 `EOVERFLOW`를 내는 일은 riscv64 실행기가 한다.
 - Landlock: 스레드가 자기 파일 접근에 거는 제한이다(`task/landlock.rs`, `syscall/landlock.rs`). ABI 3까지, 곧 파일 접근 권한 열다섯 가지(`REFER`와 `TRUNCATE` 포함)를 말한다. 네트워크 규칙, 장치 `ioctl` 권한, scope는 없다.
   - `landlock_create_ruleset`은 다룰 접근을 적은 ruleset 디스크립터를 만든다. `landlock_add_rule`은 디스크립터가 가리키는 파일이나 디렉터리와 그 아래에 접근을 허락하는 규칙을 더한다. `landlock_restrict_self`는 ruleset을 호출한 스레드의 도메인에 한 겹으로 얹는다. `no_new_privs`나 `CAP_SYS_ADMIN`이 있어야 하고(`EPERM`), 열여섯 겹까지다(`E2BIG`). 도메인은 스레드가 만드는 스레드와 프로세스가 물려받고 `execve`를 넘어 남으며, 풀 수 없다.
@@ -559,7 +572,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - `SIGKILL`은 덤프를 기다리지 않는다. 5초 안에 오지 않는 스레드와 끊을 수 없는 일(`fork`)을 하는 스레드는 빼고 쓴다.
 - 이름은 `/proc/sys/kernel/core_pattern`(기본값 `core`)과 `core_uses_pid`를 따른다. `%p %P %i %I %u %g %d %s %t %h %e %f %E %c %%`를 안다. 파일은 프로세스의 권한으로 만들고, 있던 것은 지우고 새로 만든다.
 - 노트는 스레드마다 `NT_PRSTATUS`와 `NT_FPREGSET`, 그리고 `NT_PRPSINFO`, `NT_SIGINFO`, `NT_AUXV`, `NT_FILE`이다. 무엇을 쓸지는 `/proc/<pid>/coredump_filter`가 정하고, 기본값(`0x33`)이면 프로세스의 메모리만 쓴다. 바꾸지 않은 파일 매핑은 주소만 남고 디버거가 `NT_FILE`의 파일에서 읽는다. 프로그램이 `MADV_DONTDUMP`로 뺀 메모리(비밀 키 따위)는 내용이 들어가지 않고, `fork`한 자식에서도 그렇다.
-- 0인 페이지는 구멍이다. `/tmp`처럼 메모리에 있는 파일 시스템은 구멍을 두지 않으므로, 4 MiB가 넘게 이어지는 0은 주소만 남긴다. Linux의 코어에서는 0으로 읽히는 자리다.
+- 0인 페이지는 파일의 구멍이다. 코어의 크기에는 들고 자리는 차지하지 않는다.
 - `core_pattern`이 `|`로 시작하면(프로그램에 넘기는 것) 코어를 남기지 않는다. 다른 프로세스와 나누는 메모리(`elf/window.ts`)도 들어가지 않는다. Linux의 기본값은 이름 없는 공유 메모리를 넣는다. riscv64가 아닌 프로그램은 코어를 남기지 않는다.
 
 **없는 것과 Linux와 다른 것.**
@@ -1190,7 +1203,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 - **리눅스 프로그램.** riscv64 프로그램의 메모리는 384 MiB로 시작해 4 GiB 가까이까지 자란다. Windows의 엔진은 메모리의 처음 크기를 모두 커밋한다([주소 공간](address-space.md)).
 - **닫힌 채널.** `SharedArrayBuffer`는 V8의 수집 압력에 세지 않으므로 커널 호스트가 수집을 재촉한다(8.2절).
 - **파일 메타데이터.** inode 표와 디렉터리는 메모리에 있다. 대가로 `stat`이 저장소에 가지 않는다. 파일 10만 개에서 수십 MB로 본다(추론).
-- **파일 크기.** 한 파일은 1 GiB까지다(6.3절).
+- **파일 크기.** 메모리에 있는 한 파일이 차지하는 것은 1 GiB까지다. 구멍은 차지하지 않는다(6.3절).
 - **렌더러의 예약 한도.** Chrome 렌더러 프로세스 하나가 예약할 수 있는 주소 공간은 약 1 TiB이고, 그 프로세스의 모든 워커가 나눠 쓴다. wasm32 메모리는 `maximum`을 작게 줘도, 공유 메모리로 만들어도 하나당 약 8 GiB를 예약한다(한 페이지에서 124개까지 만들어졌다). 크기가 늘어나는 `SharedArrayBuffer`는 `maxByteLength`만큼 예약한다. 한도를 넘으면 새 버퍼 생성이 `RangeError: Array buffer allocation failed`로 실패하고, 실제로는 새 스레드의 포트 수신함에서 먼저 드러난다. 그래서 런타임당 wasm 인스턴스 수가 설계 제약이다. `node-native.wasm`을 바인딩들이 공유하고, 동적 `import(`가 없는 소스에는 모듈 렉서를 만들지 않는다. 이 변경 뒤 webpack Next 여정의 예약 최고점은 약 284 GiB에서 188 GiB로 줄었다(할당 프로브로 측정).
 - **워커와 런타임의 단위 비용.** 인스펙터를 붙이지 않고 잰 주 렌더러 `phys_footprint` 증가분으로, Chrome의 빈 워커가 약 1 MiB, 번들만 실은 풀 워커가 약 5 MiB, 유휴 `node` 프로세스가 약 16 MiB, `worker_threads` 스레드가 약 20 MiB다. Playwright는 워커마다 인스펙터를 붙여 1.4~3.4 MiB를 더하므로, 시험 하네스로 잰 값은 그만큼 크다.
 - **막힌 스레드는 메모리를 돌려주지 않는다.** 유휴 프로세스의 힙은 수십 초에 걸쳐 줄지만, `Atomics.wait`에 막힌 스레드는 그대로다. V8의 메모리 축소가 그 스레드의 이벤트 루프에서 돌기 때문으로 본다(추론).
@@ -1318,9 +1331,10 @@ Linux Test Project의 시스템 콜, 컨테이너, 제어 그룹 테스트 1420�
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
 - 커널에 없는 호출은 `ENOSYS`다. 커널의 목록은 `packages/protocol/syscall-status.md`에 있다. `sendfile`, `splice`, `copy_file_range`, `pselect6`처럼 ELF 실행기가 커널 호출로 만들어 주는 것은 그 표에서 `ENOSYS`이고 riscv64 프로그램에만 있다(6.3절).
 - wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`, 스레드가 있다. 번역기와 페이지 보호가 있다([G4 계획](virtual-kernel-g4.md) 6절, [주소 공간](address-space.md) 8절).
-- POSIX 타이머(`timer_create` 계열)와 간격 타이머(`setitimer`, `getitimer`)가 있다. 타이머는 단조 시계나 CPU 시간으로 간다. 벽시계로 만든 타이머의 절대 시각은 설정할 때 단조 시각으로 바꿔 둔다. 넘침(`timer_getoverrun`, `si_overrun`)은 시그널이 대기 중인 동안 다시 만료된 횟수까지 센다. 리눅스와 다른 점은 하나다. 커널이 사용자 시간과 시스템 시간을 가르지 않아 `ITIMER_VIRTUAL`과 `ITIMER_PROF`가 같은 CPU 시간으로 간다.
+- POSIX 타이머(`timer_create` 계열)와 간격 타이머(`setitimer`, `getitimer`)가 있다. 타이머는 단조 시계나 CPU 시간으로 간다. 벽시계로 만든 타이머의 절대 시각은 설정할 때 단조 시각으로 바꿔 둔다. 넘침(`timer_getoverrun`, `si_overrun`)은 시그널이 대기 중인 동안 다시 만료된 횟수까지 센다. `ITIMER_VIRTUAL`은 사용자 시간으로, `ITIMER_PROF`는 둘을 합한 시간으로 간다.
+- 시스템 시간은 커널이 그 스레드의 호출을 처리한 시간이다. 호출을 받은 때부터 처리와 뒷정리를 마친 때까지 재고, 호출이 깨운 다른 호출을 이어서 처리한 시간도 깨운 쪽에 붙는다. 호출 안에서 기다리는 동안은 어느 시간도 가지 않는다. 스레드의 CPU 시간은 그 실행기가 처음 호출할 때부터 잰다(`execve`로 실행기가 바뀌면 새 실행기의 첫 호출부터). 그전은 호스트가 워커를 띄우는 시간이고 프로그램이 한 일이 아니다. 나머지 실행 시간이 사용자 시간이므로 둘의 합은 늘 CPU 시계와 같다. 호출을 커널 워커로 옮기는 시간과 실행기가 커널에 묻지 않고 답하는 호출(퓨텍스 등)의 시간은 사용자 시간으로 남는다. 깨어난 호출을 마저 처리하는 시간은 기다리던 스레드에는 사용자 시간으로 잡힌다. `times`, `getrusage`, `wait4`, `SIGCHLD`의 `si_utime`과 `si_stime`, `/proc/<pid>/stat`, `/proc/stat`, `cpu.stat`이 모두 이 값에서 나온다.
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.
-- 한 파일은 1 GiB까지다.
+- 메모리에 있는 파일 시스템에는 정해진 크기가 없다. 커널의 메모리 4 GiB를 파일로 다 채우면 `ENOSPC`가 아니라 커널이 멈춘다.
 - 한 프로젝트는 한 탭에서만 열린다. 두 번째 탭은 `held-elsewhere`를 받는다.
 - 커밋 간격(1초) 사이에 탭이 죽으면 그 구간의 변경을 잃는다. 형식 판이 바뀌면 자동 이전 없이 부팅이 실패한다.
 - 실행 중인 프로세스는 스냅샷할 수 없다.

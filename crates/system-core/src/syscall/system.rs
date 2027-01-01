@@ -271,9 +271,8 @@ impl Cx<'_> {
         }
     }
 
-    /// `getrusage`. The kernel splits no system time out of the CPU clock and counts no
-    /// faults: the user time is the CPU time, `ru_maxrss` is what the runner told of, and the
-    /// rest is zero.
+    /// `getrusage`. The kernel counts no faults: there are the two CPU times, `ru_maxrss` is
+    /// what the runner told of, and the rest is zero.
     pub(super) fn getrusage(&mut self, who: i32, out: &mut [u8]) -> SysResult {
         let now = self.host.monotonic();
         // `ru_nvcsw`: the times a thread gave up the CPU, which here is to wait in a call.
@@ -294,8 +293,10 @@ impl Cx<'_> {
             _ => return Err(Errno::EINVAL),
         };
         out.fill(0);
-        out[..8].copy_from_slice(&used.tv_sec.to_le_bytes());
-        out[8..16].copy_from_slice(&(used.tv_nsec / 1000).to_le_bytes());
+        for (out, time) in out.chunks_exact_mut(16).zip([used.user(), used.system]) {
+            out[..8].copy_from_slice(&time.tv_sec.to_le_bytes());
+            out[8..].copy_from_slice(&(time.tv_nsec / 1000).to_le_bytes());
+        }
         out[RU_NVCSW..RU_NVCSW + 8].copy_from_slice(&waits.to_le_bytes());
         let resident = match who {
             RUSAGE_CHILDREN => self.proc().children_max_resident,
@@ -418,22 +419,26 @@ impl Cx<'_> {
             | ClockId::MonotonicRaw
             | ClockId::MonotonicCoarse
             | ClockId::Boottime => add(self.host.monotonic(), self.ahead(clock)),
-            ClockId::ProcessCputime => self.tasks.cpu_time(self.proc(), self.host.monotonic()),
-            ClockId::ThreadCputime => self.me().cpu.used(self.host.monotonic()),
+            ClockId::ProcessCputime => {
+                let now = self.host.monotonic();
+                self.tasks.cpu_time(self.proc(), now).total
+            }
+            ClockId::ThreadCputime => self.me().cpu.used(self.host.monotonic()).total,
         }
     }
 
     /// `times`: the caller's and its waited-for children's CPU time in `USER_HZ` ticks, and
-    /// the ticks since boot. The kernel splits no system time out of the CPU clock, so
-    /// `tms_stime` and `tms_cstime` are zero.
+    /// the ticks since boot.
     pub(super) fn times(&mut self, buf: Option<&mut [u8]>) -> SysResult {
         let now = self.host.monotonic();
         if let Some(out) = buf {
+            let own = self.tasks.cpu_time(self.proc(), now);
+            let children = self.proc().children_cpu;
             Tms {
-                tms_utime: ticks(self.tasks.cpu_time(self.proc(), now)),
-                tms_stime: 0,
-                tms_cutime: ticks(self.proc().children_cpu),
-                tms_cstime: 0,
+                tms_utime: ticks(own.user()),
+                tms_stime: ticks(own.system),
+                tms_cutime: ticks(children.user()),
+                tms_cstime: ticks(children.system),
             }
             .encode(out);
         }

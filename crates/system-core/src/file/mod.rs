@@ -20,6 +20,7 @@ use std::rc::Rc;
 use crate::abi::inotify::{IN_CLOSE_NOWRITE, IN_CLOSE_WRITE};
 use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
 use crate::socket::SocketRef;
+use crate::vfs::fanwatch::Scope;
 use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, MountId, ProcNode, Vfs, Vnode, watch};
 use crate::wait::{Queues, WaitKey};
 use epoll::Epoll;
@@ -319,6 +320,8 @@ pub(crate) struct OpenFile {
     pub(crate) generation: u32,
     /// For a file of a control group, who opened it.
     pub(crate) opener: Option<Box<Opener>>,
+    /// It was given to a fanotify group with an event: what is done to it is no event.
+    pub(crate) quiet: bool,
     pub(crate) kind: FileKind,
 }
 
@@ -384,7 +387,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         } else {
             IN_CLOSE_NOWRITE
         };
-        vfs.notify_path(file.kind.vnode(), mask);
+        vfs.notify_file(&file, mask);
     }
     let mut closed = Closed::Nothing;
     match &file.kind {
@@ -424,8 +427,13 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         }
         FileKind::Inotify(inotify) => vfs.watches.forget(&watch::inotify_owner(inotify)),
         FileKind::Fanotify(group) => {
-            vfs.watches.fan.flush(group, false);
-            vfs.watches.fan.flush(group, true);
+            for scope in [Scope::Nodes, Scope::Mounts, Scope::Filesystems] {
+                vfs.watches.fan.flush(group, scope);
+            }
+            let files = group.borrow_mut().close(woken);
+            for node in files {
+                vfs.release(node);
+            }
         }
         FileKind::UserFault(file) => closed = Closed::UserFault(Rc::clone(file)),
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),

@@ -5,11 +5,11 @@ use crate::codec::{Reader, Writer, crc32c};
 use crate::data::FileData;
 use crate::device::{Device, read_file, read_full, write_all};
 use crate::fs::{
-    Attr, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind, RenameMode,
-    SetAttr, Timespec, Usage,
+    Attr, BLOCK, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind,
+    RenameMode, Seek, SetAttr, Timespec, Usage,
 };
 use crate::record::{self, DataState, Extent, Move, Parsed, Pos, Record, get_extents, put_extents};
-use crate::tree::{Body, Dir, Inode, Meta, MetaOp, Tree};
+use crate::tree::{Body, Content, Dir, Inode, Meta, MetaOp, Tree};
 
 /// The on-disk format version every file header carries.
 pub const FORMAT_VERSION: u32 = 1;
@@ -1346,6 +1346,37 @@ impl<D: Device> FileStore for Store<D> {
 
     fn truncate(&mut self, ino: Ino, len: u64, now: Timespec) -> Result<(), Error> {
         let dropped = self.image.tree.file_mut(ino, now)?.truncate(len);
+        self.forget_extents(&dropped);
+        self.dirty_data.insert(ino);
+        Ok(())
+    }
+
+    fn stored(&self, ino: Ino) -> Result<u64, Error> {
+        Ok(Content::stored(self.image.tree.file(ino)?))
+    }
+
+    fn seek(&self, ino: Ino, off: u64, what: Seek) -> Result<Option<u64>, Error> {
+        Ok(self.image.tree.file(ino)?.seek(off, what))
+    }
+
+    fn punch(&mut self, ino: Ino, off: u64, len: u64, now: Timespec) -> Result<(), Error> {
+        let end = off.checked_add(len).ok_or(Error::Invalid)?;
+        // The blocks at either end that stay are stored as before, with zeros in them.
+        let (first, last) = (off.next_multiple_of(BLOCK), end / BLOCK * BLOCK);
+        let edges = if first > last {
+            [(off, end), (end, end)]
+        } else {
+            [(off, first), (last, end)]
+        };
+        for (from, to) in edges {
+            let data = self.image.tree.file(ino)?;
+            let to = to.min(data.size);
+            if from < to && data.has_block(from) {
+                let zeros = vec![0; usize::try_from(to - from).expect("less than a block")];
+                self.write(ino, from, &zeros, now)?;
+            }
+        }
+        let dropped = self.image.tree.file_mut(ino, now)?.remove(first, last);
         self.forget_extents(&dropped);
         self.dirty_data.insert(ino);
         Ok(())

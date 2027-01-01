@@ -71,6 +71,11 @@ enum Op {
         ino: Ino,
         len: u64,
     },
+    Punch {
+        ino: Ino,
+        off: u64,
+        len: u64,
+    },
     Retain(Ino),
     Release(Ino),
     Commit,
@@ -83,7 +88,7 @@ enum Op {
 impl Op {
     fn kind(&self) -> &'static str {
         match self {
-            Self::Write { .. } | Self::Truncate { .. } => "data",
+            Self::Write { .. } | Self::Truncate { .. } | Self::Punch { .. } => "data",
             Self::Commit => "commit",
             Self::Checkpoint => "checkpoint",
             Self::Compact => "compaction",
@@ -110,6 +115,7 @@ fn apply_fs<S: FileStore>(s: &mut S, op: &Op, t: Timespec) -> Result<(), Error> 
         Op::SetAttr { ino, set } => s.set_attr(*ino, *set, t),
         Op::Write { ino, off, data } => s.write(*ino, *off, data, t),
         Op::Truncate { ino, len } => s.truncate(*ino, *len, t),
+        Op::Punch { ino, off, len } => s.punch(*ino, *off, *len, t),
         Op::Retain(ino) => s.retain(*ino),
         Op::Release(ino) => s.release(*ino).map(drop),
         Op::Commit => s.commit(),
@@ -245,10 +251,12 @@ fn generate(rng: &mut Rng, model: &Model, held: &[Ino]) -> Op {
                 } else {
                     rng.below(200) + 1
                 };
-                let off = if rng.chance(50) {
-                    0
-                } else {
-                    rng.below(400) as u64
+                let off = match rng.below(100) {
+                    0..=49 => 0,
+                    50..=84 => rng.below(400) as u64,
+                    85..=96 => rng.below(30_000) as u64,
+                    // Past what 32 bits count.
+                    _ => (5 << 30) + rng.below(30_000) as u64,
                 };
                 let data = rng.bytes(len);
                 Op::Write { ino, off, data }
@@ -257,9 +265,20 @@ fn generate(rng: &mut Rng, model: &Model, held: &[Ino]) -> Op {
                 let Some(ino) = pick(rng, &files) else {
                     continue;
                 };
-                Op::Truncate {
-                    ino,
-                    len: rng.below(500) as u64,
+                match rng.below(10) {
+                    0..=4 => Op::Truncate {
+                        ino,
+                        len: rng.below(500) as u64,
+                    },
+                    5 => Op::Truncate {
+                        ino,
+                        len: rng.below(30_000) as u64,
+                    },
+                    _ => Op::Punch {
+                        ino,
+                        off: rng.below(20_000) as u64,
+                        len: rng.below(20_000) as u64 + 1,
+                    },
                 }
             }
             43..=47 => {

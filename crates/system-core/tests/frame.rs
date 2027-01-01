@@ -310,7 +310,7 @@ fn writefile_reports_what_open_and_write_do_and_leaks_no_descriptor() {
         ("/tmp", 0, Errno::EISDIR),
         ("/root/x", 0, Errno::EACCES),
         ("/tmp/new", -1, Errno::EINVAL),
-        ("/tmp/new", 1 << 40, Errno::EFBIG),
+        ("/tmp/new", 1 << 53, Errno::EFBIG),
     ] {
         assert_eq!(
             session.ret(&writefile(path, 0o644, b"x", offset)),

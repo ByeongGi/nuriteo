@@ -4971,16 +4971,6 @@ function capset(host: ElfHost): number {
   return host.invoke(NR.capset, [pid, set(0), set(1), set(2)]);
 }
 
-/** `truncate` by path, which the kernel has only by descriptor. */
-function truncate(host: ElfHost): number {
-  const fd = host.invoke(NR.openat, [AT.AT_FDCWD, input(host.cstring(host.ptr(0))), O.O_WRONLY | O.O_CLOEXEC, 0]);
-  try {
-    return host.invoke(NR.ftruncate, [fd, host.wide(1)]);
-  } finally {
-    host.invoke(NR.close, [fd]);
-  }
-}
-
 /** System V IPC: the commands, and the sizes of what they read and write. */
 const IPC = {
   RMID: 0,
@@ -5356,7 +5346,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.linkat, pass(NR.linkat, "i", "path", "i", "path", "i")],
   [NR.statfs, pass(NR.statfs, "path", { out: 120 })],
   [NR.fstatfs, pass(NR.fstatfs, "i", { out: 120 })],
-  [NR.truncate, truncate],
+  [NR.truncate, pass(NR.truncate, "path", "l")],
   [NR.ftruncate, pass(NR.ftruncate, "i", "l")],
   [NR.fallocate, pass(NR.fallocate, "i", "i", "l", "l")],
   [NR.flock, pass(NR.flock, "i", "i")],

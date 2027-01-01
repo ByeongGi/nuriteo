@@ -124,6 +124,7 @@ pub(crate) fn dispatch(
         woken,
         open_wait: None,
         opening: false,
+        opens: Opens::Plainly,
     };
     // The objects of an IPC namespace that ended since the last call go with it.
     for ended in cx.tasks.ended_ipc() {
@@ -134,8 +135,17 @@ pub(crate) fn dispatch(
         cx.vfs.end_namespace(ended);
     }
     cx.note_pending();
+    if (cx.vfs.watches.fan.asks() || cx.state.awaits_permit())
+        && let Some(fd) = reads(&call)
+    {
+        cx.permit_read(fd)?;
+    }
     match call {
         Syscall::Openat(a) => cx.open_waiting(a),
+        Syscall::Truncate(a) => {
+            let done = cx.truncate(a.path.as_bytes(), a.length);
+            cx.or_waits(done)
+        }
         Syscall::Msgsnd(a) => cx.msgsnd(a),
         Syscall::IoGetevents(a) => cx.io_getevents(a.ctx_id, a.min_nr, a.events, a.timeout),
         Syscall::IoUringEnter(a) => cx.io_uring_enter(a.fd, a.ring_addr, a.given),
@@ -201,7 +211,26 @@ pub(crate) fn dispatch(
         Syscall::Futex(a) => cx.futex(a),
         Syscall::NuriteoFcntlLock(a) => cx.fcntl_lock(a.fd, a.cmd, a.lock, a.out),
         Syscall::Flock(a) => cx.flock(a.fd, a.operation),
-        Syscall::NuriteoExec(a) => cx.exec(a),
+        Syscall::NuriteoExec(a) => {
+            let done = cx.exec(a);
+            cx.or_asked(done)
+        }
+        Syscall::NuriteoSpawn(a) => {
+            let done = cx.spawn(a).map(|pid| cx.pid_ret(pid));
+            cx.or_asked(done.map_err(Stop::Fail))
+        }
+        Syscall::NuriteoReadfile(a) => {
+            let done = cx.readfile(a);
+            cx.or_asked(done.map_err(Stop::Fail))
+        }
+        Syscall::NuriteoWritefile(a) => {
+            let done = cx.writefile(a);
+            cx.or_asked(done.map_err(Stop::Fail))
+        }
+        Syscall::OpenByHandleAt(a) => {
+            let done = cx.open_by_handle_at(a.mount_fd, a.handle, a.flags);
+            cx.or_asked(done.map_err(Stop::Fail))
+        }
         Syscall::Connect(a) => cx.connect(a.fd, a.addr),
         Syscall::Accept(a) => cx.accept4(a.fd, a.addr, 0),
         Syscall::Accept4(a) => cx.accept4(a.fd, a.addr, a.flags),
@@ -222,6 +251,18 @@ pub(crate) fn dispatch(
             cx.write_memory(a.fd, pid, &a.iov, Some(a.offset))
         }
         call => cx.immediate(call).map_err(Stop::Fail),
+    }
+}
+
+/// The descriptor a call reads a file or a directory by.
+fn reads(call: &Syscall<'_>) -> Option<Fd> {
+    match call {
+        Syscall::Read(a) => Some(a.fd),
+        Syscall::Readv(a) => Some(a.fd),
+        Syscall::Pread64(a) => Some(a.fd),
+        Syscall::Preadv(a) => Some(a.fd),
+        Syscall::Getdents64(a) => Some(a.fd),
+        _ => None,
     }
 }
 
@@ -422,8 +463,6 @@ impl Cx<'_> {
             Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),
             Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
             Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
-            Syscall::NuriteoReadfile(a) => cx.readfile(a),
-            Syscall::NuriteoWritefile(a) => cx.writefile(a),
             Syscall::Pipe2(a) => cx.pipe2(a.pipefd, a.flags),
             Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
             Syscall::MqOpen(a) => cx.mq_open(a.name.as_bytes(), a.oflag, a.mode, a.attr),
@@ -485,7 +524,6 @@ impl Cx<'_> {
             Syscall::Sigaltstack(a) => cx.sigaltstack(a.ss, a.old_ss),
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
             Syscall::NuriteoCore(a) => cx.core(a.buf),
-            Syscall::NuriteoSpawn(a) => cx.spawn(a).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoFork(a) => cx.fork(&a).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
@@ -558,7 +596,6 @@ impl Cx<'_> {
             Syscall::NameToHandleAt(a) => {
                 cx.name_to_handle_at(a.dirfd, a.path.as_bytes(), a.handle, a.flags)
             }
-            Syscall::OpenByHandleAt(a) => cx.open_by_handle_at(a.mount_fd, a.handle, a.flags),
             Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
             Syscall::NuriteoAsleep(a) => cx.asleep(a.asleep != 0),
             Syscall::Userfaultfd(a) => cx.userfaultfd(a.flags),
@@ -587,6 +624,11 @@ impl Cx<'_> {
             | Syscall::NuriteoFcntlLock(_)
             | Syscall::Flock(_)
             | Syscall::NuriteoExec(_)
+            | Syscall::NuriteoSpawn(_)
+            | Syscall::NuriteoReadfile(_)
+            | Syscall::NuriteoWritefile(_)
+            | Syscall::OpenByHandleAt(_)
+            | Syscall::Truncate(_)
             | Syscall::Connect(_)
             | Syscall::Accept(_)
             | Syscall::Accept4(_)
@@ -644,6 +686,21 @@ struct Cx<'k> {
     open_wait: Option<Vec<WaitKey>>,
     /// The call is an `open` that can wait.
     opening: bool,
+    /// What the files that are opened now are for.
+    opens: Opens,
+}
+
+/// Why a file is opened, where it is not for the caller to have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opens {
+    /// The caller opens it for itself.
+    Plainly,
+    /// It is the program the caller runs.
+    ToRun,
+    /// `nuriteo_readfile` opens it, and reads it at once.
+    ToRead,
+    /// It goes to a fanotify group with an event about it.
+    ForEvent,
 }
 
 impl Cx<'_> {
@@ -911,6 +968,7 @@ impl Cx<'_> {
                     cgroup_ns: Rc::clone(&self.me().ns.cgroup),
                 })
             }),
+            quiet: self.opens == Opens::ForEvent,
             kind,
         });
         let limit = self.fd_limit();

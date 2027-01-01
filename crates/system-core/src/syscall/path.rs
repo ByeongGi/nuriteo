@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{
-    CallResult, Cx, Require, Stop, SysResult, count, follow_unless, nonempty, readfile_flags,
-    writefile_flags,
+    CallResult, Cx, Opens, Require, Stop, SysResult, count, follow_unless, nonempty,
+    readfile_flags, writefile_flags,
 };
 use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
@@ -13,6 +13,7 @@ use crate::abi::{
     OpenFlags, OpenatArgs, ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec,
     UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
 };
+use crate::file::fanotify::OPEN_EXEC;
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
@@ -68,6 +69,12 @@ impl Cx<'_> {
                 return Err(Errno::EISDIR);
             };
             match walker.entry(parent.dir, name) {
+                Some(made)
+                    if (self.state.permits.as_ref())
+                        .is_some_and(|permits| permits.made.contains(&made)) =>
+                {
+                    break (made, Some(parent.dir), true);
+                }
                 Some(_) if flags.has(open::O_EXCL) => return Err(Errno::EEXIST),
                 Some(existing) => match walker.link(existing) {
                     Some(_) if flags.has(open::O_NOFOLLOW) => return Err(Errno::ELOOP),
@@ -109,6 +116,13 @@ impl Cx<'_> {
             }
         };
         self.landlock_open(node, found_in, flags)?;
+        if created {
+            if self.vfs.watches.fan.asks() {
+                let permits = self.state.permits.get_or_insert_default();
+                permits.made.push(node);
+            }
+            self.permit_open(node)?;
+        }
         let fd = self.open_node(node, flags, created)?;
         if created {
             let fd = Fd::new(u32::try_from(fd).expect("a descriptor"));
@@ -127,6 +141,7 @@ impl Cx<'_> {
     pub(super) fn open_program(&mut self) -> SysResult {
         let exe = self.proc().exe.ok_or(Errno::ENOENT)?;
         let flags = OpenFlags::from_bits(open::O_RDONLY | open::O_CLOEXEC);
+        self.opens = Opens::ToRun;
         self.open_node(exe, flags, true)
     }
 
@@ -214,7 +229,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let now = self.host.monotonic();
-        let used = self.tasks.cpu_time(self.proc(), now);
+        let used = self.tasks.cpu_time(self.proc(), now).total;
         let process = self.proc_mut();
         process.memory = Some((size, resident));
         process.max_resident = process.max_resident.max(resident);
@@ -267,7 +282,7 @@ impl Cx<'_> {
         let kind = FileKind::Proc(mount, node, maps.to_vec().into());
         let fd = self.install(kind, OpenFlags::from_bits(open::O_RDONLY), cloexec)?;
         self.vfs
-            .notify_path(Vnode::Proc(mount, node), inotify::IN_OPEN);
+            .notify_opened(Vnode::Proc(mount, node), inotify::IN_OPEN);
         Ok(fd)
     }
 
@@ -296,7 +311,10 @@ impl Cx<'_> {
         }
         match attr.kind {
             FileType::Symlink => return Err(Errno::ELOOP),
-            FileType::Directory if want & MAY_WRITE != 0 => return Err(Errno::EISDIR),
+            // A fanotify group has the directories of its events with the flags it asked for.
+            FileType::Directory if want & MAY_WRITE != 0 && self.opens != Opens::ForEvent => {
+                return Err(Errno::EISDIR);
+            }
             FileType::Directory
             | FileType::Regular
             | FileType::CharDev
@@ -336,6 +354,9 @@ impl Cx<'_> {
         let writes = attr.kind == FileType::Regular && want & MAY_WRITE != 0;
         if writes && self.is_executed(node) {
             return Err(Errno::ETXTBSY);
+        }
+        if !created {
+            self.permit_open(node)?;
         }
         if let Vnode::Inode(id) = node
             && attr.kind == FileType::Regular
@@ -445,7 +466,14 @@ impl Cx<'_> {
             file.writes.set(true);
             self.vfs.write_began(id);
         }
-        self.vfs.notify_path(node, inotify::IN_OPEN);
+        if self.opens != Opens::ForEvent {
+            let run = if self.opens == Opens::ToRun {
+                OPEN_EXEC
+            } else {
+                0
+            };
+            self.vfs.notify_opened(node, inotify::IN_OPEN | run);
+        }
         if let (true, Vnode::Inode(id)) = (truncate, node) {
             self.resize(id, 0)?;
             self.drop_file_privilege(id);
@@ -457,6 +485,7 @@ impl Cx<'_> {
     /// `nuriteo_readfile`: `openat(O_RDONLY | O_CLOEXEC)`, `fstat`, `read` until end of file or
     /// a full buffer, then `close`; any failure after the open closes the file first.
     pub(super) fn readfile(&mut self, a: NuriteoReadfileArgs<'_>) -> SysResult {
+        self.opens = Opens::ToRead;
         let fd = self.openat(OpenatArgs {
             dirfd: a.dirfd,
             path: a.path,
@@ -529,13 +558,48 @@ impl Cx<'_> {
     /// the file, and for the runner of another process to say what its `maps` holds.
     pub(super) fn open_waiting(&mut self, a: OpenatArgs<'_>) -> CallResult {
         self.opening = true;
-        match self.openat(a) {
+        let opened = self.openat(a);
+        self.or_waits(opened)
+    }
+
+    /// `done`, or the wait [`Cx::open_wait`] says is what ended the call.
+    pub(super) fn or_waits(&mut self, done: SysResult) -> CallResult {
+        match done {
             Err(errno) => match self.open_wait.take() {
                 Some(keys) => Err(Stop::Block(keys)),
                 None => Err(errno.into()),
             },
             Ok(fd) => Ok(fd),
         }
+    }
+
+    /// `truncate`: no file is opened for it, so nobody is told that one was.
+    pub(super) fn truncate(&mut self, path: &[u8], length: i64) -> SysResult {
+        let length = u64::try_from(length).map_err(|_| Errno::EINVAL)?;
+        let (node, found_in) = self.locate_at(DirFd::Cwd, path, Follow::Yes)?;
+        let kind = self.walker().attr(node).kind;
+        if kind == FileType::Directory {
+            return Err(Errno::EISDIR);
+        }
+        let Vnode::Inode(id) = node else {
+            return Err(Errno::EINVAL);
+        };
+        if kind != FileType::Regular {
+            return Err(Errno::EINVAL);
+        }
+        self.vfs.require_writable_mount(node)?;
+        if !self.walker().permits(node, MAY_WRITE) {
+            return Err(Errno::EACCES);
+        }
+        self.landlock(node, found_in, access::TRUNCATE)?;
+        if self.is_executed(node) {
+            return Err(Errno::ETXTBSY);
+        }
+        if let Some(key) = self.break_leases(id, true, false)? {
+            self.open_wait = Some(vec![key]);
+            return Err(Errno::EINTR);
+        }
+        self.cut(id, length)
     }
 
     /// Opens named pipe `id`. A reader waits for a writer and a writer for a reader, each

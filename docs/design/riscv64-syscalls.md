@@ -10,8 +10,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 251 |
-| 실행기 | 39 |
+| 커널 | 252 |
+| 실행기 | 38 |
 | 없음 | 33 |
 
 ## 시스템 콜
@@ -63,9 +63,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 42 | `nfsservctl` | 없음 |  |
 | 43 | `statfs` | 커널 |  |
 | 44 | `fstatfs` | 커널 |  |
-| 45 | `truncate` | 실행기 |  |
+| 45 | `truncate` | 커널 | by path, without opening the file: nobody who watches it is told of an open |
 | 46 | `ftruncate` | 커널 |  |
-| 47 | `fallocate` | 커널 | mode 0 grows the file to offset + len; FALLOC_FL_KEEP_SIZE alone does nothing, since no space is reserved; FALLOC_FL_PUNCH_HOLE and FALLOC_FL_ZERO_RANGE write zeros; other modes are EOPNOTSUPP |
+| 47 | `fallocate` | 커널 | mode 0 grows the file to offset + len and takes the room, which FALLOC_FL_KEEP_SIZE takes past the end too; the stored filesystem reserves nothing; FALLOC_FL_PUNCH_HOLE gives the blocks back, FALLOC_FL_ZERO_RANGE leaves room that reads as zeros; other modes are EOPNOTSUPP, as on tmpfs |
 | 48 | `faccessat` | 커널 |  |
 | 49 | `chdir` | 커널 |  |
 | 50 | `fchdir` | 커널 |  |
@@ -266,8 +266,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 259 | `riscv_flush_icache` | 실행기 |  |
 | 260 | `wait4` | 커널 |  |
 | 261 | `prlimit64` | 커널 | the limits the kernel applies: RLIMIT_NOFILE, RLIMIT_NPROC, RLIMIT_SIGPENDING, RLIMIT_NICE, RLIMIT_FSIZE (SIGXFSZ and EFBIG) and RLIMIT_CPU (SIGXCPU every second past the soft limit, SIGKILL at the hard one); the ELF runner applies RLIMIT_AS and RLIMIT_DATA. The others are kept and returned |
-| 262 | `fanotify_init` | 커널 | a fanotify group that reports files by their handles: FAN_REPORT_FID, FAN_REPORT_DIR_FID and FAN_REPORT_NAME, with FAN_REPORT_TID, FAN_UNLIMITED_QUEUE and FAN_UNLIMITED_MARKS for one with CAP_SYS_ADMIN. A group that reports descriptors, which only one with CAP_SYS_ADMIN may make, is ENOSYS; the classes of permission events, FAN_REPORT_PIDFD and FAN_REPORT_TARGET_FID are EINVAL |
-| 263 | `fanotify_mark` | 커널 | adds to, takes from or flushes the marks of a fanotify group: on a file or directory, or with FAN_MARK_FILESYSTEM on a filesystem for one with CAP_SYS_ADMIN. A mount mark is EINVAL, as are FAN_MARK_IGNORE, FAN_MARK_EVICTABLE, FAN_RENAME, FAN_FS_ERROR and the permission events |
+| 262 | `fanotify_init` | 커널 | a fanotify group. One that reports files by their handles (FAN_REPORT_FID, FAN_REPORT_DIR_FID, FAN_REPORT_NAME) is for anybody; one that is given descriptors, the classes of permission events (FAN_CLASS_CONTENT, FAN_CLASS_PRE_CONTENT), FAN_REPORT_TID, FAN_REPORT_PIDFD, FAN_UNLIMITED_QUEUE and FAN_UNLIMITED_MARKS are for one with CAP_SYS_ADMIN. FAN_ENABLE_AUDIT, FAN_REPORT_TARGET_FID, FAN_REPORT_FD_ERROR, and FAN_REPORT_PIDFD with FAN_REPORT_TID are EINVAL |
+| 263 | `fanotify_mark` | 커널 | adds to, takes from or flushes the marks of a fanotify group: on a file or directory, or for one with CAP_SYS_ADMIN on a mount (FAN_MARK_MOUNT) or a filesystem (FAN_MARK_FILESYSTEM). FAN_OPEN_PERM, FAN_ACCESS_PERM and FAN_OPEN_EXEC_PERM have the call wait for the group's answer. FAN_MARK_IGNORE, FAN_MARK_EVICTABLE, FAN_RENAME, FAN_FS_ERROR and FAN_PRE_ACCESS are EINVAL |
 | 264 | `name_to_handle_at` | 커널 | the handle of a file, which names it for open_by_handle_at whatever becomes of its names. Here handle is 20 bytes the kernel fills, and returns the count of: the mount id as statx has it, the handle type, and the 12 bytes of the handle; the caller's struct file_handle and its EOVERFLOW for one too short are its runner's. A symbolic link is not followed without AT_SYMLINK_FOLLOW. /proc, /sys and what has no inode of a stored filesystem are EOPNOTSUPP |
 | 265 | `open_by_handle_at` | 커널 | opens the file of a handle on the filesystem of mount_fd, for one with CAP_DAC_READ_SEARCH. Here handle is the handle type and the bytes of the handle, 16 bytes for one this kernel made. ESTALE for a handle of another kind or of a file that is gone |
 | 266 | `clock_adjtime` | 커널 | adjtimex for CLOCK_REALTIME |

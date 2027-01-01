@@ -192,7 +192,8 @@ impl Sys<'_> {
         let Some(process) = self.tasks.live(pid) else {
             return;
         };
-        let ran = crate::time::remaining(self.tasks.cpu_time(process, now), process.touched_cpu);
+        let used = self.tasks.cpu_time(process, now).total;
+        let ran = crate::time::remaining(used, process.touched_cpu);
         let idle = process.touched.is_some() && ran < WORTH_A_COUNT;
         if !idle {
             self.send_to_count(pid);

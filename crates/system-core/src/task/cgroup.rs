@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
+use super::cpu::CpuTime;
 use super::device::{ALLOW_MULTI, ALLOW_OVERRIDE, Attached, Program};
 use crate::abi::{Errno, Timespec};
 use crate::time::{add, remaining};
@@ -196,7 +197,7 @@ pub(crate) struct Group {
     pub(crate) cpu_weight: u32,
     /// The CPU time of processes that ended in it or left it, and of groups in it that were
     /// removed.
-    pub(crate) cpu_gone: Timespec,
+    pub(crate) cpu_gone: CpuTime,
     /// What happened in it and below it, and in itself alone.
     pub(crate) counts: Counts,
     pub(crate) local: Counts,
@@ -311,7 +312,7 @@ impl Cgroups {
         if let Some(gone) = gone
             && let Some(up) = self.groups.get_mut(&gone.parent)
         {
-            up.cpu_gone = add(up.cpu_gone, gone.cpu_gone);
+            up.cpu_gone = up.cpu_gone.plus(gone.cpu_gone);
         }
     }
 
@@ -420,13 +421,13 @@ impl Cgroups {
     }
 
     /// The CPU time of what ended in the group `id` or below it, or left.
-    pub(crate) fn gone(&self, id: u32) -> Timespec {
+    pub(crate) fn gone(&self, id: u32) -> CpuTime {
         let below = self
             .groups
             .iter()
             .filter(|(at, _)| self.is_within(**at, id));
-        below.fold(Timespec::default(), |sum, (_, group)| {
-            add(sum, group.cpu_gone)
+        below.fold(CpuTime::default(), |sum, (_, group)| {
+            sum.plus(group.cpu_gone)
         })
     }
 
@@ -570,7 +571,7 @@ impl super::Tasks {
         let limited: Vec<(u32, i128)> = self
             .cgroups
             .limited()
-            .map(|(id, _)| (id, nanos(self.cgroup_cpu(id, now))))
+            .map(|(id, _)| (id, nanos(self.cgroup_cpu(id, now).total)))
             .collect();
         let mut changed = Vec::new();
         for (id, used) in limited {
@@ -586,7 +587,7 @@ impl super::Tasks {
     /// When a group next uses its time up or gets more.
     pub(crate) fn groups_wake(&self, now: Timespec) -> Option<Timespec> {
         let limited = self.cgroups.limited().filter_map(|(id, group)| {
-            let used = nanos(self.cgroup_cpu(id, now));
+            let used = nanos(self.cgroup_cpu(id, now).total);
             group.bandwidth.next(now, used, self.cgroup_running(id))
         });
         limited.chain(self.cgroups.recount).min()

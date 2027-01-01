@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use system_storage::{Ino, SetAttr};
+use system_storage::{Ino, Seek, SetAttr};
 
 use super::{
     Attr, DevNumber, DirEntry, FileType, Fs, InodeId, Kind, MAY_EXEC, MAY_WRITE, MountId, Vfs,
@@ -1068,11 +1068,17 @@ impl Vfs {
         let mut bytes = vec![0; most];
         let mut at = 0;
         while at < size {
-            let read = self.read(from, at, &mut bytes)?;
+            // Past a hole, which may be far longer than what the file holds.
+            at = match self.seek(from, at, Seek::Data) {
+                Err(Errno::ENXIO) => break,
+                found => found?,
+            };
+            let data = self.seek(from, at, Seek::Hole)? - at;
+            let most = usize::try_from(data).unwrap_or(CHUNK).min(bytes.len());
+            let read = self.read(from, at, &mut bytes[..most])?;
             if read == 0 {
                 break;
             }
-            // What holds nothing is left out, as a hole is.
             if bytes[..read].iter().any(|byte| *byte != 0) {
                 self.write(to, at, &bytes[..read], now)?;
             }

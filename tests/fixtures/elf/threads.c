@@ -58,6 +58,7 @@
 #include <sys/swap.h>
 #include <sys/utsname.h>
 #include <sys/time.h>
+#include <sys/times.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/xattr.h>
@@ -65,6 +66,7 @@
 #include <sys/timerfd.h>
 #include <sys/timex.h>
 #include <linux/aio_abi.h>
+#include <linux/falloc.h>
 #include <linux/futex.h>
 #include <linux/io_uring.h>
 #include <linux/keyctl.h>
@@ -1833,6 +1835,157 @@ static double cpu_seconds(void) {
   return (double)used.tv_sec + (double)used.tv_nsec / 1e9;
 }
 
+static volatile sig_atomic_t virtual_over, prof_over;
+
+static void on_cpu_timer(int signal) {
+  if (signal == SIGVTALRM) virtual_over++;
+  else prof_over++;
+}
+
+static double seconds(struct timeval time) { return (double)time.tv_sec + (double)time.tv_usec / 1e6; }
+
+/* Runs on its own for `span` seconds of user time. */
+static void compute_for(double span) {
+  struct rusage usage;
+  double until;
+  getrusage(RUSAGE_THREAD, &usage);
+  until = seconds(usage.ru_utime) + span;
+  do {
+    for (volatile int turn = 0; turn < 1000000; turn++) {}
+    getrusage(RUSAGE_THREAD, &usage);
+  } while (seconds(usage.ru_utime) < until);
+}
+
+/* Has the kernel work until it says it did for `span` seconds; 0 when that does not come. */
+static int work_the_kernel(double span) {
+  static char room[1 << 16];
+  struct rusage usage;
+  double until, limit = cpu_seconds() + 60;
+  getrusage(RUSAGE_THREAD, &usage);
+  until = seconds(usage.ru_stime) + span;
+  do {
+    for (int turn = 0; turn < 20; turn++)
+      if (syscall(SYS_getrandom, room, sizeof room, 0) < 0) return 0;
+    getrusage(RUSAGE_THREAD, &usage);
+  } while (seconds(usage.ru_stime) < until && cpu_seconds() < limit);
+  return seconds(usage.ru_stime) >= until;
+}
+
+struct used {
+  double user, system;
+};
+
+static struct used used_by(int who) {
+  struct rusage usage;
+  getrusage(who, &usage);
+  return (struct used){seconds(usage.ru_utime), seconds(usage.ru_stime)};
+}
+
+/* Whether `told` is between what was read before it and after it, but for a few ticks: a machine
+ * that is busy may let any time go by between two calls. */
+static int between(double before, double told, double after) {
+  return told > before - 0.03 && told < after + 0.03;
+}
+
+static void *compute_in_a_thread(void *unused) {
+  compute_for(0.4);
+  return unused;
+}
+
+/* The time in the kernel apart from the rest, in all the places that tell of it. */
+static int cpu_times(void) {
+  struct tms ticks;
+  double each = 1.0 / (double)sysconf(_SC_CLK_TCK);
+  unsigned long user = 0, system = 0;
+  char line[1024];
+  compute_for(0.1);
+  printf("the kernel worked: %s\n", work_the_kernel(0.1) ? "yes" : "no");
+  struct used was = used_by(RUSAGE_SELF);
+  times(&ticks);
+  struct used thread = used_by(RUSAGE_THREAD);
+  double total = cpu_seconds();
+  FILE *stat = fopen("/proc/self/stat", "r");
+  if (fgets(line, sizeof line, stat) != NULL)
+    sscanf(strrchr(line, ')') + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &user, &system);
+  fclose(stat);
+  struct used is = used_by(RUSAGE_SELF);
+  printf("times has both: %d %d\n", ticks.tms_utime > 5, ticks.tms_stime > 5);
+  printf("and they are getrusage's: %d %d\n", between(was.user, (double)ticks.tms_utime * each, is.user),
+         between(was.system, (double)ticks.tms_stime * each, is.system));
+  printf("the sum is the CPU clock: %d\n", between(was.user + was.system, total, is.user + is.system));
+  printf("the one thread has all of it: %d %d\n", between(was.user, thread.user, is.user),
+         between(was.system, thread.system, is.system));
+  printf("/proc/self/stat too: %d %d\n", between(was.user, (double)user * each, is.user),
+         between(was.system, (double)system * each, is.system));
+  stat = fopen("/proc/stat", "r");
+  if (fscanf(stat, "cpu %lu %*u %lu", &user, &system) != 2) user = system = 0;
+  fclose(stat);
+  printf("/proc/stat has them among the rest: %d %d\n", user >= (unsigned long)ticks.tms_utime / 2,
+         system >= (unsigned long)ticks.tms_stime / 2);
+
+  pthread_t other;
+  pthread_create(&other, NULL, compute_in_a_thread, NULL);
+  was = used_by(RUSAGE_THREAD);
+  pthread_join(other, NULL);
+  thread = used_by(RUSAGE_THREAD);
+  is = used_by(RUSAGE_SELF);
+  printf("another thread's is the process's: %d, not this one's: %d\n", is.user >= thread.user + 0.2,
+         thread.user - was.user < 0.2);
+
+  times(&ticks);
+  printf("no child yet: %ld %ld\n", (long)ticks.tms_cutime, (long)ticks.tms_cstime);
+  fflush(stdout);
+  sigset_t ended;
+  siginfo_t info;
+  sigemptyset(&ended);
+  sigaddset(&ended, SIGCHLD);
+  sigprocmask(SIG_BLOCK, &ended, NULL);
+  pid_t child = fork();
+  if (child == 0) {
+    compute_for(0.1);
+    _exit(work_the_kernel(0.1) ? 0 : 1);
+  }
+  int status;
+  struct rusage usage;
+  while (sigwaitinfo(&ended, &info) == -1 && errno == EINTR) {}
+  wait4(child, &status, 0, &usage);
+  /* A process that ended uses no more: these are all the same. */
+  is = (struct used){seconds(usage.ru_utime), seconds(usage.ru_stime)};
+  printf("the child: %d, and its times: %d %d\n", status, is.user > 0.05, is.system > 0.05);
+  printf("its SIGCHLD says them: %d %d\n", between(is.user, (double)info.si_utime * each, is.user),
+         between(is.system, (double)info.si_stime * each, is.system));
+  times(&ticks);
+  was = used_by(RUSAGE_CHILDREN);
+  printf("times of children: %d %d\n", between(is.user, (double)ticks.tms_cutime * each, is.user),
+         between(is.system, (double)ticks.tms_cstime * each, is.system));
+  printf("getrusage of children: %d %d\n", between(is.user, was.user, is.user),
+         between(is.system, was.system, is.system));
+
+  signal(SIGVTALRM, on_cpu_timer);
+  signal(SIGPROF, on_cpu_timer);
+  /* Neither runs out: what is left of each says which time it counts. */
+  struct itimerval span = {{0, 0}, {1000, 0}}, virtual, prof;
+  struct used first = used_by(RUSAGE_SELF);
+  setitimer(ITIMER_VIRTUAL, &span, NULL);
+  setitimer(ITIMER_PROF, &span, NULL);
+  struct used set = used_by(RUSAGE_SELF);
+  work_the_kernel(0.2);
+  was = used_by(RUSAGE_SELF);
+  getitimer(ITIMER_VIRTUAL, &virtual);
+  getitimer(ITIMER_PROF, &prof);
+  is = used_by(RUSAGE_SELF);
+  printf("the virtual timer counts user time: %d, the profiling one both: %d\n",
+         between(was.user - set.user, 1000 - seconds(virtual.it_value), is.user - first.user),
+         between(was.user + was.system - set.user - set.system, 1000 - seconds(prof.it_value),
+                 is.user + is.system - first.user - first.system));
+  span.it_value = (struct timeval){0, 50000};
+  setitimer(ITIMER_VIRTUAL, &span, NULL);
+  setitimer(ITIMER_PROF, &span, NULL);
+  for (int turn = 0; turn < 1000 && !(virtual_over && prof_over); turn++) compute_for(0.01);
+  printf("both run out: %d %d\n", virtual_over, prof_over);
+  return 0;
+}
+
 /* RLIMIT_FSIZE bounds the file a write or ftruncate makes, RLIMIT_CPU the time a process runs. */
 #if defined(__riscv)
 #define THIS_ARCH AUDIT_ARCH_RISCV64
@@ -2613,6 +2766,237 @@ static int use_fanotify(void) {
   unlinkat(at, "one", 0);
   close(at);
   close(fan);
+  rmdir(dir);
+  return 0;
+}
+
+/* The events of a group that is given descriptors, each as its mask, the name of the file, and who
+   did it. Every question is answered with `answer`. Returns how many there were. */
+static int given_events(int fan, const char *after, uint32_t answer) {
+  static const struct {
+    unsigned bit;
+    const char *name;
+  } bits[] = {{0x1, "ACCESS"}, {0x2, "MODIFY"}, {0x8, "CLOSE_WRITE"}, {0x10, "CLOSE_NOWRITE"}, {0x20, "OPEN"}, {0x1000, "OPEN_EXEC"},
+              {0x10000, "OPEN_PERM"}, {0x20000, "ACCESS_PERM"}, {0x40000, "OPEN_EXEC_PERM"}, {0x40000000, "ONDIR"}};
+  char buffer[4096] __attribute__((aligned(8)));
+  int seen = 0;
+  printf("%s:", after);
+  for (;;) {
+    ssize_t count = read(fan, buffer, sizeof buffer);
+    if (count <= 0) break;
+    const struct fanotify_event_metadata *event = (const void *)buffer;
+    for (; FAN_EVENT_OK(event, count); event = FAN_EVENT_NEXT(event, count)) {
+      const char *between = " ";
+      for (size_t index = 0; index < sizeof bits / sizeof *bits; index++) {
+        if (!(event->mask & bits[index].bit)) continue;
+        printf("%s%s", between, bits[index].name);
+        between = "|";
+      }
+      char link[64], name[256];
+      snprintf(link, sizeof link, "/proc/self/fd/%d", event->fd);
+      ssize_t length = event->fd < 0 ? 0 : readlink(link, name, sizeof name - 1);
+      name[length < 0 ? 0 : length] = 0;
+      const char *last = strrchr(name, '/');
+      printf(" %s by %s;", last == NULL ? "nothing" : last + 1, event->pid == getpid() ? "me" : "another");
+      if (event->mask & (0x10000 | 0x20000 | 0x40000)) {
+        struct fanotify_response response = {.fd = event->fd, .response = answer};
+        if (write(fan, &response, sizeof response) != sizeof response) printf(" not answered;");
+      }
+      if (event->fd >= 0) close(event->fd);
+      seen++;
+    }
+  }
+  if (seen == 0) printf(" nothing");
+  printf("\n");
+  return seen;
+}
+
+/* Runs `work` in a child while the group is asked, and says what the child got. */
+static void while_asked(int fan, const char *what, uint32_t answer, int (*work)(const char *), const char *path) {
+  int result[2];
+  if (pipe(result) != 0) exit(1);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    int got = work(path);
+    if (write(result[1], &got, sizeof got) != sizeof got) _exit(1);
+    _exit(0);
+  }
+  close(result[1]);
+  for (;;) {
+    struct pollfd polled[] = {{.fd = fan, .events = POLLIN}, {.fd = result[0], .events = POLLIN}};
+    poll(polled, 2, -1);
+    if (polled[0].revents & POLLIN) given_events(fan, what, answer);
+    else if (polled[1].revents != 0) break;
+  }
+  int got = -1;
+  if (read(result[0], &got, sizeof got) != sizeof got) got = -1;
+  close(result[0]);
+  waitpid(child, NULL, 0);
+  printf("%s: %s\n", what, got == 0 ? "done" : got == EPERM ? "EPERM" : got == EACCES ? "EACCES" : "?");
+}
+
+static int open_only(const char *path) {
+  int fd = open(path, O_RDONLY);
+  return fd < 0 ? errno : 0;
+}
+
+static int open_and_read(const char *path) {
+  char byte;
+  int fd = open(path, O_RDONLY);
+  return fd < 0 || read(fd, &byte, 1) < 0 ? errno : 0;
+}
+
+static int make_it(const char *path) {
+  int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0);
+  return fd < 0 ? errno : 0;
+}
+
+static int run_it(const char *path) {
+  pid_t child = fork();
+  if (child == 0) {
+    execl(path, path, "nothing-to-do", (char *)NULL);
+    _exit(errno);
+  }
+  int status;
+  waitpid(child, &status, 0);
+  return WEXITSTATUS(status);
+}
+
+/* fanotify as root has it: groups that are given descriptors, marks on mounts, and questions. */
+static int use_fanotify_as_root(void) {
+  const char *dir = "/tmp/nuriteo-given", *file = "/tmp/nuriteo-given/file", *made = "/tmp/nuriteo-given/made", *program = "/tmp/nuriteo-given/program";
+  mkdir(dir, 0755);
+  unlink(made);
+  unlink(program);
+  int fd = open(file, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+  if (write(fd, "what is in it", 13) != 13) return 1;
+  close(fd);
+  struct {
+    const char *name;
+    unsigned flags;
+  } groups[] = {{"FAN_CLASS_NOTIF", 0}, {"both classes", 0xc}, {"FAN_CLASS_CONTENT that reports handles", 0x4 | 0x200}};
+  for (size_t index = 0; index < sizeof groups / sizeof *groups; index++) {
+    long result = fanotify_init(groups[index].flags, O_RDONLY);
+    printf("%s: %ld %s\n", groups[index].name, result < 0 ? result : 0, result < 0 ? named(result) : "made");
+    if (result >= 0) close((int)result);
+  }
+  int fan = fanotify_init(FAN_NONBLOCK | FAN_CLOEXEC, O_RDWR | O_CLOEXEC);
+  int asks = fanotify_init(FAN_NONBLOCK | FAN_CLOEXEC | FAN_CLASS_CONTENT, O_RDONLY | O_CLOEXEC);
+  if (fan < 0 || asks < 0) return 1;
+  long result = fanotify_mark(fan, FAN_MARK_ADD, 0x100, AT_FDCWD, dir);
+  printf("names, without handles: %ld %s\n", result, named(result));
+  result = fanotify_mark(fan, FAN_MARK_ADD, FAN_OPEN_PERM, AT_FDCWD, file);
+  printf("a question, of one that is only told: %ld %s\n", result, named(result));
+  result = fanotify_mark(asks, FAN_MARK_ADD, FAN_OPEN_PERM, AT_FDCWD, "/proc/version");
+  printf("a question about /proc: %ld %s\n", result, named(result));
+
+  uint64_t all = FAN_ACCESS | FAN_MODIFY | FAN_CLOSE | FAN_OPEN | 0x1000 | FAN_EVENT_ON_CHILD;
+  result = fanotify_mark(fan, FAN_MARK_ADD, all, AT_FDCWD, dir);
+  printf("a mark: %ld\n", result);
+  char byte;
+  fd = open(file, O_RDONLY);
+  if (read(fd, &byte, 1) != 1) return 1;
+  close(fd);
+  given_events(fan, "read", 0);
+  fd = open(file, O_RDWR);
+  if (write(fd, "W", 1) != 1) return 1;
+  given_events(fan, "written", 0);
+  if (truncate(file, 5) != 0 || ftruncate(fd, 4) != 0) return 1;
+  given_events(fan, "cut, which is done to no open file", 0);
+  int again = dup(fd);
+  close(fd);
+  given_events(fan, "one descriptor of two closed", 0);
+  close(again);
+  given_events(fan, "the other", 0);
+  close(open(dir, O_RDONLY | O_DIRECTORY));
+  given_events(fan, "the directory, without FAN_ONDIR", 0);
+  result = fanotify_mark(fan, FAN_MARK_ADD | FAN_MARK_ONLYDIR, FAN_ONDIR, AT_FDCWD, dir);
+  printf("FAN_ONDIR: %ld %s\n", result, result < 0 ? named(result) : "added");
+  close(open(dir, O_RDONLY | O_DIRECTORY));
+  given_events(fan, "and with it", 0);
+  close(open(file, O_PATH));
+  given_events(fan, "O_PATH opens nothing", 0);
+  fanotify_mark(fan, FAN_MARK_FLUSH, 0, AT_FDCWD, dir);
+  close(open(file, O_RDONLY));
+  given_events(fan, "flushed", 0);
+
+  result = fanotify_mark(fan, FAN_MARK_ADD | FAN_MARK_MOUNT, FAN_CLOSE_WRITE, AT_FDCWD, "/tmp");
+  printf("a mark on a mount: %ld\n", result);
+  result = fanotify_mark(fan, FAN_MARK_ADD | FAN_MARK_MOUNT | FAN_MARK_IGNORED_MASK, FAN_CLOSE_WRITE, AT_FDCWD, "/tmp");
+  close(open(file, O_RDWR));
+  given_events(fan, "ignored", 0);
+  fd = open(file, O_RDWR);
+  if (write(fd, "W", 1) != 1) return 1;
+  close(fd);
+  given_events(fan, "until it is written", 0);
+  fanotify_mark(fan, FAN_MARK_FLUSH | FAN_MARK_MOUNT, 0, AT_FDCWD, "/tmp");
+
+  /* A copy of this program. */
+  int from = open("/proc/self/exe", O_RDONLY);
+  fd = open(program, O_CREAT | O_WRONLY, 0755);
+  static char block[65536];
+  for (ssize_t count; (count = read(from, block, sizeof block)) > 0;) {
+    if (write(fd, block, (size_t)count) != count) return 1;
+  }
+  close(fd);
+  close(from);
+  fanotify_mark(fan, FAN_MARK_ADD, FAN_OPEN | 0x1000, AT_FDCWD, program);
+  run_it(program);
+  given_events(fan, "run", 0);
+  close(open(program, O_RDONLY));
+  given_events(fan, "opened", 0);
+  close(fan);
+
+  fanotify_mark(asks, FAN_MARK_ADD, FAN_OPEN_PERM, AT_FDCWD, file);
+  while_asked(asks, "no", FAN_DENY, open_only, file);
+  while_asked(asks, "yes", FAN_ALLOW, open_only, file);
+  fanotify_mark(asks, FAN_MARK_REMOVE, FAN_OPEN_PERM, AT_FDCWD, file);
+  fanotify_mark(asks, FAN_MARK_ADD, FAN_ACCESS_PERM, AT_FDCWD, file);
+  while_asked(asks, "a read, no", FAN_DENY, open_and_read, file);
+  while_asked(asks, "a read, yes", FAN_ALLOW, open_and_read, file);
+  fanotify_mark(asks, FAN_MARK_REMOVE, FAN_ACCESS_PERM, AT_FDCWD, file);
+  fanotify_mark(asks, FAN_MARK_ADD, FAN_OPEN_PERM | FAN_EVENT_ON_CHILD, AT_FDCWD, dir);
+  while_asked(asks, "a file made with no permissions", FAN_ALLOW, make_it, made);
+  fanotify_mark(asks, FAN_MARK_FLUSH, 0, AT_FDCWD, dir);
+  fanotify_mark(asks, FAN_MARK_ADD, 0x40000, AT_FDCWD, program);
+  while_asked(asks, "a program, no", FAN_DENY, run_it, program);
+  while_asked(asks, "a program, yes", FAN_ALLOW, run_it, program);
+
+  /* Answers to nothing. */
+  struct fanotify_response response = {.fd = 99, .response = FAN_ALLOW};
+  result = write(asks, &response, sizeof response);
+  printf("an answer nobody asked for: %ld %s\n", result, named(result));
+  response.response = 7;
+  result = write(asks, &response, sizeof response);
+  printf("neither yes nor no: %ld %s\n", result, named(result));
+  result = write(asks, &response, 4);
+  printf("half an answer: %ld %s\n", result, named(result));
+
+  /* One that is asked and killed asks no more; a group that closes has nothing against it. */
+  fanotify_mark(asks, FAN_MARK_ADD, FAN_OPEN_PERM, AT_FDCWD, file);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) _exit(open_only(file));
+  struct pollfd polled = {.fd = asks, .events = POLLIN};
+  poll(&polled, 1, -1);
+  kill(child, SIGKILL);
+  int status;
+  waitpid(child, &status, 0);
+  printf("killed while it waits: %d\n", WIFSIGNALED(status) ? WTERMSIG(status) : -1);
+  given_events(asks, "its question", FAN_ALLOW);
+  child = fork();
+  if (child == 0) {
+    close(asks);
+    _exit(open_only(file));
+  }
+  poll(&polled, 1, -1);
+  close(asks);
+  waitpid(child, &status, 0);
+  printf("the group closes: %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  unlink(program);
+  unlink(made);
+  unlink(file);
   rmdir(dir);
   return 0;
 }
@@ -4845,6 +5229,190 @@ static int user_faults(void) {
   return 0;
 }
 
+#define GIB (1LL << 30)
+
+/* What a call says: what it returns, or the name of the error, of those that files have. */
+static const char *result_of(long long result) {
+  static char text[8][32];
+  static int turn;
+  char *out = text[turn++ % 8];
+  if (result >= 0) snprintf(out, 32, "%lld", result);
+  else if (errno == ENXIO) return "ENXIO";
+  else if (errno == EFBIG) return "EFBIG";
+  else if (errno == EINVAL) return "EINVAL";
+  else if (errno == EOPNOTSUPP) return "EOPNOTSUPP";
+  else if (errno == EPERM) return "EPERM";
+  else snprintf(out, 32, "errno %d", errno);
+  return out;
+}
+
+/* The size of a file, its blocks of 512 bytes, and where the data and the holes in it start. */
+static void layout(const char *what, int fd) {
+  struct stat status;
+  fstat(fd, &status);
+  printf("%s: %lld bytes, %lld blocks,", what, (long long)status.st_size, (long long)status.st_blocks);
+  off_t at = 0;
+  for (;;) {
+    off_t data = lseek(fd, at, SEEK_DATA);
+    if (data < 0) break;
+    at = lseek(fd, data, SEEK_HOLE);
+    printf(" %lld-%lld", (long long)data, (long long)at);
+  }
+  printf(" then %s\n", result_of(-1));
+}
+
+static volatile sig_atomic_t too_long;
+static void file_too_long(int signal) {
+  (void)signal;
+  too_long++;
+}
+
+/* Files with holes, and offsets past what 31 and 32 bits count. */
+static int holes(void) {
+  const char *path = "/dev/shm/threads-holes";
+  const int punch = FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE;
+  const off_t far = 5 * GIB + 8192;
+  char text[32];
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return 1;
+  layout("nothing", fd);
+  printf("no data: %s", result_of(lseek(fd, 0, SEEK_DATA)));
+  printf(", no hole: %s\n", result_of(lseek(fd, 0, SEEK_HOLE)));
+  pwrite(fd, "head", 4, 0);
+  printf("past 4 GiB: %s\n", result_of(pwrite(fd, "tail", 4, far + 100)));
+  layout("two ends", fd);
+  printf("from the hole, data: %s", result_of(lseek(fd, 3 * GIB, SEEK_DATA)));
+  printf(", hole: %s", result_of(lseek(fd, 3 * GIB, SEEK_HOLE)));
+  printf(", in the data, data: %s", result_of(lseek(fd, far + 7, SEEK_DATA)));
+  printf(", hole: %s", result_of(lseek(fd, far + 7, SEEK_HOLE)));
+  printf(", at the end: %s", result_of(lseek(fd, far + 104, SEEK_HOLE)));
+  printf(", before the start: %s\n", result_of(lseek(fd, -1, SEEK_DATA)));
+  memset(text, '-', sizeof text);
+  printf("read across: %s", result_of(pread(fd, text, 16, far + 98)));
+  for (int at = 0; at < 16; at++) if (text[at] == 0) text[at] = '.';
+  printf(" %.16s\n", text);
+
+  /* The position of a descriptor. */
+  printf("position: %s", result_of(lseek(fd, far + 90, SEEK_SET)));
+  printf(", on by 10: %s", result_of(lseek(fd, 10, SEEK_CUR)));
+  printf(", read: %s", result_of(read(fd, text, 4)));
+  printf(" %.4s", text);
+  printf(", write: %s", result_of(write(fd, "more", 4)));
+  printf(", then at %s", result_of(lseek(fd, 0, SEEK_CUR)));
+  printf(", 3 GiB back from the end: %s\n", result_of(lseek(fd, -3 * GIB, SEEK_END)));
+  struct iovec parts[2] = {{"ab", 2}, {"cd", 2}};
+  printf("pwritev: %s", result_of(pwritev(fd, parts, 2, 2 * GIB - 2)));
+  memset(text, 0, sizeof text);
+  printf(", over 2 GiB: %s", result_of(pread(fd, text, 4, 2 * GIB - 2)));
+  printf(" %s\n", text);
+  layout("and the middle", fd);
+
+  /* Mapped from past 4 GiB, and written through the mapping. */
+  char *map = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, far);
+  char *own = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, far);
+  if (map == MAP_FAILED || own == MAP_FAILED) return 1;
+  printf("mapped: %.8s, privately: %.8s\n", map + 100, own + 100);
+  memcpy(map + 200, "mapped", 6);
+  msync(map, 8192, MS_SYNC);
+  memset(text, 0, sizeof text);
+  printf("before its end, read: %s", result_of(pread(fd, text, 6, far + 102)));
+  printf(" %s\n", text);
+  ftruncate(fd, far + 4096);
+  memcpy(map + 200, "mapped", 6);
+  msync(map, 8192, MS_SYNC);
+  memset(text, 0, sizeof text);
+  printf("stored, read: %s", result_of(pread(fd, text, 6, far + 200)));
+  printf(" %s\n", text);
+  munmap(map, 8192);
+  munmap(own, 4096);
+
+  /* Copies between descriptors. */
+  const char *second = "/dev/shm/threads-holes-copy";
+  int other = open(second, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  off_t from = far + 100, to = 6 * GIB;
+  printf("copy_file_range: %s", result_of(copy_file_range(fd, &from, other, &to, 8, 0)));
+  printf(", from %s", result_of(from));
+  printf(", to %s\n", result_of(to));
+  from = far + 100;
+  lseek(other, 7 * GIB, SEEK_SET);
+  printf("sendfile: %s", result_of(sendfile(other, fd, &from, 4)));
+  printf(", from %s", result_of(from));
+  printf(", at %s\n", result_of(lseek(other, 0, SEEK_CUR)));
+  int ends[2];
+  if (pipe(ends) != 0) return 1;
+  from = 6 * GIB + 4;
+  printf("splice: %s", result_of(splice(other, &from, ends[1], NULL, 4, 0)));
+  to = 9 * GIB - 2;
+  printf(" and %s", result_of(splice(ends[0], NULL, other, &to, 4, 0)));
+  printf(", to %s\n", result_of(to));
+  memset(text, 0, sizeof text);
+  pread(other, text, 8, 6 * GIB);
+  pread(other, text + 8, 4, 7 * GIB);
+  pread(other, text + 12, 4, 9 * GIB - 2);
+  printf("they hold: %s\n", text);
+  layout("the copy", other);
+  close(other);
+  unlink(second);
+
+  /* Holes that are made, and room that is taken. */
+  char page[4096];
+  memset(page, 'x', sizeof page);
+  other = memfd_create("other", MFD_ALLOW_SEALING);
+  for (int at = 0; at < 6; at++) pwrite(other, page, sizeof page, at * 4096);
+  layout("six pages", other);
+  printf("a hole of a page and its edges: %s\n", result_of(fallocate(other, punch, 4000, 4096 + 96 + 10)));
+  layout("with a hole", other);
+  printf("the edges: ");
+  for (off_t at = 3999; at <= 8202; at += at == 4000 ? 4201 : 1) {
+    char byte;
+    pread(other, &byte, 1, at);
+    printf("%c", byte == 0 ? '.' : byte);
+  }
+  printf("\na hole past the end: %s\n", result_of(fallocate(other, punch, 5 * 4096, GIB)));
+  layout("without its last", other);
+  printf("room past the end: %s\n", result_of(fallocate(other, FALLOC_FL_KEEP_SIZE, 0, 8 * 4096)));
+  layout("with room", other);
+  printf("the size it has: %s\n", result_of(ftruncate(other, 6 * 4096)));
+  layout("without what is past it", other);
+  printf("room and size: %s\n", result_of(fallocate(other, 0, 6 * 4096, 4096)));
+  layout("a page longer", other);
+  printf("shorter: %s", result_of(ftruncate(other, 100)));
+  printf(", and longer: %s\n", result_of(ftruncate(other, 4 * GIB + 1)));
+  layout("a hole at the end", other);
+  printf("nothing that is moved: %s", result_of(fallocate(other, FALLOC_FL_COLLAPSE_RANGE, 0, 4096)));
+  printf(", %s", result_of(fallocate(other, FALLOC_FL_INSERT_RANGE, 0, 4096)));
+  printf(", a hole that changes the size: %s\n", result_of(fallocate(other, FALLOC_FL_PUNCH_HOLE, 0, 4096)));
+  fcntl(other, F_ADD_SEALS, F_SEAL_GROW);
+  printf("sealed, room: %s", result_of(fallocate(other, 0, 4 * GIB, 4096)));
+  printf(", a hole: %s", result_of(fallocate(other, punch, 0, 4096)));
+  fcntl(other, F_ADD_SEALS, F_SEAL_WRITE);
+  printf(", sealed again: %s\n", result_of(fallocate(other, punch, 0, 4096)));
+  close(other);
+
+  /* The longest a file is, and the limit of the process. */
+  const off_t most = INT64_MAX;
+  printf("room past the last offset: %s", result_of(fallocate(fd, 0, most, 1)));
+  printf(", before the first: %s", result_of(pwrite(fd, "x", 1, -1)));
+  printf(", a size below none: %s\n", result_of(ftruncate(fd, -1)));
+  struct sigaction catch = {.sa_handler = file_too_long};
+  sigaction(SIGXFSZ, &catch, NULL);
+  struct rlimit limit = {4 * GIB + 10, RLIM_INFINITY};
+  setrlimit(RLIMIT_FSIZE, &limit);
+  ftruncate(fd, 0);
+  printf("up to the limit: %s", result_of(pwrite(fd, "0123456789", 10, 4 * GIB + 6)));
+  printf(", signals %d", too_long);
+  printf(", at it: %s", result_of(pwrite(fd, "x", 1, 4 * GIB + 10)));
+  printf(", signals %d", too_long);
+  printf(", a size past it: %s", result_of(truncate(path, 4 * GIB + 11)));
+  printf(", signals %d", too_long);
+  printf(", room past it: %s", result_of(fallocate(fd, 0, 4 * GIB, 11)));
+  printf(", signals %d", too_long);
+  printf(", the size it is: %s\n", result_of(truncate(path, 4 * GIB + 10)));
+  layout("at the limit", fd);
+  close(fd);
+  unlink(path);
+  return 0;
+}
 #endif
 
 int main(int argc, char **argv) {
@@ -4926,6 +5494,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "seal") == 0) return seals();
   if (strcmp(mode, "barrier") == 0) return barriers();
   if (strcmp(mode, "userfault") == 0) return user_faults();
+  if (strcmp(mode, "holes") == 0) return holes();
   if (strcmp(mode, "waits") == 0) return waits();
   if (strcmp(mode, "machine") == 0) return of_the_machine();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
@@ -4937,6 +5506,8 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "maps") == 0) return own_maps();
   if (strcmp(mode, "memory") == 0) return own_memory();
   if (strcmp(mode, "fanotify") == 0) return use_fanotify();
+  if (strcmp(mode, "fanotify-root") == 0) return use_fanotify_as_root();
+  if (strcmp(mode, "nothing-to-do") == 0) return 0;
   if (strcmp(mode, "keys") == 0) return keyrings(argc > 2 ? argv[2] : NULL);
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
   if (strcmp(mode, "uts") == 0) return uts_namespace(geteuid() == 0);
@@ -4951,6 +5522,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "farmem") == 0) return reach_far();
   if (strcmp(mode, "reserve") == 0) return reserve_far();
   if (strcmp(mode, "clock") == 0) return wall_clock();
+  if (strcmp(mode, "cputimes") == 0) return cpu_times();
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();
   if (strcmp(mode, "together") == 0) return shared_memory();
