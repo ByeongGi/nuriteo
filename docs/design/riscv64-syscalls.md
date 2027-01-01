@@ -10,8 +10,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 253 |
-| 실행기 | 38 |
+| 커널 | 254 |
+| 실행기 | 37 |
 | 없음 | 32 |
 
 ## 시스템 콜
@@ -115,7 +115,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 94 | `exit_group` | 커널 |  |
 | 95 | `waitid` | 커널 |  |
 | 96 | `set_tid_address` | 커널 |  |
-| 97 | `unshare` | 커널 | Every CLONE_NEW* flag. CLONE_NEWUSER takes no right and comes first; the others take CAP_SYS_ADMIN in the caller's user namespace. A new UTS namespace has the names of the old, an IPC namespace is empty, a mount namespace is a copy of the mounts, a network namespace has a loopback that is down, and a cgroup namespace has the caller's group as its root. After CLONE_NEWPID (once, in a process of one thread) and CLONE_NEWTIME the children start in the new one. CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several |
+| 97 | `unshare` | 커널 | Every CLONE_NEW* flag. CLONE_NEWUSER takes no right and comes first; the others take CAP_SYS_ADMIN in the caller's user namespace. A new UTS namespace has the names of the old, an IPC namespace is empty, a mount namespace is a copy of the mounts, a network namespace has a loopback that is down, and a cgroup namespace has the caller's group as its root. After CLONE_NEWPID (once, in a process of one thread) and CLONE_NEWTIME the children start in the new one. CLONE_FS and CLONE_NEWNS give the calling thread directories and mounts of its own. CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several |
 | 98 | `futex` | 커널 | uaddr and uaddr2 point at nuriteo_futex_word records holding the guest address the key names and the word value the runner read; the kernel compares that value with val (val3 for FUTEX_CMP_REQUEUE) and fails with EAGAIN on a mismatch |
 | 99 | `set_robust_list` | 커널 | the head of the list of the robust futexes the calling thread holds, which its runner walks when the thread ends: the kernel keeps it for get_robust_list |
 | 100 | `get_robust_list` | 커널 | the head of the list of thread pid, 0 for the caller's own: of another as ptrace may look into it (ESRCH, EPERM). The length is that of struct robust_list_head, 24 |
@@ -185,7 +185,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 164 | `setrlimit` | 커널 |  |
 | 165 | `getrusage` | 커널 | CPU time of the process, its waited-for children or the calling thread, as user time, and for the process or the thread the times it waited in a call (ru_nvcsw); the other fields are zero |
 | 166 | `umask` | 커널 |  |
-| 167 | `prctl` | 커널 | PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER (returned, not stored), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL |
+| 167 | `prctl` | 커널 | PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER (returned, not stored), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT; other options are EINVAL |
 | 168 | `getcpu` | 커널 | the first CPU the caller may run on, and node 0 |
 | 169 | `gettimeofday` | 커널 |  |
 | 170 | `settimeofday` | 커널 | struct timeval; no bytes for none. The timezone comes apart, with whether there is one, and is kept for gettimeofday |
@@ -284,7 +284,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 277 | `seccomp` | 커널 | SECCOMP_SET_MODE_STRICT, SECCOMP_SET_MODE_FILTER (flags TSYNC, LOG and SPEC_ALLOW; a listener is EINVAL) and SECCOMP_GET_ACTION_AVAIL. Here args is the bytes the third argument points to and len their length: the struct sock_filter array of the program, or the action asked about. A filter needs no_new_privs or CAP_SYS_ADMIN. The kernel keeps the filters and what a thread starts inherits them; the caller's runner asks nuriteo_seccomp before each call |
 | 278 | `getrandom` | 커널 |  |
 | 279 | `memfd_create` | 커널 | an unnamed file in memory, open for reading and writing; the name is shown by /proc/<pid>/fd as /memfd:name (deleted). With MFD_ALLOW_SEALING or MFD_NOEXEC_SEAL fcntl F_ADD_SEALS seals it against shrinking, growing, writing and a change of its execute bits; without, it starts sealed against seals |
-| 280 | `bpf` | 커널 | BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE program, BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another |
+| 280 | `bpf` | 커널 | BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE or BPF_PROG_TYPE_CGROUP_SKB program (the second is attached nowhere: EOPNOTSUPP), BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another |
 | 281 | `execveat` | 실행기 |  |
 | 282 | `userfaultfd` | 커널 | a file that tells of the faults in ranges of the caller's memory: O_CLOEXEC, O_NONBLOCK and UFFD_USER_MODE_ONLY, without which it takes CAP_SYS_PTRACE or vm.unprivileged_userfaultfd. What its ioctl requests do is the runner's work, with nuriteo_userfault |
 | 283 | `membarrier` | 커널 | every other thread that runs program code, of the process or of all that run riscv64 programs, passes a full memory barrier before the call returns: each is made to come out of its code and call the kernel, which a thread that waits in a call has done. ENOSYS for a process of another kind, whose threads do not look between instructions. No restartable sequences: those commands are EINVAL |
@@ -312,7 +312,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 434 | `pidfd_open` | 커널 | a descriptor of a process, readable to poll once the process has ended; PIDFD_NONBLOCK |
 | 435 | `clone3` | 실행기 |  |
 | 436 | `close_range` | 커널 |  |
-| 437 | `openat2` | 실행기 |  |
+| 437 | `openat2` | 커널 | the fields of struct open_how are the arguments: flags, mode and RESOLVE_NO_XDEV, _NO_MAGICLINKS, _NO_SYMLINKS, _BENEATH or _IN_ROOT. RESOLVE_CACHED is answered by the caller with EAGAIN, as by a kernel that would have to wait |
 | 438 | `pidfd_getfd` | 커널 | a duplicate, with FD_CLOEXEC, of descriptor targetfd of the process of a pidfd; allowed for root and for the user the process runs as |
 | 439 | `faccessat2` | 커널 |  |
 | 440 | `process_madvise` | 없음 |  |

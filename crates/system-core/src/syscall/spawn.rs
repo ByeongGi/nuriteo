@@ -9,7 +9,7 @@ use crate::abi::{
 use crate::file::fanotify::OPEN_EXEC;
 use crate::file::{FdTable, FileKind};
 use crate::kernel::PROGRAM_PLACEHOLDER;
-use crate::task::caps::cap;
+use crate::task::caps::{Exec, FileCaps, cap};
 use crate::task::control::Started;
 use crate::task::mappings::Mappings;
 use crate::task::settings::Setting;
@@ -94,7 +94,7 @@ impl Cx<'_> {
     pub(super) fn spawn(&mut self, a: NuriteoSpawnArgs<'_>) -> SysResult {
         self.may_start_a_process()?;
         let parent = self.proc();
-        let (cwd, root) = (parent.cwd(), parent.root());
+        let (cwd, root) = (self.cwd(), self.root());
         let child = Child {
             image: ProcessImage::default(),
             exe: None,
@@ -108,6 +108,7 @@ impl Cx<'_> {
             start: self.host.monotonic(),
             joins: None,
             shares_place: false,
+            apart: self.apart().cloned(),
             cred: None,
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
@@ -223,27 +224,32 @@ impl Cx<'_> {
         let watched = {
             let pid = self.pid;
             self.sys().traced_by_a_user(pid)
-        } || (self.proc().shares_place() && !self.cred().can(cap::SETUID));
+        } || (self.shares_place() && !self.cred().can(cap::SETUID));
         let process = self.proc_mut();
         process.fds = table;
         process.actions = process.actions.exec();
         process.timers.exec();
         // Whatever `clone` chose, a program that was started tells of its end by `SIGCHLD`.
         process.exit_signal = Some(Signal::CHLD);
-        if !process.cred.caps.no_new_privs && !watched {
+        let gains_nothing = process.cred.caps.no_new_privs || watched;
+        if !gains_nothing {
             process.cred.uid = gained.uid.unwrap_or(process.cred.uid);
             process.cred.gid = gained.gid.unwrap_or(process.cred.gid);
         }
         (process.cred.suid, process.cred.sgid) = (process.cred.uid, process.cred.gid);
-        process.cred.caps =
-            process
-                .cred
-                .caps
-                .after_exec(process.cred.root(), process.cred.ruid, process.cred.uid);
-        // A program that runs as someone other than who started it is not for that user to
-        // look into: Linux `suid_dumpable` 0.
-        process.dumpable =
-            (process.cred.uid, process.cred.gid) == (process.cred.ruid, process.cred.rgid);
+        let (cred, held) = (&process.cred, process.cred.caps.permitted);
+        let set_id = (cred.uid, cred.gid) != (cred.ruid, cred.rgid);
+        let who = Exec {
+            root: cred.root(),
+            real: cred.ruid,
+            effective: cred.uid,
+            set_id,
+            gains_nothing,
+        };
+        process.cred.caps = cred.caps.after_exec(&who, gained.caps);
+        // A program that runs as someone other than who started it, or may do more, is not for
+        // that user to look into: Linux `suid_dumpable` 0.
+        process.dumpable = !set_id && process.cred.caps.permitted & !held == 0;
         process.aio.clear();
         (process.cred.fsuid, process.cred.fsgid) = (process.cred.uid, process.cred.gid);
         process.image = image.clone();
@@ -293,7 +299,7 @@ impl Cx<'_> {
         }
         let shares_place = low & CLONE_FS != 0;
         let parent = self.proc();
-        let (cwd, root, exe) = (parent.cwd(), parent.root(), parent.exe);
+        let (cwd, root, exe) = (self.cwd(), self.root(), parent.exe);
         let image = ProcessImage {
             resume: Some(a.token),
             ..parent.image.clone()
@@ -315,6 +321,7 @@ impl Cx<'_> {
             start: self.host.monotonic(),
             joins: (low & CLONE_FILES != 0).then(|| parent.fds.share()),
             shares_place,
+            apart: self.apart().cloned(),
             cred: Some(cred.clone()),
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
@@ -488,9 +495,17 @@ impl Cx<'_> {
         let (mask, ns) = (me.mask, me.ns.clone());
         let (seccomp, landlock) = (me.seccomp.clone(), me.landlock.clone());
         let (sched, slack) = (me.sched.clone(), me.slack);
+        // The process is from here on where the thread is that goes on.
+        if let Some(apart) = self.me_mut().apart.take() {
+            let process = self.proc_mut();
+            process.mnt = apart.mnt;
+            let left = std::mem::replace(&mut process.place, apart.place);
+            self.sys().leave(left);
+        }
         for task in self.proc().tasks.clone() {
             self.sys().drop_calls(task);
             self.sys().forget_rings(task);
+            self.sys().leave_apart(task);
             if task != main {
                 if task != self.task {
                     self.sys().trace_ended(task, pid, ExitStatus::Exited(0));
@@ -656,7 +671,19 @@ impl Cx<'_> {
                 Gained {
                     uid: (attr.perm & crate::abi::mode::S_ISUID != 0).then_some(attr.uid),
                     gid: (attr.perm & group == group).then_some(attr.gid),
+                    caps: None,
                 }
+            };
+            let caps = self.cred().caps;
+            let given = (mount_flags & crate::abi::statfs::ST_NOSUID == 0)
+                .then(|| self.file_caps(node))
+                .flatten();
+            if given.is_some_and(|given| caps.falls_short(given)) {
+                return Err(Errno::EPERM);
+            }
+            let gained = Gained {
+                caps: given,
+                ..gained
             };
             // The host finds its own programs by the name. One that was reached through a mount that
             // is taken away again, as a container runtime reaches itself, has the name it has
@@ -682,6 +709,17 @@ impl Cx<'_> {
             });
         }
         unreachable!("the last depth returns ELOOP")
+    }
+
+    /// The capabilities the file gives the caller, where its user namespace is the one they
+    /// count in or under it.
+    fn file_caps(&self, node: Vnode) -> Option<FileCaps> {
+        let Vnode::Inode(id) = node else {
+            return None;
+        };
+        let value = self.vfs.file_caps(id)?;
+        let caps = FileCaps::decode(&value)?;
+        self.cred().user_ns.has_root(caps.root).then_some(caps)
     }
 
     /// The first bytes of a regular file.
@@ -730,6 +768,8 @@ impl Cx<'_> {
 struct Gained {
     uid: Option<u32>,
     gid: Option<u32>,
+    /// What its attribute `security.capability` gives.
+    caps: Option<FileCaps>,
 }
 
 /// What [`Cx::load`] found a process is to run.

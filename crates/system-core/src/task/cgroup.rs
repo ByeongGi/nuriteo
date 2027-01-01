@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
 use super::cpu::CpuTime;
-use super::device::{ALLOW_MULTI, ALLOW_OVERRIDE, Attached, Program};
+use super::device::{ALLOW_MULTI, ALLOW_OVERRIDE, About, Attached, Program};
 use crate::abi::{Errno, Timespec};
 use crate::time::{add, remaining};
 
@@ -459,12 +459,12 @@ impl Cgroups {
         chain
     }
 
-    /// Loads a program that says which devices may be used.
+    /// Loads a program, as one that says which devices may be used.
     ///
     /// # Errors
     /// Those of [`Program::new`].
-    pub(crate) fn load(&mut self, insns: &[u8]) -> Result<Rc<Program>, Errno> {
-        let program = Rc::new(Program::new(self.next_program, insns)?);
+    pub(crate) fn load(&mut self, about: About, insns: &[u8]) -> Result<Rc<Program>, Errno> {
+        let program = Rc::new(Program::new(self.next_program, about, insns)?);
         self.next_program += 1;
         self.programs.retain(|known| known.strong_count() > 0);
         self.programs.push(Rc::downgrade(&program));

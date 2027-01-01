@@ -279,6 +279,9 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         self.copy_up(node)?;
+        if !meta.dir {
+            self.drop_file_caps(node);
+        }
         self.set_meta(node, perm, owner, group, now);
         if owner.is_some() || group.is_some() {
             self.vfs.notify_path(node, inotify::IN_ATTRIB);
@@ -334,10 +337,25 @@ impl Cx<'_> {
         })
     }
 
+    /// A file that changed hands or content gives no capabilities to who runs it.
+    fn drop_file_caps(&mut self, node: Vnode) {
+        let Vnode::Inode(id) = node else {
+            return;
+        };
+        if self.vfs.file_caps(id).is_some() {
+            let now = self.now();
+            let name = crate::task::caps::FileCaps::NAME;
+            // The file is its filesystem's own by now, so that nothing is left to fail.
+            let gone = self.vfs.set_xattr(id, name, None, now);
+            debug_assert!(gone.is_ok(), "the file was copied up");
+        }
+    }
+
     /// A file whose content changed gives no ids to who runs it, as Linux `file_remove_privs`
     /// has it: the set-user-ID bit goes, and the set-group-ID bit of a file its group can
-    /// execute. A process with `CAP_FSETID` leaves them.
+    /// execute. A process with `CAP_FSETID` leaves them. The capabilities go whoever it was.
     pub(super) fn drop_file_privilege(&mut self, file: crate::vfs::InodeId) {
+        self.drop_file_caps(Vnode::Inode(file));
         let attr = self.vfs.inode_attr(file);
         let perm = attr.perm;
         let group = mode::S_ISGID | 0o010;

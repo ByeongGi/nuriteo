@@ -768,6 +768,30 @@ fn mounts_are_told_of_by_ids_that_are_not_used_again() {
 }
 
 #[test]
+fn a_program_that_a_thread_starts_is_where_the_thread_was() {
+    const CLONE_NEWNS: i64 = 0x2_0000;
+    let mut m = Machine::new();
+    let root = m.root;
+    assert!(m.put(root, "/tmp/it", "\x7fELF\x02\x01\x01 it") > 0);
+    for turn in 0..2 {
+        let thread = m.kernel.create_thread(root).expect("it runs");
+        assert_eq!(m.raw(thread, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+        if turn == 1 {
+            // The first thread is somewhere of its own as well.
+            assert_eq!(m.raw(root, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+        }
+        let mut chdir = FrameBuilder::new(nr::CHDIR, 1);
+        chdir.input(0, &cstr("/tmp"));
+        assert_eq!(call(&mut m.kernel, thread, &chdir).0, 0);
+        assert_eq!(m.exec(thread, "/tmp/it"), None);
+        assert_eq!(m.link(root, "/proc/self/cwd").as_deref(), Ok("/tmp"));
+        chdir = FrameBuilder::new(nr::CHDIR, 1);
+        chdir.input(0, &cstr("/"));
+        assert_eq!(call(&mut m.kernel, root, &chdir).0, 0);
+    }
+}
+
+#[test]
 fn any_thread_starts_a_program_and_goes_on_as_the_first() {
     const CLONE_NEWUTS: i64 = 0x0400_0000;
     let mut m = Machine::new();
@@ -776,10 +800,82 @@ fn any_thread_starts_a_program_and_goes_on_as_the_first() {
     let thread = m.kernel.create_thread(root).expect("it runs");
     assert_eq!(m.raw(thread, nr::UNSHARE, &[CLONE_NEWUTS]), 0);
     let task = thread.as_u32();
+    let own = format!("{}/task/{task}", root.as_u32());
+    assert_eq!(m.link(thread, "/proc/thread-self"), Ok(own));
+    let theirs = m.link(thread, "/proc/thread-self/ns/uts");
+    assert_ne!(theirs, m.link(thread, "/proc/self/ns/uts"));
     let own = m.link(root, "/proc/self/ns/uts").expect("it is there");
     assert_eq!(m.exec(thread, "/tmp/it"), None);
     assert_eq!(m.link(root, "/proc/self/exe").as_deref(), Ok("/tmp/it"));
     assert_ne!(m.link(root, "/proc/self/ns/uts"), Ok(own));
     assert_eq!(m.raw(root, nr::GETTID, &[]), i64::from(root.as_u32()));
     assert!(m.link(root, &format!("/proc/self/task/{task}")).is_err());
+}
+
+#[test]
+fn a_path_leads_only_where_openat2_lets_it() {
+    const NO_XDEV: i64 = 1;
+    const NO_MAGICLINKS: i64 = 2;
+    const NO_SYMLINKS: i64 = 4;
+    const BENEATH: i64 = 8;
+    const IN_ROOT: i64 = 0x10;
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/box", "/box/in", "/box/mnt"]);
+    m.mount("none", "/box/mnt", "tmpfs", 0);
+    for path in ["/outside", "/box/name", "/box/in/deep", "/box/mnt/file"] {
+        assert!(m.put(root, path, path) > 0);
+    }
+    for (target, name) in [
+        ("../outside", "/box/up"),
+        ("/name", "/box/top"),
+        ("in/deep", "/box/link"),
+    ] {
+        let mut frame = FrameBuilder::new(nr::SYMLINKAT, 1);
+        frame
+            .input(0, &cstr(target))
+            .arg(1, CWD)
+            .input(2, &cstr(name));
+        assert_eq!(call(&mut m.kernel, root, &frame).0, 0);
+    }
+    let dir = m.open(root, "/box", open::O_RDONLY | open::O_DIRECTORY);
+    let mut go = |dir: i64, path: &str, resolve: i64| -> Result<String, i64> {
+        let mut frame = FrameBuilder::new(nr::OPENAT2, 1);
+        frame
+            .arg(0, dir)
+            .input(1, &cstr(path))
+            .arg(2, i64::from(open::O_RDONLY))
+            .arg(3, 0)
+            .arg(4, resolve);
+        let fd = call(&mut m.kernel, root, &frame).0;
+        if fd < 0 {
+            return Err(fd);
+        }
+        Ok(m.text_of(root, fd))
+    };
+    let (xdev, loops) = (Err(errno(Errno::EXDEV)), Err(errno(Errno::ELOOP)));
+    let is = |path: &str| Ok(path.to_owned());
+
+    // Without a limit it is `openat`; beneath a directory no step leaves it, even to return.
+    assert_eq!(go(dir, "up", 0), is("/outside"));
+    assert_eq!(go(dir, "in/../link", BENEATH), is("/box/in/deep"));
+    for path in ["up", "top", "../box/name", "/box/name"] {
+        assert_eq!(go(dir, path, BENEATH), xdev, "{path}");
+    }
+    // With the directory as the root, paths and links start from it and stop at it.
+    for path in ["top", "/name", "../../name", "in/../../name"] {
+        assert_eq!(go(dir, path, IN_ROOT), is("/box/name"), "{path}");
+    }
+    assert_eq!(go(dir, "up", IN_ROOT), Err(errno(Errno::ENOENT)));
+    // Other mounts and links, when they are refused.
+    assert_eq!(go(dir, "mnt/file", BENEATH), is("/box/mnt/file"));
+    assert_eq!(go(dir, "mnt/file", NO_XDEV), xdev);
+    assert_eq!(go(dir, "link", NO_MAGICLINKS), is("/box/in/deep"));
+    assert_eq!(go(dir, "link", NO_SYMLINKS), loops);
+    let magic = "/proc/self/root/outside";
+    assert_eq!(go(CWD, magic, 0), is("/outside"));
+    assert_eq!(go(CWD, magic, NO_MAGICLINKS), loops);
+    for refused in [BENEATH | IN_ROOT, 0x40] {
+        assert_eq!(go(dir, "name", refused), Err(errno(Errno::EINVAL)));
+    }
 }

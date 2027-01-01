@@ -80,9 +80,19 @@ struct Known {
     contexts: u16,
 }
 
+/// What a program is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum About {
+    Devices,
+    /// Packets. It is loaded and goes nowhere: libraries load one to learn whether programs
+    /// can be attached to a control group at all. It may not look at the packet.
+    Packets,
+}
+
 #[derive(Debug)]
 pub(crate) struct Program {
     pub(crate) id: u32,
+    pub(crate) about: About,
     insns: Vec<Insn>,
 }
 
@@ -92,7 +102,7 @@ impl Program {
     /// # Errors
     /// `E2BIG` for a program of no or too many instructions, `EINVAL` for one with an
     /// instruction there is not or a way out of it, `EACCES` for one that reads what it must not.
-    pub(crate) fn new(id: u32, bytes: &[u8]) -> Result<Self, Errno> {
+    pub(crate) fn new(id: u32, about: About, bytes: &[u8]) -> Result<Self, Errno> {
         let count = bytes.len() / 8;
         if count == 0 || count > LONGEST {
             return Err(Errno::E2BIG);
@@ -107,8 +117,8 @@ impl Program {
                 imm: i32::from_le_bytes([b[4], b[5], b[6], b[7]]),
             })
             .collect();
-        check(&insns)?;
-        Ok(Self { id, insns })
+        check(&insns, about)?;
+        Ok(Self { id, about, insns })
     }
 
     /// Whether it lets a process do `access` to the device. Linux takes only a program that
@@ -141,11 +151,11 @@ fn loaded(insn: Insn) -> Option<std::ops::Range<usize>> {
 }
 
 /// Follows every way through the program. Jumps only go forward, so one pass sees them all.
-fn check(insns: &[Insn]) -> Result<(), Errno> {
+fn check(insns: &[Insn], about: About) -> Result<(), Errno> {
     let mut known: Vec<Option<Known>> = vec![None; insns.len()];
     known[0] = Some(Known {
         numbers: 0,
-        contexts: 1 << 1,
+        contexts: if about == About::Devices { 1 << 1 } else { 0 },
     });
     for (pc, insn) in insns.iter().enumerate() {
         // An instruction nothing leads to is refused.
@@ -401,7 +411,7 @@ impl Attached {
 
 #[cfg(test)]
 mod tests {
-    use super::{Program, access};
+    use super::{About, Program, access};
     use crate::abi::Errno;
     use crate::vfs::DevNumber;
 
@@ -412,7 +422,7 @@ mod tests {
     }
 
     fn program(insns: &[[u8; 8]]) -> Result<Program, Errno> {
-        Program::new(1, &insns.concat())
+        Program::new(1, About::Devices, &insns.concat())
     }
 
     const EXIT: u8 = 0x95;
