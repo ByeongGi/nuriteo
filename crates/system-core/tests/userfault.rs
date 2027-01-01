@@ -93,7 +93,7 @@ impl Rig {
 
     fn message(&mut self, fd: i64) -> Result<[u64; 4], i64> {
         let mut read = FrameBuilder::new(nr::READ, 1);
-        read.arg(0, fd).output(1, 64).arg(2, 64);
+        read.arg(0, fd).output(1, 32).arg(2, 32);
         let (ret, out) = common::call(&mut self.kernel, self.main, &read);
         if ret < 0 {
             return Err(ret);
@@ -150,7 +150,8 @@ fn a_fault_waits_until_its_page_is_put_in_place() {
     let mut rig = Rig::new();
     let thread = rig.thread();
     let fd = rig.watcher(THREAD_ID);
-    assert_eq!(rig.act(fd, REGISTER, 0, 4, MISSING), 0);
+    // The features that were asked for.
+    assert_eq!(rig.act(fd, REGISTER, 0, 4, MISSING), THREAD_ID);
     assert_eq!(rig.act(fd, CHECK, 1, 3, MISSING), 0);
     assert_eq!(rig.act(fd, CHECK, 1, 4, MISSING), errno(Errno::ENOENT));
     assert_eq!(rig.act(fd, CHECK, 1, 1, PROTECT), errno(Errno::ENOENT));
@@ -207,4 +208,163 @@ fn a_child_has_its_parents_userfaultfd_and_not_its_memory() {
         rig.ret(child, nr::NURITEO_USERFAULT_WAIT, &[AT, 0, 0, 0]),
         1
     );
+}
+
+const SETTLED: i64 = 5;
+const REMAP: i64 = 6;
+const REMOVE: i64 = 7;
+const ASYNC: i64 = 8;
+const FORKS: i64 = 9;
+const EVERY: i64 = -1;
+const SERVED: i64 = -2;
+const CHANGES: i64 = 256;
+const EVENT_FORK: i64 = 1 << 1;
+const EVENT_REMAP: i64 = 1 << 2;
+const EVENT_REMOVE: i64 = 1 << 3;
+const EVENT_UNMAP: i64 = 1 << 6;
+const MINOR_SHMEM: i64 = 1 << 10;
+const WP_ASYNC: i64 = 1 << 15;
+const MINOR: i64 = 4;
+
+impl Rig {
+    fn fork(&mut self) -> TaskId {
+        let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
+        fork.arg(0, 1).arg(2, 17).arg(3, -1);
+        let pid = common::call(&mut self.kernel, self.main, &fork).0;
+        TaskId::from_raw(u32::try_from(pid).expect("a child"))
+    }
+
+    fn fault(&mut self, task: TaskId, page: i64, flags: i64) -> Option<i64> {
+        let args = [AT + page * PAGE, flags, 0, 0];
+        self.submit(task, nr::NURITEO_USERFAULT_WAIT, &args)
+    }
+}
+
+#[test]
+fn a_child_has_a_file_of_its_own_for_who_follows_its_parent() {
+    let mut rig = Rig::new();
+    let fd = rig.watcher(EVENT_FORK);
+    assert_eq!(rig.act(EVERY, FORKS, 0, 0, 0), 0);
+    rig.act(fd, REGISTER, 0, 4, MISSING);
+    assert_eq!(rig.act(EVERY, FORKS, 0, 0, 0), 1);
+    let child = rig.fork();
+    let follower = rig.thread();
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, fd).output(1, 64).arg(2, 64);
+    // The one that forked waits until somebody read of it.
+    let waits = rig.submit(rig.main, nr::NURITEO_USERFAULT, &[EVERY, SETTLED, 0, 0, 0]);
+    assert_eq!(waits, None);
+    let (ret, out) = common::call(&mut rig.kernel, follower, &read);
+    assert_eq!((ret, out[0]), (32, 0x13));
+    assert_eq!(rig.replies(), [(rig.main, 0)]);
+    let theirs = i64::from(u32::from_le_bytes(out[8..12].try_into().expect("four")));
+    assert_ne!(theirs, fd);
+    assert_eq!(rig.fault(child, 1, 0), None);
+    assert_eq!(rig.message(fd), Err(errno(Errno::EAGAIN)));
+    let told = rig.message(theirs).expect("the child's fault");
+    assert_eq!(told[2], u64::try_from(AT + PAGE).expect("an address"));
+    // Closed, nobody watches the child's memory.
+    assert_eq!(rig.ret(rig.main, nr::CLOSE, &[theirs]), 0);
+    assert_eq!(rig.replies(), [(child, 1)]);
+}
+
+#[test]
+fn what_is_done_to_the_memory_is_told_and_waited_for() {
+    let mut rig = Rig::new();
+    let fd = rig.watcher(EVENT_REMAP | EVENT_REMOVE | EVENT_UNMAP);
+    rig.act(fd, REGISTER, 0, 4, MISSING);
+    let at = |page: i64| u64::try_from(AT + page * PAGE).expect("an address");
+    assert_eq!(rig.act(EVERY, REMOVE, 8, 1, 0), 0);
+    assert_eq!(rig.act(EVERY, REMOVE, 1, 1, 0), 1);
+    // What is put there now may be of no use.
+    assert_eq!(rig.act(fd, CHECK, 0, 1, CHANGES), errno(Errno::EAGAIN));
+    assert_eq!(rig.act(fd, CHECK, 0, 1, 0), 0);
+    assert_eq!(rig.message(fd), Ok([0x15, at(1), at(2), 0]));
+    assert_eq!(rig.act(fd, CHECK, 0, 1, CHANGES), 0);
+    assert_eq!(rig.act(EVERY, SETTLED, 0, 0, 0), 0);
+    // Two pages go to 20, where they are three.
+    let to = (AT / PAGE + 20) | 3 << 32;
+    assert_eq!(rig.act(EVERY, REMAP, 2, 2, to), 1);
+    assert_eq!(rig.message(fd), Ok([0x14, at(2), at(20), 2 * 4096]));
+    assert_eq!(rig.message(fd), Ok([0x16, at(2), at(4), 0]));
+    assert_eq!(rig.act(fd, CHECK, 20, 3, MISSING), 0);
+    assert_eq!(rig.act(fd, CHECK, 2, 1, MISSING), errno(Errno::ENOENT));
+    assert_eq!(rig.act(EVERY, UNREGISTER, 0, 2, 0), 1);
+    assert_eq!(rig.message(fd), Ok([0x16, at(0), at(2), 0]));
+    assert_eq!(rig.act(EVERY, UNREGISTER, 0, 2, 0), 0);
+}
+
+#[test]
+fn another_process_has_the_runner_put_the_page_there() {
+    let mut rig = Rig::new();
+    let fd = rig.watcher(0);
+    rig.act(fd, REGISTER, 0, 4, MISSING);
+    let other = rig.fork();
+    let misses = rig.thread();
+    // In a call, which no signal ends.
+    let args = [AT, 1, 0, 1];
+    assert_eq!(rig.submit(misses, nr::NURITEO_USERFAULT_WAIT, &args), None);
+    let check = [fd, CHECK, AT, PAGE, 0];
+    let refused = rig.ret(other, nr::NURITEO_USERFAULT, &check);
+    assert_eq!(refused, errno(Errno::ESRCH));
+    let ask = |fd: i64| {
+        let mut ask = FrameBuilder::new(nr::NURITEO_USERFAULT_ASK, 1);
+        ask.arg(0, fd)
+            .arg(1, 0xc028_aa03)
+            .input(2, b"what it is given");
+        ask.arg(3, 16).output(4, 48);
+        ask.build()
+    };
+    let main = rig.main;
+    let asked = rig.kernel.submit(other, Slot::Sync, ask(fd));
+    assert_eq!(asked, SysOutcome::Blocked);
+    // Whose thread is asked is the kernel's choice: here the one that runs.
+    let trace = |rig: &mut Rig, task: TaskId, op: i64, state: &[u8]| {
+        let mut frame = FrameBuilder::new(nr::NURITEO_TRACE, 1);
+        frame.arg(0, op).arg(1, common::len(state.len()));
+        frame.input(2, state).arg(3, common::len(state.len()));
+        frame.output(4, 4176);
+        common::call(&mut rig.kernel, task, &frame)
+    };
+    let (next, reply) = trace(&mut rig, main, 7, &[]);
+    assert_eq!(next, 64);
+    assert_eq!(reply[..4], 0xc028_aa03_u32.to_le_bytes());
+    assert_eq!(&reply[16..32], b"what it is given");
+    // While it does it, the file is at hand by no descriptor.
+    assert_eq!(rig.act(SERVED, CHECK, 0, 1, 0), 0);
+    assert_eq!(rig.act(SERVED, WAKE, 0, 1, 1), 0);
+    assert_eq!(rig.replies(), [(misses, 0)]);
+    let (next, _) = trace(&mut rig, main, 8, &[7; 48]);
+    assert_eq!(next & 3, 0);
+    assert_eq!(rig.replies(), [(other, 48)]);
+    assert_eq!(rig.act(SERVED, CHECK, 0, 1, 0), errno(Errno::EBADF));
+    // The memory goes with its process.
+    rig.kernel.submit(
+        main,
+        Slot::Sync,
+        FrameBuilder::new(nr::EXIT_GROUP, 1).build(),
+    );
+    assert!(matches!(
+        rig.kernel.submit(other, Slot::Sync, ask(fd)),
+        SysOutcome::Done(reply) if reply.ret == errno(Errno::ESRCH)
+    ));
+}
+
+#[test]
+fn a_page_that_is_there_waits_only_where_that_is_asked_for() {
+    let mut rig = Rig::new();
+    let fd = rig.watcher(MINOR_SHMEM | WP_ASYNC);
+    rig.act(fd, REGISTER, 0, 1, MISSING);
+    rig.act(fd, REGISTER, 1, 1, MINOR);
+    rig.act(fd, REGISTER, 2, 2, PROTECT);
+    let main = rig.main;
+    assert_eq!(rig.fault(main, 0, 4), Some(3));
+    assert_eq!(rig.fault(main, 1, 0), Some(3));
+    // Written without a word to anybody.
+    assert_eq!(rig.fault(main, 2, 3), Some(4));
+    assert_eq!(rig.act(EVERY, ASYNC, 2, 2, 0), 1);
+    assert_eq!(rig.act(EVERY, ASYNC, 1, 2, 0), 0);
+    let waits = rig.thread();
+    assert_eq!(rig.fault(waits, 1, 4), None);
+    assert_eq!(rig.message(fd).expect("a fault")[1], 4);
 }

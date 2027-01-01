@@ -203,7 +203,7 @@ fn trace(op: i64, value: i64, state: &[u8]) -> FrameBuilder {
     frame
         .input(2, state)
         .arg(3, len(state.len()))
-        .output(4, 4112);
+        .output(4, 4176);
     frame
 }
 

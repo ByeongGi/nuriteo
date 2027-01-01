@@ -777,8 +777,16 @@ impl Kernel {
         // The others are quick to pass a barrier, and the page a system call reached for is not
         // given up for a signal.
         let steady = matches!(number, nr::MEMBARRIER | nr::NURITEO_BARRIER)
+            || number == nr::NURITEO_USERFAULT
             || number == nr::NURITEO_USERFAULT_WAIT
                 && crate::abi::raw_call(&frame).1[USERFAULT_INSIDE] != 0;
+        // But it serves who puts the page there from another process.
+        let serves = matches!(number, nr::NURITEO_USERFAULT | nr::NURITEO_USERFAULT_WAIT)
+            && self
+                .tasks
+                .trace
+                .desk(task)
+                .is_some_and(crate::task::ptrace::Desk::has_mail);
         let op = matches!(slot, Slot::Op(_)) || steady;
         // A call that a fanotify group is asked about is ended by nothing but a kill.
         let held = state.awaits_permit();
@@ -786,7 +794,11 @@ impl Kernel {
             number,
             nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
         ) || state.resume == Resume::Asked;
-        if !op && !held && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
+        if (!op || serves)
+            && !held
+            && matches!(result, Err(Stop::Block(_)))
+            && self.yields(task, number)
+        {
             if asks {
                 self.tasks.trace.withdraw(task);
                 state = CallState::fresh();

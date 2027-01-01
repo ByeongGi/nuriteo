@@ -22,6 +22,7 @@
  *   threads seal           mappings that stay as they are (mseal)
  *   threads barrier        a fence for the other threads of the process (membarrier)
  *   threads userfault      pages a thread puts in place when another misses them (userfaultfd)
+ *   threads userfollow     memory that another process sees to, or that is shared, and what was written (userfaultfd)
  *   threads protect        pages that may be read, written or run, and the faults where they may not
  */
 #ifdef __linux__
@@ -5645,6 +5646,333 @@ static int user_faults(void) {
   return 0;
 }
 
+static const char *event_of(const struct uffd_msg *message, char *out, size_t room) {
+  const char *at = watched;
+  long pages = PAGE_BYTES;
+#define PAGE_OF(address) (((long)(address) - (long)at) / pages)
+  switch (message->event) {
+  case UFFD_EVENT_PAGEFAULT:
+    snprintf(out, room, "fault %llx at %ld", message->arg.pagefault.flags, PAGE_OF(message->arg.pagefault.address));
+    break;
+  case UFFD_EVENT_FORK:
+    snprintf(out, room, "fork");
+    break;
+  case UFFD_EVENT_REMAP:
+    snprintf(out, room, "remap %ld, %lld long", PAGE_OF(message->arg.remap.from), message->arg.remap.len / pages);
+    break;
+  case UFFD_EVENT_REMOVE:
+  case UFFD_EVENT_UNMAP:
+    snprintf(out, room, "%s %ld to %ld", message->event == UFFD_EVENT_REMOVE ? "remove" : "unmap",
+             PAGE_OF(message->arg.remove.start), PAGE_OF(message->arg.remove.end));
+    break;
+  default:
+    snprintf(out, room, "event %d", message->event);
+  }
+  return out;
+}
+
+/* The next message of `fd`, which it waits for. */
+static int next_message(int fd, struct uffd_msg *message) {
+  struct pollfd ready = {fd, POLLIN, 0};
+  for (;;) {
+    poll(&ready, 1, -1);
+    if (read(fd, message, sizeof *message) == sizeof *message) return 0;
+    if (errno != EAGAIN) return -1;
+  }
+}
+
+static long copy_to(int fd, char *to, char fill) {
+  static char page[2 * 65536];
+  memset(page, fill, PAGE_BYTES);
+  struct uffdio_copy copy = {.dst = (uintptr_t)to, .src = (uintptr_t)page, .len = PAGE_BYTES};
+  long done = ioctl(fd, UFFDIO_COPY, &copy);
+  return done < 0 ? done : copy.copy / PAGE_BYTES;
+}
+
+static char seen_events[16][64];
+static atomic_int seen;
+
+/* Reads `count` messages, and puts a page where one is missing. */
+static void *follow(void *count) {
+  for (int left = *(int *)count; left > 0; left--) {
+    struct uffd_msg message;
+    if (next_message(faults_fd, &message) < 0) break;
+    event_of(&message, seen_events[seen], sizeof seen_events[0]);
+    if (message.event == UFFD_EVENT_PAGEFAULT) {
+      copy_to(faults_fd, (char *)(uintptr_t)(message.arg.pagefault.address & -(unsigned long)PAGE_BYTES), 'f');
+    }
+    seen++;
+  }
+  return NULL;
+}
+
+static void *map_watched(int flags, int fd, unsigned long mode) {
+  watched = mmap(NULL, PAGES * PAGE_BYTES, PROT_READ | PROT_WRITE, flags, fd, 0);
+  printf("watched: %s\n", named(watch(0, PAGES, mode)));
+  return watched;
+}
+
+/* A child puts the pages in place that its parent misses, by the descriptor it has of it. */
+static void see_from_outside(void) {
+  faults_fd = open_faults(0);
+  map_watched(MAP_PRIVATE | MAP_ANONYMOUS, -1, UFFDIO_REGISTER_MODE_MISSING | UFFDIO_REGISTER_MODE_WP);
+  int lines[2], go[2];
+  pipe(lines), pipe(go);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    dup2(lines[1], 1);
+    char text[64];
+    struct uffd_msg message;
+    for (int turn = 0; turn < 3; turn++) {
+      next_message(faults_fd, &message);
+      printf("%s; ", event_of(&message, text, sizeof text));
+      if (turn == 0) {
+        printf("put there: %ld, ", copy_to(faults_fd, watched, 'c'));
+        printf("again: %s, ", named(copy_to(faults_fd, watched, 'd')));
+        printf("where none is watched: %s\n", named(copy_to(faults_fd, watched + PAGES * PAGE_BYTES, 'd')));
+      } else if (turn == 1) {
+        printf("zeros: %ld, ", put_zeros(1));
+        printf("protected: %s\n", named(protect_pages(0, 1, 1)));
+        write(go[1], "x", 1);
+      } else {
+        printf("no longer: %s\n", named(protect_pages(0, 1, 0)));
+      }
+    }
+    fflush(stdout);
+    _exit(0);
+  }
+  char first = watched[1], second = watched[PAGE_BYTES], gone;
+  /* Until the page is protected. */
+  read(go[0], &gone, 1);
+  watched[2] = 'w';
+  waitpid(child, NULL, 0);
+  char said[1024] = {0};
+  read(lines[0], said, sizeof said - 1);
+  printf("%sthe parent reads %c, %d and %.4s\n", said, first, second, watched);
+  close(lines[0]), close(lines[1]), close(go[0]), close(go[1]), close(faults_fd);
+  munmap(watched, PAGES * PAGE_BYTES);
+}
+
+/* What a program does to memory that is watched. */
+static void tell_of_events(void) {
+  faults_fd = open_faults(UFFD_FEATURE_EVENT_REMAP | UFFD_FEATURE_EVENT_REMOVE | UFFD_FEATURE_EVENT_UNMAP);
+  map_watched(MAP_PRIVATE | MAP_ANONYMOUS, -1, UFFDIO_REGISTER_MODE_MISSING);
+  int count = 8;
+  pthread_t follows;
+  seen = 0;
+  pthread_create(&follows, NULL, follow, &count);
+  watched[0] = 'a';
+  madvise(watched, 2 * PAGE_BYTES, MADV_DONTNEED);
+  char again = watched[0];
+  char *room = mmap(NULL, PAGES * PAGE_BYTES, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  char *moved = mremap(watched, 2 * PAGE_BYTES, 3 * PAGE_BYTES, MREMAP_MAYMOVE | MREMAP_FIXED, room);
+  char kept = moved[0], missed = moved[2 * PAGE_BYTES];
+  munmap(watched + 4 * PAGE_BYTES, 2 * PAGE_BYTES);
+  munmap(moved, 3 * PAGE_BYTES);
+  /* One where nothing is watched, which nobody is told of. */
+  munmap(room + 4 * PAGE_BYTES, PAGE_BYTES);
+  pthread_join(follows, NULL);
+  for (int at = 0; at < seen; at++) {
+    /* Where it went is anywhere. */
+    int far = strstr(seen_events[at], "remap") == NULL && at >= 5 && at != 6;
+    printf("%.*s%s", far ? (int)strcspn(seen_events[at], "0123456789-") : 64, seen_events[at], at + 1 < seen ? "; " : "\n");
+  }
+  printf("dropped, it holds %c; moved, %c and %c\n", again, kept, missed);
+  close(faults_fd);
+  munmap(watched, PAGES * PAGE_BYTES);
+}
+
+/* A child's memory has a file of its own, which who follows its parent reads of. */
+static void *serve_child(void *none) {
+  struct uffd_msg message;
+  char text[64];
+  next_message(faults_fd, &message);
+  printf("%s", event_of(&message, text, sizeof text));
+  int theirs = message.arg.fork.ufd;
+  next_message(theirs, &message);
+  printf(", of the child: %s", event_of(&message, text, sizeof text));
+  printf(", put there: %ld", copy_to(theirs, watched + PAGE_BYTES, 'q'));
+  close(theirs);
+  return none;
+}
+
+static void follow_fork(void) {
+  faults_fd = open_faults(UFFD_FEATURE_EVENT_FORK);
+  if (faults_fd < 0) {
+    printf("to follow children: %s\n", named(-1));
+    return;
+  }
+  map_watched(MAP_PRIVATE | MAP_ANONYMOUS, -1, UFFDIO_REGISTER_MODE_MISSING);
+  put_page(0, 'p', 0);
+  int ends[2];
+  pipe(ends);
+  fflush(stdout);
+  pthread_t serves;
+  pthread_create(&serves, NULL, serve_child, NULL);
+  pid_t child = fork();
+  if (child == 0) {
+    char text[2] = {watched[0], watched[PAGE_BYTES]};
+    write(ends[1], text, 2);
+    /* Nobody has the file any more. */
+    text[0] = '0' + watched[2 * PAGE_BYTES];
+    write(ends[1], text, 1);
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+  pthread_join(serves, NULL);
+  char text[4] = {0};
+  read(ends[0], text, 3);
+  printf(", it read %s\n", text);
+  close(ends[0]), close(ends[1]), close(faults_fd);
+  munmap(watched, PAGES * PAGE_BYTES);
+}
+
+static long go_on_with(int page) {
+  struct uffdio_continue asked = {.range = {(uintptr_t)watched + page * PAGE_BYTES, PAGE_BYTES}};
+  long done = ioctl(faults_fd, UFFDIO_CONTINUE, &asked);
+  return done < 0 ? done : asked.mapped / PAGE_BYTES;
+}
+
+/* Memory that processes share: a page is there for one when another wrote it. */
+static void watch_shared(void) {
+  faults_fd = open_faults(UFFD_FEATURE_MISSING_SHMEM | UFFD_FEATURE_MINOR_SHMEM);
+  map_watched(MAP_SHARED | MAP_ANONYMOUS, -1, UFFDIO_REGISTER_MODE_MISSING);
+  pid_t child = fork();
+  if (child == 0) {
+    watched[PAGE_BYTES] = 'c';
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+  int one = 1;
+  seen = 0;
+  pthread_t follows;
+  pthread_create(&follows, NULL, follow, &one);
+  char theirs = watched[PAGE_BYTES], missed = watched[0];
+  pthread_join(follows, NULL);
+  printf("shared: %s, it holds %c, and where the child wrote %c\n", seen_events[0], missed, theirs);
+  close(faults_fd);
+  munmap(watched, PAGES * PAGE_BYTES);
+
+  int fd = syscall(SYS_memfd_create, "shared", 0);
+  ftruncate(fd, PAGES * PAGE_BYTES);
+  faults_fd = open_faults(UFFD_FEATURE_MINOR_SHMEM);
+  map_watched(MAP_SHARED, fd, UFFDIO_REGISTER_MODE_MINOR);
+  int lines[2];
+  pipe(lines);
+  fflush(stdout);
+  child = fork();
+  if (child == 0) {
+    /* Not watched here. */
+    watched[PAGE_BYTES] = 'm';
+    write(lines[1], "x", 1);
+    dup2(lines[1], 1);
+    struct uffd_msg message;
+    char text[64];
+    next_message(faults_fd, &message);
+    printf("%s, ", event_of(&message, text, sizeof text));
+    printf("a page nobody wrote: %s, ", named(go_on_with(2)));
+    printf("this one: %ld, ", go_on_with(1));
+    printf("again: %s", named(go_on_with(1)));
+    fflush(stdout);
+    _exit(0);
+  }
+  char said[512] = {0};
+  read(lines[0], said, 1);
+  char there = watched[PAGE_BYTES];
+  waitpid(child, NULL, 0);
+  said[read(lines[0], said, sizeof said - 1)] = 0;
+  printf("to go on with: %s, it holds %c\n", said, there);
+  close(lines[0]), close(lines[1]), close(faults_fd), close(fd);
+  munmap(watched, PAGES * PAGE_BYTES);
+}
+
+struct scan {
+  unsigned long long size, flags, start, end, walk_end, vec, vec_len, max_pages, inverted, mask, anyof, told;
+};
+struct region {
+  unsigned long long start, end, categories;
+};
+#define SCAN_PAGES _IOWR('f', 16, struct scan)
+
+static void scan(const char *what, unsigned long flags, unsigned long mask, unsigned long inverted, int room, int most) {
+  int fd = open("/proc/self/pagemap", O_RDONLY);
+  struct region found[8];
+  struct scan asked = {.size = sizeof asked, .flags = flags, .start = (uintptr_t)watched,
+                       .end = (uintptr_t)watched + PAGES * PAGE_BYTES, .vec = (uintptr_t)found, .vec_len = room,
+                       .max_pages = most, .inverted = inverted, .mask = mask, .told = 1 | 2 | 4};
+  int count = ioctl(fd, SCAN_PAGES, &asked), failed = errno;
+  close(fd);
+  errno = failed;
+  printf("%s: %s", what, named(count < 0 ? -1 : 0));
+  for (int at = 0; at < count; at++) {
+    printf(" %lld-%lld %llx", (found[at].start - (uintptr_t)watched) / PAGE_BYTES,
+           (found[at].end - (uintptr_t)watched) / PAGE_BYTES, found[at].categories);
+  }
+  if (count >= 0) printf(", up to %lld", (asked.walk_end - (uintptr_t)watched) / PAGE_BYTES);
+  printf("\n");
+}
+
+/* Writes are found out after them, and nobody waits. */
+static void find_writes(void) {
+  faults_fd = open_faults(UFFD_FEATURE_WP_ASYNC);
+  map_watched(MAP_PRIVATE | MAP_ANONYMOUS, -1, UFFDIO_REGISTER_MODE_WP);
+  memset(watched, 'x', PAGES * PAGE_BYTES);
+  scan("written", 1, 2, 0, 8, 0);
+  scan("since", 1, 2, 0, 8, 0);
+  watched[PAGE_BYTES] = 'y';
+  watched[2 * PAGE_BYTES] = 'y';
+  watched[5 * PAGE_BYTES] = 'y';
+  scan("after writes", 0, 2, 0, 8, 0);
+  scan("the others", 0, 2, 2, 8, 0);
+  scan("with room for one", 1, 2, 0, 1, 0);
+  scan("the first page", 1, 2, 0, 8, 1);
+  scan("no more", 2, 2, 0, 8, 0);
+  scan("a flag there is not", 8, 2, 0, 8, 0);
+  close(faults_fd);
+  scan("nobody asks for writes", 2, 2, 0, 8, 0);
+  munmap(watched, PAGES * PAGE_BYTES);
+}
+
+/* A call waits for the page it reaches for, when the file is for those too, which is not for everyone. */
+static void wait_in_a_call(void) {
+  faults_fd = syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK);
+  if (faults_fd < 0) {
+    printf("to wait in calls: %s\n", named(-1));
+    return;
+  }
+  ioctl(faults_fd, UFFDIO_API, &(struct uffdio_api){.api = UFFD_API});
+  map_watched(MAP_PRIVATE | MAP_ANONYMOUS, -1, UFFDIO_REGISTER_MODE_MISSING);
+  int ends[2];
+  pipe(ends);
+  write(ends[1], "12345678", 8);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    struct uffd_msg message;
+    for (int page = 0; page < 2; page++) {
+      next_message(faults_fd, &message);
+      copy_to(faults_fd, watched + page * PAGE_BYTES, 'c');
+    }
+    _exit(0);
+  }
+  long got = read(ends[0], watched + PAGE_BYTES - 4, 8);
+  waitpid(child, NULL, 0);
+  printf("a call over two pages: %ld, they hold %.10s\n", got, watched + PAGE_BYTES - 5);
+  close(ends[0]), close(ends[1]), close(faults_fd);
+  munmap(watched, PAGES * PAGE_BYTES);
+}
+
+/* All of it, or with a number one part. */
+static int user_follows(const char *which) {
+  void (*const parts[])(void) = {see_from_outside, tell_of_events, follow_fork, watch_shared, find_writes, wait_in_a_call};
+  for (int part = 0; part < 6; part++) {
+    if (which == NULL || atoi(which) == part) parts[part]();
+    fflush(stdout);
+  }
+  return 0;
+}
+
 #define GIB (1LL << 30)
 
 /* What a call says: what it returns, or the name of the error, of those that files have. */
@@ -5910,6 +6238,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "seal") == 0) return seals();
   if (strcmp(mode, "barrier") == 0) return barriers();
   if (strcmp(mode, "userfault") == 0) return user_faults();
+  if (strcmp(mode, "userfollow") == 0) return user_follows(argc > 2 ? argv[2] : NULL);
   if (strcmp(mode, "holes") == 0) return holes();
   if (strcmp(mode, "waits") == 0) return waits();
   if (strcmp(mode, "machine") == 0) return of_the_machine();

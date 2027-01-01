@@ -714,6 +714,8 @@ pub mod nr {
     pub const NURITEO_USERFAULT: u32 = 0x8025;
     /// `nuriteo_userfault_wait` (extension).
     pub const NURITEO_USERFAULT_WAIT: u32 = 0x8026;
+    /// `nuriteo_userfault_ask` (extension).
+    pub const NURITEO_USERFAULT_ASK: u32 = 0x802d;
     /// `nuriteo_keyctl_get` (extension).
     pub const NURITEO_KEYCTL_GET: u32 = 0x801b;
     /// `nuriteo_key_data` (extension).
@@ -1109,6 +1111,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_BARRIER => ("nuriteo_barrier", Status::Implemented, true),
         nr::NURITEO_USERFAULT => ("nuriteo_userfault", Status::Implemented, true),
         nr::NURITEO_USERFAULT_WAIT => ("nuriteo_userfault_wait", Status::Implemented, true),
+        nr::NURITEO_USERFAULT_ASK => ("nuriteo_userfault_ask", Status::Implemented, true),
         nr::NURITEO_KEYCTL_GET => ("nuriteo_keyctl_get", Status::Implemented, true),
         nr::NURITEO_KEY_DATA => ("nuriteo_key_data", Status::Implemented, true),
         nr::NURITEO_WRITEFILE => ("nuriteo_writefile", Status::Implemented, true),
@@ -7987,6 +7990,19 @@ pub struct NuriteoUserfaultWaitArgs {
     pub inside: u32,
 }
 
+/// Arguments of `nuriteo_userfault_ask`.
+#[derive(Debug)]
+pub struct NuriteoUserfaultAskArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `request` argument.
+    pub request: u32,
+    /// `data` argument.
+    pub data: &'f [u8],
+    /// `reply` argument.
+    pub reply: &'f mut [u8],
+}
+
 /// Arguments of `nuriteo_keyctl_get`.
 #[derive(Debug)]
 pub struct NuriteoKeyctlGetArgs<'f> {
@@ -8779,6 +8795,8 @@ pub enum Syscall<'f> {
     NuriteoUserfault(NuriteoUserfaultArgs),
     /// `nuriteo_userfault_wait` (0x8026).
     NuriteoUserfaultWait(NuriteoUserfaultWaitArgs),
+    /// `nuriteo_userfault_ask` (0x802d).
+    NuriteoUserfaultAsk(NuriteoUserfaultAskArgs<'f>),
     /// `nuriteo_keyctl_get` (0x801b).
     NuriteoKeyctlGet(NuriteoKeyctlGetArgs<'f>),
     /// `nuriteo_key_data` (0x801c).
@@ -9094,6 +9112,7 @@ impl Syscall<'_> {
             Self::NuriteoBarrier => nr::NURITEO_BARRIER,
             Self::NuriteoUserfault(_) => nr::NURITEO_USERFAULT,
             Self::NuriteoUserfaultWait(_) => nr::NURITEO_USERFAULT_WAIT,
+            Self::NuriteoUserfaultAsk(_) => nr::NURITEO_USERFAULT_ASK,
             Self::NuriteoKeyctlGet(_) => nr::NURITEO_KEYCTL_GET,
             Self::NuriteoKeyData(_) => nr::NURITEO_KEY_DATA,
             Self::NuriteoWritefile(_) => nr::NURITEO_WRITEFILE,
@@ -10418,7 +10437,7 @@ pub(super) fn decode_args<'f>(
             op: uint(a[0]),
             value: a[1],
             state: r.input(a[2], len(a[3]))?,
-            reply: r.output(a[4], 4112)?,
+            reply: r.output(a[4], 4176)?,
         }),
         nr::NURITEO_ASLEEP => Syscall::NuriteoAsleep(NuriteoAsleepArgs {
             asleep: sint(a[0]),
@@ -10484,6 +10503,12 @@ pub(super) fn decode_args<'f>(
             flags: uint(a[1]),
             seen: a[2],
             inside: uint(a[3]),
+        }),
+        nr::NURITEO_USERFAULT_ASK => Syscall::NuriteoUserfaultAsk(NuriteoUserfaultAskArgs {
+            fd: Fd::from_raw(a[0]),
+            request: uint(a[1]),
+            data: r.input(a[2], len(a[3]))?,
+            reply: r.output(a[4], 48)?,
         }),
         nr::NURITEO_KEYCTL_GET => Syscall::NuriteoKeyctlGet(NuriteoKeyctlGetArgs {
             option: sint(a[0]),
