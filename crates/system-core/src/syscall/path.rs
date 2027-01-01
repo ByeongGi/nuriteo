@@ -5,12 +5,13 @@ use std::rc::Rc;
 
 use super::{
     CallResult, Cx, Require, Stop, SysResult, count, follow_unless, nonempty, readfile_flags,
+    writefile_flags,
 };
 use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
-    Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs,
-    ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs,
-    UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
+    Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, NuriteoWritefileArgs,
+    OpenFlags, OpenatArgs, ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec,
+    UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
 };
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
@@ -319,6 +320,12 @@ impl Cx<'_> {
         if flags.has(open::O_NOATIME) && !cred.owns(attr.uid) {
             return Err(Errno::EPERM);
         }
+        // A program that runs is not written to. Linux took this out in 6.11 and put it back in
+        // 6.12.2.
+        let writes = attr.kind == FileType::Regular && want & MAY_WRITE != 0;
+        if writes && self.is_executed(node) {
+            return Err(Errno::ETXTBSY);
+        }
         if let Vnode::Inode(id) = node
             && attr.kind == FileType::Regular
             && !created
@@ -360,6 +367,10 @@ impl Cx<'_> {
             }
             (FileType::Regular, Vnode::Proc(at, proc)) if let Some(pid) = proc.memory() => {
                 self.may_open_memory(pid)?;
+                // Only a process's own runner tells of its pages.
+                if proc.is_pagemap() && pid != self.pid {
+                    return Err(Errno::EACCES);
+                }
                 FileKind::Proc(at, proc, Vec::new().into())
             }
             // A riscv64 program is told of the machine it runs on, which is the emulator's.
@@ -410,10 +421,18 @@ impl Cx<'_> {
             }
         };
         let fd = self.install(kind, kept, cloexec)?;
+        if let Vnode::Inode(id) = node
+            && writes
+            && !self.vfs.memfds.contains_key(&id)
+            && let Ok(file) = self.file(crate::abi::Fd::from_raw(fd))
+            && file.access().writable()
+        {
+            file.writes.set(true);
+            self.vfs.write_began(id);
+        }
         self.vfs.notify_path(node, inotify::IN_OPEN);
         if let (true, Vnode::Inode(id)) = (truncate, node) {
-            let now = self.now();
-            self.vfs.truncate(id, 0, now)?;
+            self.resize(id, 0)?;
             self.drop_file_privilege(id);
             self.vfs.notify_path(node, inotify::IN_MODIFY);
         }
@@ -441,6 +460,25 @@ impl Cx<'_> {
             }
             Ok(count(total))
         });
+        self.close(fd)?;
+        result
+    }
+
+    /// `nuriteo_writefile`: `openat(O_WRONLY | O_CREAT | O_CLOEXEC)`, with `O_TRUNC` for the piece
+    /// at the start, `pwrite64`, then `close`. A watcher's queue has one `IN_MODIFY` of it: the
+    /// two changes are equal events with no read between them.
+    pub(super) fn writefile(&mut self, a: NuriteoWritefileArgs<'_>) -> SysResult {
+        if a.offset < 0 {
+            return Err(Errno::EINVAL);
+        }
+        let fd = self.openat(OpenatArgs {
+            dirfd: a.dirfd,
+            path: a.path,
+            flags: writefile_flags(a.offset == 0),
+            mode: a.mode,
+        })?;
+        let fd = Fd::from_raw(fd);
+        let result = self.writev(fd, &[a.buf], Some(a.offset));
         self.close(fd)?;
         result
     }

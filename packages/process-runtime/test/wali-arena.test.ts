@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import { Arena, PAGE } from "../src/wali/arena.ts";
 import type { ArenaMemory } from "../src/wali/arena.ts";
+import { Wali } from "../src/wali/host.ts";
+import type { WaliProcess } from "../src/wali/host.ts";
 
 const WASM_PAGE = 65_536;
 
@@ -156,6 +158,40 @@ const isZero = (bytes: Uint8Array, start: number, length: number): boolean =>
   assert.equal(arena.map(PAGE), a + PAGE);
   assert.equal(arena.remap(b, PAGE, 2 * PAGE, false), b);
   console.log("  ok pages the program grew itself are left alone");
+}
+
+{
+  // Two threads over one shared memory. The engine tells a thread of another's growth a moment
+  // after it, and until then the thread's `buffer` has the old length; growing by nothing asks.
+  const shared = new WebAssembly.Memory({ initial: 1, maximum: 16, shared: true });
+  const before = shared.buffer;
+  let told = false;
+  const late = {
+    get buffer() {
+      return told ? shared.buffer : before;
+    },
+    grow(pages: number): number {
+      told = true;
+      return shared.grow(pages);
+    }
+  };
+  const process = { sys: {}, argv: [], envp: [] } as unknown as WaliProcess;
+  const [first, second] = [new Wali(process), new Wali(process)];
+  first.attach(shared, undefined);
+  second.attach(late as unknown as WebAssembly.Memory, undefined, first.arena.state);
+  const a = first.arena.map(PAGE) ?? 0;
+  const b = first.arena.map(2 * WASM_PAGE) ?? 0;
+  first.bytes().fill(0xcc, a, b + 2 * WASM_PAGE);
+  told = false;
+  assert.equal(second.span(b, 2 * WASM_PAGE)[2 * WASM_PAGE - 1], 0xcc);
+  told = false;
+  assert.ok((second.words(b + 4)?.length ?? 0) * 4 > b);
+  assert.ok(first.arena.unmap(b, 2 * WASM_PAGE));
+  told = false;
+  assert.equal(second.arena.map(WASM_PAGE), b);
+  assert.ok(isZero(first.bytes(), b, WASM_PAGE));
+  assert.equal(first.bytes()[b - 1], 0xcc);
+  console.log("  ok a thread the engine has not told of another's growth neither takes its pages nor misses them");
 }
 
 console.log("wali arena ok");

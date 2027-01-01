@@ -324,6 +324,11 @@ impl Ipc {
         self.reap()
     }
 
+    /// Whether `file` holds a segment.
+    pub(crate) fn is_segment(&self, file: InodeId) -> bool {
+        self.segments.values().any(|segment| segment.file == file)
+    }
+
     /// A forked child has what its parent had attached.
     pub(crate) fn fork(&mut self, parent: Pid, child: Pid) {
         self.arena.fork(parent, child);

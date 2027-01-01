@@ -20,6 +20,7 @@ mod keys;
 mod landlock;
 pub(crate) mod lease;
 mod loopdev;
+mod mapping;
 mod mount;
 mod mqueue;
 mod ns;
@@ -136,7 +137,8 @@ pub(crate) fn dispatch(
         Syscall::IoGetevents(a) => cx.io_getevents(a.ctx_id, a.min_nr, a.events, a.timeout),
         Syscall::IoUringEnter(a) => cx.io_uring_enter(a.fd, a.ring_addr, a.given),
         Syscall::NuriteoUringTake(a) => cx.uring_take(a.fd, a.ring_addr, a.want, a.out, a.timeout),
-        Syscall::NuriteoSharedMap(a) => cx.shared_map(a.fd, a.offset, a.pages),
+        Syscall::NuriteoSharedMap(a) => cx.shared_map(a),
+        Syscall::NuriteoSharedRefill(a) => cx.shared_refill(a.page),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
@@ -415,6 +417,7 @@ impl Cx<'_> {
             Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
             Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
             Syscall::NuriteoReadfile(a) => cx.readfile(a),
+            Syscall::NuriteoWritefile(a) => cx.writefile(a),
             Syscall::Pipe2(a) => cx.pipe2(a.pipefd, a.flags),
             Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
             Syscall::MqOpen(a) => cx.mq_open(a.name.as_bytes(), a.oflag, a.mode, a.attr),
@@ -480,6 +483,11 @@ impl Cx<'_> {
             Syscall::NuriteoFork(a) => cx.fork(&a).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
+            Syscall::NuriteoMapped(a) => cx.mapped(&a),
+            Syscall::NuriteoMapRead(a) => cx.map_read(a.addr, a.buf),
+            Syscall::NuriteoMapWrite(a) => cx.map_write(a.addr, a.data),
+            Syscall::NuriteoMapPath(a) => cx.map_path(a.addr, a.buf),
+            Syscall::NuriteoMapCuts(a) => cx.map_cuts(a.cuts),
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
             Syscall::Bpf(a) => cx.bpf(a.cmd, a.kind, a.data, a.index),
             Syscall::Seccomp(a) => cx
@@ -584,6 +592,7 @@ impl Cx<'_> {
             | Syscall::IoUringEnter(_)
             | Syscall::NuriteoUringTake(_)
             | Syscall::NuriteoSharedMap(_)
+            | Syscall::NuriteoSharedRefill(_)
             | Syscall::Tee(_)
             | Syscall::MqTimedsend(_)
             | Syscall::MqTimedreceive(_)
@@ -630,6 +639,14 @@ impl Cx<'_> {
     /// The wall clock, as programs set it.
     fn now(&self) -> Timespec {
         self.vfs.clock.at(self.host.now())
+    }
+
+    /// The monotonic time at which the wall clock reads `at`, or now if it did. The wall clock
+    /// is read first: what passes between the two readings makes a wait that much late, and a
+    /// wait may end late but never before its time.
+    fn wall_deadline(&self, at: Timespec) -> Timespec {
+        let left = crate::time::remaining(at, self.now());
+        crate::time::add(self.host.monotonic(), left)
     }
 
     fn sys(&mut self) -> Sys<'_> {
@@ -873,6 +890,7 @@ impl Cx<'_> {
             flags: Cell::new(flags),
             offset: Cell::new(0),
             no_truncate: Cell::new(false),
+            writes: Cell::new(false),
             created: Cell::new(false),
             tree: Cell::new(None),
             generation: self.generation(node),
@@ -953,6 +971,15 @@ fn count(n: usize) -> i64 {
 
 fn follow_unless(nofollow: bool) -> Follow {
     if nofollow { Follow::No } else { Follow::Yes }
+}
+
+/// How `nuriteo_writefile` opens its file: what was in it goes with the first of its pieces.
+fn writefile_flags(first: bool) -> OpenFlags {
+    let truncate = if first { open::O_TRUNC } else { 0 };
+    OpenFlags::decode(i64::from(
+        open::O_WRONLY | open::O_CREAT | open::O_CLOEXEC | truncate,
+    ))
+    .expect("O_WRONLY with O_CREAT, O_CLOEXEC and O_TRUNC is valid")
 }
 
 /// `O_RDONLY | O_CLOEXEC`: how `nuriteo_readfile` opens its file.
