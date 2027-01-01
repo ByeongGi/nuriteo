@@ -407,6 +407,7 @@ pub(crate) enum PidNode {
     /// The auxiliary vector the process's runner told of.
     Auxv,
     Mounts,
+    MountInfo,
     /// `ns`: a link for each namespace the process is in.
     Ns,
     NsLink(super::NsKind),
@@ -448,7 +449,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 22] = [
+const PID_ENTRIES: [(&[u8], PidNode); 23] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -459,6 +460,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 22] = [
     (b"fd", PidNode::Fds),
     (b"gid_map", PidNode::GidMap),
     (b"maps", PidNode::Maps),
+    (b"mountinfo", PidNode::MountInfo),
     (b"mounts", PidNode::Mounts),
     (b"ns", PidNode::Ns),
     (b"projid_map", PidNode::ProjidMap),
@@ -698,6 +700,7 @@ impl ProcNode {
                 | PidNode::Maps
                 | PidNode::Smaps
                 | PidNode::Mounts
+                | PidNode::MountInfo
                 | PidNode::Stat
                 | PidNode::Statm
                 | PidNode::Comm
@@ -758,6 +761,7 @@ impl PidNode {
             Self::Stat => 6,
             Self::Environ => 7,
             Self::Mounts => 8,
+            Self::MountInfo => 0x109,
             Self::Status => 9,
             Self::Maps => 10,
             Self::Smaps => 0x103,
@@ -909,6 +913,7 @@ impl Walker<'_> {
                 | PidNode::Maps
                 | PidNode::Smaps
                 | PidNode::Mounts
+                | PidNode::MountInfo
                 | PidNode::Stat
                 | PidNode::Statm
                 | PidNode::Comm
@@ -1191,6 +1196,7 @@ impl Walker<'_> {
             | PidNode::Maps
             | PidNode::Smaps
             | PidNode::Mounts
+            | PidNode::MountInfo
             | PidNode::Stat
             | PidNode::Statm
             | PidNode::Comm
@@ -1229,6 +1235,7 @@ impl Walker<'_> {
             )
             .into_bytes(),
             ProcNode::Pid(_, PidNode::Mounts) => self.mounts(),
+            ProcNode::Pid(_, PidNode::MountInfo) => self.mountinfo(),
             ProcNode::Pid(pid, node) => self.process(pid).map_or_else(Vec::new, |process| {
                 let strings = |strings: &[Vec<u8>]| -> Vec<u8> {
                     strings
@@ -1316,7 +1323,8 @@ impl Walker<'_> {
                     | PidNode::NsLink(_)
                     | PidNode::Maps
                     | PidNode::Smaps
-                    | PidNode::Mounts => Vec::new(),
+                    | PidNode::Mounts
+                    | PidNode::MountInfo => Vec::new(),
                 }
             }),
             ProcNode::Fixed(fixed) => self.fixed_content(fixed, info),
@@ -1783,22 +1791,22 @@ impl Facts<'_> {
 }
 
 impl Walker<'_> {
-    /// The mount table in mount order, one `source target type options 0 0` line per mount,
-    /// with the options `statfs` reports as flags.
-    fn mounts(&self) -> Vec<u8> {
-        let mut out = String::new();
+    /// What the reader can reach of the mounts, in mount order: the mount its root is the root
+    /// of, and the mounts on directories under its root. One that is in several places is told
+    /// once for each.
+    fn mount_table(&self) -> Vec<MountLine> {
+        let mut lines = Vec::new();
         for (id, mount) in self.vfs.mounts() {
-            // What the reader can reach: the mount its root is the root of, and the mounts on
-            // directories under its root.
-            let top = (mount.root == self.root).then(|| b"/".to_vec());
+            // `/` is on nothing the reader sees.
+            let top = (mount.root == self.root).then(|| (b"/".to_vec(), 1));
             let points = self.vfs.mountpoints(mount.root).into_iter();
-            let points = points.map(super::Vnode::Inode);
             let below = points
-                .filter(|at| self.is_inside(*at))
-                .filter_map(|at| self.path_of(at).ok());
-            let targets: Vec<Vec<u8>> = top.into_iter().chain(below).collect();
-            let flags = mount.flags;
-            let access = if flags & statfs::ST_RDONLY == 0 {
+                .filter(|at| self.is_inside(super::Vnode::Inode(*at)))
+                .filter_map(|at| {
+                    let path = self.path_of(super::Vnode::Inode(at)).ok()?;
+                    Some((path, super::Vfs::mount_number(at.mount)))
+                });
+            let access = if mount.flags & statfs::ST_RDONLY == 0 {
                 "rw"
             } else {
                 "ro"
@@ -1807,27 +1815,111 @@ impl Walker<'_> {
                 .chain(
                     MOUNT_OPTIONS
                         .iter()
-                        .filter(|(flag, _)| flags & flag != 0)
+                        .filter(|(flag, _)| mount.flags & flag != 0)
                         .map(|(_, name)| *name),
                 )
                 .collect::<Vec<_>>()
                 .join(",");
-            let name = mount.fs.name();
-            let source = self.vfs.source_of(id);
-            let source = String::from_utf8_lossy(&source);
-            for target in targets {
-                let target = String::from_utf8_lossy(&target);
-                writeln!(out, "{source} {target} {name} {options} 0 0").expect("write to string");
+            let source = escaped(&self.vfs.source_of(id));
+            for (place, (target, parent)) in (0_u64..).zip(top.into_iter().chain(below)) {
+                // The number of its first place is the one `statx` tells.
+                let number = super::Vfs::mount_number(id) + place * PLACES;
+                let target = escaped(&target);
+                lines.push(MountLine {
+                    number,
+                    parent,
+                    dev: mount.dev,
+                    root: escaped(&self.vfs.root_in_store(mount.root)),
+                    target: target.clone(),
+                    options: options.clone(),
+                    fstype: mount.fs.name(),
+                    source: source.clone(),
+                });
                 // The tree of control groups is in `/sys`, where Linux mounts a filesystem
                 // of its own; programs look for that line.
                 if mount.fs == Fs::Sysfs {
-                    let at = format!("{target}/fs/cgroup");
-                    writeln!(out, "cgroup2 {at} cgroup2 {options} 0 0").expect("write to string");
+                    lines.push(MountLine {
+                        number: number + PLACES / 2,
+                        parent: number,
+                        dev: mount.dev,
+                        root: "/".to_owned(),
+                        target: format!("{target}/fs/cgroup"),
+                        options: options.clone(),
+                        fstype: "cgroup2",
+                        source: "cgroup2".to_owned(),
+                    });
                 }
             }
         }
+        lines
+    }
+
+    /// The mount table, one `source target type options 0 0` line per mount, with the options
+    /// `statfs` reports as flags.
+    fn mounts(&self) -> Vec<u8> {
+        let mut out = String::new();
+        for line in self.mount_table() {
+            let (source, target, fstype) = (line.source, line.target, line.fstype);
+            writeln!(out, "{source} {target} {fstype} {} 0 0", line.options)
+                .expect("write to string");
+        }
         out.into_bytes()
     }
+
+    /// The mount table with the number of each mount and of the one it is on, its device, and
+    /// the directory of its filesystem that is its root. No mount spreads to another, so there
+    /// is no optional field.
+    fn mountinfo(&self) -> Vec<u8> {
+        let mut out = String::new();
+        for line in self.mount_table() {
+            let access = &line.options[..2];
+            writeln!(
+                out,
+                "{} {} {}:{} {} {} {} - {} {} {access}",
+                line.number,
+                line.parent,
+                line.dev.major,
+                line.dev.minor,
+                line.root,
+                line.target,
+                line.options,
+                line.fstype,
+                line.source,
+            )
+            .expect("write to string");
+        }
+        out.into_bytes()
+    }
+}
+
+/// What is between the numbers of two places of one mount, which is more than there are mounts.
+const PLACES: u64 = 1 << 13;
+
+/// A mount in one place, for `/proc/<pid>/mounts` and `mountinfo`.
+struct MountLine {
+    number: u64,
+    parent: u64,
+    dev: super::DevNumber,
+    root: String,
+    target: String,
+    options: String,
+    fstype: &'static str,
+    source: String,
+}
+
+/// A name in the mount table, whose fields are apart by spaces: what would end one is told by
+/// its octal number.
+fn escaped(name: &[u8]) -> String {
+    let mut out = String::new();
+    for part in String::from_utf8_lossy(name).chars() {
+        match part {
+            ' ' | '\t' | '\n' | '\\' => {
+                write!(out, "\\{:03o}", u32::from(part)).expect("write to string");
+            }
+            _ => out.push(part),
+        }
+    }
+    out
 }
 
 fn kib(bytes: u64) -> u64 {

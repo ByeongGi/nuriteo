@@ -101,6 +101,14 @@ impl Cx<'_> {
             {
                 return Err(Errno::EPERM);
             }
+            // `/proc` and `/sys` are one mount wherever they are, so their flags are those of the
+            // namespace from boot: another has them as they are.
+            if matches!(target, Vnode::Proc(_))
+                && self.proc().mnt.ino != NsKind::Mnt.boot_ino()
+                && was & MS_KEPT != kept & MS_KEPT
+            {
+                return Err(Errno::EPERM);
+            }
             // An image is read and not written, whatever is asked.
             if matches!(self.vfs.mount_entry(mount).fs, Fs::Ext(_)) && kept & MS_RDONLY == 0 {
                 return Err(Errno::EROFS);
@@ -243,14 +251,14 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `MS_BIND`: the directory `source` is mounted on `target` too, with `MS_REC` and what is
+    /// `MS_BIND`: the directory or file `source` is mounted on `target` too, with `MS_REC` and what is
     /// mounted under it. `MS_MOVE`: the mount at `source` goes to `target`.
     fn mount_again(&mut self, a: &MountArgs<'_>, target: Vnode, flags: i64) -> SysResult {
         let source = a.source.as_ref().ok_or(Errno::EFAULT)?;
         let source = self.resolve_at(crate::abi::DirFd::Cwd, source.as_bytes(), Follow::Yes)?;
         let (from, onto) = (self.walker().attr(source), self.walker().attr(target));
-        // A file is bound on a file on Linux; only directories are here.
-        if !from.is_dir() || !onto.is_dir() {
+        // A directory goes on a directory, and a file of any kind on one that is none.
+        if from.is_dir() != onto.is_dir() {
             return Err(Errno::ENOTDIR);
         }
         let at = Vfs::stored(target).map_err(|_| Errno::EINVAL)?;

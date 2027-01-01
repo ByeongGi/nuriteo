@@ -332,6 +332,22 @@ const ROOT_PACKAGES = {
     file: "strace-6.9-r0.apk",
     sha256: "1af8c4d5264c26fa5fb79f45adac5b4379c58e6a3e2fe8b4948b22ea253f75d0"
   },
+  libmnl: {
+    file: "libmnl-1.0.5-r2.apk",
+    sha256: "aae41d9a814aac096f5937cb1c48a4d6b739605c0abcc5843b079120b60775af"
+  },
+  "iproute2-minimal": {
+    file: "iproute2-minimal-6.9.0-r0.apk",
+    sha256: "911fc0346a46b4db3093cbd2586ae68ebdd73dcce2a6e6dca0b019cdaa16d626"
+  },
+  "util-linux-misc": {
+    file: "util-linux-misc-2.40.1-r1.apk",
+    sha256: "5fee069ee8f7c4235a5984a1590b5a333fe97a2701b8527a287c5721c5d0dee8"
+  },
+  bubblewrap: {
+    file: "bubblewrap-0.10.0-r0.apk",
+    sha256: "b3b5efceb4db560ecf334478dab59183026f12ab034a4725a069a03a30fae16a"
+  },
   "lua5.4-libs": {
     file: "lua5.4-libs-5.4.6-r1.apk",
     sha256: "5d614e92d026973db637122140f2400d88b0ebc9ddc8a25698a78cde0cee7eef"
@@ -607,6 +623,17 @@ export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburin
 
 /** strace, which shows the system calls of a program as it makes them, and what it loads. */
 export const TRACE_PACKAGES: readonly RootPackage[] = ["libbz2", "xz-libs", "libelf", "musl-fts", "libdw", "strace"];
+
+/**
+ * What makes and enters namespaces: `unshare` and `nsenter` of util-linux, `ip` of iproute2, and
+ * bubblewrap. They also need `libcap2` of `OPENRC_PACKAGES` and `libelf` of `TRACE_PACKAGES`.
+ */
+export const NAMESPACE_PACKAGES: readonly RootPackage[] = [
+  "libmnl",
+  "iproute2-minimal",
+  "util-linux-misc",
+  "bubblewrap"
+];
 
 /** vim with its runtime files, and the terminal descriptions it draws by. */
 export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];

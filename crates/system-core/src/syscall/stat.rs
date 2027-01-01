@@ -117,7 +117,7 @@ impl Cx<'_> {
             stx_rdev_minor: attr.rdev.minor,
             stx_dev_major: mount.dev.major,
             stx_dev_minor: mount.dev.minor,
-            stx_mnt_id: u64::from(mount.dev.minor),
+            stx_mnt_id: crate::vfs::Vfs::mount_number(attr.mount),
             stx_dio_mem_align: 0,
             stx_dio_offset_align: 0,
         }

@@ -342,10 +342,8 @@ impl Cx<'_> {
         if self.vfs.mount_of(new) == self.vfs.mount_of(old) {
             return Err(Errno::EBUSY);
         }
-        // Linux stacks the old root on the new one when the two are the same directory.
-        if put == new {
-            return Err(Errno::EINVAL);
-        }
+        // Where the two are one directory, as `pivot_root(".", ".")` names them, the old root
+        // is stacked on the new one: whoever is in it takes it away with `umount2(".")`.
         let mut at = put;
         while at != new {
             let up = walker.parent_of(at);

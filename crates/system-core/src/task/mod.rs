@@ -810,11 +810,11 @@ impl Tasks {
     }
 
     /// Whether something goes by the number `id`. Nothing does while every id is new.
-    pub(crate) fn names(&self, id: u32) -> bool {
+    fn names(&self, id: u32) -> bool {
         self.wrapped && self.uses(id)
     }
 
-    fn uses(&self, id: u32) -> bool {
+    pub(crate) fn uses(&self, id: u32) -> bool {
         self.tasks.contains_key(&TaskId(id))
             || self
                 .processes
@@ -834,6 +834,12 @@ impl Tasks {
         let from = self.processes.get(&maker).expect("the maker exists");
         let asked = birth.tids.get(from.pid_ns_children.depth()).copied();
         let pid = asked.map_or_else(|| self.allocate(), Pid);
+        // The ids to come may run into one that was asked for, so they are looked at from now
+        // on, and this one may have been another's before.
+        if asked.is_some() {
+            self.wrapped = true;
+            self.reuses += 1;
+        }
         let up = self.processes.get_mut(&parent).expect("the parent exists");
         up.children.push(pid);
         let from = self.processes.get(&maker).expect("the maker exists");

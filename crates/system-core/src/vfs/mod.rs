@@ -871,15 +871,16 @@ impl Vfs {
         self.covered.contains_key(&id)
     }
 
-    /// Returns the root of the mount covering `node`, or `node` when nothing covers it.
+    /// Returns the root of the mount covering `node`, the last one where mounts are stacked, or
+    /// `node` when nothing covers it.
     fn cross(&self, node: Vnode) -> Vnode {
-        match node {
-            Vnode::Inode(id) => self
-                .covered
-                .get(&id)
-                .map_or(node, |mount| self.mounts[index(*mount)].root),
-            Vnode::Proc(_) | Vnode::Anon(_) => node,
+        let mut at = node;
+        while let Vnode::Inode(id) = at
+            && let Some(mount) = self.covered.get(&id)
+        {
+            at = self.mounts[index(*mount)].root;
         }
+        at
     }
 
     /// Mounts `/proc` or `/sys` (`fs`) on the directory `at` as well.
@@ -904,6 +905,30 @@ impl Vfs {
         self.covered.remove(&at);
         self.release(Vnode::Inode(at));
         true
+    }
+
+    /// The number the mount `id` goes by in `/proc/<pid>/mountinfo` and for `statx`. There is no
+    /// 0, and 1 is what the root of everything is on.
+    pub(crate) fn mount_number(id: MountId) -> u64 {
+        u64::from(id.0) + 2
+    }
+
+    /// The path of `root`, the root of a mount, in the filesystem it is a directory of.
+    pub(crate) fn root_in_store(&self, root: Vnode) -> Vec<u8> {
+        let mut names = Vec::new();
+        let mut at = root.inode();
+        while let Some(id) = at
+            && id.ino != Ino::ROOT
+            && let Some((parent, name)) = self.links(id).into_iter().next()
+        {
+            names.push(name);
+            at = Some(parent);
+        }
+        if names.is_empty() {
+            return b"/".to_vec();
+        }
+        let parts = names.iter().rev();
+        parts.flat_map(|name| [b"/", &name[..]].concat()).collect()
     }
 
     /// Every directory the mount whose root is `node` is on, the first one first; none for a
@@ -1341,14 +1366,21 @@ impl Vfs {
         node.inode().ok_or(Errno::EACCES)
     }
 
-    pub(crate) fn mem_parent(&self, dir: InodeId) -> InodeId {
-        InodeId {
-            mount: dir.mount,
-            ino: self
-                .store(dir.mount)
-                .parent(dir.ino)
-                .expect("mem_parent takes a directory"),
+    /// The directory above `node`: `..` of a directory, and for a file, which another may be
+    /// mounted on, the first one that has a name for it.
+    pub(crate) fn mem_parent(&self, node: InodeId) -> InodeId {
+        if let Ok(ino) = self.store(node.mount).parent(node.ino) {
+            let mount = node.mount;
+            return InodeId { mount, ino };
         }
+        let named = self.links(node).into_iter().next();
+        named.map_or_else(
+            || InodeId {
+                mount: node.mount,
+                ino: Ino::ROOT,
+            },
+            |(dir, _)| dir,
+        )
     }
 
     pub(crate) fn entry(&self, dir: InodeId, name: &[u8]) -> Option<InodeId> {

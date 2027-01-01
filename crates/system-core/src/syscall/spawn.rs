@@ -178,6 +178,9 @@ impl Cx<'_> {
             self.release(entry);
         }
         // Nor does it gain anything when a user who could not do as much looks into it.
+        // The time namespace named for its children is its own from here on, as on Linux: the
+        // new program has no clock it read before.
+        let ns = self.me().ns.of_child();
         let watched = {
             let pid = self.pid;
             self.sys().traced_by_a_user(pid)
@@ -214,6 +217,7 @@ impl Cx<'_> {
         let main = crate::task::TaskId::main(self.pid);
         if let Some(task) = self.tasks.task_mut(main) {
             task.comm = None;
+            task.ns = ns;
         }
     }
 
@@ -386,7 +390,7 @@ impl Cx<'_> {
                 return Err(Errno::EPERM);
             }
             if ns.is_boot() {
-                if self.tasks.names(*tid) {
+                if self.tasks.uses(*tid) {
                     return Err(Errno::EEXIST);
                 }
             } else if ns.has(*tid) {
