@@ -138,6 +138,8 @@ const UNCOUNTED = 15;
 const RESERVED_COUNT = 16;
 /** Whether the process was ever given pages of the memory processes share (elf/window.ts). */
 const SHARES = 17;
+/** Whether a mapping of a file may be missing from the table of them (elf/files.ts). */
+const FILES_LOST = 18;
 /** Whether a thread of the process has a seccomp mode, so that calls are brought to it first. */
 const SCREENED = 19;
 /** The address past the main thread's stack. */
@@ -289,6 +291,15 @@ export class Space {
   adoptFileTable(table: number): number {
     const had = Atomics.compareExchange(this.#words, FILES, 0, table);
     return had === 0 ? table : had;
+  }
+
+  /** Whether the kernel may know of a mapped file that the table of them lacks, as it had no room. */
+  get filesLost(): boolean {
+    return Atomics.load(this.#words, FILES_LOST) !== 0;
+  }
+
+  noteFilesLost(): void {
+    Atomics.store(this.#words, FILES_LOST, 1);
   }
 
   /** Moves when translated code may no longer be what the memory holds. */
@@ -542,6 +553,38 @@ export class Space {
   mark(addr: number, length: number, mark: number, on: boolean): void {
     const [first, end] = [pageDown(addr) / PAGE, pageUp(addr + length) / PAGE];
     this.exclusive(() => this.#memory.rights.mark(first, end, mark, on));
+  }
+
+  /** What is mapped of `[start, end)` lost its file, which was made shorter: it is past the end of it now. */
+  losePages(start: number, end: number): void {
+    this.#locked(() => {
+      for (const [from, to] of this.#mapped.within(start, end)) {
+        this.#memory.rights.mark(from / PAGE, to / PAGE, KIND.pastEnd, true);
+      }
+      this.changing(start, end);
+    }, undefined);
+  }
+
+  /**
+   * The page at `addr` was past the end of its file, and is not any more: `put` writes what the
+   * file has there, unless another thread has seen to the page since.
+   */
+  gainPage(addr: number, put: () => void): void {
+    const page = addr / PAGE;
+    this.exclusive(() => {
+      const { rights } = this.#memory;
+      if ((rights.kind(page) & KIND.pastEnd) === 0) return;
+      put();
+      rights.mark(page, page + 1, KIND.pastEnd, false);
+    });
+  }
+
+  /** Where the pages past the end of a file end that `addr`, one of them, is among. */
+  lostFrom(addr: number): number {
+    const { rights } = this.#memory;
+    let page = addr / PAGE;
+    while (page < rights.pages && (rights.kind(page) & KIND.pastEnd) !== 0) page += 1;
+    return page * PAGE;
   }
 
   /** Makes the pages of `[start, end)`, which are mapped and new, of `kind`: `PROT_*` and marks of `KIND`. */

@@ -83,6 +83,8 @@ const fn allowed(reach: Reach) -> i64 {
 const OWN_MEMORY: i64 = -524;
 /// The same of an open of `smaps`.
 const OWN_DETAILS: i64 = -525;
+/// And of a read of `pagemap`.
+const OWN_PAGES: i64 = -526;
 
 impl Cx<'_> {
     pub(super) fn ptrace(
@@ -331,8 +333,12 @@ impl Cx<'_> {
         }
         let len = bufs.iter().map(|buf| buf.len()).sum::<usize>();
         let work = MailWork::Read(len.min(READ_MAX), Reach::Mapped);
+        let pagemap = matches!(file.kind, FileKind::Proc(_, node, _) if node.is_pagemap());
         let at = match self.memory_at(&file, pid, len, offset)? {
+            // A child reads the descriptor its parent opened.
+            Ok(_) if pagemap => return Err(Errno::EIO.into()),
             Ok(at) => at,
+            Err(OWN_MEMORY) if pagemap => return Ok(OWN_PAGES),
             Err(ret) => return Ok(ret),
         };
         let task = self.memory_host(pid, TaskId::main(pid));
@@ -357,6 +363,9 @@ impl Cx<'_> {
         let file = self.file(fd)?;
         if !file.access().writable() {
             return Err(Errno::EBADF.into());
+        }
+        if matches!(file.kind, FileKind::Proc(_, node, _) if node.is_pagemap()) {
+            return Err(Errno::EINVAL.into());
         }
         let len = bufs.iter().map(|buf| buf.len()).sum::<usize>();
         let at = match self.memory_at(&file, pid, len, offset)? {

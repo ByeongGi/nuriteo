@@ -425,6 +425,8 @@ pub(crate) enum PidNode {
     Mem,
     /// `smaps`: the same, with what is known of each range.
     Smaps,
+    /// `pagemap`: eight bytes for each page, which the process's runner knows.
+    Pagemap,
     /// `statm`: the memory figures in pages.
     Statm,
     /// `comm`: the name of the process.
@@ -487,7 +489,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 26] = [
+const PID_ENTRIES: [(&[u8], PidNode); 27] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -503,6 +505,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 26] = [
     (b"mountinfo", PidNode::MountInfo),
     (b"mounts", PidNode::Mounts),
     (b"ns", PidNode::Ns),
+    (b"pagemap", PidNode::Pagemap),
     (b"projid_map", PidNode::ProjidMap),
     (b"root", PidNode::Root),
     (b"setgroups", PidNode::Setgroups),
@@ -625,12 +628,19 @@ impl ProcNode {
         }
     }
 
-    /// The process whose `/proc/<pid>/mem`, or that of a thread, this is.
+    /// The process whose `/proc/<pid>/mem` or `pagemap`, or `mem` of a thread, this is.
     pub(crate) fn memory(self) -> Option<Pid> {
         match self {
-            Self::Pid(pid, PidNode::Mem | PidNode::Task(_, TaskFile::Mem)) => Some(pid),
+            Self::Pid(pid, PidNode::Mem | PidNode::Pagemap | PidNode::Task(_, TaskFile::Mem)) => {
+                Some(pid)
+            }
             _ => None,
         }
+    }
+
+    /// Whether this is a `/proc/<pid>/pagemap`, which `memory` has too.
+    pub(crate) fn is_pagemap(self) -> bool {
+        matches!(self, Self::Pid(_, PidNode::Pagemap))
     }
 
     pub(crate) fn parent(self) -> Self {
@@ -787,6 +797,7 @@ impl ProcNode {
                 | PidNode::Maps
                 | PidNode::Mem
                 | PidNode::Smaps
+                | PidNode::Pagemap
                 | PidNode::Mounts
                 | PidNode::MountInfo
                 | PidNode::Stat
@@ -856,6 +867,7 @@ impl PidNode {
             Self::Status => 9,
             Self::Maps => 10,
             Self::Smaps => 0x103,
+            Self::Pagemap => 0x10d,
             Self::Auxv => 11,
             Self::Statm => 12,
             Self::Comm => 13,
@@ -1045,7 +1057,7 @@ impl Walker<'_> {
                 0o777
             }
             ProcNode::Pid(_, PidNode::Ns) => 0o511,
-            ProcNode::Pid(_, PidNode::Environ | PidNode::Auxv) => 0o400,
+            ProcNode::Pid(_, PidNode::Environ | PidNode::Auxv | PidNode::Pagemap) => 0o400,
             ProcNode::Pid(_, PidNode::Mem | PidNode::Task(_, TaskFile::Mem)) => 0o600,
             ProcNode::Info(_)
             | ProcNode::Pid(
@@ -1392,6 +1404,7 @@ impl Walker<'_> {
             | PidNode::Maps
             | PidNode::Mem
             | PidNode::Smaps
+            | PidNode::Pagemap
             | PidNode::Mounts
             | PidNode::MountInfo
             | PidNode::Stat
@@ -1528,6 +1541,7 @@ impl Walker<'_> {
                     | PidNode::Maps
                     | PidNode::Mem
                     | PidNode::Smaps
+                    | PidNode::Pagemap
                     | PidNode::Mounts
                     | PidNode::MountInfo => Vec::new(),
                 }
