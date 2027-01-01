@@ -58,14 +58,14 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 37 | `linkat` | 커널 |  |
 | 38 | `renameat` | 없음 |  |
 | 39 | `umount2` | 커널 | by a process with CAP_SYS_ADMIN: takes away a filesystem that mount put there. EBUSY while a file of it is open or a process is in it, unless MNT_DETACH, and for the filesystems the kernel started with; EINVAL for what is no mount |
-| 40 | `mount` | 커널 | by a process with CAP_SYS_ADMIN over its mount namespace: a filesystem of a type the kernel knows, a bind mount, a move, other flags for what is mounted (MS_REMOUNT), or how mounting spreads (MS_SHARED, MS_SLAVE, MS_PRIVATE, MS_UNBINDABLE). The size of a tmpfs is not limited. An unknown type is ENODEV |
+| 40 | `mount` | 커널 | by a process with CAP_SYS_ADMIN over its mount namespace: a filesystem of a type the kernel knows, a bind mount, a move, other flags for what is mounted (MS_REMOUNT), or how mounting spreads (MS_SHARED, MS_SLAVE, MS_PRIVATE, MS_UNBINDABLE). size, nr_blocks and nr_inodes limit a tmpfs, half the memory by default; quotas are EINVAL. An unknown type is ENODEV |
 | 41 | `pivot_root` | 커널 |  |
 | 42 | `nfsservctl` | 없음 |  |
 | 43 | `statfs` | 커널 |  |
 | 44 | `fstatfs` | 커널 |  |
 | 45 | `truncate` | 커널 | by path, without opening the file: nobody who watches it is told of an open |
 | 46 | `ftruncate` | 커널 |  |
-| 47 | `fallocate` | 커널 | mode 0 grows the file to offset + len and takes the room, which FALLOC_FL_KEEP_SIZE takes past the end too; the stored filesystem reserves nothing; FALLOC_FL_PUNCH_HOLE gives the blocks back, FALLOC_FL_ZERO_RANGE leaves room that reads as zeros; other modes are EOPNOTSUPP, as on tmpfs |
+| 47 | `fallocate` | 커널 | mode 0 grows the file to offset + len and takes the room, which FALLOC_FL_KEEP_SIZE takes past the end too; the stored filesystem reserves nothing; FALLOC_FL_PUNCH_HOLE gives the blocks back, FALLOC_FL_ZERO_RANGE leaves room that reads as zeros; ENOSPC where a filesystem in memory is full; other modes are EOPNOTSUPP, as on tmpfs |
 | 48 | `faccessat` | 커널 |  |
 | 49 | `chdir` | 커널 |  |
 | 50 | `fchdir` | 커널 |  |

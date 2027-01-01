@@ -24,7 +24,7 @@ use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
 use crate::task::{Birth, Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
-use crate::vfs::{Follow, Kind, NsKind, SeedError, Update, Vfs, Vnode, Walker};
+use crate::vfs::{Follow, Kind, Memory, NsKind, SeedError, Update, Vfs, Vnode, Walker};
 use crate::wait::WaitKey;
 use crate::wait::{CallState, Parked, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
@@ -121,7 +121,8 @@ impl Kernel {
         root: Box<dyn FileStore>,
         tmp: Box<dyn FileStore>,
     ) -> Result<Self, SeedError> {
-        let mut vfs = Vfs::new(host.now(), root, tmp)?;
+        let memory = Memory::of(host.memory_bytes(), host.kernel_bytes());
+        let mut vfs = Vfs::new(host.now(), root, tmp, memory)?;
         let root = vfs.root();
         // Init holds it twice: as its working directory and as its root.
         vfs.acquire(root);
@@ -1132,6 +1133,14 @@ impl Kernel {
                 }
                 (Err(Stop::Fail(Errno::ENOSYS)), number)
             }
+            // A call that waited is let finish: what it did so far would be lost.
+            Ok(request)
+                if !state.parked
+                    && self.host.low_memory()
+                    && syscall::low::grows(self, task, &request.call) =>
+            {
+                (Err(Stop::Fail(Errno::ENOMEM)), request.call.nr())
+            }
             Ok(request) => {
                 let number = request.call.nr();
                 (
@@ -1144,6 +1153,11 @@ impl Kernel {
             self.sys().wake(key);
         }
         (result, number)
+    }
+
+    /// The process `task` belongs to.
+    pub(crate) fn process_of(&self, task: TaskId) -> Option<&crate::task::Process> {
+        self.tasks.get(self.tasks.pid_of(task)?)
     }
 
     /// Releases what a finished or cancelled call held; a temporary signal mask is restored

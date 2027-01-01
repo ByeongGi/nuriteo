@@ -716,10 +716,10 @@ true
   assert.equal(
     await run(root, ["sh", "-c", MOUNTS], "/bin/sh"),
     `file
-scratch /mnt/a tmpfs rw,relatime 0 0
+scratch /mnt/a tmpfs rw,relatime,size=1024k,mode=755 0 0
 scratch /mnt/a
 umount: can't unmount /mnt/a: Resource busy
-scratch /mnt/a tmpfs ro,nosuid,relatime 0 0
+scratch /mnt/a tmpfs ro,nosuid,relatime,size=1024k,mode=755 0 0
 sh: can't create /mnt/a/more: Read-only file system
 rm: can't remove '/mnt/a/file': Read-only file system
 in
@@ -1235,6 +1235,24 @@ mount -t ext2 -o ro /tmp/e4.img /mnt/img; ls /mnt/img | wc -l; losetup -a | wc -
       "mount: mounting /dev/loop0 on /mnt/img failed: Invalid argument\n0\n0\n"
   );
   console.log("  ok mke2fs makes ext4 and ext2 images, and mount shows each through a loop device, read-only");
+
+  // A tmpfs of eight megabytes: dd fills it and is told so, and df shows what there is; then
+  // what is deleted can be written again. Memory files have an end without any option too.
+  const FILLED = `mkdir /tmp/full; mount -t tmpfs -o size=8m,nr_inodes=5 none /tmp/full; cd /tmp/full
+dd if=/dev/zero of=f bs=64k 2>&1 | head -n 3; df -k . | tail -n 1 | xargs; echo more > g; mkdir a b c 2>&1
+df -i . | tail -n 1 | xargs; dd if=/dev/zero of=f bs=64k count=9 conv=notrunc 2>&1 | head -n 1
+rm f; df -k . | tail -n 1 | xargs; echo more > g; cat g; grep /tmp/full /proc/mounts
+mount -o remount,size=1m .; df -k . | tail -n 1 | xargs; cd /; umount /tmp/full; rmdir /tmp/full
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", FILLED], "/bin/sh"),
+    "dd: error writing 'f': No space left on device\n129+0 records in\n128+0 records out\n" +
+      "none 8192 8192 0 100% /tmp/full\nsh: write error: No space left on device\n" +
+      "mkdir: can't create directory 'c': No space left on device\nnone 5 5 0 100% /tmp/full\n9+0 records in\n" +
+      "none 8192 0 8192 0% /tmp/full\nmore\nnone /tmp/full tmpfs rw,relatime,size=8192k,nr_inodes=5 0 0\n" +
+      "none 1024 4 1020 0% /tmp/full\n"
+  );
+  console.log("  ok dd fills a tmpfs up to its size, df shows it, and what is deleted is free again");
 
   // The same with a squashfs, the image a distribution is often shipped as, of each compression
   // that is read; of another mount says so.
