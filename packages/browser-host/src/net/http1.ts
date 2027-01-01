@@ -121,13 +121,17 @@ export class ByteReader {
     if (bytes.byteLength > 0) this.#held = concat(bytes, this.#held);
   }
 
-  /** Bytes up to and including the blank line ending a head. */
-  async head(): Promise<Uint8Array> {
+  /**
+   * Bytes up to and including the blank line ending a head. `since` is what `received` was when the
+   * request was sent: a kept-alive connection has delivered earlier responses, and ending with
+   * nothing after them is `NoResponse` too.
+   */
+  async head(since = 0): Promise<Uint8Array> {
     let buffer: Uint8Array = new Uint8Array(0);
     for (;;) {
       const chunk = await this.read();
       if (chunk === undefined) {
-        if (buffer.byteLength === 0 && this.received === 0) throw new NoResponse();
+        if (buffer.byteLength === 0 && this.received === since) throw new NoResponse();
         throw new HttpParseError("the connection ended inside a response head");
       }
       const from = buffer.byteLength - 3;
