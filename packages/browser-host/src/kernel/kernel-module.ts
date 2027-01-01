@@ -6,7 +6,7 @@ import { decodeSockaddr, encodeSockaddr, inotifyEvents } from "../../../protocol
 import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
 import { DEVICE_ERRNO, DeviceError } from "../storage-opfs/device.ts";
 import type { StorageDevice } from "../storage-opfs/device.ts";
-import { deviceImports } from "../storage-opfs/storage-module.ts";
+import { deviceImports, unsigned } from "../storage-opfs/storage-module.ts";
 import { decodeProcessImage } from "./process-image.ts";
 import type { ProcessServices } from "./process-image.ts";
 
@@ -229,7 +229,7 @@ export class KernelModule {
     this.#bytes = new Uint8Array(this.#buffer);
     this.#words = new Int32Array(this.#buffer);
     this.#view = new DataView(this.#buffer);
-    this.#replyAddress = exports.kernel_reply();
+    this.#replyAddress = unsigned(exports.kernel_reply());
     this.#panic = panic;
   }
 
@@ -245,7 +245,7 @@ export class KernelModule {
     const bytes = (ptr: number, len: number): Uint8Array<ArrayBuffer> => {
       const buffer = memory?.buffer;
       if (!(buffer instanceof ArrayBuffer)) throw new KernelModuleError("kernel memory is missing or shared");
-      return new Uint8Array(buffer, ptr, len);
+      return new Uint8Array(buffer, unsigned(ptr), len);
     };
     const panic: PanicCell = { message: undefined };
     const wallStart = wallStartNs();
@@ -324,7 +324,7 @@ export class KernelModule {
 
   /** Live heap bytes of the module. */
   get heapBytes(): number {
-    return this.#exports.kernel_heap_bytes();
+    return unsigned(this.#exports.kernel_heap_bytes());
   }
 
   /** The panic message the kernel reported before it trapped, if it did. */
@@ -338,7 +338,7 @@ export class KernelModule {
    * reply with `reply()`.
    */
   submit(task: number, slot: SlotNumber, frame: FrameView, head: number, length: number): number {
-    const address = this.#exports.kernel_request(length);
+    const address = unsigned(this.#exports.kernel_request(length));
     if (address === 0) throw new KernelModuleError(`frame of ${length} bytes exceeds the kernel's request buffer`);
     this.#refresh();
     if (head <= WORD_COPY_LIMIT && (address & 3) === 0) {
@@ -443,7 +443,7 @@ export class KernelModule {
   /** `ENOSYS` calls by syscall number, in ascending number order. */
   enosysCounts(): Map<number, number> {
     const records = this.#exports.kernel_enosys_counts();
-    const at = this.#exports.kernel_scratch();
+    const at = unsigned(this.#exports.kernel_scratch());
     const view = this.#refresh();
     const counts = new Map<number, number>();
     for (let index = 0; index < records; index += 1) {
@@ -467,7 +467,7 @@ export class KernelModule {
     const ret = this.#exports.kernel_net_take(conn, max);
     if (ret < 0) return undefined;
     const length = ret >>> 1;
-    const at = this.#exports.kernel_scratch();
+    const at = unsigned(this.#exports.kernel_scratch());
     this.#refresh();
     return { data: this.#bytes.slice(at, at + length), fin: (ret & 1) === 1 };
   }
@@ -502,7 +502,7 @@ export class KernelModule {
   /** Every TCP socket listening now. */
   listeners(): PortEvent[] {
     const records = this.#exports.kernel_listeners();
-    const at = this.#exports.kernel_scratch();
+    const at = unsigned(this.#exports.kernel_scratch());
     const view = this.#refresh();
     return Array.from({ length: records }, (_value, index) => {
       const record = at + index * LISTENER_RECORD_BYTES;
@@ -530,7 +530,7 @@ export class KernelModule {
   watchEvents(): InotifyEvent[] {
     const length = this.#exports.kernel_watch_events();
     if (length === 0) return [];
-    const at = this.#exports.kernel_scratch();
+    const at = unsigned(this.#exports.kernel_scratch());
     this.#refresh();
     return inotifyEvents(this.#bytes.slice(at, at + length));
   }
@@ -543,7 +543,7 @@ export class KernelModule {
   }
 
   #write(data: Uint8Array): void {
-    const at = this.#exports.kernel_buffer(data.byteLength);
+    const at = unsigned(this.#exports.kernel_buffer(data.byteLength));
     this.#refresh();
     this.#bytes.set(data, at);
   }

@@ -12,8 +12,9 @@ use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
 use crate::task::userns::UserNsRef;
 use crate::vfs::{
-    CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vfs, Vnode,
+    Backing, CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vfs, Vnode,
 };
+use system_storage::Limits;
 
 const MS_RDONLY: i64 = 1;
 /// `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV` and `MS_NOEXEC`, which have the values of their `ST_*`.
@@ -90,11 +91,62 @@ fn add_options(asked: &mut Asked, data: &[u8]) {
         asked.options.push((name, value));
     }
 }
-/// What the options of a tmpfs say of its root; the default is a directory anyone may use.
+/// What the options of a tmpfs say of its root and of how much it holds; the default is a
+/// directory anyone may use.
 struct Options {
     perm: u32,
     uid: Option<u32>,
     gid: Option<u32>,
+    /// Blocks and inodes; 0 is no limit.
+    blocks: Option<u64>,
+    inodes: Option<u64>,
+}
+
+impl Options {
+    /// The limits `now` with what the options say in their place.
+    fn limits(&self, now: Limits) -> Limits {
+        let of = |asked: Option<u64>, now| asked.map_or(now, |most| (most != 0).then_some(most));
+        Limits {
+            blocks: of(self.blocks, now.blocks),
+            inodes: of(self.inodes, now.inodes),
+        }
+    }
+}
+
+/// An amount as Linux `memparse` reads it, with a letter for a power of 1024, and what follows.
+fn amount(value: &[u8]) -> Result<(u64, &[u8]), Errno> {
+    let (digits, radix) = match value {
+        [b'0', b'x' | b'X', rest @ ..] => (rest, 16),
+        _ => (value, 10),
+    };
+    let end = digits
+        .iter()
+        .position(|digit| !char::from(*digit).is_digit(radix));
+    let (digits, rest) = digits.split_at(end.unwrap_or(digits.len()));
+    let text = std::str::from_utf8(digits).map_err(|_| Errno::EINVAL)?;
+    let number = u64::from_str_radix(text, radix).map_err(|_| Errno::EINVAL)?;
+    let power = |letter: &u8| {
+        b"kmgtpe"
+            .iter()
+            .position(|of| *of == letter.to_ascii_lowercase())
+    };
+    let Some(power) = rest.first().and_then(power) else {
+        return Ok((number, rest));
+    };
+    let shift = 10 * (power + 1);
+    let scaled = number << shift;
+    if scaled >> shift != number {
+        return Err(Errno::EINVAL);
+    }
+    Ok((scaled, &rest[1..]))
+}
+
+/// The same with nothing after it.
+fn whole_amount(value: &[u8]) -> Result<u64, Errno> {
+    match amount(value)? {
+        (amount, []) => Ok(amount),
+        _ => Err(Errno::EINVAL),
+    }
 }
 
 /// The number an option has, in `radix`.
@@ -103,23 +155,48 @@ fn number(value: &[u8], radix: u32) -> Result<u32, Errno> {
     u32::from_str_radix(text, radix).map_err(|_| Errno::EINVAL)
 }
 
-/// Reads the options of a tmpfs.
-fn options(asked: &Asked) -> Result<Options, Errno> {
+/// Reads the options of a tmpfs, on a machine of `memory` bytes.
+fn options(asked: &Asked, memory: u64) -> Result<Options, Errno> {
     let mut found = Options {
         perm: 0o1777,
         uid: None,
         gid: None,
+        blocks: None,
+        inodes: None,
     };
+    let block = system_storage::BLOCK;
     for (name, value) in &asked.options {
         match &name[..] {
             b"mode" => found.perm = number(value, 8)? & 0o7777,
             b"uid" => found.uid = Some(number(value, 10)?),
             b"gid" => found.gid = Some(number(value, 10)?),
-            // A size is not enforced: the filesystem takes what memory there is. The rest
-            // changes nothing a program sees here.
-            b"size" | b"nr_blocks" | b"nr_inodes" | b"huge" | b"mpol" | b"noswap" | b"rw"
-            | b"defaults" | b"noatime" | b"relatime" | b"strictatime" | b"nosuid" | b"suid"
-            | b"nodev" | b"dev" | b"noexec" | b"exec" | b"inode64" | b"inode32" => {}
+            b"size" => {
+                let bytes = match amount(value)? {
+                    (bytes, []) => bytes,
+                    (percent, b"%") => percent.saturating_mul(memory) / 100,
+                    _ => return Err(Errno::EINVAL),
+                };
+                found.blocks = Some(bytes.div_ceil(block));
+            }
+            b"nr_blocks" => {
+                let blocks = whole_amount(value)?;
+                // What does not fit in a `long` of bytes is no number of blocks.
+                if blocks > i64::MAX.cast_unsigned() {
+                    return Err(Errno::EINVAL);
+                }
+                found.blocks = Some(blocks);
+            }
+            b"nr_inodes" => {
+                let inodes = whole_amount(value)?;
+                if inodes > u64::MAX / 1024 {
+                    return Err(Errno::EINVAL);
+                }
+                found.inodes = Some(inodes);
+            }
+            // The rest changes nothing a program sees here.
+            b"huge" | b"mpol" | b"noswap" | b"rw" | b"defaults" | b"noatime" | b"relatime"
+            | b"strictatime" | b"nosuid" | b"suid" | b"nodev" | b"dev" | b"noexec" | b"exec"
+            | b"inode64" | b"inode32" => {}
             _ => return Err(Errno::EINVAL),
         }
     }
@@ -305,6 +382,13 @@ impl Cx<'_> {
         if entry.fs == Fs::Proc {
             let view = self.proc_view(self.vfs.view(id).clone(), asked)?;
             self.vfs.set_view(id, view);
+        } else if entry.fs == Fs::Memfs(Backing::Memory)
+            && let Some(now) = self.vfs.limits(id)
+        {
+            let limits = options(asked, self.host.memory_bytes())?.limits(now);
+            if limits != now {
+                self.vfs.set_limits(id, limits)?;
+            }
         } else {
             self.check_options(asked)?;
         }
@@ -315,7 +399,7 @@ impl Cx<'_> {
     /// `EINVAL` for options the type of filesystem does not have.
     pub(super) fn check_options(&self, asked: &Asked) -> Result<(), Errno> {
         match &asked.fstype[..] {
-            b"tmpfs" | b"ramfs" => options(asked).map(|_| ()),
+            b"tmpfs" | b"ramfs" => options(asked, self.host.memory_bytes()).map(|_| ()),
             b"proc" => self.proc_view(ProcView::default(), asked).map(|_| ()),
             _ => Ok(()),
         }
@@ -328,12 +412,18 @@ impl Cx<'_> {
         let proc = self.proc();
         let made = match &asked.fstype[..] {
             b"tmpfs" | b"ramfs" => {
-                let found = options(asked)?;
+                let found = options(asked, self.host.memory_bytes())?;
+                // A ramfs has no limits, and takes those options as if they were not there.
+                let limits = if asked.fstype == b"ramfs" {
+                    Limits::default()
+                } else {
+                    found.limits(self.vfs.memory.limits())
+                };
                 let (uid, gid) = (self.uid_in(found.uid)?, self.gid_in(found.gid)?);
                 let cred = self.cred();
                 let owner = (uid.unwrap_or(cred.uid), gid.unwrap_or(cred.gid));
                 let now = self.now();
-                self.vfs.tmpfs(found.perm, owner, now)
+                self.vfs.tmpfs(found.perm, owner, limits, now)
             }
             b"ext2" => self.image(asked, "ext2")?,
             b"ext3" => self.image(asked, "ext3")?,
@@ -457,6 +547,7 @@ impl Cx<'_> {
             return Err(Errno::EFBIG);
         }
         let length = usize::try_from(size).expect("no more than the most");
+        let held = self.vfs.memory.pool.hold(size).map_err(|_| Errno::ENOMEM)?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(length).map_err(|_| Errno::ENOMEM)?;
         bytes.resize(length, 0);
@@ -476,6 +567,7 @@ impl Cx<'_> {
             }
             self.vfs.stored_fs(Fs::Ext(name), Box::new(image))
         };
+        self.vfs.hold_image(made, held);
         self.vfs.set_loop(made, device);
         Ok(made)
     }

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::device::DeviceError;
+use crate::pool::Pool;
 
 /// Extended attributes: the value of each by its whole name.
 pub type Xattrs = BTreeMap<Vec<u8>, Vec<u8>>;
@@ -243,8 +244,18 @@ pub enum Seek {
 pub struct Usage {
     /// Bytes stored of regular files and symlinks, which the holes of files are not.
     pub bytes: u64,
-    /// Inodes, unlinked ones still held included.
+    /// Inodes, unlinked ones still held included. A filesystem in memory counts what takes the
+    /// room of one as one too: each name of a file after its first, and extended attributes.
     pub inodes: u64,
+}
+
+/// What a filesystem in memory holds at most; `None` is as much as there is memory for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Blocks of [`BLOCK`] bytes, of files and long symlinks.
+    pub blocks: Option<u64>,
+    /// Inodes, as [`Usage::inodes`] counts them.
+    pub inodes: Option<u64>,
 }
 
 /// What one [`FileStore::maintain`] did.
@@ -433,6 +444,42 @@ pub trait FileStore {
     /// # Errors
     /// [`Error::NotFound`], [`Error::IsDir`] for a non-file, [`Error::NoSpace`].
     fn reserve(&mut self, _ino: Ino, _off: u64, _len: u64) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// How many of `len` bytes at `off` there is room to write: fewer where the filesystem ends
+    /// before them. The device of a store that has one says so itself when it is written.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`] for a non-file.
+    fn room(&self, _ino: Ino, _off: u64, len: usize) -> Result<usize, Error> {
+        Ok(len)
+    }
+
+    /// Takes the memory for what it holds from `pool` from now on, where it holds its files in
+    /// memory.
+    fn share(&mut self, _pool: &Pool) {}
+
+    /// What it holds at most, for a store in memory.
+    fn limits(&self) -> Option<Limits> {
+        None
+    }
+
+    /// Sets what it holds at most. One that had no limit gets none, as its files were made
+    /// without being counted on Linux.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`] when it holds more already, had no such limit, or takes none.
+    fn set_limits(&mut self, _limits: Limits) -> Result<(), Error> {
+        Err(Error::Invalid)
+    }
+
+    /// The extended attributes of its files, which the kernel keeps, take `new` bytes where
+    /// they took `old`.
+    ///
+    /// # Errors
+    /// [`Error::NoSpace`] when they have no room, and nothing is noted.
+    fn note_xattrs(&mut self, _old: u64, _new: u64) -> Result<(), Error> {
         Ok(())
     }
 

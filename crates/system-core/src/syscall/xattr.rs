@@ -125,11 +125,7 @@ impl Cx<'_> {
         if !held && flags & XATTR_REPLACE != 0 {
             return Err(Errno::ENODATA);
         }
-        self.vfs
-            .xattrs
-            .entry(id)
-            .or_default()
-            .insert(name.to_vec(), value.to_vec());
+        self.vfs.set_xattr(id, name, value)?;
         self.xattr_changed(id);
         Ok(0)
     }
@@ -170,10 +166,8 @@ impl Cx<'_> {
         space(name)?;
         let id = self.vfs.canon(Self::xattr_inode(node)?);
         self.may_set_xattr(id, name)?;
-        let all = self.vfs.xattrs.get_mut(&id).ok_or(Errno::ENODATA)?;
-        all.remove(name).ok_or(Errno::ENODATA)?;
-        if all.is_empty() {
-            self.vfs.xattrs.remove(&id);
+        if !self.vfs.remove_xattr(id, name) {
+            return Err(Errno::ENODATA);
         }
         self.xattr_changed(id);
         Ok(0)

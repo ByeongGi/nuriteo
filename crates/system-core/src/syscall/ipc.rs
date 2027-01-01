@@ -27,7 +27,7 @@ use crate::task::ns::IpcNs;
 use crate::task::settings::Setting;
 use crate::task::userns::{IdKind, UserNsRef};
 use crate::task::{Cred, Pid, TaskId};
-use crate::vfs::{Follow, InodeId, SysvIpc, Vnode};
+use crate::vfs::{InodeId, SysvIpc, Vnode};
 use crate::wait::WaitKey;
 
 /// The largest segment: no more memory than that is shared between processes in all.
@@ -951,14 +951,7 @@ impl Cx<'_> {
     /// shared memory segment or of a `memfd_create`.
     pub(super) fn memory_file(&mut self, perm: u32, owner: &Cred) -> Result<InodeId, Errno> {
         let now = self.now();
-        let mut hops = 0;
-        let walker = self.walker();
-        let parent = walker.walk(self.vfs.root(), b"/dev/shm", &mut hops)?;
-        let dir = walker
-            .lookup(&parent, Follow::Yes, &mut hops)?
-            .inode()
-            .ok_or(Errno::ENOSPC)?;
-        self.vfs.tmpfile(dir, perm, owner, false, now)
+        self.vfs.tmpfile(self.vfs.shm, perm, owner, false, now)
     }
 
     pub(super) fn shmget(&mut self, a: ShmgetArgs) -> SysResult {
