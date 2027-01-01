@@ -54,16 +54,17 @@ fn low_half(flags: u64) -> u32 {
 impl Cx<'_> {
     /// `RLIMIT_NPROC`: a user whose threads already number the soft limit starts no process;
     /// root does. Linux counts the threads of the real user, as here.
-    fn may_start_a_process(&self) -> Result<(), Errno> {
+    fn may_start_a_process(&mut self) -> Result<(), Errno> {
         // A PID namespace whose init ended takes no process, which Linux says so.
         if self.proc().pid_ns_children.ended() {
             return Err(Errno::ENOMEM);
         }
         // The control group's limit holds root back too.
-        if !self.me().sched.may_start()
-            || !self.tasks.cgroup_has_room(self.pid)
-            || !self.tasks.has_room()
-        {
+        if let Some(full) = self.tasks.full_cgroup(self.pid) {
+            self.sys().refuse_task(full);
+            return Err(Errno::EAGAIN);
+        }
+        if !self.me().sched.may_start() || !self.tasks.has_room() {
             return Err(Errno::EAGAIN);
         }
         let cred = self.cred();
@@ -126,7 +127,12 @@ impl Cx<'_> {
         self.pid = caller;
         let started = prepared.and_then(|image| self.host.start_process(pid, image));
         match started {
-            Ok(()) => Ok(i64::from(pid.as_u32())),
+            Ok(()) => {
+                let parent = self.task;
+                self.sys().perf_cloned(parent, task);
+                self.sys().perf_execed(task);
+                Ok(i64::from(pid.as_u32()))
+            }
             Err(errno) => {
                 self.discard_child(task, pid);
                 Err(errno)
@@ -260,6 +266,7 @@ impl Cx<'_> {
         // The stack the vector was on is gone; the new image's runner tells of its own.
         process.auxv = std::rc::Rc::from([]);
         process.memory = None;
+        process.touched = None;
         process.locked = 0;
         process.name = Some(name);
         // The thread that goes on is named anew, as Linux `begin_new_exec` names it.
@@ -371,6 +378,7 @@ impl Cx<'_> {
         match started {
             Ok(()) => {
                 let parent = self.task;
+                self.sys().perf_cloned(parent, task);
                 self.sys().cloned(parent, task);
                 if self.tasks.trace.is_traced(task) || self.proc().maps.is_cut() {
                     self.sys().settle(pid);
@@ -385,7 +393,7 @@ impl Cx<'_> {
     }
 
     /// What the flags and the other arguments of [`Cx::fork`] say of the child itself.
-    fn birth(&self, a: &NuriteoForkArgs<'_>) -> Result<Birth, Errno> {
+    fn birth(&mut self, a: &NuriteoForkArgs<'_>) -> Result<Birth, Errno> {
         let flags = a.flags.cast_unsigned();
         let mut birth = Birth {
             signal: i32::try_from(a.signal).ok().and_then(Signal::new),
@@ -414,7 +422,13 @@ impl Cx<'_> {
             if !self.walker().permits(list, MAY_WRITE) {
                 return Err(Errno::EACCES);
             }
-            if !self.tasks.group_has_room(group) {
+            let me = crate::file::Opener {
+                cred: self.fs_cred(),
+                cgroup_ns: std::rc::Rc::clone(&self.me().ns.cgroup),
+            };
+            self.may_attach(mount, (self.proc().cgroup, group), &me)?;
+            if let Some(full) = self.tasks.full_group(group) {
+                self.sys().refuse_task(full);
                 return Err(Errno::EAGAIN);
             }
             birth.cgroup = Some(group);
@@ -486,6 +500,13 @@ impl Cx<'_> {
         let pid = self.pid;
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
+        let caller = self.task;
+        self.sys().perf_leads(caller, main);
+        // The thread that goes on has the first one's id and is otherwise the caller.
+        let me = self.me();
+        let (mask, ns) = (me.mask, me.ns.clone());
+        let (seccomp, landlock) = (me.seccomp.clone(), me.landlock.clone());
+        let (sched, slack) = (me.sched.clone(), me.slack);
         for task in self.proc().tasks.clone() {
             for parked in self.waits.cancel_task(task) {
                 for (_, pinned) in parked.state.pins {
@@ -495,13 +516,18 @@ impl Cx<'_> {
             if task != main {
                 if task != self.task {
                     self.sys().trace_ended(task, pid, ExitStatus::Exited(0));
+                    self.sys().perf_ended(task);
                 }
                 self.tasks.remove_task(task, now);
             }
         }
-        let caller = self.task;
         self.sys()
             .execed(caller, main, loaded.image.kind == ImageKind::Elf);
+        self.task = main;
+        let me = self.me_mut();
+        (me.mask, me.ns) = (mask, ns);
+        (me.seccomp, me.landlock) = (seccomp, landlock);
+        (me.sched, me.slack) = (sched, slack);
         // A new program has nothing attached, nor mapped.
         self.forget_mappings(0, u64::MAX);
         let process = self.proc_mut();
@@ -514,15 +540,19 @@ impl Cx<'_> {
         }
         self.arena_settle();
         let image = self.become_image(loaded);
+        self.sys().perf_execed(main);
+        let counted = self.host.instructions(main);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
         let entry = self.tasks.task_mut(main).expect("the main task stays");
         (entry.flagged, entry.raised, entry.asleep) = (false, false, false);
         entry.fence = None;
+        entry.cpu.instructions += counted;
+        entry.perf_plan = crate::file::perf::Plan::default();
         self.host.stop_process(pid);
         if self.host.start_process(pid, image).is_err() {
             self.sys()
                 .exit_with(pid, ExitStatus::Exited(CANNOT_RUN), Started::No);
-        } else if self.tasks.trace.is_traced(main) {
+        } else if self.tasks.trace.is_traced(main) || !self.tasks.perf.is_empty() {
             self.sys().settle(pid);
         }
         Err(Stop::Replaced)

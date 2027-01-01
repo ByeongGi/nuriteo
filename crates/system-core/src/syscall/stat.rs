@@ -6,7 +6,8 @@ use crate::abi::{
     mode, statx,
 };
 use crate::task::caps::cap;
-use crate::vfs::{AnonNode, Follow, Fs, Vnode, flag};
+use crate::task::cgroup::Owner;
+use crate::vfs::{AnonNode, Follow, Fs, ProcNode, Vnode, flag};
 
 /// Ownership and mode of a node, as `chmod` and `chown` check them.
 #[derive(Clone, Copy)]
@@ -52,7 +53,8 @@ impl Cx<'_> {
         };
         let attr = self.walker().attr_with_blocks(node);
         let mount = self.vfs.mount_entry(attr.mount);
-        let stored = mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs);
+        let stored =
+            mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs | Fs::Bpf);
         let stored = stored || mount.fs == Fs::Overlay;
         let dev = self.vfs.device(node);
         let requested = a.mask.bits();
@@ -150,7 +152,7 @@ impl Cx<'_> {
             0
         };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
-            Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue => (0, 0, 0, 0),
+            Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue | Fs::Bpf => (0, 0, 0, 0),
             Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             // The room is that of the layer that is written.
             Fs::Overlay => {
@@ -286,6 +288,11 @@ impl Cx<'_> {
             Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root) => {
                 return Err(Errno::EOPNOTSUPP);
             }
+            Vnode::Proc(_, ProcNode::Cgroup(..)) => {
+                self.vfs.require_writable_mount(node)?;
+                let attr = self.walker().attr(node);
+                (attr.uid, attr.gid, attr.perm, attr.is_dir())
+            }
             Vnode::Proc(..) => return Err(Errno::EPERM),
         };
         Ok(Meta {
@@ -347,6 +354,17 @@ impl Cx<'_> {
                 inode.uid = uid.unwrap_or(inode.uid);
                 inode.gid = gid.unwrap_or(inode.gid);
                 inode.ctime = now;
+            }
+            Vnode::Proc(_, ProcNode::Cgroup(group, file)) => {
+                let was = self.walker().attr(node);
+                let owner = Owner {
+                    uid: uid.unwrap_or(was.uid),
+                    gid: gid.unwrap_or(was.gid),
+                    perm,
+                };
+                if let Some(group) = self.tasks.cgroups.get_mut(group) {
+                    group.owners.insert(file.ordinal(), owner);
+                }
             }
             Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root)
             | Vnode::Proc(..) => {

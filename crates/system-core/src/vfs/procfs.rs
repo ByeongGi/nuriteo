@@ -79,6 +79,13 @@ enum FixedFile {
     KeyUsers,
     /// The CPUs there are, as a range.
     Cpus,
+    /// The KiB of memory for records of `perf_event_open` a user may have: Linux's number,
+    /// for tools to go by. The memory is the program's own here.
+    PerfMemory,
+    /// `unprivileged_bpf_disabled`.
+    BpfDisabled,
+    /// The number `perf_event_open` knows a source of events by.
+    EventSource(u32),
 }
 
 /// What a file under `/proc` that can be written changes.
@@ -89,6 +96,8 @@ pub(crate) enum Change {
     CorePattern,
     /// `coredump_filter` of a process.
     CoreFilter(Pid),
+    /// How soon the process ends when memory runs out.
+    OomAdj(Pid),
     LastPid,
     DropCaches,
     /// A map of the user namespace of a process, and whether `setgroups` is allowed there.
@@ -232,6 +241,22 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/sys/kernel/overflowgid", Some(FixedFile::Overflow)),
     ("/proc/sys/kernel/overflowuid", Some(FixedFile::Overflow)),
     (
+        "/proc/sys/kernel/unprivileged_bpf_disabled",
+        Some(FixedFile::BpfDisabled),
+    ),
+    (
+        "/proc/sys/kernel/perf_event_max_sample_rate",
+        Some(FixedFile::Settings(&[Setting::PerfSampleRate])),
+    ),
+    (
+        "/proc/sys/kernel/perf_event_mlock_kb",
+        Some(FixedFile::PerfMemory),
+    ),
+    (
+        "/proc/sys/kernel/perf_event_paranoid",
+        Some(FixedFile::Settings(&[Setting::PerfParanoid])),
+    ),
+    (
         "/proc/sys/kernel/pid_max",
         Some(FixedFile::Settings(&[Setting::PidMax])),
     ),
@@ -327,6 +352,19 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
     ("/proc/sysvipc/shm", Some(FixedFile::SysvIpc(SysvIpc::Shm))),
     (SYS, None),
+    ("/sys/bus", None),
+    ("/sys/bus/event_source", None),
+    ("/sys/bus/event_source/devices", None),
+    ("/sys/bus/event_source/devices/cpu", None),
+    (
+        "/sys/bus/event_source/devices/cpu/type",
+        Some(FixedFile::EventSource(4)),
+    ),
+    ("/sys/bus/event_source/devices/software", None),
+    (
+        "/sys/bus/event_source/devices/software/type",
+        Some(FixedFile::EventSource(1)),
+    ),
     ("/sys/class", None),
     (NET_AT, None),
     ("/sys/devices", None),
@@ -336,6 +374,7 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/sys/devices/system/cpu/possible", Some(FixedFile::Cpus)),
     ("/sys/devices/system/cpu/present", Some(FixedFile::Cpus)),
     ("/sys/fs", None),
+    ("/sys/fs/bpf", None),
     (CGROUP_AT, None),
 ];
 
@@ -476,6 +515,10 @@ pub(crate) enum PidNode {
     Comm,
     /// `coredump_filter`: which memory a core dump has.
     CoredumpFilter,
+    /// `oom_score`: which process ends first when its control group is out of memory.
+    OomScore,
+    /// `oom_score_adj`: what is added to that, from -1000 (never) to 1000.
+    OomScoreAdj,
     /// `timerslack_ns`: how late the timers of the main thread may be.
     Timerslack,
     /// The auxiliary vector the process's runner told of.
@@ -532,12 +575,14 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 28] = [
+const PID_ENTRIES: [(&[u8], PidNode); 30] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
     (b"comm", PidNode::Comm),
     (b"coredump_filter", PidNode::CoredumpFilter),
+    (b"oom_score", PidNode::OomScore),
+    (b"oom_score_adj", PidNode::OomScoreAdj),
     (b"cwd", PidNode::Cwd),
     (b"environ", PidNode::Environ),
     (b"exe", PidNode::Exe),
@@ -777,6 +822,7 @@ impl ProcNode {
         let fixed = match self {
             Self::Fixed(fixed) => fixed,
             Self::Pid(pid, PidNode::CoredumpFilter) => return Some(Change::CoreFilter(pid)),
+            Self::Pid(pid, PidNode::OomScoreAdj) => return Some(Change::OomAdj(pid)),
             Self::Pid(pid, PidNode::UidMap) => return Some(Change::IdMap(pid, IdKind::User)),
             Self::Pid(pid, PidNode::GidMap) => return Some(Change::IdMap(pid, IdKind::Group)),
             Self::Pid(pid, PidNode::Setgroups) => return Some(Change::Setgroups(pid)),
@@ -866,6 +912,8 @@ impl ProcNode {
                 | PidNode::Comm
                 | PidNode::Timerslack
                 | PidNode::CoredumpFilter
+                | PidNode::OomScore
+                | PidNode::OomScoreAdj
                 | PidNode::FdInfo(_)
                 | PidNode::Status
                 | PidNode::Cgroup
@@ -940,6 +988,8 @@ impl PidNode {
             Self::Timerslack => 0x102,
             Self::Mem => 0x104,
             Self::CoredumpFilter => 0x105,
+            Self::OomScore => 0x10d,
+            Self::OomScoreAdj => 0x10e,
             Self::Ns => 14,
             Self::Cgroup => 15,
             Self::UidMap => 0x10a,
@@ -1086,14 +1136,21 @@ impl Walker<'_> {
                     ..Cred::ROOT
                 }
             }),
+            ProcNode::Cgroup(group, file) => {
+                let owner = self.cg_owner(group, file);
+                Cred {
+                    uid: owner.uid,
+                    gid: owner.gid,
+                    ..Cred::ROOT
+                }
+            }
             ProcNode::Root
             | ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
             | ProcNode::Interface(..)
-            | ProcNode::Queues(_)
-            | ProcNode::Cgroup(..) => Cred::ROOT,
+            | ProcNode::Queues(_) => Cred::ROOT,
         };
         let kind = node.kind();
         let perm = match node {
@@ -1105,7 +1162,7 @@ impl Walker<'_> {
             ProcNode::Fixed(_) if node.changes() == Some(Change::DropCaches) => 0o200,
             ProcNode::Fixed(_) if node.changes().is_some() => 0o644,
             ProcNode::Fixed(_) => 0o444,
-            ProcNode::Cgroup(_, file) => file.perm(),
+            ProcNode::Cgroup(group, file) => self.cg_owner(group, file).perm,
             ProcNode::Interface(_, 0) => 0o755,
             ProcNode::Queues(_) => 0o1777,
             ProcNode::Queue(_, id) => self.queue(id).map_or(0, |(_, queue)| queue.borrow().mode),
@@ -1135,6 +1192,7 @@ impl Walker<'_> {
                 | PidNode::Mounts
                 | PidNode::MountInfo
                 | PidNode::Stat
+                | PidNode::OomScore
                 | PidNode::Statm
                 | PidNode::Comm
                 | PidNode::Timerslack
@@ -1142,7 +1200,7 @@ impl Walker<'_> {
                 | PidNode::Cgroup
                 | PidNode::Task(..),
             ) => 0o444,
-            ProcNode::Pid(_, PidNode::CoredumpFilter) => 0o644,
+            ProcNode::Pid(_, PidNode::CoredumpFilter | PidNode::OomScoreAdj) => 0o644,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
             // For those who may look into the process, whoever that is.
             ProcNode::Pid(pid, PidNode::FdInfos | PidNode::FdInfo(_))
@@ -1498,6 +1556,8 @@ impl Walker<'_> {
             | PidNode::Comm
             | PidNode::Timerslack
             | PidNode::CoredumpFilter
+            | PidNode::OomScore
+            | PidNode::OomScoreAdj
             | PidNode::Cgroup
             | PidNode::Tasks
             | PidNode::Task(..)
@@ -1593,6 +1653,13 @@ impl Walker<'_> {
                     PidNode::CoredumpFilter => {
                         format!("{:08x}\n", process.core_filter).into_bytes()
                     }
+                    PidNode::OomScore => {
+                        // As Linux shows it: of what the machine has, from 0 to 2000.
+                        let part = self.tasks.badness(process.pid, info.memory);
+                        let shown = (1000 + part).clamp(0, 2000) * 2 / 3;
+                        format!("{shown}\n").into_bytes()
+                    }
+                    PidNode::OomScoreAdj => format!("{}\n", process.oom_adj.0).into_bytes(),
                     PidNode::FdInfo(fd) => self.fdinfo(mount, pid, fd),
                     PidNode::Timerslack => {
                         // Of the main thread, as its `/proc/<pid>` is.
@@ -1684,7 +1751,7 @@ impl Walker<'_> {
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()
                 .chain([Fs::Cgroup2, Fs::Devtmpfs, Fs::Sockfs])
-                .chain([Fs::Pipefs, Fs::Mqueue, Fs::Overlay])
+                .chain([Fs::Bpf, Fs::Pipefs, Fs::Mqueue, Fs::Overlay])
                 .map(|fs| format!("nodev\t{}\n", fs.name()))
                 // The types that are on a block device.
                 .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
@@ -1694,7 +1761,14 @@ impl Walker<'_> {
             Some(FixedFile::Settings(settings)) => {
                 let values: Vec<String> = settings
                     .iter()
-                    .map(|setting| self.tasks.setting_of(self.pid, *setting).to_string())
+                    .map(|setting| {
+                        let value = self.tasks.setting_of(self.pid, *setting);
+                        if *setting == Setting::PerfParanoid {
+                            value.cast_signed().to_string()
+                        } else {
+                            value.to_string()
+                        }
+                    })
                     .collect();
                 line(&values.join("	"))
             }
@@ -1715,6 +1789,10 @@ impl Walker<'_> {
             Some(FixedFile::Version) => line(&identity::VERSION),
             Some(FixedFile::Overflow) => line(&crate::task::userns::OVERFLOW),
             Some(FixedFile::Tainted) => line(&0),
+            Some(FixedFile::PerfMemory) => line(&516),
+            // As on Linux from boot; here it stays so.
+            Some(FixedFile::BpfDisabled) => line(&2),
+            Some(FixedFile::EventSource(number)) => line(&number),
             Some(FixedFile::Cpus) if info.cpus <= 1 => b"0\n".to_vec(),
             Some(FixedFile::Cpus) => format!("0-{}\n", info.cpus - 1).into_bytes(),
         }
@@ -2281,6 +2359,9 @@ impl Walker<'_> {
         }
         if let Some(overlay) = self.vfs.overlay(id) {
             out.push_str(&overlay.shown);
+        }
+        if self.vfs.mount_ref(id).fs == super::Fs::Cgroup2 && self.tasks.cgroups.ns_delegate {
+            out.push_str(",nsdelegate");
         }
         out
     }

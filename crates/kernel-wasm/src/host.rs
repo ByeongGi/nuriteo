@@ -23,6 +23,7 @@ mod imports {
         pub(super) fn start_process(pid: u32, image: *const u8, len: usize) -> u32;
         pub(super) fn stop_process(pid: u32);
         pub(super) fn signal_pending(task: u32, pending: u32);
+        pub(super) fn instructions(task: u32) -> u64;
         pub(super) fn watch_ready();
         pub(super) fn net_connect(conn: u32, addr: *const u8, len: usize) -> u32;
         pub(super) fn net_send_ready(conn: u32);
@@ -88,6 +89,10 @@ mod imports {
     pub(super) unsafe fn stop_process(_pid: u32) {}
 
     pub(super) unsafe fn signal_pending(_task: u32, _pending: u32) {}
+
+    pub(super) unsafe fn instructions(_task: u32) -> u64 {
+        0
+    }
 
     pub(super) unsafe fn watch_ready() {}
 
@@ -185,6 +190,11 @@ impl Host for WasmHost {
     fn signal_pending(&mut self, task: TaskId, pending: bool) {
         // SAFETY: the import takes plain integers.
         unsafe { imports::signal_pending(task.as_u32(), u32::from(pending)) }
+    }
+
+    fn instructions(&self, task: TaskId) -> u64 {
+        // SAFETY: the import takes a plain integer.
+        unsafe { imports::instructions(task.as_u32()) }
     }
 
     fn watch_ready(&mut self) {

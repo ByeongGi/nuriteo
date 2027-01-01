@@ -11,7 +11,7 @@ use crate::socket::{self, net::Net};
 use crate::syscall::ipc::Ipc;
 use crate::time::ticks;
 use crate::vfs::{Owner, Vfs, Vnode};
-use crate::wait::{WaitKey, WaitQueues};
+use crate::wait::{FileId, WaitKey, WaitQueues};
 
 use super::cpu::CpuTime;
 use super::signal::{Action, DefaultAction, Handler, SigSet, Signal, info};
@@ -24,6 +24,8 @@ pub(crate) enum News {
     Output,
     /// Its lease is to be given up.
     Message,
+    /// It took the samples it was to take.
+    End,
 }
 
 /// Where a signal is sent.
@@ -252,15 +254,17 @@ impl Sys<'_> {
         }
         let tasks = self.tasks.get(pid).expect("checked live").tasks.clone();
         for task in tasks {
-            let want = self.catchable(task).is_some() || self.owes(task);
+            let counts = self.tasks.task(task).is_some_and(|entry| entry.counts);
+            let want = counts || self.catchable(task).is_some() || self.owes(task);
             // A file that is mapped was cut: the program must not run on without its runner
             // knowing, but a call that waits need not end for it.
+            let perf = self.owes_perf(pid, task);
             let cut = self
                 .tasks
                 .get(pid)
                 .is_some_and(|process| process.maps.is_cut());
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
-            let raise = want || cut || entry.fence.is_some();
+            let raise = want || cut || perf || entry.fence.is_some();
             if entry.raised != raise {
                 entry.raised = raise;
                 self.host.signal_pending(task, raise);
@@ -280,7 +284,7 @@ impl Sys<'_> {
         let Some(process) = self.tasks.live(pid) else {
             return;
         };
-        let frozen = self.tasks.cgroups.is_frozen(process.cgroup);
+        let frozen = self.tasks.cgroups.holds(process.cgroup);
         if process.frozen == frozen {
             return;
         }
@@ -527,6 +531,11 @@ impl Sys<'_> {
                 woken.extend(tasks.into_iter().map(WaitKey::Fault));
                 Vec::new()
             }
+            file::Closed::Perf(event) => {
+                event.borrow_mut().open = false;
+                self.perf_closed(&event);
+                Vec::new()
+            }
             file::Closed::Pty(pty) => {
                 self.fire(woken);
                 self.hangup(&pty);
@@ -557,6 +566,12 @@ impl Sys<'_> {
             WaitKey::Writable(id) => (id, false),
             _ => return,
         };
+        self.tell_owners(id, if reading { News::Input } else { News::Output });
+    }
+
+    /// Sends `SIGIO` for the file `id` as [`Self::wake`] does.
+    pub(crate) fn tell_owners(&mut self, id: FileId, news: News) {
+        let reading = news != News::Output;
         if self.vfs.owners.is_empty() {
             return;
         }
@@ -576,7 +591,7 @@ impl Sys<'_> {
             .cloned()
             .collect();
         for owner in owners {
-            self.tell(&owner, if reading { News::Input } else { News::Output });
+            self.tell(&owner, news);
         }
     }
 
@@ -621,6 +636,7 @@ impl Sys<'_> {
                         News::Input => (1, 0x41),
                         News::Output => (2, 0x304),
                         News::Message => (3, 0x441),
+                        News::End => (6, 0x18),
                     };
                     let mut sent = info(signal, code, 0, 0);
                     sent.si_pid = band;
@@ -740,6 +756,7 @@ impl Sys<'_> {
         let now = self.host.monotonic();
         self.waits.fire(WaitKey::Fence);
         self.forget_fault(task);
+        self.perf_ended(task);
         if self.tasks.remove_task(task, now) {
             self.exit(pid, status);
         } else if let Some(dump) = self.tasks.get(pid).and_then(|it| it.dump.as_deref()) {
@@ -800,7 +817,13 @@ impl Sys<'_> {
                 }
             }
             self.trace_ended(task, pid, status);
+            self.perf_ended(task);
             self.tasks.remove_task(task, now);
+        }
+        self.perf_unmapped(pid, 0, u64::MAX);
+        self.tasks.leave_cpu(pid, now);
+        if let Some(group) = self.tasks.get(pid).map(|process| process.cgroup) {
+            self.group_changed(group);
         }
         for inode in self.vfs.locks.release_owner(pid) {
             self.waits.fire(WaitKey::Lock(inode));

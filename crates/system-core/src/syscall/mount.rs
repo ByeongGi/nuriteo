@@ -10,6 +10,7 @@ use crate::abi::{Access, DirFd, Errno, MountArgs, statfs};
 use crate::file::fscontext::Asked;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
+use crate::task::cgroup::ROOT;
 use crate::task::userns::UserNsRef;
 use crate::vfs::{
     CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vfs, Vnode,
@@ -51,7 +52,7 @@ const UMOUNT_NOFOLLOW: i32 = 8;
 const MOST_IMAGE: u64 = 1 << 30;
 
 /// The types of filesystem there are to be mounted.
-pub(super) const TYPES: [&[u8]; 13] = [
+pub(super) const TYPES: [&[u8]; 14] = [
     b"tmpfs",
     b"ramfs",
     b"ext2",
@@ -62,10 +63,23 @@ pub(super) const TYPES: [&[u8]; 13] = [
     b"sysfs",
     b"cgroup2",
     b"mqueue",
+    b"bpf",
     b"devtmpfs",
     b"devpts",
     b"overlay",
 ];
+
+/// The mode of the root of a `bpf` filesystem.
+fn bpf_options(asked: &Asked) -> Result<u32, Errno> {
+    let mut perm = 0o1777;
+    for (name, value) in &asked.options {
+        match &name[..] {
+            b"mode" => perm = number(value, 8)? & 0o1777,
+            _ => return Err(Errno::EINVAL),
+        }
+    }
+    Ok(perm)
+}
 
 /// The `ST_*` flags of a mount made with `flags`.
 fn mount_flags(flags: i64) -> i64 {
@@ -325,6 +339,7 @@ impl Cx<'_> {
     pub(super) fn check_options(&self, asked: &Asked) -> Result<(), Errno> {
         match &asked.fstype[..] {
             b"tmpfs" | b"ramfs" => options(asked).map(|_| ()),
+            b"bpf" => bpf_options(asked).map(|_| ()),
             b"proc" => self.proc_view(ProcView::default(), asked).map(|_| ()),
             b"overlay" => super::overlay::check(asked),
             _ => Ok(()),
@@ -345,6 +360,12 @@ impl Cx<'_> {
                 let now = self.now();
                 self.vfs.tmpfs(found.perm, owner, now)
             }
+            b"bpf" => {
+                let found = bpf_options(asked)?;
+                let cred = self.cred();
+                let (owner, now) = ((cred.uid, cred.gid), self.now());
+                self.vfs.in_memory(Fs::Bpf, found, owner, now)
+            }
             b"ext2" => self.image(asked, "ext2")?,
             b"ext3" => self.image(asked, "ext3")?,
             b"ext4" => self.image(asked, "ext4")?,
@@ -360,6 +381,7 @@ impl Cx<'_> {
             b"overlay" => self.overlay(asked)?,
             b"sysfs" => self.vfs.synthesized(Fs::Sysfs, ProcNode::sys_root()),
             b"cgroup2" => {
+                self.cgroup_options(asked)?;
                 let root = ProcNode::Cgroup(self.me().ns.cgroup.root, CgFile::Dir);
                 self.vfs.synthesized(Fs::Cgroup2, root)
             }
@@ -408,6 +430,24 @@ impl Cx<'_> {
         Ok(view)
     }
 
+    /// What a mount of the control groups asks for. It is about all of them, and only the
+    /// namespace the machine began with has a say; in another the options change nothing, and
+    /// `memory_recursiveprot` is about protection nothing here needs.
+    fn cgroup_options(&mut self, asked: &Asked) -> Result<(), Errno> {
+        let mut delegate = false;
+        for (name, value) in &asked.options {
+            match (&name[..], &value[..]) {
+                (b"nsdelegate", b"") => delegate = true,
+                (b"memory_recursiveprot" | b"favordynmods", b"") => {}
+                _ => return Err(Errno::EINVAL),
+            }
+        }
+        if self.me().ns.cgroup.owner == UserNsRef::BOOT && self.me().ns.cgroup.root == ROOT {
+            self.tasks.cgroups.ns_delegate = delegate;
+        }
+        Ok(())
+    }
+
     /// Whether the caller may mount a filesystem of the type `fstype`, besides having the
     /// right to change what is mounted: one that shows a namespace takes the right over that
     /// one, and one that reads what it is given, as an image, over the machine.
@@ -418,7 +458,7 @@ impl Cx<'_> {
             b"sysfs" => spaces.net.owner.clone(),
             b"cgroup2" => spaces.cgroup.owner.clone(),
             b"mqueue" => spaces.ipc.owner.clone(),
-            b"ext2" | b"ext3" | b"ext4" | b"squashfs" | b"devtmpfs" => UserNsRef::BOOT,
+            b"ext2" | b"ext3" | b"ext4" | b"squashfs" | b"devtmpfs" | b"bpf" => UserNsRef::BOOT,
             _ => return Ok(()),
         };
         if self.cred().can_in(&of, cap::SYS_ADMIN) {

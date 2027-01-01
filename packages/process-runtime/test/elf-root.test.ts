@@ -10,6 +10,8 @@
  * - strace shows the calls of a pipeline and of a process it attaches to.
  * - gdb stops a program at a breakpoint, looks at it, changes a variable, steps, watches a
  *   variable another thread changes, attaches to a program that runs, and reads a core dump.
+ * - perf counts what a program runs and samples where it is.
+ * - bpftool loads a program clang made, which says where a control group may connect to.
  * - unshare, nsenter, ip and bubblewrap make containers: a user's own, and root's with a network.
  * - crun runs an OCI bundle, for root and for a user, and sees to one that goes on by itself.
  * - keyctl asks for keys, and the kernel has request-key make them.
@@ -33,6 +35,7 @@ import {
   KEY_PACKAGES,
   NAMESPACE_PACKAGES,
   OPENRC_PACKAGES,
+  PERF_PACKAGES,
   SQUASHFS_PACKAGES,
   TRACE_PACKAGES,
   URING_PACKAGES,
@@ -164,6 +167,69 @@ held
 "status": "stopped"
 1
 ls: /sys/fs/cgroup/two: No such file or directory
+`;
+
+/** Hands a part of the control groups to the user whose shell is in /tmp/shell, as an administrator does. */
+const DELEGATED = `G=/sys/fs/cgroup; echo "+cpu +memory +pids" > $G/cgroup.subtree_control
+while ! test -s /tmp/shell; do sleep 0.05; done; read P OWNER < /tmp/shell
+mkdir $G/user $G/user/shell; chown $OWNER $G/user $G/user/cgroup.procs $G/user/cgroup.subtree_control $G/user/shell $G/user/shell/cgroup.procs
+echo $P > $G/user/shell/cgroup.procs
+`;
+
+/** What the user does with a container there: its limits, and holding it. */
+const ROOTLESS_MANAGED = `G=/sys/fs/cgroup/user; echo $$ $(id -u) > /tmp/shell
+while test "$(cat /proc/self/cgroup)" = 0::/; do sleep 0.05; done; cat /proc/self/cgroup
+echo "+cpu +memory +pids" > $G/cgroup.subtree_control; echo 1 > $G/pids.max
+entry 'while :; do echo >> /dev/shm/n; sleep 0.05; done' false
+LIMITS='"cgroupsPath": "/user/box", "resources": { "pids": { "limit": 5 }, "memory": { "limit": 33554432 }, "cpu": { "quota": 50000, "period": 100000 } }'
+sed -i "s#\\"linux\\": {#\\"linux\\": { $LIMITS,#" config.json
+status() { $C state two | grep -o '"status": "[a-z]*"'; }
+count() { wc -l < /proc/$P/root/dev/shm/n; }
+passes() { for t in $(seq 100); do N=$(count 2> /dev/null); test "\${N:-0}" -gt "$1" && return; sleep 0.05; done; echo "stays at $1"; }
+$C create two; P=$(cat $G/box/cgroup.procs); $C start two; passes 2; status
+(cd $G/box; grep . pids.max memory.max cpu.max)
+$C pause two; status; a=$(count); sleep 0.4; test "$(count)" = "$a" && echo held
+$C resume two; passes $a; status
+$C exec two sh -c 'for i in 1 2 3 4 5 6; do sleep 1 & done; wait'; cat $G/box/pids.events
+$C kill two KILL; while test -d /proc/$P/root/dev; do sleep 0.05; done; status; $C delete two
+ls $G | grep -c box; true
+`;
+const ROOTLESS_MANAGED_OUTPUT = `0::/user/shell
+sh: can't create /sys/fs/cgroup/user/pids.max: Permission denied
+"status": "running"
+pids.max:5
+memory.max:33554432
+cpu.max:50000 100000
+"status": "paused"
+held
+"status": "running"
+sh: can't fork: Resource temporarily unavailable
+max 1
+"status": "stopped"
+0
+`;
+
+/** Limits that hold a program back: memory it may not use, and time it does not get. */
+const HELD_BACK = `cd /sys/fs/cgroup; echo "+cpu +memory +pids" > cgroup.subtree_control; mkdir mem cpu; echo 24M > mem/memory.max
+within() { sh -c 'echo $$ > '$1'/cgroup.procs; exec awk "$1"' x "$2"; echo "ends with $?"; }
+within mem 'BEGIN { print length(sprintf("%1000000s", "x")) }'
+within mem 'BEGIN { s = "x"; while (length(s) < 200000000) s = s s; print length(s) }'
+grep oom mem/memory.events; echo "10000 100000" > cpu/cpu.max
+within cpu 'BEGIN { for (i = 0; i < 300000; i++) n += i; print n }'
+awk '/^nr_throttled/ { print "throttled", ($2 > 0) } /^usage/ { used = $2 } /^nr_periods/ { print "a tenth", (used < ($2 + 2) * 20000) }' cpu/cpu.stat
+rmdir mem cpu
+`;
+const HELD_BACK_OUTPUT = `1000000
+ends with 0
+Killed
+ends with 137
+oom 1
+oom_kill 1
+oom_group_kill 0
+44999850000
+ends with 0
+a tenth 1
+throttled 1
 `;
 
 /** A user without any rights: root in a user namespace, and there over what is made in it. */
@@ -493,6 +559,13 @@ request_key: Required key not available
 : --alswrv  1000  1000 user: other:four
 `;
 
+/** A program that is three times as long in one function as in another. */
+const SAMPLED = `volatile unsigned long x;
+__attribute__((noinline)) void hot(void) { for (long i = 0; i < 90000000; i++) x += i; }
+__attribute__((noinline)) void warm(void) { for (long i = 0; i < 30000000; i++) x += i; }
+int main(void) { hot(); warm(); return 0; }
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 // No built-in programs: every program of this machine is the distribution's.
@@ -520,7 +593,8 @@ try {
     ...SQUASHFS_PACKAGES,
     ...CONTAINER_PACKAGES,
     ...KEY_PACKAGES,
-    ...WATCH_PACKAGES
+    ...WATCH_PACKAGES,
+    ...PERF_PACKAGES
   ];
   const entries = [
     ...alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path)),
@@ -835,6 +909,88 @@ gdb -nx -q -batch -p $! -ex 'print spins > 0' -ex 'set var argc=1' -ex detach 2>
     `  ok gdb breaks, steps, changes a variable, watches one in a thread and attaches (${Math.round(performance.now() - started)} ms)`
   );
 
+  // perf: what nothing here counts is said so, and the samples are where the program was.
+  started = performance.now();
+  await run(
+    machine,
+    ["sh", "-c", `cd /tmp && cat > sampled.c <<'EOF'\n${SAMPLED}EOF\ngcc -O1 -o sampled sampled.c`],
+    "/bin/sh"
+  );
+  const counts = await run(
+    machine,
+    ["sh", "-c", "cd /tmp && perf stat -x, -e instructions:u,cycles:u,task-clock,cache-misses ./sampled 2>&1"],
+    "/bin/sh"
+  );
+  const countOf = (event: string): string | undefined =>
+    counts
+      .split("\n")
+      .find((line) => line.split(",")[2] === event)
+      ?.split(",")[0];
+  // Five instructions a turn or so, and those of the dynamic linker.
+  const instructions = Number(countOf("instructions:u"));
+  assert.ok(instructions > 480_000_000 && instructions < 1_200_000_000, counts);
+  assert.equal(countOf("cycles:u"), countOf("instructions:u"));
+  assert.ok(Number(countOf("task-clock")) > 0, counts);
+  assert.equal(countOf("cache-misses"), "<not supported>", counts);
+  for (const event of ["cycles", "cpu-clock"]) {
+    const reported = await run(
+      machine,
+      [
+        "sh",
+        "-c",
+        `cd /tmp && perf record -q -F 1000 -e ${event} -o samples ./sampled 2> /dev/null && perf report -i samples --stdio 2> /dev/null; rm samples`
+      ],
+      "/bin/sh"
+    );
+    const shareOf = (name: string): number =>
+      Number(new RegExp(`^ +([\\d.]+)% +sampled +sampled +\\[\\.\\] ${name}`, "mu").exec(reported)?.[1]);
+    assert.ok(shareOf("hot") > 1.5 * shareOf("warm") && shareOf("warm") > 5, reported);
+  }
+  console.log(
+    `  ok perf stat counts instructions, and perf record finds the function a program is in most (${Math.round(performance.now() - started)} ms)`
+  );
+
+  // bpftool: a program that counts, refuses and changes where a control group connects to.
+  started = performance.now();
+  const object = await shell.openat(AT.AT_FDCWD, "/tmp/connect.o", O.O_WRONLY | O.O_CREAT | O.O_CLOEXEC, 0o644);
+  await shell.write(object, fs.readFileSync(fixtures.connect));
+  await shell.close(object);
+  const connected = await run(
+    root,
+    [
+      "sh",
+      "-c",
+      `export PATH=$PATH:/usr/sbin; group=/sys/fs/cgroup/connects pins=/sys/fs/bpf
+mkdir $group
+bpftool prog load /tmp/connect.o $pins/connected pinmaps $pins 2> /dev/null; echo loaded $?
+bpftool prog show name connected | sed -n 's/^[0-9]*: \\([a-z_]*\\) .*/\\1/p'
+bpftool cgroup attach $group connect4 pinned $pins/connected multi; echo attached $?
+(echo moved | timeout 20 nc -l -p 2222 -s 127.0.0.1) & sleep 1
+sh -c "echo 0 > $group/cgroup.procs; nc -w 10 127.0.0.1 1111 < /dev/null; nc 127.0.0.1 9 || echo refused"
+bpftool map dump pinned $pins/ports
+bpftool cgroup detach $group connect4 pinned $pins/connected; echo detached $?
+rm $pins/* /tmp/connect.o; umount $pins; umount $pins; bpftool prog show name connected; rmdir $group && echo gone`
+    ],
+    "/bin/sh"
+  );
+  for (const line of [
+    "loaded 0",
+    "cgroup_sock_addr",
+    "attached 0",
+    "moved",
+    "refused",
+    "Found 2 elements",
+    "detached 0",
+    "gone"
+  ]) {
+    assert.ok(connected.split("\n").includes(line), `${line} in ${connected}`);
+  }
+  assert.match(connected, /^key: 09 00 00 00 {2}value: 01 00 00 00/mu);
+  assert.match(connected, /^key: 57 04 00 00 {2}value: 01 00 00 00/mu);
+  console.log(
+    `  ok bpftool loads an eBPF program that says where a control group connects to (${Math.round(performance.now() - started)} ms)`
+  );
+
   // A core dump: none by the default limit, and with one what gdb reads the end from.
   started = performance.now();
   const source = await shell.openat(AT.AT_FDCWD, "/tmp/crashes.c", O.O_WRONLY | O.O_CREAT | O.O_CLOEXEC, 0o644);
@@ -1037,7 +1193,7 @@ umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; gre
   assert.equal(
     await run(root, ["sh", "-c", NEWROOT], "/bin/sh"),
     "4\n/\nproc /proc proc rw,relatime 0 0\nsys /sys sysfs rw,relatime 0 0\n" +
-      "dev /dev devtmpfs rw,relatime 0 0\ndevpts /pts devtmpfs rw,relatime 0 0\nclass\ndevices\nfs\n/bin/busybox\n0\n0\n"
+      "dev /dev devtmpfs rw,relatime 0 0\ndevpts /pts devtmpfs rw,relatime 0 0\nbus\nclass\ndevices\nfs\n/bin/busybox\n0\n0\n"
   );
   console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
 
@@ -1110,6 +1266,8 @@ grep populated job/cgroup.events; rmdir job; ls | grep -c job; grep -c "^cgroup2
       "populated 1\nsh: can't fork: Resource temporarily unavailable\npopulated 0\n0\n1\n"
   );
   console.log("  ok a control group is made with mkdir, takes a shell in, and stops the fork over pids.max");
+  assert.equal(await run(root, ["sh", "-c", HELD_BACK], "/bin/sh"), HELD_BACK_OUTPUT);
+  console.log("  ok a program over memory.max is killed, and one over cpu.max waits for its next period");
 
   // A filesystem in a file: mke2fs of e2fsprogs makes an ext4 and an ext2 image of a tree, and
   // mount puts each on a directory through a loop device, read-only, which umount frees. An
@@ -1344,10 +1502,14 @@ writes where root does: no
   await run(root, ["sh", "-c", terminalProgram], "/bin/sh");
   const managed = `B=/tmp/bundle; SPEC=\n${BUNDLE}${MANAGED}`;
   assert.equal(await run(root, ["sh", "-c", managed], "/bin/sh"), BUNDLE_OUTPUT + MANAGED_OUTPUT);
-  const rootless = `B=/tmp/mine; SPEC=--rootless\n${BUNDLE}`;
-  assert.equal(await run(machine, ["sh", "-c", rootless], "/bin/sh"), BUNDLE_OUTPUT);
+  const rootless = `B=/tmp/mine; SPEC=--rootless\n${BUNDLE}${ROOTLESS_MANAGED}`;
+  const [, unprivileged] = await Promise.all([
+    run(root, ["sh", "-c", DELEGATED], "/bin/sh"),
+    run(machine, ["sh", "-c", rootless], "/bin/sh")
+  ]);
+  assert.equal(unprivileged, BUNDLE_OUTPUT + ROOTLESS_MANAGED_OUTPUT);
   console.log(
-    `  ok crun runs a bundle for root and for a user, on a terminal too; starts, enters, pauses and ends one (${Math.round(performance.now() - started)} ms)`
+    `  ok crun runs a bundle for root and for a user, on a terminal too; starts, enters, limits, pauses and ends one (${Math.round(performance.now() - started)} ms)`
   );
 
   started = performance.now();

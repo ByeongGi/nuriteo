@@ -5,11 +5,12 @@ pub(crate) mod cgroup;
 pub(crate) mod control;
 pub(crate) mod coredump;
 pub(crate) mod cpu;
-pub(crate) mod device;
 pub(crate) mod keys;
 pub(crate) mod landlock;
 pub(crate) mod mappings;
 pub(crate) mod ns;
+mod oom;
+pub(crate) mod perf;
 pub(crate) mod ptrace;
 pub(crate) mod seccomp;
 pub(crate) mod settings;
@@ -508,7 +509,17 @@ pub(crate) struct Process {
     /// Live tasks, the main task first.
     pub(crate) tasks: Vec<TaskId>,
     pub(crate) life: Life,
-    /// Its control group is frozen: it does not go on, and who waits for it is not told.
+    /// The CPU time it had used when it came into its control group, which is not the group's.
+    pub(crate) cgroup_cpu: CpuTime,
+    /// What its runner counted to be in use when it last did, and how much was mapped then: of
+    /// a process in a group with a limit on memory.
+    pub(crate) touched: Option<(u64, u64)>,
+    /// The CPU time it had used by then.
+    pub(crate) touched_cpu: Timespec,
+    /// `oom_score_adj`, and the least it may be without the right over resources.
+    pub(crate) oom_adj: (i32, i32),
+    /// Its control group is frozen or has no time left: it does not go on, and who waits for it
+    /// is not told.
     pub(crate) frozen: bool,
     pub(crate) report: Option<JobReport>,
     pub(crate) actions: Actions,
@@ -596,6 +607,15 @@ impl Process {
     pub(crate) fn is_zombie(&self) -> bool {
         matches!(self.life, Life::Zombie(_))
     }
+
+    /// The bytes its program uses: what its runner counted, with what was mapped since, or all
+    /// that is mapped where it was not asked to count.
+    pub(crate) fn in_use(&self) -> u64 {
+        let mapped = self.memory.map_or(0, |(_, resident)| resident);
+        self.touched.map_or(mapped, |(touched, then)| {
+            (touched + mapped.saturating_sub(then)).min(mapped)
+        })
+    }
 }
 
 /// One thread of a process: its signal mask and the signals sent to it alone.
@@ -614,6 +634,8 @@ pub(crate) struct Task {
     pub(crate) altstack: StackT,
     /// Whether a call of the task was cut short for the signal it has for its runner.
     pub(crate) flagged: bool,
+    /// Its runner is to count what the program uses, and say so with `nuriteo_memory`.
+    pub(crate) counts: bool,
     /// Whether the host was told that the kernel has something for the runner.
     pub(crate) raised: bool,
     /// The first barrier of another thread that waits for this one to call the kernel.
@@ -629,6 +651,12 @@ pub(crate) struct Task {
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock layers the task restricted itself with.
     pub(crate) landlock: landlock::Domain,
+    /// What its runner was last told to do for the events that count it.
+    pub(crate) perf_plan: crate::file::perf::Plan,
+    /// An event wants to know what its runner mapped for a new program.
+    pub(crate) perf_maps: bool,
+    /// What the last `bpf` of the task has for `nuriteo_bpf_reply`.
+    pub(crate) bpf_reply: Vec<u8>,
     /// Its keyrings.
     pub(crate) keys: keys::Rings,
     /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
@@ -652,6 +680,7 @@ impl Task {
                 ..StackT::default()
             },
             flagged: false,
+            counts: false,
             raised: false,
             fence: None,
             asleep: false,
@@ -660,6 +689,9 @@ impl Task {
             slack: Slack::default(),
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
+            perf_maps: false,
+            bpf_reply: Vec::new(),
+            perf_plan: crate::file::perf::Plan::default(),
             keys: keys::Rings::default(),
             comm: None,
             ns,
@@ -735,8 +767,12 @@ pub(crate) struct Tasks {
     pid_ns: Rc<ns::PidNs>,
     /// The mount namespaces made that have not ended.
     mnt_made: Vec<(u64, std::rc::Weak<ns::MntNs>)>,
+    /// The events of `perf_event_open`.
+    pub(crate) perf: perf::Events,
     /// The tree of control groups.
     pub(crate) cgroups: cgroup::Cgroups,
+    /// The programs and maps of `bpf`.
+    pub(crate) bpf: crate::bpf::Objects,
     /// The inode number of the next namespace made.
     next_ns: u64,
     /// The number of the last barrier (`syscall/barrier.rs`).
@@ -760,6 +796,7 @@ impl Tasks {
     /// The table with only pid 1: the in-kernel init, owned by root, with no runner.
     pub(crate) fn new(init_cwd: Vnode, start: Timespec) -> Self {
         let mut tasks = Self {
+            perf: perf::Events::default(),
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             timed: BTreeSet::new(),
@@ -784,6 +821,7 @@ impl Tasks {
             pid_ns: ns::PidNs::boot(),
             mnt_made: Vec::new(),
             cgroups: cgroup::Cgroups::new(),
+            bpf: crate::bpf::Objects::default(),
             next_ns: ns::FIRST_MADE,
             fences: 0,
         };
@@ -831,6 +869,10 @@ impl Tasks {
                 children: Vec::new(),
                 tasks: Vec::new(),
                 life: Life::Running,
+                cgroup_cpu: CpuTime::default(),
+                touched: None,
+                touched_cpu: Timespec::default(),
+                oom_adj: (0, 0),
                 frozen: false,
                 report: None,
                 actions: Actions::default(),
@@ -994,7 +1036,11 @@ impl Tasks {
             children: Vec::new(),
             tasks: vec![TaskId(pid.0)],
             life: Life::Running,
-            frozen: self.cgroups.is_frozen(birth.cgroup.unwrap_or(from.cgroup)),
+            cgroup_cpu: CpuTime::default(),
+            touched: from.touched.filter(|_| child.memory == from.memory),
+            touched_cpu: Timespec::default(),
+            oom_adj: from.oom_adj,
+            frozen: self.cgroups.holds(birth.cgroup.unwrap_or(from.cgroup)),
             report: None,
             actions: child.actions,
             shared: Pending::default(),
@@ -1022,6 +1068,7 @@ impl Tasks {
         first.sched = child.sched;
         first.slack = child.slack;
         self.tasks.insert(TaskId(pid.0), first);
+        self.crowd_grew(pid);
         TaskId(pid.0)
     }
 
@@ -1039,6 +1086,7 @@ impl Tasks {
             .expect("the process exists")
             .tasks
             .push(id);
+        self.crowd_grew(pid);
         id
     }
 
@@ -1140,6 +1188,10 @@ impl Tasks {
 
     pub(crate) fn threads(&self) -> impl Iterator<Item = &Task> {
         self.tasks.values()
+    }
+
+    pub(crate) fn task_ids(&self) -> Vec<TaskId> {
+        self.tasks.keys().copied().collect()
     }
 
     /// The namespaces of the process `pid`: those its first thread is in. A process with no
@@ -1477,34 +1529,94 @@ impl Tasks {
             .sum()
     }
 
-    /// The bytes the runners hold for the programs of the group and the groups below it.
+    /// The bytes in use by the programs of the group and the groups below it, as their
+    /// runners told.
     pub(crate) fn cgroup_memory(&self, id: u32) -> u64 {
-        self.under_cgroup(id)
-            .filter_map(|process| process.memory)
-            .map(|(_, resident)| resident)
-            .sum()
+        self.under_cgroup(id).map(Process::in_use).sum()
     }
 
-    /// The CPU time of the processes now in the group and the groups below it.
+    /// The CPU time of the group and the groups below it: of what is there, for as long as it
+    /// has been, and of what was.
     pub(crate) fn cgroup_cpu(&self, id: u32, now: Timespec) -> CpuTime {
-        self.under_cgroup(id)
-            .fold(CpuTime::default(), |sum, process| {
-                sum.plus(self.cpu_time(process, now))
-            })
+        let gone = self.cgroups.gone(id);
+        let programs = self.under_cgroup(id).filter(|it| it.runs_a_program());
+        programs.fold(gone, |sum, process| {
+            sum.plus(self.cpu_time(process, now).since(process.cgroup_cpu))
+        })
     }
 
-    /// Whether the group of `pid` and every group above it has room for one more task, by
-    /// its `pids.max`.
-    pub(crate) fn cgroup_has_room(&self, pid: Pid) -> bool {
-        self.get(pid)
-            .is_none_or(|process| self.group_has_room(process.cgroup))
+    /// Leaves the CPU time `pid` used in its group with the group, as it ends or goes to another.
+    pub(crate) fn leave_cpu(&mut self, pid: Pid, now: Timespec) {
+        let Some(process) = self.get(pid) else {
+            return;
+        };
+        let used = self.cpu_time(process, now);
+        let here = if process.runs_a_program() {
+            used.since(process.cgroup_cpu)
+        } else {
+            CpuTime::default()
+        };
+        let group = process.cgroup;
+        if let Some(group) = self.cgroups.get_mut(group) {
+            group.cpu_gone = group.cpu_gone.plus(here);
+        }
+        self.get_mut(pid).expect("it was there").cgroup_cpu = used;
     }
 
-    /// Whether one more thread is within the limits of the control group and those above it.
-    pub(crate) fn group_has_room(&self, group: u32) -> bool {
-        self.cgroups.up_from(group).into_iter().all(|id| {
-            let limit = self.cgroups.get(id).and_then(|group| group.pids_max);
-            limit.is_none_or(|limit| self.cgroup_tasks(id) < limit)
+    /// The threads of the group and the groups below it that run.
+    pub(crate) fn cgroup_running(&self, id: u32) -> usize {
+        let tasks = self
+            .under_cgroup(id)
+            .filter(|process| process.runs_a_program())
+            .flat_map(|process| &process.tasks);
+        tasks
+            .filter(|task| self.task(**task).is_some_and(|task| !task.cpu.is_parked()))
+            .count()
+    }
+
+    /// Remembers how many tasks the groups `pid` is in have, if they never had as many.
+    pub(crate) fn crowd_grew(&mut self, pid: Pid) {
+        let Some(group) = self.get(pid).map(|process| process.cgroup) else {
+            return;
+        };
+        for id in self.cgroups.up_from(group) {
+            if id == cgroup::ROOT {
+                continue;
+            }
+            let tasks = self.cgroup_tasks(id);
+            if let Some(group) = self.cgroups.get_mut(id) {
+                group.pids_peak = group.pids_peak.max(tasks);
+            }
+        }
+    }
+
+    /// Whether the group `id` is a "domain threaded" one, as [`cgroup::Cgroups::is_shared`] says.
+    pub(crate) fn shares_with_processes(&self, id: u32) -> bool {
+        self.cgroups.is_shared(id, self.cgroup_has_processes(id))
+    }
+
+    /// Whether the group `id` takes no process as it is in a "domain threaded" one.
+    pub(crate) fn is_invalid_group(&self, id: u32) -> bool {
+        let above = self.cgroups.up_from(id).into_iter().skip(1);
+        above.into_iter().any(|up| self.shares_with_processes(up))
+    }
+
+    /// Whether processes are in the groups directly in `id`, or below them.
+    pub(crate) fn busy_below(&self, id: u32) -> bool {
+        self.under_cgroup(id).any(|process| process.cgroup != id)
+    }
+
+    /// The group at or above that of `pid` that has no room for one more task, by its
+    /// `pids.max`.
+    pub(crate) fn full_cgroup(&self, pid: Pid) -> Option<u32> {
+        self.full_group(self.get(pid)?.cgroup)
+    }
+
+    /// The group at or above `group` that has no room for one more task.
+    pub(crate) fn full_group(&self, group: u32) -> Option<u32> {
+        self.cgroups.up_from(group).into_iter().find(|id| {
+            let limit = self.cgroups.get(*id).and_then(|group| group.pids_max);
+            limit.is_some_and(|limit| self.cgroup_tasks(*id) >= limit)
         })
     }
 

@@ -48,6 +48,9 @@ mod uring;
 mod userfault;
 mod xattr;
 
+pub(crate) use bpf::filtered;
+pub(crate) use sockio::{packet_protocol, udp_header};
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -536,8 +539,23 @@ impl Cx<'_> {
             Syscall::NuriteoMapWrite(a) => cx.map_write(a.addr, a.data),
             Syscall::NuriteoMapPath(a) => cx.map_path(a.addr, a.buf),
             Syscall::NuriteoMapCuts(a) => cx.map_cuts(a.cuts),
+            Syscall::NuriteoPerfMap(a) => cx.perf_map(a.fd, a.addr, a.length),
+            Syscall::NuriteoPerfWork(a) => cx.perf_work(a.after, a.all != 0, a.work),
+            Syscall::NuriteoPerfTake(a) => cx.perf_take(a.addr, a.tail, a.records),
+            Syscall::NuriteoPerfMapped(a) => {
+                let task = cx.task;
+                let place = [a.addr, a.length, a.offset].map(i64::cast_unsigned);
+                cx.sys().perf_loaded(task, place, a.prot, a.path);
+                Ok(0)
+            }
+            Syscall::NuriteoPerfSample(a) => {
+                let task = cx.task;
+                cx.sys().perf_sample(task, a.pc.cast_unsigned());
+                Ok(0)
+            }
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
-            Syscall::Bpf(a) => cx.bpf(a.cmd, a.kind, a.data, a.index),
+            Syscall::Bpf(a) => cx.bpf(a.cmd, a.data, a.index),
+            Syscall::NuriteoBpfReply(a) => cx.bpf_reply(a.reply),
             Syscall::Seccomp(a) => cx
                 .seccomp(a.operation, a.flags, a.args)
                 .map(|tid| cx.pid_ret(tid)),
@@ -557,7 +575,7 @@ impl Cx<'_> {
             Syscall::NuriteoLocked(a) => cx.set_locked(a.bytes, a.more),
             Syscall::SetRobustList(a) => cx.set_robust_list(a.head, a.len),
             Syscall::GetRobustList(a) => cx.get_robust_list(a.pid, a.head, a.len),
-            Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
+            Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident, a.touched),
             Syscall::NuriteoProgram => cx.open_program(),
             Syscall::OpenTree(a) => cx.open_tree(a.dirfd, a.path.as_bytes(), a.flags, None),
             Syscall::OpenTreeAttr(a) => {
@@ -966,6 +984,12 @@ impl Cx<'_> {
             created: Cell::new(false),
             tree: Cell::new(None),
             generation: self.generation(node),
+            opener: matches!(node, Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(..))).then(|| {
+                Box::new(crate::file::Opener {
+                    cred: self.fs_cred(),
+                    cgroup_ns: Rc::clone(&self.me().ns.cgroup),
+                })
+            }),
             quiet: self.opens == Opens::ForEvent,
             kind,
         });

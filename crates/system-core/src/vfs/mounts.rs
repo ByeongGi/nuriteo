@@ -120,7 +120,7 @@ impl Vfs {
     /// The mount every path starts from.
     pub(crate) const ROOT_MOUNT: MountId = MountId(0);
 
-    fn mount_ref(&self, id: MountId) -> &Mount {
+    pub(super) fn mount_ref(&self, id: MountId) -> &Mount {
         &self.mounts[index(id)]
     }
 
@@ -192,9 +192,20 @@ impl Vfs {
 
     /// A mount of a new filesystem in memory, in no place yet: its root has mode `perm` and
     /// belongs to `uid` and `gid`.
-    pub(crate) fn tmpfs(&mut self, perm: u32, (uid, gid): (u32, u32), now: Timespec) -> MountId {
+    pub(crate) fn tmpfs(&mut self, perm: u32, owner: (u32, u32), now: Timespec) -> MountId {
+        self.in_memory(Fs::Memfs(Backing::Memory), perm, owner, now)
+    }
+
+    /// The same of the type `fs`.
+    pub(crate) fn in_memory(
+        &mut self,
+        fs: Fs,
+        perm: u32,
+        (uid, gid): (u32, u32),
+        now: Timespec,
+    ) -> MountId {
         let store = MemStore::with_root(perm, stored_time(now));
-        let mount = self.stored_fs(Fs::Memfs(Backing::Memory), Box::new(store));
+        let mount = self.stored_fs(fs, Box::new(store));
         let owner = SetAttr {
             uid: Some(uid),
             gid: Some(gid),
@@ -247,7 +258,7 @@ impl Vfs {
         store: Option<Box<dyn FileStore>>,
     ) {
         let made = match fs {
-            Fs::Memfs(_) | Fs::Devtmpfs => {
+            Fs::Memfs(_) | Fs::Devtmpfs | Fs::Bpf => {
                 let store =
                     store.unwrap_or_else(|| Box::new(MemStore::with_root(perm, stored_time(now))));
                 let mount = self.stored_fs(fs, store);
@@ -474,6 +485,14 @@ impl Vfs {
     /// one that was there.
     pub(crate) fn owner(&self, mount: MountId) -> MountId {
         self.mount_ref(mount).shares.unwrap_or(mount)
+    }
+
+    /// Whether `mount` is of the type `fs`, and it or another mount of its filesystem is still
+    /// in a place or in use.
+    pub(crate) fn stands(&self, mount: MountId, fs: Fs) -> bool {
+        self.mounts().any(|(id, entry)| {
+            self.owner(id) == mount && entry.fs == fs && (entry.ns.is_some() || entry.held > 0)
+        })
     }
 
     /// The one id of an inode, whichever mount it was reached through: what the kernel keeps

@@ -13,11 +13,11 @@ use crate::abi::{
     OpenFlags, OpenatArgs, ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec,
     UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
 };
+use crate::bpf::attached::access::MKNOD;
 use crate::file::fanotify::OPEN_EXEC;
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
-use crate::task::device::access::MKNOD;
 use crate::task::landlock::access;
 use crate::vfs::{
     AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
@@ -205,6 +205,8 @@ impl Cx<'_> {
             .unwrap_or(name.len());
         let name = &name[..end.min(crate::task::COMM_MAX)];
         self.me_mut().comm = Some(name.to_vec());
+        let task = self.task;
+        self.sys().perf_named(task, false);
         Ok(0)
     }
 
@@ -220,15 +222,26 @@ impl Cx<'_> {
     }
 
     /// `nuriteo_memory`: what the caller's runner has mapped for its program.
-    pub(super) fn set_memory(&mut self, size: i64, resident: i64) -> SysResult {
+    /// `touched` is how much of it the program uses, where the runner was asked to count that,
+    /// and negative where it was not.
+    pub(super) fn set_memory(&mut self, size: i64, resident: i64, touched: i64) -> SysResult {
         let size = u64::try_from(size).map_err(|_| Errno::EINVAL)?;
         let resident = u64::try_from(resident).map_err(|_| Errno::EINVAL)?;
         if resident > size {
             return Err(Errno::EINVAL);
         }
+        let now = self.host.monotonic();
+        let used = self.tasks.cpu_time(self.proc(), now).total;
         let process = self.proc_mut();
         process.memory = Some((size, resident));
         process.max_resident = process.max_resident.max(resident);
+        let touched = u64::try_from(touched).ok();
+        if let Some(touched) = touched {
+            process.touched = Some((touched.min(resident), resident));
+            process.touched_cpu = used;
+        }
+        let pid = self.pid;
+        self.sys().charge(pid, touched.is_some());
         Ok(0)
     }
 
@@ -315,6 +328,12 @@ impl Cx<'_> {
         let cred = self.fs_cred();
         if !created && !self.walker().permits(node, want) {
             return Err(Errno::EACCES);
+        }
+        // What is named there is got with `bpf`.
+        if attr.kind == FileType::Regular
+            && self.vfs.mount_entry(attr.mount).fs == crate::vfs::Fs::Bpf
+        {
+            return Err(Errno::EIO);
         }
         // A device is not one where the mount says there are none.
         if matches!(attr.kind, FileType::CharDev | FileType::BlockDev)
@@ -529,7 +548,8 @@ impl Cx<'_> {
         if let Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) =
             parent.dir
         {
-            return self.cgroup_mkdir(parent.dir, group, name);
+            let umask = self.proc().place.umask.get().bits();
+            return self.cgroup_mkdir(parent.dir, group, name, a.mode.bits() & 0o1777 & !umask);
         }
         parent.dir.require_creatable()?;
         self.landlock(parent.dir, None, access::MAKE_DIR)?;

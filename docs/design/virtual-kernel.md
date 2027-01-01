@@ -419,14 +419,20 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
     - 네임스페이스의 init은 핸들러를 두지 않은 신호를 받지 않는다. 같은 네임스페이스에서 보낸 `SIGKILL`과 `SIGSTOP`도 닿지 않고, 바깥에서 보낸 그 둘과 자기 잘못으로 난 신호(`SIGSEGV` 등)만 듣는다. 막아 둔 신호는 남아서 `sigtimedwait`로 받을 수 있다(BusyBox init이 그렇게 받는다). init이 끝나면 그 안의 모든 프로세스가 `SIGKILL`로 끝나고, 그 네임스페이스에서는 더 프로세스를 만들 수 없다(`ENOMEM`). 고아는 같은 네임스페이스의 subreaper나 init이 물려받는다. 안에서 부른 `reboot`는 기계가 아니라 네임스페이스를 끝낸다: init이 다시 시작이면 `SIGHUP`, 끄기면 `SIGINT`로 죽은 것으로 부모에게 보인다.
     - `/proc`은 그것을 마운트한 프로세스의 네임스페이스로 보인다. 목록과 `/proc/<n>`의 번호, `self`, `status`의 `Pid`·`PPid`·`NSpid`·`NStgid`, `stat`이 그 네임스페이스의 번호다. 안에서 자기 번호로 보려면 새로 마운트해야 하며 `unshare --mount-proc`이 그렇게 한다. 그 네임스페이스에 없는 프로세스에게 `self`는 `ENOENT`다. `unshare -p -f --mount-proc /sbin/init`으로 BusyBox init이 pid 1로 `inittab`을 돌리고 `poweroff`로 끝난다. 그 `inittab`이 OpenRC를 부르면 Alpine의 부팅 순서가 그대로 돈다: `openrc sysinit`, `boot`, `default`가 `/run`과 `/dev/shm`을 붙이고 호스트 이름을 정하고 `start-stop-daemon`으로 서비스를 띄우며, `rc-status`와 `rc-service`가 그 상태를 읽고, `openrc shutdown`이 서비스를 멈추고 남은 프로세스를 끝낸다(`elf-root.test.ts`). 커널 쪽에서 따로 맞춘 것은 없다. systemd는 돌려 보지 않았다.
 - 제어 그룹(cgroup v2, `task/cgroup.rs`, `vfs/cgroupfs.rs`, `syscall/cgroup.rs`): `/sys/fs/cgroup` 아래 디렉터리가 그룹이고 프로세스는 하나의 그룹에 있다. 부팅 때는 모두 루트 그룹에 있고 자식은 부모의 그룹에서 시작한다.
-  - `mkdir`이 그룹을 만들고 `rmdir`이 지운다(프로세스나 하위 그룹이 있으면 `EBUSY`). `cgroup.procs`에 pid를 쓰면(0은 자기 자신) 그 프로세스가 옮겨 간다. `/proc/<pid>/cgroup`은 `0::/경로`다.
-  - 파일은 `cgroup.controllers`, `cgroup.subtree_control`, `cgroup.procs`, `cgroup.threads`, `cgroup.events`, `cgroup.type`, `cgroup.freeze`, `cgroup.kill`, `pids.max`, `pids.current`, `memory.max`, `memory.current`, `cpu.max`, `cpu.stat`이다. 루트 그룹에는 Linux처럼 제한 파일이 없다.
-  - 지키는 제한은 `pids.max` 하나다. 그 그룹이나 위 그룹이 가득 차면 프로세스를 새로 만드는 호출이 root에게도 `EAGAIN`이고, 가득 찬 그룹으로 옮겨 가는 것도 `EAGAIN`이다. 호스트가 만드는 스레드는 세기만 하고 막지 않는다.
-  - `memory.max`와 `cpu.max`는 쓴 값을 그대로 돌려줄 뿐 아무것도 막지 않는다. 프로그램의 메모리는 러너의 것이고, 그룹에 시간을 덜 주는 스케줄러가 없다. `memory.current`는 러너가 알린 상주 메모리의 합이고 `cpu.stat`은 지금 그 그룹에 있는 프로세스의 CPU 시간이며, 사용자 시간과 시스템 시간을 나눠 준다.
-  - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다. 스레드 모드, 위임(일반 사용자의 그룹), v1 계층은 없다.
+  - `mkdir`이 그룹을 만들고 `rmdir`이 지운다(프로세스나 하위 그룹이 있으면 `EBUSY`). `cgroup.procs`에 pid를 쓰면(0은 자기 자신) 그 프로세스가 옮겨 간다. `/proc/<pid>/cgroup`은 `0::/경로`다. `cgroup.max.depth`와 `cgroup.max.descendants`를 넘는 `mkdir`은 `EAGAIN`이다.
+  - 컨트롤러는 `cpu`, `memory`, `pids` 셋이다. 그룹에는 부모가 `cgroup.subtree_control`로 켠 컨트롤러의 파일만 있고, 끄면 그 값은 잊힌다. 자기에게 없는 것을 켜면 `ENOENT`, 아래에서 켜 둔 것을 끄면 `EBUSY`다. 나눠 주는 그룹은 프로세스를 직접 갖지 않는다(`EBUSY`). Linux처럼 `cpu`와 `pids`만은 프로세스가 있는 그룹에서도 켤 수 있는데, 그러면 그 그룹은 `domain threaded`, 아래 그룹은 `domain invalid`가 되어 프로세스를 받지 않는다(`EOPNOTSUPP`). 스레드를 따로 옮기는 스레드 모드는 없다: `cgroup.type`에 `threaded`를 쓰면 `EOPNOTSUPP`다.
+  - 위임: 그룹과 그 파일은 만든 사용자의 것이고 `chown`과 `chmod`로 넘겨준다. 디렉터리와 `cgroup.procs`, `cgroup.subtree_control`을 받은 사용자는 그 아래에 그룹을 만들고 컨트롤러를 켠다. 프로세스를 옮기려면 두 그룹의 공통 조상의 `cgroup.procs`에도 쓸 수 있어야 하므로(`EACCES`) 바깥에서 들여오거나 내보내지 못한다. 부팅 때의 마운트는 systemd처럼 `nsdelegate`다: cgroup 네임스페이스 안에서는 그 루트 밖과 주고받지 못하고(`ENOENT`), 그 루트의 제한 파일은 root도 쓰지 못한다(`EPERM`). 처음 네임스페이스에서 이 옵션 없이 다시 붙이면 꺼진다. `cgroup.procs`에 쓰는 권한은 Linux처럼 그 파일을 연 쪽의 것으로 본다: 권한이 더 많은 프로세스가 디스크립터를 넘겨받아 대신 써도 늘지 않는다. 부팅 때 사용자에게 넘겨 둔 그룹은 없다.
+  - `pids.max`: 그 그룹이나 위 그룹이 가득 차면 프로세스와 스레드를 새로 만드는 호출이 root에게도 `EAGAIN`이고 `pids.events`에 센다. 이미 있는 프로세스를 옮겨 오는 것은 막지 않는다. `pids.peak`는 가장 많았던 수다.
+  - `cpu.max`: 한 주기에 쓸 시간을 다 쓴 그룹은 그 주기가 끝날 때까지 얼린 그룹처럼 선다(`cgroup.events`에는 나오지 않는다). 여기서 CPU 시간은 스레드가 커널에서 기다리지 않는 동안의 시간이라, 호스트가 바빠서 못 돈 시간도 쓴 것으로 친다. 스레드는 명령과 명령 사이에서 신호를 보듯 이를 보므로 조금 더 쓸 수 있고, 더 쓴 만큼은 다음 주기에서 뺀다. 여러 주기에 걸친 몫은 그래서 맞는다(`task/cgroup.rs`의 `Bandwidth`). wasm 프로그램은 다음 시스템 호출에서야 선다. `cpu.stat`은 쓴 시간(끝났거나 옮겨 간 프로세스의 것까지, 사용자 시간과 시스템 시간을 나눠서), 주기 수, 멈춘 횟수와 시간이다.
+  - `cpu.weight`와 `cpu.weight.nice`는 받아서 돌려주기만 한다. 스레드를 어디서 얼마나 돌릴지는 호스트가 정한다.
+  - `memory.max`(`task/oom.rs`): 그룹의 프로세스가 쓰는 메모리가 넘으면 `oom_score_adj`를 더해 가장 많이 쓰는 것이 `SIGKILL`로 끝난다(`memory.oom.group`이면 그룹 전체). 메모리는 러너의 것이라 커널은 페이지를 만지는 순간을 모른다. 그래서 매핑한 크기가 제한을 넘는 그룹에서만 러너에게 0이 아닌 페이지를 세게 하고(`nuriteo_sigtake`가 시키고 `nuriteo_memory`가 답한다), 센 값만 제한과 견준다. 매핑이 늘어 넘었을 수 있으면 바로, 아니면 돌고 있는 동안 0.25초마다 다시 센다. 그 사이에는 제한보다 많이 쓸 수 있다. 세는 것은 riscv64 프로그램뿐이고 wasm 프로그램은 제한으로 끝나지 않는다. 읽기만 했거나 0을 쓴 페이지는 세지 못하고, 공유 메모리는 프로세스마다 센다. 파일 내용(tmpfs 포함)과 커널이 쓰는 메모리는 세지 않으므로 `memory.stat`은 `anon`만 값이 있다.
+  - `memory.high`는 넘은 횟수만 `memory.events`에 센다. 늦추지 않는다. `memory.low`, `memory.min`, `memory.swap.max`는 받아서 돌려주기만 한다: 되찾을 페이지도 스왑도 없다.
+  - `cgroup.events`, `memory.events`, `pids.events`가 바뀌면 inotify의 `IN_MODIFY`로 안다. 이 파일들의 `poll`은 Linux와 달리 늘 준비되어 있다.
+  - 없는 것: `io`, `cpuset`, `hugetlb`, `rdma`, `misc` 컨트롤러, 압력 정보(`*.pressure`), `memory.reclaim`, `cpu.max.burst`, `cpu.idle`, `cgroup.threads`에 쓰기, v1 계층.
+  - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다.
   - `cgroup.freeze`에 1을 쓰면 그 그룹과 아래 그룹의 프로세스가 멈춘다(`Process.frozen`). 멈춘 신호(`SIGSTOP`)를 받은 프로세스와 같은 자리에서 기다리되 부모에게 알리지 않고 `SIGCONT`로 풀리지 않는다. 얼어 있는 그룹으로 옮겨 온 프로세스도 멈추고, `SIGKILL`은 듣는다. `cgroup.kill`에 1을 쓰면 그 아래가 모두 `SIGKILL`로 끝난다.
-  - 그룹이 쓸 수 있는 장치는 `bpf`로 붙인 프로그램이 정한다(`task/device.rs`, `syscall/bpf.rs`). `BPF_PROG_TYPE_CGROUP_DEVICE` 프로그램을 읽어 들여(`BPF_PROG_LOAD`) 검사하고 실제로 돌린다. 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`, `BPF_PROG_GET_FD_BY_ID`가 있다. 명령은 산술, 비교, 앞으로 가는 점프, 문맥 읽기뿐이다. 맵, 헬퍼 호출, 스택, 뒤로 가는 점프를 쓰는 프로그램은 거절하고, `bpf`의 나머지 명령은 `ENOSYS`다.
-- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만들고, 일반 사용자로는 사용자 네임스페이스 안에서 제어 그룹 없이 돈다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. crun은 컨테이너마다 세션 키링을 만든다. podman과 dockerd가 쓰는 네트워크 브리지와 netfilter는 없고, 그 둘은 돌려 보지 않았다.
+  - 그룹이 쓸 수 있는 장치와 소켓이 갈 수 있는 주소는 `bpf`로 붙인 프로그램이 정한다([eBPF](#617-ebpf)). 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때, 소켓을 만들거나 `bind`, `connect`, UDP `sendmsg`를 할 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`가 있다.
+- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만든다. 일반 사용자로는 사용자 네임스페이스 안에서 돌고, 넘겨받은 그룹이 있으면 그 아래에 그룹을 만들어 제한과 `pause`, `resume`까지 된다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. crun은 컨테이너마다 세션 키링을 만든다. podman과 dockerd가 쓰는 네트워크 브리지와 netfilter는 없고, 그 둘은 돌려 보지 않았다.
 - 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `system-storage/src/squash.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 읽기 전용으로 붙인다. ext를 읽는 범위는 다음과 같다.
   - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호다. 체크섬은 검증하지 않는다.
   - squashfs는 4.0 판만 읽는다: 슈퍼블록, inode 표, 디렉터리, 조각(fragment), 저장하지 않은 0 블록, id 표, 확장 속성, 장치와 파이프와 소켓. 압축은 gzip(`flate2`의 순수 Rust 구현인 `zlib-rs`), zstd(`ruzstd`), lz4(직접 쓴 블록 해독기)다. xz, lzma, lzo로 압축한 이미지는 `EINVAL`이다: 관리되는 작은 순수 Rust 해독기가 없다. 이미지는 아무나 만든 것일 수 있으므로 길이와 위치를 모두 확인하고, 잘못된 곳은 `EIO`나 없는 파일로 보인다.
@@ -473,9 +479,11 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 다른 디렉터리로 옮기거나 링크하는 것은 두 디렉터리 모두에 `REFER`가 있어야 한다. `REFER`는 다루지 않는 겹도 막는다. 옮긴 자리에서 어느 겹이 원래 자리보다 더 많이 허락하게 되어도 안 된다. 이 둘은 `EXDEV`이고, 만들기나 지우기 권한이 없으면 `EACCES`가 먼저다.
   - 이미 연 디스크립터는 하던 일을 계속한다. `ftruncate`만은 열 때 `TRUNCATE`가 막혀 있었으면 그 디스크립터로도 막힌다.
   - Linux와 다른 점: riscv64 실행기는 `truncate(path)`를 열고 `ftruncate`하는 것으로 하므로 `TRUNCATE`에 더해 `WRITE_FILE`도 묻게 된다. 규칙이 가리킨 파일이 지워져도 Linux는 inode를 붙들지만 여기서는 붙들지 않는다. 지워진 파일의 규칙은 아무것도 허락하지 않게 된다.
-- `perf_event_open`: 스레드 하나의 소프트웨어 카운터다(`file/perf.rs`, `syscall/perf.rs`). 커널이 스레드에 대해 아는 것만 센다. `CPU_CLOCK`과 `TASK_CLOCK`은 스레드가 돈 시간(ns), `CONTEXT_SWITCHES`는 스레드가 멈춰 기다린 횟수이고, 페이지 폴트와 이주 같은 것은 0에 머문다. `read`는 값과 읽기 형식이 청한 시간·id를 주고, `ioctl`의 `ENABLE`, `DISABLE`, `RESET`, `ID`가 된다.
-  - 하드웨어 카운터(명령 수, 캐시 미스)는 없다. 프로그램의 프로세서는 실행기 안의 에뮬레이터여서 커널이 셀 수 없다. 카운터가 없는 Linux 기계처럼 `ENOENT`다. 추적점, 중단점도 `ENOENT`다.
-  - 표본 수집(`sample_period`)은 `EOPNOTSUPP`, 그룹과 `PERF_FORMAT_GROUP`은 `EINVAL`, 모든 스레드의 카운터(pid -1)는 `EACCES`다. `inherit`는 받되 자식을 세지 않는다. 디스크립터를 `mmap`할 수 없다.
+- `perf_event_open`: 스레드가 무엇을 얼마나 했는지 세고 표본을 뽑는다(`file/perf.rs`, `task/perf.rs`, `syscall/perf.rs`, 실행기의 `elf/perf.ts`). 고치지 않은 Alpine의 `perf`로 `perf stat`, `perf record`, `perf report`가 된다(`elf-root.test.ts`).
+  - 소프트웨어 이벤트: `CPU_CLOCK`과 `TASK_CLOCK`은 스레드가 돈 시간(ns), `CONTEXT_SWITCHES`는 스레드가 멈춰 기다린 횟수다. 페이지 폴트와 이주, 정렬 폴트는 여기서 일어나지 않으므로 0에 머문다. `BPF_OUTPUT`은 `ENOENT`다.
+  - 하드웨어 이벤트: `INSTRUCTIONS`는 에뮬레이터가 돌린 명령 수다. 에뮬레이터가 시간 조각을 나누려고 이미 세던 수를 시스템 콜과 조각 끝에 채널에 적을 뿐이라 접근이나 명령마다 드는 비용은 없다. `CPU_CYCLES`는 같은 수다(`rdcycle`과 같다). 클록 수를 아는 프로세서가 없어 명령 하나를 한 클록으로 친 것이다. 캐시, 분기, 추적점, 중단점, raw 이벤트는 그것이 없는 기계처럼 `ENOENT`다. 카운터가 모자라는 일이 없어 번갈아 세지 않는다.
+  - 그룹, 모든 읽기 형식, `inherit`, `enable_on_exec`, 프로세서별 이벤트, `PERF_FLAG_FD_OUTPUT`, `PR_TASK_PERF_EVENTS_ENABLE`과 `DISABLE`이 된다. 모든 프로세스(pid -1)는 `CAP_PERFMON`이 있거나 `perf_event_paranoid`가 1보다 작아야 한다. 커널을 세려면 2보다 작아야 한다(`EACCES`). `PERF_FLAG_PID_CGROUP`은 `EOPNOTSUPP`다.
+  - 표본: 두 시계와 명령 수가 `mmap`한 고리에 `PERF_RECORD_SAMPLE`을 적는다. 커널은 프로그램의 메모리를 보지 않으므로 기록을 모아 두고 실행기가 고리에 옮긴다. 간격은 10µs나 명령 10000개보다 촘촘하지 않다. 표본에는 IP, TID, TIME, ADDR, READ, ID, CPU, PERIOD, STREAM_ID, IDENTIFIER가 담기고 `MMAP`, `MMAP2`, `COMM`, `FORK`, `EXIT` 기록이 따라간다. 호출 사슬(`perf record -g`), 레지스터, 스택, 분기 기록은 `EOPNOTSUPP`다. 실행기가 명령 몇 개를 묶어 번역하므로 IP는 묶음의 경계에 놓인다.
 
 ### 6.11 System V IPC
 
@@ -599,6 +607,43 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - **끝.** 만료되거나 취소된 키는 `/proc/sys/kernel/keys/gc_delay`초 뒤에 키링에서 빠진다. 따로 도는 것이 없어 키를 다루는 다음 호출이 뺀다. 무효로 한 키는 바로 빠진다.
 - **한도.** 사용자마다 키의 수와 바이트를 세고 `maxkeys`, `maxbytes`, `root_maxkeys`, `root_maxbytes`를 넘으면 `EDQUOT`이다. `/proc/keys`는 읽는 이가 볼 수 있는 키를, `/proc/key-users`는 사용자마다의 합을 보인다.
 - **없는 것.** 공개 키 연산(`KEYCTL_PKEY_*`)과 `KEYCTL_WATCH_KEY`는 그 기능 없이 빌드한 Linux처럼 `EOPNOTSUPP`이고 `KEYCTL_CAPABILITIES`에도 없다. `asymmetric`, `encrypted`, `trusted` 종류는 `ENODEV`다. `asymmetric`은 커널이 X.509와 RSA를 새로 가져야 하고, 그것을 쓸 모듈 서명이나 IMA가 여기 없다. `trusted`는 TPM이 지키는 키인데 TPM이 없어 지킨다고 말할 수 없다. `encrypted`는 디스크의 파일 시스템이 쓸 키를 사용자에게서 감추는 것인데 여기에는 그 키를 쓸 암호화가 없다. 규칙으로 제한하는 키링(`KEYCTL_RESTRICT_KEYRING`에 종류를 준 것)은 규칙을 가진 종류가 없어 `ENOENT`다. 아무것도 더 받지 않게 하는 제한은 있다.
+
+### 6.17 eBPF
+
+`bpf`는 프로그램을 읽어 들여 검증하고 해석기로 돌린다(`crates/system-core/src/bpf`, `syscall/bpf.rs`). JIT는 없다. 고치지 않은 Alpine의 `bpftool`과 libbpf가 clang으로 만든 오브젝트를 올리고 붙인다(`elf-root.test.ts`).
+
+**무엇을 고를지.** 이 커널에 물을 자리가 실제로 있고, 물은 답을 끝까지 지킬 수 있는 것만 있다. 반만 지키는 정책은 없는 것보다 나쁘다. 프로그램은 붙었다고 믿는데 아무것도 막지 않기 때문이다.
+
+| 프로그램 | 어디서 도나 |
+| --- | --- |
+| `SOCKET_FILTER` | UDP 소켓과 유닉스 소켓이 받는 것(`SO_ATTACH_BPF`, `SO_DETACH_BPF`, `SO_LOCK_FILTER`) |
+| `CGROUP_DEVICE` | 장치를 열고 만들 때 |
+| `CGROUP_SOCK` | 소켓을 만들 때(`INET_SOCK_CREATE`) |
+| `CGROUP_SOCK_ADDR` | `bind`, `connect`, UDP `sendmsg`(IPv4와 IPv6). 주소와 포트를 바꿀 수 있다 |
+
+맵은 `HASH`, `ARRAY`, `PERCPU_HASH`, `PERCPU_ARRAY`다. 키는 512바이트, 값은 1MiB까지이고 모든 맵을 합해 64MiB까지다(`ENOMEM`). 헬퍼는 맵의 찾기·고치기·지우기, 시각, 난수, 프로세서 번호, `get_current_uid_gid`(제어 그룹), `skb_load_bytes`(소켓)다. `BPF_MAP_FREEZE`, `BPF_OBJ_GET_INFO_BY_FD`, id로 찾기와 세기, `BPF_PROG_TEST_RUN`(소켓 필터), `/sys/fs/bpf`에 붙이는 `bpf` 파일 시스템의 핀이 있다.
+
+**없는 것과 그 답.**
+
+| 없는 것 | 답 | 까닭 |
+| --- | --- | --- |
+| `CGROUP_SKB`, XDP, tc | `EINVAL` | 이 커널에는 패킷이 없다. 연결은 바이트 큐 둘이다 |
+| TCP 소켓의 `SO_ATTACH_BPF` | `EOPNOTSUPP` | 위와 같다 |
+| kprobe, 추적점, `perf_event`, LSM, struct_ops | `EINVAL` | 프로그램이 들여다볼 Linux의 함수와 구조체가 없다 |
+| `RINGBUF` | `EINVAL` | 읽는 쪽이 `mmap`한 메모리를 커널과 함께 고친다. 커널은 프로그램의 메모리를 보지 않는다 |
+| LRU, LPM, 맵 안의 맵, `MMAPABLE` | `EINVAL` | 아직 쓰는 것을 보지 못했다 |
+| BTF, 링크(`BPF_LINK_CREATE`), 묶음 명령, 프로그램 사이의 호출 | `EINVAL` | 위의 네 종류는 이것 없이 올라간다. libbpf가 스스로 물러선다 |
+| 고전 BPF의 `SO_ATTACH_FILTER` | `ENOPROTOOPT` | 아직 없다 |
+| 다른 종류의 `BPF_PROG_TEST_RUN` | `EOPNOTSUPP` | Linux는 524(`ENOTSUPP`)다 |
+
+`unprivileged_bpf_disabled`는 2로 정해져 있다. `CAP_BPF`(또는 `CAP_SYS_ADMIN`)가 없으면 `EPERM`이고, 제어 그룹의 프로그램에는 `CAP_NET_ADMIN`도 있어야 한다.
+
+**안전.** 올리는 프로그램은 믿지 않는다. 지키는 벽은 둘이다.
+
+- 검증기(`verify.rs`)는 갈라지는 길을 모두 따라가며 레지스터마다 가질 수 있는 수의 범위와 가리키는 곳을 안다. 스택, 문맥, 맵의 값 밖을 읽거나 쓰는 것, 찾았는지 보지 않은 값, 쓰지 않은 스택을 읽는 것, 주소를 수로 내보내는 것, 끝나지 않는 고리를 거절한다. 커널의 주소를 수로 볼 수 있는 `CAP_PERFMON`의 예외는 두지 않는다. 명령은 65,536개까지, 따라가는 명령은 131,072개까지다(`E2BIG`). Linux의 백만 개보다 적어서 큰 프로그램은 Linux에서 되고 여기서 안 될 수 있다.
+- 해석기(`run.rs`)는 검증기를 믿지 않는다. 주소는 수가 아니라 어느 메모리의 몇 번째인지를 담은 값이어서 커널의 메모리를 가리킬 방법이 없다. 접근마다 경계를 다시 보고 걸음 수를 세며, 어긋나면 프로그램이 0을 돌려준 것으로 친다(패킷은 버리고 접근은 막는다).
+
+시험(`bpf/tests.rs`)은 아무렇게나 만든 프로그램 수만 개를 검증기에 넣고, 통과한 것을 돌려 해석기가 한 번도 어긋남을 만나지 않는지 본다. `threads bpf`는 맵과 거절과 소켓 필터를 실제 Linux와 견준다.
 
 ## 7. 전송
 
@@ -1252,7 +1297,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 - **환경을 고정하고 어긋나면 거부한다.** 사용자 1000:1000과 보조 그룹 없음, tmpfs 위의 작업 디렉터리, 기본값의 `net.core.{r,w}mem_{default,max}`(212992)와 `net.unix.max_dgram_qlen`(10)이다. Linux 쪽 실행기는 이 중 하나라도 다르면 대조를 거부한다(`crates/system-conformance/src/linux.rs`). 개발자와 CI가 같은 `crates/system-conformance/reference.sh`로 고정된 컨테이너(`rust:1.97.1-slim-bookworm`, podman이나 docker) 안에서 돌린다. `net.core` 값은 네트워크 네임스페이스가 호스트 값을 그대로 보이므로 CI가 호스트에서 되돌린다. 컨테이너 없이 GitHub arm64 러너에서 돌리면 ext4, 다른 uid, 보조 그룹, 늘린 소켓 버퍼 때문에 120곳이 어긋났다.
 - **대조하지 않는 것을 적어 둔다.** 깨울 수 있는 RTC가 없는 기기에서 `CLOCK_REALTIME_ALARM`의 `clock_nanosleep`은 `EOPNOTSUPP`이고 이 커널에서는 `CAP_WAKE_ALARM`이 있으면 되므로 대조하지 않는다. `kill(-1)`처럼 대조 실행이 보낼 수 없는 호출은 커널 단위 시험이 맡는다. 전송, 워커 간 경쟁, JS 실행기는 이 대조 밖이다.
 
-Linux Test Project의 시스템 콜 테스트 1350개도 돌린다(`pnpm test:ltp`). 결과와 규칙은 [Linux Test Project](ltp.md)에 있다.
+Linux Test Project의 시스템 콜, 컨테이너, 제어 그룹 테스트 1420개도 돌린다(`pnpm test:ltp`). 결과와 규칙은 [Linux Test Project](ltp.md)에 있다.
 
 셸과 코어 유틸리티도 Linux와 대조한다. `packages/process-runtime/test/conformance/generate.ts`가 `debian:bookworm-slim`의 dash, bash, GNU 도구에서 기대값을 기록하고, 시험이 커널 위의 결과와 비교한다.
 

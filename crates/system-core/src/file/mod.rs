@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use crate::abi::inotify::{IN_CLOSE_NOWRITE, IN_CLOSE_WRITE};
 use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
+use crate::bpf::Object;
 use crate::socket::SocketRef;
 use crate::vfs::fanwatch::Scope;
 use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, MountId, ProcNode, Vfs, Vnode, watch};
@@ -102,8 +103,8 @@ pub(crate) enum FileKind {
     Inotify(Rc<RefCell<inotify::Inotify>>),
     /// A fanotify group.
     Fanotify(Rc<RefCell<fanotify::Fanotify>>),
-    /// A counter `perf_event_open` made.
-    Perf(Rc<RefCell<perf::Counter>>),
+    /// An event `perf_event_open` made.
+    Perf(Rc<RefCell<perf::Event>>),
     /// An io_uring.
     Ring(Rc<RefCell<uring::Ring>>),
     /// A Landlock ruleset being filled.
@@ -111,7 +112,7 @@ pub(crate) enum FileKind {
     /// A filesystem that `fsopen` makes or `fspick` changes.
     FsContext(Rc<RefCell<fscontext::FsContext>>),
     /// A program `bpf` loaded.
-    Program(Rc<crate::task::device::Program>),
+    Bpf(crate::bpf::Object),
     /// A namespace, opened through `/proc/<pid>/ns`.
     Ns(crate::task::ns::NsFile),
     Socket(SocketRef),
@@ -144,7 +145,8 @@ impl FileKind {
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
             Self::Fanotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fanotify)),
             Self::FsContext(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fscontext)),
-            Self::Program(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Program)),
+            Self::Bpf(Object::Program(_)) => Vnode::Anon(AnonNode::Inode(AnonClass::Program)),
+            Self::Bpf(Object::Map(_)) => Vnode::Anon(AnonNode::Inode(AnonClass::BpfMap)),
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
             Self::Ns(ns) => Vnode::Anon(AnonNode::Ns(ns.kind(), ns.ino())),
             Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
@@ -180,27 +182,29 @@ impl FileKind {
             Self::Inotify(inotify) => inotify.borrow().poll(),
             Self::Fanotify(group) => group.borrow().poll(),
             Self::Ring(ring) => ring.borrow().poll(),
+            Self::Perf(event) => event.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _, opened) => pty.borrow().slave_poll(*opened),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
             Self::Epoll(_) => 0,
+            // Linux's answer for a map that has nothing to wait for.
+            Self::Bpf(Object::Map(_)) => bits::EPOLLERR,
             Self::Regular(_)
             | Self::Directory(_)
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
-            | Self::Program(_)
+            | Self::Bpf(Object::Program(_))
             | Self::Ns(_)
-            | Self::Perf(_)
             | Self::Path(_) => ALWAYS_READY,
         }
     }
 
     /// Whether epoll may watch the file; Linux refuses files without a poll operation.
     pub(crate) fn pollable(&self) -> bool {
-        self.queues().is_some() || matches!(self, Self::Epoll(_))
+        self.queues().is_some() || matches!(self, Self::Epoll(_) | Self::Bpf(Object::Map(_)))
     }
 
     /// Adds the keys that fire when the file's readiness may change.
@@ -251,6 +255,7 @@ impl FileKind {
             Self::Inotify(inotify) => Some(inotify.borrow().queues),
             Self::Fanotify(group) => Some(group.borrow().queues),
             Self::Ring(ring) => Some(ring.borrow().queues),
+            Self::Perf(event) => Some(event.borrow().queues),
             Self::Socket(sock) => Some(sock.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
@@ -261,9 +266,8 @@ impl FileKind {
             | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
-            | Self::Program(_)
+            | Self::Bpf(_)
             | Self::Ns(_)
-            | Self::Perf(_)
             | Self::Path(_) => None,
         }
     }
@@ -287,7 +291,7 @@ impl FileKind {
                 | Self::Fanotify(_)
                 | Self::Landlock(_)
                 | Self::FsContext(_)
-                | Self::Program(_)
+                | Self::Bpf(_)
                 | Self::Ns(_)
                 | Self::Perf(_)
                 | Self::Ring(_)
@@ -318,9 +322,19 @@ pub(crate) struct OpenFile {
     pub(crate) tree: Cell<Option<u64>>,
     /// For a file about a process in `/proc`, which of the processes of that id it was.
     pub(crate) generation: u32,
+    /// For a file of a control group, who opened it.
+    pub(crate) opener: Option<Box<Opener>>,
     /// It was given to a fanotify group with an event: what is done to it is no event.
     pub(crate) quiet: bool,
     pub(crate) kind: FileKind,
+}
+
+/// Who opened a file of a control group: what is written through it is done by their rights, so
+/// that one with more rights that was handed the descriptor does not lend them.
+#[derive(Debug)]
+pub(crate) struct Opener {
+    pub(crate) cred: crate::task::Cred,
+    pub(crate) cgroup_ns: Rc<crate::task::ns::CgroupNs>,
 }
 
 impl OpenFile {
@@ -352,6 +366,8 @@ pub(crate) enum Closed {
     Socket(SocketRef),
     /// A userfaultfd: the threads that wait for it must go on.
     UserFault(Rc<RefCell<userfault::UserFault>>),
+    /// An event, which goes on while it is mapped.
+    Perf(Rc<RefCell<perf::Event>>),
 }
 
 /// Drops one reference to an open file description, closing it when it was the last.
@@ -427,6 +443,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         }
         FileKind::UserFault(file) => closed = Closed::UserFault(Rc::clone(file)),
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
+        FileKind::Perf(event) => closed = Closed::Perf(Rc::clone(event)),
         // What it still runs is given up, once the call that closed it returned.
         FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),
         FileKind::FsContext(context) => match context.borrow().phase {
@@ -445,9 +462,8 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::TimerFd(_)
         | FileKind::SignalFd(_)
         | FileKind::Landlock(_)
-        | FileKind::Program(_)
+        | FileKind::Bpf(_)
         | FileKind::Ns(_)
-        | FileKind::Perf(_)
         | FileKind::PidFd(_) => {}
     }
     if file.writes.get() {

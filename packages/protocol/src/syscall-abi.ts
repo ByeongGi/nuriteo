@@ -360,7 +360,13 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_userfault_wait": 0x8026,
   "nuriteo_keyctl_get": 0x801b,
   "nuriteo_key_data": 0x801c,
-  "nuriteo_writefile": 0x8023
+  "nuriteo_writefile": 0x8023,
+  "nuriteo_perf_map": 0x8027,
+  "nuriteo_perf_work": 0x8028,
+  "nuriteo_perf_take": 0x8029,
+  "nuriteo_perf_sample": 0x802a,
+  "nuriteo_perf_mapped": 0x802b,
+  "nuriteo_bpf_reply": 0x802c
 });
 
 export const ERRNO = Object.freeze({
@@ -715,6 +721,9 @@ export const SYSCALL_FLAGS = Object.freeze({
     "PERF_EVENT_IOC_DISABLE": 9217,
     "PERF_EVENT_IOC_REFRESH": 9218,
     "PERF_EVENT_IOC_RESET": 9219,
+    "PERF_EVENT_IOC_PERIOD": 1074275332,
+    "PERF_EVENT_IOC_SET_OUTPUT": 9221,
+    "PERF_EVENT_IOC_PAUSE_OUTPUT": 1074013193,
     "PERF_EVENT_IOC_ID": 2148017159,
     "LOOP_SET_FD": 19456,
     "LOOP_CLR_FD": 19457,
@@ -991,6 +1000,7 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SO_SNDLOWAT": 19,
     "SO_RCVTIMEO": 20,
     "SO_SNDTIMEO": 21,
+    "SO_DETACH_FILTER": 27,
     "SO_ACCEPTCONN": 30,
     "SO_SNDBUFFORCE": 32,
     "SO_RCVBUFFORCE": 33,
@@ -1028,7 +1038,9 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SCM_CREDENTIALS": 2,
     "SHUT_RD": 0,
     "SHUT_WR": 1,
-    "SHUT_RDWR": 2
+    "SHUT_RDWR": 2,
+    "SO_LOCK_FILTER": 44,
+    "SO_ATTACH_BPF": 50
   }),
   "inotify": Object.freeze({
     "IN_ACCESS": 1,

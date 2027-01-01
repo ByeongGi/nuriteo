@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, Timespec, open, socket as so};
+use crate::bpf::{hook, sock, sock_addr};
 use crate::file::{FileKind, OpenFile};
 use crate::host::PortEvent;
 use crate::socket::addr::{
@@ -28,6 +29,11 @@ use crate::wait::{Resume, WaitKey};
 const TYPE_MASK: i32 = 0xf;
 /// Bytes of `struct sockaddr_nl`.
 const SOCKADDR_NL: usize = 12;
+
+/// `IPPROTO_TCP` or `IPPROTO_UDP`, which an internet socket of this kind is.
+fn transport(kind: Kind) -> u32 {
+    if kind == Kind::Stream { 6 } else { 17 }
+}
 
 impl Cx<'_> {
     /// The socket behind `fd`; other files fail with `ENOTSOCK`.
@@ -153,6 +159,18 @@ impl Cx<'_> {
 
     pub(super) fn socket(&mut self, domain: i32, ty: i32, protocol: i32) -> SysResult {
         let (domain, kind, protocol, flags) = Self::socket_args(domain, ty, protocol)?;
+        if matches!(domain, Domain::Inet | Domain::Inet6) {
+            let mut context = [0; sock::SIZE];
+            let fields = [
+                (sock::FAMILY, domain.raw()),
+                (sock::TYPE, kind.raw()),
+                (sock::PROTOCOL, transport(kind)),
+            ];
+            for (at, value) in fields {
+                context[at..][..4].copy_from_slice(&value.to_le_bytes());
+            }
+            self.ask_group(hook::SOCK_CREATE, &mut context)?;
+        }
         let sock = self.new_socket(domain, kind, protocol);
         if domain == Domain::Netlink {
             // Its port is the process, as Linux names the first such socket of one.
@@ -211,6 +229,12 @@ impl Cx<'_> {
             }
             Domain::Inet | Domain::Inet6 => {
                 let addr = bind_addr(domain, addr, sock.borrow().opts.v6only)?;
+                let hook = if domain == Domain::Inet {
+                    hook::BIND4
+                } else {
+                    hook::BIND6
+                };
+                let (addr, _) = self.ask_address(&sock, hook, addr)?;
                 let any = addr.ip().is_unspecified() || mapped_any(addr.ip());
                 if !any && !sock.borrow().ns.has(canonical(addr).ip()) {
                     return Err(Errno::EADDRNOTAVAIL);
@@ -220,6 +244,69 @@ impl Cx<'_> {
                 Ok(0)
             }
         }
+    }
+
+    /// Asks the programs of the caller's control group where `connect` goes.
+    fn ask_connect(&mut self, sock: &SocketRef, dest: SocketAddr) -> Result<SocketAddr, Errno> {
+        let hook = if sock.borrow().domain == Domain::Inet {
+            hook::CONNECT4
+        } else {
+            hook::CONNECT6
+        };
+        Ok(self.ask_address(sock, hook, dest)?.0)
+    }
+
+    /// Asks the programs of the caller's control group about an address it binds, connects or
+    /// sends to: the address they make of it, and what they said together.
+    ///
+    /// # Errors
+    /// `EPERM` when one says no.
+    pub(super) fn ask_address(
+        &mut self,
+        sock: &SocketRef,
+        hook: u32,
+        addr: SocketAddr,
+    ) -> Result<(SocketAddr, u32), Errno> {
+        let mut context = [0; sock_addr::SIZE];
+        let four = matches!(hook, hook::BIND4 | hook::CONNECT4 | hook::SENDMSG4);
+        let asked = if four { canonical(addr) } else { addr };
+        {
+            let s = sock.borrow();
+            let family = if four { Domain::Inet } else { Domain::Inet6 };
+            let fields = [
+                (sock_addr::USER_FAMILY, family.raw()),
+                (sock_addr::PORT, u32::from(asked.port().to_be())),
+                (sock_addr::FAMILY, s.domain.raw()),
+                (sock_addr::TYPE, s.kind.raw()),
+                (sock_addr::PROTOCOL, transport(s.kind)),
+            ];
+            for (at, value) in fields {
+                context[at..][..4].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        // Addresses are in the order of the network, as in a packet.
+        match asked.ip() {
+            IpAddr::V4(ip) => context[sock_addr::IP4..][..4].copy_from_slice(&ip.octets()),
+            IpAddr::V6(ip) => context[sock_addr::IP6..][..16].copy_from_slice(&ip.octets()),
+        }
+        let Some(said) = self.ask_group(hook, &mut context)? else {
+            return Ok((addr, 0));
+        };
+        let port = &context[sock_addr::PORT..][..2];
+        let port = u16::from_be_bytes(port.try_into().expect("2 bytes"));
+        if four {
+            let ip: [u8; 4] = context[sock_addr::IP4..][..4].try_into().expect("4 bytes");
+            let ip = Ipv4Addr::from(ip);
+            let ip = match addr.ip() {
+                IpAddr::V4(_) => IpAddr::V4(ip),
+                IpAddr::V6(_) => IpAddr::V6(ip.to_ipv6_mapped()),
+            };
+            return Ok((SocketAddr::new(ip, port), said));
+        }
+        let ip: [u8; 16] = context[sock_addr::IP6..][..16]
+            .try_into()
+            .expect("16 bytes");
+        Ok((SocketAddr::new(IpAddr::from(ip), port), said))
     }
 
     /// Binds an IP socket; an unbound or listening socket fails with `EINVAL`.
@@ -518,6 +605,7 @@ impl Cx<'_> {
         }
         let domain = sock.borrow().domain;
         let dest = connect_addr(domain, addr, sock.borrow().opts.v6only)?;
+        let dest = self.ask_connect(sock, dest)?;
         let dest = loopback_default(dest);
         let from = Rc::clone(&sock.borrow().ns);
         let (ns, source) = match from.route(canonical(dest).ip())? {
@@ -671,7 +759,8 @@ impl Cx<'_> {
 
     fn connect_udp(&mut self, sock: &SocketRef, addr: &[u8]) -> SysResult {
         let domain = sock.borrow().domain;
-        let dest = loopback_default(connect_addr(domain, addr, sock.borrow().opts.v6only)?);
+        let dest = connect_addr(domain, addr, sock.borrow().opts.v6only)?;
+        let dest = loopback_default(self.ask_connect(sock, dest)?);
         let ns = Rc::clone(&sock.borrow().ns);
         let source = match ns.route(canonical(dest).ip())? {
             Route::Here(source) | Route::There(_, source) => source,

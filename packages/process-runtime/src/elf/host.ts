@@ -25,9 +25,10 @@ import type { CallResult } from "../../../protocol/src/kernel-channel/client-slo
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
 import { syncSys } from "../../../protocol/src/sys/index.ts";
 import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
-import { fork, type ChildAsked } from "./fork.ts";
+import { dirty, fork, type ChildAsked } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
+import { Perf, mapRecords } from "./perf.ts";
 import { MAPPED, changedFiles, filesOf, forgetFiles, noteFile, pathOf, tellMapped } from "./files.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { GUARD, KIND, PROT, RIGHT } from "./rights.ts";
@@ -302,7 +303,7 @@ const SIGINFO_SIZE = 128;
 const UC = { stack: 16, sigmask: 40, regs: 176, fp: 432, size: 960 } as const;
 const FRAME_SIZE = SIGINFO_SIZE + UC.size;
 /** What the handler says when `nuriteo_sigtake` has no signal. */
-const OWED = { trace: 1, cut: 2 } as const;
+const OWED = { trace: 1, cut: 2, count: 4, perf: 8 } as const;
 /** `nuriteo_sigtake`'s reply: the handler, its flags and the mask to restore, then the siginfo. */
 const TAKEN = { handler: 0, flags: 8, mask: 16, info: 32, size: 160 } as const;
 
@@ -337,6 +338,9 @@ const IOCTL_SHAPES = [
   ["PERF_EVENT_IOC_DISABLE", "value", 0],
   ["PERF_EVENT_IOC_REFRESH", "value", 0],
   ["PERF_EVENT_IOC_RESET", "value", 0],
+  ["PERF_EVENT_IOC_PERIOD", "in", 8],
+  ["PERF_EVENT_IOC_SET_OUTPUT", "value", 0],
+  ["PERF_EVENT_IOC_PAUSE_OUTPUT", "value", 0],
   ["PERF_EVENT_IOC_ID", "out", 8],
   ["LOOP_SET_FD", "value", 0],
   ["LOOP_CLR_FD", "none", 0],
@@ -469,6 +473,8 @@ export class ElfHost {
   readonly window: Window;
   /** What this thread tells the kernel while it is traced. */
   readonly tracing: Tracing;
+  /** What this thread does for the events of `perf_event_open`. */
+  readonly perf: Perf;
   /** How the call that is to be made again was cut short, or 0. */
   #restart = 0;
   /** The milliseconds a sleep or a futex wait that was cut short had left, for when it is made again. */
@@ -511,6 +517,7 @@ export class ElfHost {
     this.sys = syncSys(process.raw);
     this.window = new Window(process.arena, this);
     this.tracing = new Tracing(this);
+    this.perf = new Perf(this);
   }
 
   get altstack(): { readonly sp: number; readonly size: number; readonly disabled: boolean } {
@@ -958,7 +965,22 @@ export class ElfHost {
     const usage = this.space.usage;
     if (Math.abs(usage[0] - this.#told[0]) < MEMORY_STEP && Math.abs(usage[1] - this.#told[1]) < MEMORY_STEP) return;
     this.#told = usage;
-    this.invoke(NR.nuriteo_memory, [usage[0], usage[1]]);
+    this.invoke(NR.nuriteo_memory, [usage[0], usage[1], NOT_COUNTED]);
+  }
+
+  /**
+   * Tells the kernel how much of that the program uses, for the limit of its control group: the
+   * pages that hold something. One that was only read, or written with zeros, looks as if it
+   * had not been touched, and is not counted.
+   */
+  #countMemory(): void {
+    let touched = 0;
+    for (const [start, end, reserved] of this.space.mapped) {
+      if (reserved) continue;
+      for (const [from, to] of dirty(this.machine.bytes, start, end)) touched += to - from;
+    }
+    this.#told = this.space.usage;
+    this.invoke(NR.nuriteo_memory, [this.#told[0], this.#told[1], touched]);
   }
 
   /** Says once, when the program asked to be told, that it made call `nr`, which the kernel lacks. */
@@ -1130,8 +1152,8 @@ export class ElfHost {
         const reply = result.outputs[0];
         if (reply === undefined) return 0;
         const head = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
-        // No signal, but a tracer or someone who reads this memory waits for the thread, or a
-        // file that is mapped was made shorter.
+        // No signal, but a tracer or someone who reads this memory waits for the thread, a file
+        // that is mapped was made shorter, or the kernel asks what the program uses.
         if (result.value === 0) owed = Number(head.getBigUint64(TAKEN.handler, true));
         if (result.value <= 0) return 0;
         const handler = head.getBigUint64(TAKEN.handler, true);
@@ -1174,7 +1196,9 @@ export class ElfHost {
       else if (signal !== 0) taken += 1;
       else if (owed === 0) return taken;
       if ((owed & OWED.cut) !== 0) loseFiles(this);
+      if ((owed & OWED.perf) !== 0) this.perf.work();
       if ((owed & OWED.trace) !== 0) this.tracing.active = true;
+      if ((owed & OWED.count) !== 0) this.#countMemory();
     }
   }
 
@@ -2894,6 +2918,10 @@ function mapMemory(host: ElfHost): number {
     const ring = mapRing(host, fd, offset, length);
     if (ring !== undefined) return ring;
   }
+  if (access === O.O_RDWR && !fixed && sharing && offset === 0) {
+    const records = mapRecords(host, fd, length, prot & PROT.all);
+    if (records !== undefined) return records;
+  }
   // A memfd sealed against writing is not mapped shared for writing either.
   const sealed = !anonymous && sharing && access === O.O_RDWR && writeSealed(host, fd);
   if (sealed && writes) return -ERRNO.EPERM;
@@ -2942,11 +2970,12 @@ function mapMemory(host: ElfHost): number {
   if (!anonymous) {
     const start = at;
     const load = (addr: number): void => void loadMapped(host, addr, length);
+    const runs = (prot & PROT.exec) === 0 ? 0 : MAPPED.runs;
     let there: number | undefined;
     try {
       if (shared) there = mapShared(host, fd, offset, start, length, load);
       else {
-        there = tellMapped(host, fd, offset, start, length, sharing ? MAPPED.readOnly : MAPPED.private);
+        there = tellMapped(host, fd, offset, start, length, (sharing ? MAPPED.readOnly : MAPPED.private) + runs);
         if (there === undefined) {
           const read = loadFile(host, fd, offset, start, length);
           // A device has no end, and what Linux does with one that does is its own affair.
@@ -3594,13 +3623,23 @@ function ppoll(host: ElfHost): number | undefined {
     const limit = host.filled(NR.prlimit64, [0, RLIMIT_NOFILE, 0, output(16)]);
     if (BigInt(count) > new DataView(limit.buffer).getBigUint64(0, true)) return -ERRNO.EINVAL;
   }
+  host.perf.look();
   return pollAll(host);
+}
+
+/** A call that waits for descriptors, before which the kernel learns what was read of the memory for records. */
+function looked(call: Call): Call {
+  return (host) => {
+    host.perf.look();
+    return call(host);
+  };
 }
 
 /** `pselect6` as the `ppoll` it is: the kernel has only the latter. */
 function pselect(host: ElfHost): number {
   const count = host.int(0);
   if (count < 0 || count > FD_SETSIZE) return -ERRNO.EINVAL;
+  host.perf.look();
   const sets = [host.ptr(1), host.ptr(2), host.ptr(3)];
   const events = [POLLIN, POLLOUT, POLLPRI];
   const width = Math.ceil(count / 64) * 8;
@@ -3851,6 +3890,8 @@ function perfEventOpen(host: ElfHost): number {
 /** The calls that change how much is mapped, and the change the kernel is told of. */
 const MEMORY_CALLS: ReadonlySet<number> = new Set([NR.brk, NR.mmap, NR.munmap, NR.mremap, NR.mprotect]);
 const MEMORY_STEP = 64 * 1024;
+/** What is said to be used when that was not counted. */
+const NOT_COUNTED = -1;
 
 /** The longest `struct landlock_ruleset_attr` taken: a page, as Linux takes. */
 const LANDLOCK_ATTR_MAX = 4096;
@@ -4159,44 +4200,179 @@ function listmount(host: ElfHost): number {
   return ids.length / 8;
 }
 
-/** What `bpf` is asked, and how much of `union bpf_attr` is looked at and may be given. */
-const BPF = { load: 5, query: 16, words: 20, attr: 48, longest: 1 << 16 } as const;
+/**
+ * The commands of `bpf` that have something to read or write besides the attributes, and how
+ * much of `union bpf_attr` the kernel has: all of it that there is.
+ */
+const BPF = {
+  lookup: 1,
+  update: 2,
+  delete: 3,
+  nextKey: 4,
+  load: 5,
+  pin: 6,
+  get: 7,
+  testRun: 10,
+  nextProgram: 11,
+  nextMap: 12,
+  info: 15,
+  query: 16,
+  take: 21,
+  attr: 160,
+  license: 128,
+  longest: 1 << 16,
+  insn: 8
+} as const;
+/** The lengths and the addresses in `struct bpf_prog_info` that are the caller's to give. */
+const BPF_PROG_INFO = { bytes: 232, xlatedLength: 20, xlated: 32, maps: 52, mapIds: 56 } as const;
+/** The most a test run may be given, as on Linux: a page less what the kernel has around it. */
+const BPF_PACKET = PAGE - 320 - 256;
+const BPF_CHUNK = 64 * 1024;
+
+/** What the last `bpf` had to say. */
+function bpfReply(host: ElfHost): Uint8Array {
+  let reply = new Uint8Array(0);
+  for (;;) {
+    const part = host.sys.nuriteo_bpf_reply(BPF_CHUNK);
+    const longer = new Uint8Array(reply.byteLength + part.byteLength);
+    longer.set(reply);
+    longer.set(part, reply.byteLength);
+    reply = longer;
+    if (part.byteLength < BPF_CHUNK) return reply;
+  }
+}
 
 /**
- * `bpf(cmd, attr, size)`. The kernel has a program's instructions, or the first words of the
- * attributes; the ids `BPF_PROG_QUERY` finds are written where the attributes say.
+ * `bpf(cmd, attr, size)`. The kernel has the attributes and, behind them, what they point to;
+ * what it has to say besides a number is got after it and written where they say.
  */
 function bpf(host: ElfHost): number {
   const [cmd, addr, size] = [host.uint(0), host.ptr(1), host.uint(2)];
   if (size > PAGE) return fail(ERRNO.E2BIG);
   const given = host.span(addr, size);
-  const bytes = new Uint8Array(Math.max(size, BPF.attr));
-  bytes.set(given);
+  // Of a later version, and asks for something.
+  if (given.subarray(BPF.attr).some((byte) => byte !== 0)) return fail(ERRNO.E2BIG);
+  const bytes = new Uint8Array(BPF.attr);
+  bytes.set(given.subarray(0, BPF.attr));
   const attr = new DataView(bytes.buffer);
   const word = (at: number): number => attr.getUint32(at, true);
   const pointer = (at: number): number => host.address(attr.getBigUint64(at, true));
-  if (cmd === BPF.load) {
-    const count = word(4);
-    const allowed = count > 0 && count <= BPF.longest;
-    const insns = allowed ? host.span(pointer(8), count * 8) : new Uint8Array(0);
-    return host.invoke(NR.bpf, [cmd, word(0), input(insns), insns.length, 0]);
+  const ask = (more?: Uint8Array, index = 0): number => {
+    const data = new Uint8Array(BPF.attr + (more?.byteLength ?? 0));
+    data.set(bytes);
+    if (more !== undefined) data.set(more, BPF.attr);
+    return host.invoke(NR.bpf, [cmd, input(data), data.length, index]);
+  };
+  const tell = (at: number, value: number): void => {
+    if (size >= at + 4) host.fields(addr + at, 4).setUint32(0, value, true);
+  };
+  switch (cmd) {
+    case BPF.lookup:
+    case BPF.update:
+    case BPF.delete:
+    case BPF.nextKey:
+    case BPF.take: {
+      const sizes = ask(undefined, 1);
+      const [key, value] = [sizes % 65536, Math.floor(sizes / 65536)];
+      const element = new Uint8Array(key + (cmd === BPF.update ? value : 0));
+      const first = cmd === BPF.nextKey && pointer(8) === 0;
+      if (!first) element.set(host.span(pointer(8), key));
+      if (cmd === BPF.update) element.set(host.span(pointer(16), value), key);
+      const result = ask(first ? undefined : element);
+      if (cmd !== BPF.update && cmd !== BPF.delete) host.put(pointer(16), bpfReply(host));
+      return result;
+    }
+    case BPF.load: {
+      const count = word(4);
+      if (count === 0 || count > BPF.longest) return fail(ERRNO.E2BIG);
+      const program = new Uint8Array(BPF.license + count * BPF.insn);
+      if (pointer(16) === 0) return fail(ERRNO.EFAULT);
+      program.set(host.cstring(pointer(16)).subarray(0, BPF.license - 1));
+      program.set(host.span(pointer(8), count * BPF.insn), BPF.license);
+      try {
+        return ask(program);
+      } finally {
+        // The log of the verifier, which above all says why not.
+        if (word(24) !== 0) host.put(pointer(32), bpfReply(host));
+      }
+    }
+    case BPF.pin:
+    case BPF.get:
+      return ask(host.cstring(pointer(0)).slice(0, -1));
+    case BPF.testRun: {
+      const [length, data, out] = [word(8), pointer(16), pointer(24)];
+      if (length > BPF_PACKET) return fail(ERRNO.EINVAL);
+      ask(host.span(data, length));
+      const reply = bpfReply(host);
+      const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+      const packet = reply.subarray(8);
+      const room = word(12);
+      // No room given is that there is enough.
+      const fits = room === 0 || packet.byteLength <= room;
+      if (out !== 0) host.put(out, packet.subarray(0, fits ? undefined : room));
+      tell(4, view.getUint32(0, true));
+      tell(12, packet.byteLength);
+      tell(36, view.getUint32(4, true));
+      return fits || out === 0 ? 0 : fail(ERRNO.ENOSPC);
+    }
+    case BPF.nextProgram:
+    case BPF.nextMap: {
+      tell(4, ask());
+      return 0;
+    }
+    case BPF.info: {
+      ask();
+      return bpfInfo(host, bpfReply(host), { addr: pointer(8), room: word(4), tell });
+    }
+    case BPF.query: {
+      const result = ask();
+      const [found, room, ids] = [result % 2 ** 32, word(24), pointer(16)];
+      tell(12, Math.floor(result / 2 ** 32));
+      tell(24, found);
+      if (room === 0 || ids === 0 || found === 0) return 0;
+      const told = Math.min(room, found);
+      for (let index = 0; index < told; index += 1) {
+        host.fields(ids + index * 4, 4).setUint32(0, ask(undefined, index + 1), true);
+      }
+      return found > room ? fail(ERRNO.ENOSPC) : 0;
+    }
+    default:
+      return ask();
   }
-  const words = bytes.subarray(0, BPF.words);
-  const ask = (index: number): number => host.invoke(NR.bpf, [cmd, 0, input(words), words.length, index]);
-  const result = ask(0);
-  if (cmd !== BPF.query || result < 0) return result;
-  const found = result % 2 ** 32;
-  const room = word(24);
-  const ids = pointer(16);
-  const back = host.fields(addr, size);
-  if (size >= 16) back.setUint32(12, Math.floor(result / 2 ** 32), true);
-  if (size >= 28) back.setUint32(24, found, true);
-  if (room === 0 || ids === 0 || found === 0) return 0;
-  const told = Math.min(room, found);
-  for (let index = 0; index < told; index += 1) {
-    host.fields(ids + index * 4, 4).setUint32(0, ask(index + 1), true);
+}
+
+/** `BPF_OBJ_GET_INFO_BY_FD`: a struct, and for a program what the caller gave room for. */
+function bpfInfo(
+  host: ElfHost,
+  reply: Uint8Array,
+  to: { readonly addr: number; readonly room: number; readonly tell: (at: number, value: number) => void }
+): number {
+  const given = host.span(to.addr, to.room).slice();
+  const whole = reply.byteLength >= BPF_PROG_INFO.bytes;
+  const info = reply.slice(0, whole ? BPF_PROG_INFO.bytes : reply.byteLength);
+  // Of a later version, and asks for something.
+  if (given.subarray(info.byteLength).some((byte) => byte !== 0)) return fail(ERRNO.E2BIG);
+  const asked = new Uint8Array(BPF_PROG_INFO.bytes);
+  asked.set(given.subarray(0, asked.byteLength));
+  const [before, now] = [new DataView(asked.buffer), new DataView(info.buffer)];
+  if (whole) {
+    const maps = now.getUint32(BPF_PROG_INFO.maps, true) * 4;
+    const ids = reply.subarray(info.byteLength, info.byteLength + maps);
+    const insns = reply.subarray(info.byteLength + maps);
+    for (const [length, at, unit, data] of [
+      [BPF_PROG_INFO.maps, BPF_PROG_INFO.mapIds, 4, ids],
+      [BPF_PROG_INFO.xlatedLength, BPF_PROG_INFO.xlated, 1, insns]
+    ] as const) {
+      const place = before.getBigUint64(at, true);
+      const room = Math.min(before.getUint32(length, true) * unit, data.byteLength);
+      if (room > 0) host.put(host.address(place), data.subarray(0, room));
+      now.setBigUint64(at, place, true);
+    }
   }
-  return found > room ? fail(ERRNO.ENOSPC) : 0;
+  const length = Math.min(to.room, info.byteLength);
+  host.put(to.addr, info.subarray(0, length));
+  to.tell(4, length);
+  return 0;
 }
 
 /** `landlock_add_rule(ruleset_fd, rule_type, rule_attr, flags)`: a rule on a file hierarchy. */
@@ -5375,10 +5551,13 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.rt_tgsigqueueinfo, pass(NR.rt_tgsigqueueinfo, "i", "i", "i", { in: SIGINFO_SIZE })],
   [NR.epoll_create1, pass(NR.epoll_create1, "i")],
   [NR.epoll_ctl, pass(NR.epoll_ctl, "i", "i", "i", { in: 16, nullable: true })],
-  [NR.epoll_pwait, pass(NR.epoll_pwait, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", "i", SIGMASK, "u")],
+  [
+    NR.epoll_pwait,
+    looked(pass(NR.epoll_pwait, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", "i", SIGMASK, "u"))
+  ],
   [
     NR.epoll_pwait2,
-    pass(NR.epoll_pwait2, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", TIMESPEC, SIGMASK, "u")
+    looked(pass(NR.epoll_pwait2, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", TIMESPEC, SIGMASK, "u"))
   ],
   [NR.dup, pass(NR.dup, "i")],
   [NR.dup3, pass(NR.dup3, "i", "i", "i")],

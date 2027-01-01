@@ -79,6 +79,13 @@ impl Cx<'_> {
     pub(super) fn change_setting(&mut self, change: Change, data: &[u8]) -> Result<(), Errno> {
         match change {
             Change::Settings(settings) => {
+                // The one setting that is below nothing, where it lets everyone do all.
+                if let [Setting::PerfParanoid] = settings
+                    && data.trim_ascii() == b"-1"
+                {
+                    self.tasks.settings.set(Setting::PerfParanoid, u64::MAX);
+                    return Ok(());
+                }
                 let numbers = numbers(data, settings.len())?;
                 let mut accepted = Vec::new();
                 for (setting, number) in settings.iter().zip(numbers) {
@@ -110,6 +117,7 @@ impl Cx<'_> {
                 let process = self.tasks.get_mut(pid).ok_or(Errno::ESRCH)?;
                 process.core_filter = filter;
             }
+            Change::OomAdj(pid) => self.set_oom_adj(pid, data)?,
             Change::CorePattern => self.tasks.core_pattern.set(data),
             // Files are in memory and nowhere else, so that there is nothing to forget.
             Change::DropCaches => {

@@ -270,6 +270,7 @@ export class KernelModule {
           services.processes?.startProcess(pid, decodeProcessImage(bytes(ptr, len))) ?? ENOSYS,
         stop_process: (pid: number) => services.processes?.stopProcess(pid),
         signal_pending: (task: number, pending: number) => services.processes?.signalPending(task, pending !== 0),
+        instructions: (task: number) => BigInt(services.processes?.instructions(task) ?? 0),
         watch_ready: () => services.network?.watchReady(),
         net_connect: (conn: number, ptr: number, len: number) =>
           services.network?.netConnect(conn, decodeSockaddr(bytes(ptr, len).slice())) ?? ENETUNREACH,

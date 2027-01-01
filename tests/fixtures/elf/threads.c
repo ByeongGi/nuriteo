@@ -88,6 +88,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <linux/audit.h>
+#include <linux/bpf.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
 #include <linux/perf_event.h>
@@ -2393,6 +2394,344 @@ static int perf_counters(void) {
   printf("of every thread and no processor: %s\n", named(perf_open(&clock, -1, -1, 0)));
   clock.read_format = 1ull << 40;
   printf("a read format nobody knows: %s\n", named(perf_open(&clock, 0, -1, 0)));
+  return 0;
+}
+
+static long perf_join(struct perf_event_attr *attr, int leader) {
+  attr->size = sizeof *attr;
+  return syscall(SYS_perf_event_open, attr, 0, -1, leader, 0);
+}
+
+static __attribute__((noinline)) void perf_spin(unsigned long turns) {
+  for (unsigned long i = 0; i < turns; i++) spun += i;
+}
+
+static void *perf_spinner(void *ran) {
+  perf_spin(3000000);
+  struct timespec used;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &used);
+  *(unsigned long long *)ran = (unsigned long long)used.tv_nsec;
+  return NULL;
+}
+
+static volatile sig_atomic_t perf_in, perf_hup;
+static void perf_told(int signal, siginfo_t *info, void *context) {
+  (void)signal, (void)context;
+  if (info->si_code == POLL_IN) perf_in++;
+  if (info->si_code == POLL_HUP) perf_hup++;
+}
+
+/* What perf_event_open puts in memory: samples, and records of what happened to the program. */
+static void perf_records(void) {
+  struct perf_event_attr attr = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .disabled = 1,
+                                 .sample_period = 1000000, .wakeup_events = 1, .exclude_kernel = 1, .comm = 1, .task = 1,
+                                 .sample_type = PERF_SAMPLE_IP | PERF_SAMPLE_TID | PERF_SAMPLE_TIME | PERF_SAMPLE_PERIOD};
+  int fd = (int)perf_join(&attr, -1);
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  printf("a buffer of three pages: %s\n", mmap(NULL, 4 * page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED ? named(-1) : "ok");
+  struct perf_event_mmap_page *head = mmap(NULL, 9 * page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (head == MAP_FAILED) {
+    printf("a buffer of eight: %s\n", named(-1));
+    return;
+  }
+  printf("a buffer of eight: after %s, %s\n", head->data_offset == page ? "a page" : "?", head->data_size == 8 * page ? "all of it" : "?");
+  struct pollfd waiting = {.fd = fd, .events = POLLIN};
+  printf("nothing to read: %d\n", poll(&waiting, 1, 0));
+  ioctl(fd, PERF_EVENT_IOC_ENABLE, 0);
+  prctl(PR_SET_NAME, "sampled");
+  for (int tries = 0; tries < 2000 && head->data_head < 600; tries++) perf_spin(300000);
+  int ready = poll(&waiting, 1, 5000);
+  printf("samples came: %d, %s\n", ready, waiting.revents & POLLIN ? "to read" : "?");
+  pid_t child = fork();
+  if (child == 0) _exit(0);
+  waitpid(child, NULL, 0);
+  ioctl(fd, PERF_EVENT_IOC_DISABLE, 0);
+  prctl(PR_SET_NAME, "threads");
+  unsigned long long end = __atomic_load_n(&head->data_head, __ATOMIC_ACQUIRE), at = 0, last = 0;
+  int samples = 0, mine = 0, ordered = 1, periods = 1, here = 0, comms = 0, forks = 0, others = 0;
+  while (at < end) {
+    unsigned char record[256];
+    struct perf_event_header header;
+    for (size_t i = 0; i < sizeof header; i++) ((unsigned char *)&header)[i] = ((unsigned char *)head)[page + (at + i) % (8 * page)];
+    for (size_t i = 0; i < header.size && i < sizeof record; i++) record[i] = ((unsigned char *)head)[page + (at + i) % (8 * page)];
+    unsigned int *ids = (unsigned int *)(record + 8);
+    if (header.type == PERF_RECORD_SAMPLE) {
+      unsigned long long *words = (unsigned long long *)(record + 8);
+      samples++;
+      if (ids[2] == (unsigned int)getpid() && ids[3] == (unsigned int)gettid()) mine++;
+      if (words[2] < last) ordered = 0;
+      last = words[2];
+      if (words[3] < 1000000) periods = 0;
+      if (words[0] >= (unsigned long)perf_spin && words[0] < (unsigned long)perf_spin + 200) here++;
+    } else if (header.type == PERF_RECORD_COMM) {
+      if (strcmp((char *)record + 16, "sampled") == 0) comms++;
+    } else if (header.type == PERF_RECORD_FORK) {
+      if (ids[0] == (unsigned int)child && ids[1] == (unsigned int)getpid()) forks++;
+    } else if (header.type != PERF_RECORD_THROTTLE && header.type != PERF_RECORD_UNTHROTTLE) others++;
+    at += header.size;
+  }
+  __atomic_store_n(&head->data_tail, end, __ATOMIC_RELEASE);
+  printf("some samples: %s, all of this thread: %s, one after the other: %s, a period each: %s\n", samples > 5 ? "yes" : "no",
+         samples == mine ? "yes" : "no", ordered ? "yes" : "no", periods ? "yes" : "no");
+  printf("most are where the program was: %s\n", here * 2 > samples ? "yes" : "no");
+  printf("named %d, forked %d, others %d\n", comms, forks, others);
+  printf("unmapped: %s\n", named(munmap(head, 9 * page)));
+
+  struct sigaction action = {.sa_sigaction = perf_told, .sa_flags = SA_SIGINFO | SA_RESTART};
+  sigaction(SIGUSR1, &action, NULL);
+  fcntl(fd, F_SETOWN, getpid());
+  fcntl(fd, F_SETSIG, SIGUSR1);
+  fcntl(fd, F_SETFL, O_ASYNC);
+  printf("for two samples: %s\n", named(ioctl(fd, PERF_EVENT_IOC_REFRESH, 2)));
+  for (int tries = 0; tries < 2000 && perf_hup == 0; tries++) perf_spin(300000);
+  unsigned long long before = 0, after = 0;
+  read(fd, &before, sizeof before);
+  perf_spin(300000);
+  read(fd, &after, sizeof after);
+  printf("told of %d and then of the end %d, where it stopped: %s\n", perf_in, perf_hup, before == after ? "yes" : "no");
+  printf("another period: %s, and none: %s\n", named(ioctl(fd, PERF_EVENT_IOC_PERIOD, &(unsigned long long){2000000})),
+         named(ioctl(fd, PERF_EVENT_IOC_PERIOD, &(unsigned long long){0})));
+  printf("records to where its own go: %s\n", named(ioctl(fd, PERF_EVENT_IOC_SET_OUTPUT, fd)));
+  close(fd);
+}
+
+/* perf_event_open: groups, threads that inherit an event, and samples. */
+static int perf_events(void) {
+  struct perf_event_attr clock = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .disabled = 1, .exclude_kernel = 1,
+                                  .read_format = PERF_FORMAT_GROUP | PERF_FORMAT_ID | PERF_FORMAT_TOTAL_TIME_ENABLED};
+  int leader = (int)perf_join(&clock, -1);
+  if (leader < 0 && (errno == EACCES || errno == EPERM || errno == ENOSYS)) {
+    printf("no perf\n");
+    return 0;
+  }
+  struct perf_event_attr second = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_CPU_CLOCK, .exclude_kernel = 1};
+  int member = (int)perf_join(&second, leader);
+  printf("a group: %s %s\n", named(leader), named(member));
+  printf("led by a member: %s\n", named(perf_join(&second, member)));
+  printf("led by what is no event: %s\n", named(perf_join(&second, 1)));
+  perf_spin(300000);
+  unsigned long long all[16] = {0}, ids[2] = {0}, one = 1;
+  read(member, &one, sizeof one);
+  printf("a member waits for its leader: %llu\n", one);
+  ioctl(leader, PERF_EVENT_IOC_ENABLE, 0);
+  perf_spin(3000000);
+  ioctl(leader, PERF_EVENT_IOC_DISABLE, 0);
+  ssize_t got = read(leader, all, sizeof all);
+  ioctl(leader, PERF_EVENT_IOC_ID, &ids[0]);
+  ioctl(member, PERF_EVENT_IOC_ID, &ids[1]);
+  printf("read at once: %zd bytes, %llu events, both counted %s, by their ids %s\n", got, all[0], all[2] > 0 && all[4] > 0 ? "yes" : "no",
+         all[3] == ids[0] && all[5] == ids[1] && ids[0] != ids[1] ? "yes" : "no");
+  ioctl(member, PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP);
+  read(leader, all, sizeof all);
+  printf("reset together: %llu %llu, the time stays: %s\n", all[2], all[4], all[1] > 0 ? "yes" : "no");
+  close(member);
+  close(leader);
+
+  struct perf_event_attr inherited = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .inherit = 1, .exclude_kernel = 1};
+  struct perf_event_attr own = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .exclude_kernel = 1};
+  int with = (int)perf_join(&inherited, -1), without = (int)perf_join(&own, -1);
+  pthread_t thread;
+  unsigned long long threads = 0, alone = 0, ran = 0;
+  pthread_create(&thread, NULL, perf_spinner, &ran);
+  pthread_join(thread, NULL);
+  read(with, &threads, sizeof threads);
+  read(without, &alone, sizeof alone);
+  printf("a thread is counted when it inherits: %s\n", threads - alone > ran / 2 ? "yes" : "no");
+  printf("refresh of one that is inherited: %s\n", named(ioctl(with, PERF_EVENT_IOC_REFRESH, 1)));
+  printf("a buffer for one that is inherited: %s\n", mmap(NULL, 4096, PROT_READ, MAP_SHARED, with, 0) == MAP_FAILED ? named(-1) : "ok");
+  printf("stopped by its opener: %s\n", named(prctl(PR_TASK_PERF_EVENTS_DISABLE, 0, 0, 0, 0)));
+  read(without, &alone, sizeof alone);
+  perf_spin(300000);
+  read(without, &threads, sizeof threads);
+  printf("it counts no more: %s\n", alone == threads ? "yes" : "no");
+  close(with);
+  close(without);
+
+  struct perf_event_attr often = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .freq = 1, .sample_freq = 100000000, .exclude_kernel = 1};
+  printf("more samples than there may be: %s\n", named(perf_join(&often, -1)));
+  struct perf_event_attr bits = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .exclude_kernel = 1, .__reserved_2 = 1};
+  printf("something in a reserved field: %s\n", named(perf_join(&bits, -1)));
+  perf_records();
+  return 0;
+}
+
+#define INSN(c, d, s, o, i) ((struct bpf_insn){.code = (c), .dst_reg = (d), .src_reg = (s), .off = (o), .imm = (i)})
+#define INSN_MAP(reg, fd) INSN(0x18, reg, BPF_PSEUDO_MAP_FD, 0, fd), INSN(0, 0, 0, 0, 0)
+#define INSN_END INSN(0x95, 0, 0, 0, 0)
+/* r0 = the address of the element 0 of the map, whose key is at the end of the stack. */
+#define INSN_FIND(fd) \
+  INSN(0x62, 10, 0, -4, 0), INSN_MAP(1, fd), INSN(0xbf, 2, 10, 0, 0), INSN(0x07, 2, 0, 0, -4), INSN(0x85, 0, 0, 0, BPF_FUNC_map_lookup_elem)
+
+static long bpf_do(int cmd, union bpf_attr *attr) { return syscall(SYS_bpf, cmd, attr, sizeof *attr); }
+
+static long bpf_make_map(unsigned type, unsigned key, unsigned value, unsigned entries) {
+  union bpf_attr attr;
+  memset(&attr, 0, sizeof attr);
+  attr.map_type = type;
+  attr.key_size = key;
+  attr.value_size = value;
+  attr.max_entries = entries;
+  return bpf_do(BPF_MAP_CREATE, &attr);
+}
+
+static long bpf_on(int cmd, int map, const void *key, const void *value, unsigned long long flags) {
+  union bpf_attr attr;
+  memset(&attr, 0, sizeof attr);
+  attr.map_fd = (unsigned)map;
+  attr.key = (uintptr_t)key;
+  attr.value = (uintptr_t)value;
+  attr.flags = flags;
+  return bpf_do(cmd, &attr);
+}
+
+static char bpf_log[65536];
+
+static long bpf_program(const struct bpf_insn *insns, size_t size) {
+  union bpf_attr attr;
+  memset(&attr, 0, sizeof attr);
+  bpf_log[0] = 0;
+  attr.prog_type = BPF_PROG_TYPE_SOCKET_FILTER;
+  attr.insns = (uintptr_t)insns;
+  attr.insn_cnt = (unsigned)(size / sizeof *insns);
+  attr.license = (uintptr_t) "GPL";
+  attr.log_level = 1;
+  attr.log_size = sizeof bpf_log;
+  attr.log_buf = (uintptr_t)bpf_log;
+  strcpy(attr.prog_name, "fixture");
+  return bpf_do(BPF_PROG_LOAD, &attr);
+}
+#define PROGRAM(...) bpf_program((struct bpf_insn[]){__VA_ARGS__}, sizeof((struct bpf_insn[]){__VA_ARGS__}))
+
+static void bpf_refused(const char *what, long got) {
+  const char *result = named(got);
+  printf("%s: %s%s\n", what, result, bpf_log[0] != 0 ? ", and it is said why" : "");
+  if (got >= 0) close((int)got);
+}
+
+/* bpf: maps, what the verifier refuses, and a filter of a socket. */
+static int bpf_programs(void) {
+  int hash = (int)bpf_make_map(BPF_MAP_TYPE_HASH, 4, 8, 2);
+  if (hash < 0 && (errno == EPERM || errno == ENOSYS)) {
+    printf("no bpf\n");
+    return 0;
+  }
+  printf("a hash table: %s, closed on exec %s\n", named(hash), fcntl(hash, F_GETFD) == FD_CLOEXEC ? "yes" : "no");
+  printf("of no type there is: %s\n", named(bpf_make_map(9999, 4, 8, 1)));
+  printf("an array with a long key: %s\n", named(bpf_make_map(BPF_MAP_TYPE_ARRAY, 8, 8, 1)));
+  printf("of nothing: %s\n", named(bpf_make_map(BPF_MAP_TYPE_HASH, 4, 0, 1)));
+  unsigned one = 1, two = 2, three = 3, next = 0;
+  unsigned long long value = 7, got = 0;
+  printf("one that is not there: %s\n", named(bpf_on(BPF_MAP_LOOKUP_ELEM, hash, &one, &got, 0)));
+  printf("changed only if it is there: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &one, &value, BPF_EXIST)));
+  printf("made: %s", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &one, &value, BPF_NOEXIST)));
+  printf(", and again: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &one, &value, BPF_NOEXIST)));
+  bpf_on(BPF_MAP_UPDATE_ELEM, hash, &two, &value, 0);
+  printf("one too many: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &three, &value, 0)));
+  printf("looked at: %s", named(bpf_on(BPF_MAP_LOOKUP_ELEM, hash, &two, &got, 0)));
+  printf(" %llu\n", got);
+  int keys = 0;
+  const unsigned *from = NULL;
+  for (; bpf_on(BPF_MAP_GET_NEXT_KEY, hash, from, &next, 0) == 0 && keys < 9; keys++) from = &next;
+  printf("its keys: %d and then %s\n", keys, named(-1));
+  printf("taken away: %s", named(bpf_on(BPF_MAP_DELETE_ELEM, hash, &two, NULL, 0)));
+  printf(", and again: %s\n", named(bpf_on(BPF_MAP_DELETE_ELEM, hash, &two, NULL, 0)));
+  union bpf_attr freeze = {.map_fd = (unsigned)hash};
+  printf("frozen: %s", named(bpf_do(BPF_MAP_FREEZE, &freeze)));
+  printf(", then a change: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &one, &value, 0)));
+  printf("no map: %s %s\n", named(bpf_on(BPF_MAP_LOOKUP_ELEM, 1, &one, &got, 0)), named(bpf_on(BPF_MAP_LOOKUP_ELEM, -1, &one, &got, 0)));
+
+  int array = (int)bpf_make_map(BPF_MAP_TYPE_ARRAY, 4, 8, 2);
+  next = 0;
+  got = 9;
+  printf("an array begins with %s", named(bpf_on(BPF_MAP_LOOKUP_ELEM, array, &next, &got, 0)));
+  printf(" %llu, past its end: %s", got, named(bpf_on(BPF_MAP_LOOKUP_ELEM, array, &two, &got, 0)));
+  printf(" %s", named(bpf_on(BPF_MAP_UPDATE_ELEM, array, &two, &value, 0)));
+  printf(", without one: %s\n", named(bpf_on(BPF_MAP_DELETE_ELEM, array, &next, NULL, 0)));
+
+  /* What the verifier does not let through, with every capability. */
+  bpf_refused("no result", PROGRAM(INSN_END));
+  bpf_refused("no end", PROGRAM(INSN(0xb7, 0, 0, 0, 0)));
+  bpf_refused("a loop", PROGRAM(INSN(0xb7, 0, 0, 0, 0), INSN(0x05, 0, 0, -1, 0), INSN_END));
+  bpf_refused("what nothing leads to", PROGRAM(INSN(0xb7, 0, 0, 0, 0), INSN_END, INSN_END));
+  bpf_refused("below the stack", PROGRAM(INSN(0x7a, 10, 0, -520, 0), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("past the context", PROGRAM(INSN(0x61, 0, 1, 4000, 0), INSN_END));
+  bpf_refused("a helper there is not", PROGRAM(INSN(0x85, 0, 0, 0, 99999), INSN_END));
+  bpf_refused("a division by nothing", PROGRAM(INSN(0xb7, 0, 0, 0, 1), INSN(0x37, 0, 0, 0, 0), INSN_END));
+  bpf_refused("an element not looked for", PROGRAM(INSN_FIND(hash), INSN(0x7a, 0, 0, 0, 1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("past an element",
+              PROGRAM(INSN_FIND(array), INSN(0x15, 0, 0, 1, 0), INSN(0x7a, 0, 0, 8, 1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("before an element",
+              PROGRAM(INSN_FIND(array), INSN(0x15, 0, 0, 1, 0), INSN(0x7a, 0, 0, -8, 1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("anywhere in an element", PROGRAM(INSN(0x61, 7, 1, 0, 0), INSN_FIND(array), INSN(0x15, 0, 0, 2, 0), INSN(0x0f, 0, 7, 0, 0),
+                                                INSN(0x72, 0, 0, 0, 1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("no map", PROGRAM(INSN_FIND(1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+
+  /* Counts what it sees in the element 0, and keeps as much of a message as its first byte says. */
+  int filter = (int)PROGRAM(INSN(0xbf, 6, 1, 0, 0), INSN_FIND(array), INSN(0x15, 0, 0, 2, 0), INSN(0xb7, 1, 0, 0, 1),
+                            INSN(0xdb, 0, 1, 0, 0), INSN(0x30, 0, 0, 0, 0), INSN_END);
+  printf("a filter: %s\n", named(filter));
+  int pair[2], locked = 1, open = 0;
+  socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0, pair);
+  printf("taken from a socket that has none: %s\n", named(setsockopt(pair[1], SOL_SOCKET, SO_DETACH_BPF, &open, sizeof open)));
+  printf("put on it: %s, what is no program: %s\n", named(setsockopt(pair[1], SOL_SOCKET, SO_ATTACH_BPF, &filter, sizeof filter)),
+         named(setsockopt(pair[1], SOL_SOCKET, SO_ATTACH_BPF, &array, sizeof array)));
+  close(filter);
+  char text[32];
+  printf("nothing is kept: sent %zd", write(pair[0], "\0abc", 4));
+  printf(", received %s\n", named(read(pair[1], text, sizeof text)));
+  printf("two bytes are: sent %zd", write(pair[0], "\2abc", 4));
+  printf(", received %zd\n", read(pair[1], text, sizeof text));
+  printf("more than there are: sent %zd", write(pair[0], "\200abc", 4));
+  printf(", received %zd\n", read(pair[1], text, sizeof text));
+  bpf_on(BPF_MAP_LOOKUP_ELEM, array, &next, &got, 0);
+  printf("it saw %llu\n", got);
+  printf("locked: %s", named(setsockopt(pair[1], SOL_SOCKET, SO_LOCK_FILTER, &locked, sizeof locked)));
+  printf(", taken away: %s", named(setsockopt(pair[1], SOL_SOCKET, SO_DETACH_BPF, &open, sizeof open)));
+  printf(", unlocked: %s\n", named(setsockopt(pair[1], SOL_SOCKET, SO_LOCK_FILTER, &open, sizeof open)));
+  close(pair[0]);
+  close(pair[1]);
+
+  /* A datagram has its header before it: the length in that is what is returned. */
+  int udp = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0), from_udp = socket(AF_INET, SOCK_DGRAM, 0);
+  struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  socklen_t length = sizeof at;
+  bind(udp, (struct sockaddr *)&at, sizeof at);
+  getsockname(udp, (struct sockaddr *)&at, &length);
+  filter = (int)PROGRAM(INSN(0xbf, 6, 1, 0, 0), INSN(0x28, 0, 0, 0, 4), INSN(0x17, 0, 0, 0, 2), INSN_END);
+  printf("on a socket for datagrams: %s", named(setsockopt(udp, SOL_SOCKET, SO_ATTACH_BPF, &filter, sizeof filter)));
+  printf(", sent %zd", sendto(from_udp, "datagram", 8, 0, (struct sockaddr *)&at, sizeof at));
+  printf(", received %zd\n", read(udp, text, sizeof text));
+  close(udp);
+  close(from_udp);
+
+  /* A run of it without a socket, past the Ethernet header, and what there is to know of it. */
+  unsigned char packet[64] = {0}, out[64] = {0};
+  packet[14 + 5] = 33;
+  union bpf_attr test;
+  memset(&test, 0, sizeof test);
+  test.test.prog_fd = (unsigned)filter;
+  test.test.data_in = (uintptr_t)packet;
+  test.test.data_out = (uintptr_t)out;
+  test.test.data_size_in = test.test.data_size_out = sizeof packet;
+  printf("a test run: %s", named(bpf_do(BPF_PROG_TEST_RUN, &test)));
+  printf(", returned %u, %u bytes\n", test.test.retval, test.test.data_size_out);
+  struct bpf_prog_info info;
+  memset(&info, 0, sizeof info);
+  union bpf_attr about;
+  memset(&about, 0, sizeof about);
+  about.info.bpf_fd = (unsigned)filter;
+  about.info.info_len = sizeof info;
+  about.info.info = (uintptr_t)&info;
+  printf("about it: %s", named(bpf_do(BPF_OBJ_GET_INFO_BY_FD, &about)));
+  printf(", type %u, an id %s, %s, maps %u\n", info.type, info.id > 0 ? "yes" : "no", info.name, info.nr_map_ids);
+  struct bpf_map_info of_map;
+  memset(&of_map, 0, sizeof of_map);
+  about.info.bpf_fd = (unsigned)array;
+  about.info.info_len = sizeof of_map;
+  about.info.info = (uintptr_t)&of_map;
+  printf("about a map: %s", named(bpf_do(BPF_OBJ_GET_INFO_BY_FD, &about)));
+  printf(", type %u, %u %u %u\n", of_map.type, of_map.key_size, of_map.value_size, of_map.max_entries);
+  printf("a command there is not: %s\n", named(bpf_do(9999, &about)));
   return 0;
 }
 
@@ -5591,6 +5930,8 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();
+  if (strcmp(mode, "perfevents") == 0) return perf_events();
+  if (strcmp(mode, "bpf") == 0) return bpf_programs();
   if (strcmp(mode, "auxv") == 0) return own_auxv();
   if (strcmp(mode, "landlock") == 0) return landlock();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();

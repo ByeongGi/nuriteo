@@ -8,8 +8,26 @@ export const CHANNEL_WORD = Object.freeze({
   fatal: 1,
   version: 2,
   task: 3,
-  pendingBit: 8
+  pendingBit: 8,
+  /** The instructions the runner ran, for `perf_event_open`: the low and the high half. */
+  instructionsLow: 9,
+  instructionsHigh: 10
 });
+
+/** The runner says how many instructions of its program it ran. */
+export function writeInstructions(words: Int32Array, low: number, high: number): void {
+  words[CHANNEL_WORD.instructionsHigh] = high;
+  Atomics.store(words, CHANNEL_WORD.instructionsLow, low);
+}
+
+/** What the runner last said, which it may be saying anew. */
+export function readInstructions(words: Int32Array): number {
+  for (;;) {
+    const high = Atomics.load(words, CHANNEL_WORD.instructionsHigh);
+    const low = Atomics.load(words, CHANNEL_WORD.instructionsLow);
+    if (Atomics.load(words, CHANNEL_WORD.instructionsHigh) === high) return (high >>> 0) * 2 ** 32 + (low >>> 0);
+  }
+}
 
 export type SlotName = "sync" | "park";
 export const SLOT_NAMES: readonly SlotName[] = Object.freeze(["sync", "park"]);
