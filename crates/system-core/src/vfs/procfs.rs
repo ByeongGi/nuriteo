@@ -75,6 +75,9 @@ enum FixedFile {
     Tainted,
     /// The objects of System V IPC, which the opener lists: it has them.
     SysvIpc(SysvIpc),
+    /// The keys there are, and what they come to for each user: listed by the opener too.
+    Keys,
+    KeyUsers,
     /// The CPUs there are, as a range.
     Cpus,
 }
@@ -112,6 +115,8 @@ pub(crate) enum SysvIpc {
 /// by from then on.
 const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/filesystems", Some(FixedFile::Filesystems)),
+    ("/proc/key-users", Some(FixedFile::KeyUsers)),
+    ("/proc/keys", Some(FixedFile::Keys)),
     ("/proc/net", None),
     ("/proc/net/dev", Some(FixedFile::NetDev)),
     ("/proc/sys", None),
@@ -187,6 +192,31 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ),
     ("/proc/sys/kernel/domainname", Some(FixedFile::UtsName(1))),
     ("/proc/sys/kernel/hostname", Some(FixedFile::UtsName(0))),
+    ("/proc/sys/kernel/keys", None),
+    (
+        "/proc/sys/kernel/keys/gc_delay",
+        Some(FixedFile::Settings(&[Setting::KeysGcDelay])),
+    ),
+    (
+        "/proc/sys/kernel/keys/maxbytes",
+        Some(FixedFile::Settings(&[Setting::KeysBytes])),
+    ),
+    (
+        "/proc/sys/kernel/keys/maxkeys",
+        Some(FixedFile::Settings(&[Setting::KeysMax])),
+    ),
+    (
+        "/proc/sys/kernel/keys/persistent_keyring_expiry",
+        Some(FixedFile::Settings(&[Setting::KeysPersistent])),
+    ),
+    (
+        "/proc/sys/kernel/keys/root_maxbytes",
+        Some(FixedFile::Settings(&[Setting::KeysRootBytes])),
+    ),
+    (
+        "/proc/sys/kernel/keys/root_maxkeys",
+        Some(FixedFile::Settings(&[Setting::KeysRootMax])),
+    ),
     (
         "/proc/sys/kernel/msgmax",
         Some(FixedFile::Settings(&[Setting::MsgMax])),
@@ -688,6 +718,18 @@ impl ProcNode {
         match self {
             Self::Fixed(fixed) => match fixed.file() {
                 Some(FixedFile::SysvIpc(of)) => Some(of),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether this is the list of the keys (`Some(true)`), or of whom they are charged to.
+    pub(crate) fn lists_keys(self) -> Option<bool> {
+        match self {
+            Self::Fixed(fixed) => match fixed.file() {
+                Some(FixedFile::Keys) => Some(true),
+                Some(FixedFile::KeyUsers) => Some(false),
                 _ => None,
             },
             _ => None,
@@ -1616,9 +1658,14 @@ impl Walker<'_> {
         let line = |value: &dyn std::fmt::Display| format!("{value}\n").into_bytes();
         let name = |name: &[u8]| [name, b"\n"].concat();
         match fixed.file() {
-            None | Some(FixedFile::Uuid | FixedFile::SysvIpc(_) | FixedFile::DropCaches) => {
-                Vec::new()
-            }
+            None
+            | Some(
+                FixedFile::Uuid
+                | FixedFile::SysvIpc(_)
+                | FixedFile::DropCaches
+                | FixedFile::Keys
+                | FixedFile::KeyUsers,
+            ) => Vec::new(),
             // The types there are to mount; none is on a block device.
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()

@@ -1,6 +1,6 @@
 # Linux Test Project
 
-시스템 콜 하나하나와 네임스페이스가 Linux와 같게 동작하는지 LTP의 시스템 콜 테스트와 컨테이너 테스트로 재는 방법과 그 결과를 적는다. riscv64 Linux 프로그램을 돌리는 실행기(`virtual-kernel-g4.md`)와 커널을 함께 잰다.
+시스템 콜 하나하나와 네임스페이스, 제어 그룹이 Linux와 같게 동작하는지 LTP의 시스템 콜 테스트, 컨테이너 테스트, 제어 그룹 테스트로 재는 방법과 그 결과를 적는다. riscv64 Linux 프로그램을 돌리는 실행기(`virtual-kernel-g4.md`)와 커널을 함께 잰다.
 
 ## 1. 빌드와 실행
 
@@ -12,7 +12,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 ```
 
 - **빌드.** 고정한 릴리스(20260930)를 받아 sha256을 확인하고 zig의 C 컴파일러로 riscv64 musl 정적 프로그램을 만든다. LTP의 make는 쓰지 않는다. `configure`가 만드는 `config.h`는 한 번 만들어 `tooling/elf/ltp-config.h`로 두었고, 만든 방법이 그 파일의 머리에 있다.
-- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`)에서 `testcases/kernel/syscalls`와 `testcases/kernel/containers` 아래의 것을 모두 고른다. 컨테이너 테스트 가운데 네트워크 네임스페이스의 셸 스크립트(`netns_breakns`, `netns_comm`, `netns_sysfs`)는 LTP의 셸 라이브러리와 `ping`이 있어야 해서 뺐다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
+- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`, `runtest/controllers`)에서 `testcases/kernel/syscalls`와 `testcases/kernel/containers` 아래의 것, 그리고 `testcases/kernel/controllers`의 `cgroup`과 `memcg`에 있는 C 프로그램을 모두 고른다. 나머지 제어 그룹 테스트는 cgroup v1의 셸 스크립트다. 컨테이너 테스트 가운데 네트워크 네임스페이스의 셸 스크립트(`netns_breakns`, `netns_comm`, `netns_sysfs`)는 LTP의 셸 라이브러리와 `ping`이 있어야 해서 뺐다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
 - **환경.** 테스트마다 기계를 새로 부팅한다. 앞 테스트가 남긴 것이 뒤 테스트에 닿지 않는다. LTP가 요구하는 대로 모두 root로 돌리고, 사용자 권한이 필요한 테스트는 스스로 `nobody`가 된다. 루트에는 Alpine의 busybox, `/etc/passwd`와 `/etc/group`, 커널에 있는 기능을 적은 `ltp-kconfig`가 있다. 장치에 파일 시스템을 만들어 붙이는 테스트에는 LTP의 설정(`LTP_DEV_FS_TYPE`)으로 `mkfs`가 필요 없는 tmpfs를 준다. 장치에 쓸 수 있는 파일 시스템이 없기 때문이다.
 - **결과.** LTP의 종료 코드로 정한다. 0은 통과, 32(`TCONF`)만 있으면 해당 없음, 나머지는 실패다. 테스트마다 출력과 끝난 방식은 `target/ltp-results.json`에 남는다.
 - **골라 돌리기.** `LTP=<정규식>`은 이름이 맞는 것만 돌리고 출력을 보이며 목록과 견주지 않는다. `LTP_SHARD=1/4`는 네 개마다 하나를 돌리고 견준다. `LTP_MACHINES`는 한꺼번에 돌리는 기계 수다.
@@ -29,14 +29,14 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 
 | | 테스트 |
 | --- | --: |
-| 목록에서 고른 것 | 1416 |
-| 빌드한 것 | 1413 |
-| 통과 | 1059 |
-| 해당 없음 | 253 |
-| 실패 | 87 |
+| 목록에서 고른 것 | 1423 |
+| 빌드한 것 | 1420 |
+| 통과 | 1092 |
+| 해당 없음 | 226 |
+| 실패 | 88 |
 | 견주지 않음 | 14 |
 
-해당 없는 것을 빼면 1160개 가운데 1059개(91%)가 통과한다.
+해당 없는 것을 빼면 1194개 가운데 1092개(92%)가 통과한다.
 
 ### 3.1 실패
 
@@ -45,12 +45,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 24 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
 | 10 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이다. 늘거나 옮겨지지 않고, `msync`가 파일을 다시 읽지 않고, 매핑한 뒤 짧아진 파일을 모르고, 커널은 봉인하려는 파일이 매핑되어 있는 것을 모른다. pagemap과 `remap_file_pages`가 없고 `mincore`는 모든 페이지가 올라와 있다고 한다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
-| 4 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
+| 5 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
 | 7 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 3 | `device-tmpfs` | 장치의 파일 시스템으로 준 tmpfs가 장치에 아무것도 남기지 않는다. 다시 붙이면 비어 있고, 같은 것을 두 번 붙일 수 있고, 블록의 크기가 `/tmp`와 같다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
-| 3 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그, 키의 한도, 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
+| 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
 | 1 | `shmat-address` | 세그먼트는 모든 프로세스에서 공유 창의 한 주소에 있다. `shmat`이 창 안의 다른 주소에는 붙이지 않는다 |
 | 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
 | 2 | `file-size` | 2 GiB를 넘는 파일을 쓰지 못한다 |
@@ -65,14 +65,15 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `modules` | 커널 모듈을 올린다 |
 | 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
 | 1 | `raw-sockets` | raw 소켓은 root도 열지 못한다 |
+| 1 | `page-cache` | 제어 그룹의 메모리는 프로그램이 쓴 페이지만 센다. 읽고 쓴 파일의 내용은 어느 그룹의 것도 아니다 |
 | 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
 
 ### 3.2 해당 없음
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 48 | `na-calls` | 없는 시스템 콜이다 |
-| 36 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
+| 19 | `na-calls` | 없는 시스템 콜이다 |
+| 38 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 51 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 38 | `na-architecture` | 다른 아키텍처의 것이다 |
 | 39 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |

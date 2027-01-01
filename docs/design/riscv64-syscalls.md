@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 246 |
-| 실행기 | 37 |
-| 없음 | 40 |
+| 커널 | 250 |
+| 실행기 | 36 |
+| 없음 | 37 |
 
 ## 시스템 콜
 
@@ -235,9 +235,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 214 | `brk` | 실행기 |  |
 | 215 | `munmap` | 실행기 |  |
 | 216 | `mremap` | 실행기 |  |
-| 217 | `add_key` | 없음 |  |
-| 218 | `request_key` | 없음 |  |
-| 219 | `keyctl` | 없음 |  |
+| 217 | `add_key` | 커널 | types user, logon, keyring and big_key (ENODEV for any other). A payload too long for a frame with the names begins with what nuriteo_key_data brought |
+| 218 | `request_key` | 커널 | finds a key in the keyrings of the caller. There is no helper to make one that is not there: with callout information the request is remembered as a negative key for 60 seconds and is ENOENT, and ENOKEY from then on |
+| 219 | `keyctl` | 커널 | what Linux has pointers for comes in data: the payload, the name of a session (arg2 is 1 when there is one), the type and the description of a search apart by a NUL, the type and the rule of KEYCTL_RESTRICT_KEYRING (arg3 has bit 0 and bit 1 when there is the one and the other), and the flags of KEYCTL_MOVE. An option that fills a buffer returns the length of what nuriteo_keyctl_get gives. No key is ever to be instantiated (EPERM); Diffie-Hellman, operations on public keys and KEYCTL_WATCH_KEY are EOPNOTSUPP |
 | 220 | `clone` | 실행기 |  |
 | 221 | `execve` | 실행기 |  |
 | 222 | `mmap` | 실행기 |  |
@@ -312,7 +312,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 434 | `pidfd_open` | 커널 | a descriptor of a process, readable to poll once the process has ended; PIDFD_NONBLOCK |
 | 435 | `clone3` | 실행기 |  |
 | 436 | `close_range` | 커널 |  |
-| 437 | `openat2` | 실행기 |  |
+| 437 | `openat2` | 커널 | the fields of struct open_how are the arguments: flags, mode and RESOLVE_NO_XDEV, _NO_MAGICLINKS, _NO_SYMLINKS, _BENEATH or _IN_ROOT. RESOLVE_CACHED is answered by the caller with EAGAIN, as by a kernel that would have to wait |
 | 438 | `pidfd_getfd` | 커널 | a duplicate, with FD_CLOEXEC, of descriptor targetfd of the process of a pidfd; allowed for root and for the user the process runs as |
 | 439 | `faccessat2` | 커널 |  |
 | 440 | `process_madvise` | 없음 |  |

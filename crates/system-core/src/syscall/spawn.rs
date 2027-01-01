@@ -107,6 +107,7 @@ impl Cx<'_> {
             cred: None,
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
+            keys: self.me().keys.inherited(),
             sched: self.me().sched.inherited(),
             slack: self.me().slack.inherited(),
             auxv: std::rc::Rc::from([]),
@@ -212,6 +213,8 @@ impl Cx<'_> {
         // The time namespace named for its children is its own from here on, as on Linux: the
         // new program has no clock it read before.
         let ns = self.me().ns.of_child();
+        // Of its keyrings only the session is the new program's too.
+        let keys = self.me().keys.inherited();
         // Nor while another process could move its root under it (Linux `LSM_UNSAFE_SHARE`).
         let watched = {
             let pid = self.pid;
@@ -251,6 +254,7 @@ impl Cx<'_> {
         if let Some(task) = self.tasks.task_mut(main) {
             task.comm = None;
             task.ns = ns;
+            task.keys = keys;
         }
         image
     }
@@ -309,6 +313,7 @@ impl Cx<'_> {
             cred: Some(cred.clone()),
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
+            keys: self.me().keys.inherited(),
             sched: self.me().sched.inherited(),
             slack: self.me().slack.inherited(),
             auxv: std::rc::Rc::clone(&parent.auxv),
