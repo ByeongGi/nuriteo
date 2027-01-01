@@ -54,16 +54,17 @@ fn low_half(flags: u64) -> u32 {
 impl Cx<'_> {
     /// `RLIMIT_NPROC`: a user whose threads already number the soft limit starts no process;
     /// root does. Linux counts the threads of the real user, as here.
-    fn may_start_a_process(&self) -> Result<(), Errno> {
+    fn may_start_a_process(&mut self) -> Result<(), Errno> {
         // A PID namespace whose init ended takes no process, which Linux says so.
         if self.proc().pid_ns_children.ended() {
             return Err(Errno::ENOMEM);
         }
         // The control group's limit holds root back too.
-        if !self.me().sched.may_start()
-            || !self.tasks.cgroup_has_room(self.pid)
-            || !self.tasks.has_room()
-        {
+        if let Some(full) = self.tasks.full_cgroup(self.pid) {
+            self.sys().refuse_task(full);
+            return Err(Errno::EAGAIN);
+        }
+        if !self.me().sched.may_start() || !self.tasks.has_room() {
             return Err(Errno::EAGAIN);
         }
         let cred = self.cred();
@@ -249,6 +250,7 @@ impl Cx<'_> {
         // The stack the vector was on is gone; the new image's runner tells of its own.
         process.auxv = std::rc::Rc::from([]);
         process.memory = None;
+        process.touched = None;
         process.locked = 0;
         process.name = Some(name);
         // The thread that goes on is named anew, as Linux `begin_new_exec` names it.
@@ -374,7 +376,7 @@ impl Cx<'_> {
     }
 
     /// What the flags and the other arguments of [`Cx::fork`] say of the child itself.
-    fn birth(&self, a: &NuriteoForkArgs<'_>) -> Result<Birth, Errno> {
+    fn birth(&mut self, a: &NuriteoForkArgs<'_>) -> Result<Birth, Errno> {
         let flags = a.flags.cast_unsigned();
         let mut birth = Birth {
             signal: i32::try_from(a.signal).ok().and_then(Signal::new),
@@ -403,7 +405,13 @@ impl Cx<'_> {
             if !self.walker().permits(list, MAY_WRITE) {
                 return Err(Errno::EACCES);
             }
-            if !self.tasks.group_has_room(group) {
+            let me = crate::file::Opener {
+                cred: self.fs_cred(),
+                cgroup_ns: std::rc::Rc::clone(&self.me().ns.cgroup),
+            };
+            self.may_attach(mount, (self.proc().cgroup, group), &me)?;
+            if let Some(full) = self.tasks.full_group(group) {
+                self.sys().refuse_task(full);
                 return Err(Errno::EAGAIN);
             }
             birth.cgroup = Some(group);
@@ -475,6 +483,11 @@ impl Cx<'_> {
         let pid = self.pid;
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
+        // The thread that goes on has the first one's id and is otherwise the caller.
+        let me = self.me();
+        let (mask, ns) = (me.mask, me.ns.clone());
+        let (seccomp, landlock) = (me.seccomp.clone(), me.landlock.clone());
+        let (sched, slack) = (me.sched.clone(), me.slack);
         for task in self.proc().tasks.clone() {
             for parked in self.waits.cancel_task(task) {
                 for (_, pinned) in parked.state.pins {
@@ -491,6 +504,11 @@ impl Cx<'_> {
         let caller = self.task;
         self.sys()
             .execed(caller, main, loaded.image.kind == ImageKind::Elf);
+        self.task = main;
+        let me = self.me_mut();
+        (me.mask, me.ns) = (mask, ns);
+        (me.seccomp, me.landlock) = (seccomp, landlock);
+        (me.sched, me.slack) = (sched, slack);
         // A new program has nothing attached, nor mapped.
         self.forget_mappings(0, u64::MAX);
         let process = self.proc_mut();

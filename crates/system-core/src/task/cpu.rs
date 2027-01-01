@@ -21,6 +21,14 @@ impl CpuTime {
         remaining(self.total, self.system)
     }
 
+    /// What was used after `earlier`, a time of the same threads.
+    pub(crate) fn since(self, earlier: Self) -> Self {
+        Self {
+            total: remaining(self.total, earlier.total),
+            system: remaining(self.system, earlier.system),
+        }
+    }
+
     pub(crate) fn plus(self, other: Self) -> Self {
         Self {
             total: add(self.total, other.total),

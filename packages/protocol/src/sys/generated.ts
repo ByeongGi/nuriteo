@@ -1463,7 +1463,7 @@ export type Sys = {
   nuriteo_maps(maps: Uint8Array, cloexec: number, kind: number): number;
   nuriteo_auxv(auxv: Uint8Array): void;
   nuriteo_unsupported(kind: number, number: number, args: Uint8Array): void;
-  nuriteo_memory(size: number, resident: number): void;
+  nuriteo_memory(size: number, resident: number, touched: number): void;
   nuriteo_set_comm(name: Uint8Array): void;
   nuriteo_get_comm(size: number): Uint8Array;
   nuriteo_uring_take(fd: number, ring_addr: number, want: number, size: number, timeout: Timespec | null): Uint8Array;
@@ -3440,7 +3440,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   nuriteo_memory: spec<Sys["nuriteo_memory"]>(
     32783,
-    (_room, [size, resident]) => [size, resident],
+    (_room, [size, resident, touched]) => [size, resident, touched],
     () => undefined
   ),
   nuriteo_set_comm: spec<Sys["nuriteo_set_comm"]>(
