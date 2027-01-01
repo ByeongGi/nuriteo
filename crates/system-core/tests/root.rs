@@ -814,7 +814,7 @@ fn a_file_gives_capabilities_to_who_runs_it_until_it_is_written() {
         call(kernel, user, &frame).0 >= 0
     };
     let [uid, _, _] = three(kernel, user, nr::GETRESUID);
-    for path in ["/gives", "/tmp/gives"] {
+    for path in ["/gives", "/tmp/gives", "/kept"] {
         program(kernel, root, path, WASM, [0, 0], 0o755);
         assert_eq!(set(kernel, user, path), errno(Errno::EPERM));
         assert_eq!(set(kernel, root, path), 0);
@@ -831,13 +831,13 @@ fn a_file_gives_capabilities_to_who_runs_it_until_it_is_written() {
     assert_eq!(raw(kernel, child, nr::SETUID, &[0]), errno(Errno::EPERM));
 
     // Who changes the file or whose it is takes them from it.
-    assert!(has(kernel, "/gives"));
+    assert!(has(kernel, "/kept"));
     let owner = [i64::from(uid), 0, 0];
-    assert_eq!(path_call(kernel, root, nr::FCHOWNAT, "/gives", &owner), 0);
-    assert!(!has(kernel, "/gives"));
-    assert_eq!(set(kernel, root, "/gives"), 0);
-    assert_eq!(write(kernel, user, "/gives", 0o755), 0);
-    assert!(!has(kernel, "/gives"));
+    assert_eq!(path_call(kernel, root, nr::FCHOWNAT, "/kept", &owner), 0);
+    assert!(!has(kernel, "/kept"));
+    assert_eq!(set(kernel, root, "/kept"), 0);
+    assert_eq!(write(kernel, user, "/kept", 0o755), 0);
+    assert!(!has(kernel, "/kept"));
 }
 
 #[test]
