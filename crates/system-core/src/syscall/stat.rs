@@ -52,7 +52,8 @@ impl Cx<'_> {
         };
         let attr = self.walker().attr_with_blocks(node);
         let mount = self.vfs.mount_entry(attr.mount);
-        let stored = mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs);
+        let stored =
+            mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs | Fs::Bpf);
         let requested = a.mask.bits();
         let mut mask = statx::STATX_BASIC_STATS | statx::STATX_MNT_ID;
         // Either of the two ids, in the one field there is.
@@ -148,7 +149,7 @@ impl Cx<'_> {
             0
         };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
-            Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue => (0, 0, 0, 0),
+            Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue | Fs::Bpf => (0, 0, 0, 0),
             Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {
                 let blocks = self.host.memory_bytes() / 2 / PAGE;

@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use crate::abi::inotify::{IN_CLOSE_NOWRITE, IN_CLOSE_WRITE};
 use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
+use crate::bpf::Object;
 use crate::socket::SocketRef;
 use crate::vfs::fanwatch::Scope;
 use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, MountId, ProcNode, Vfs, Vnode, watch};
@@ -111,7 +112,7 @@ pub(crate) enum FileKind {
     /// A filesystem that `fsopen` makes or `fspick` changes.
     FsContext(Rc<RefCell<fscontext::FsContext>>),
     /// A program `bpf` loaded.
-    Program(Rc<crate::task::device::Program>),
+    Bpf(crate::bpf::Object),
     /// A namespace, opened through `/proc/<pid>/ns`.
     Ns(crate::task::ns::NsFile),
     Socket(SocketRef),
@@ -144,7 +145,8 @@ impl FileKind {
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
             Self::Fanotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fanotify)),
             Self::FsContext(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fscontext)),
-            Self::Program(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Program)),
+            Self::Bpf(Object::Program(_)) => Vnode::Anon(AnonNode::Inode(AnonClass::Program)),
+            Self::Bpf(Object::Map(_)) => Vnode::Anon(AnonNode::Inode(AnonClass::BpfMap)),
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
             Self::Ns(ns) => Vnode::Anon(AnonNode::Ns(ns.kind(), ns.ino())),
             Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
@@ -192,7 +194,7 @@ impl FileKind {
             | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
-            | Self::Program(_)
+            | Self::Bpf(_)
             | Self::Ns(_)
             | Self::Path(_) => ALWAYS_READY,
         }
@@ -262,7 +264,7 @@ impl FileKind {
             | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
-            | Self::Program(_)
+            | Self::Bpf(_)
             | Self::Ns(_)
             | Self::Path(_) => None,
         }
@@ -287,7 +289,7 @@ impl FileKind {
                 | Self::Fanotify(_)
                 | Self::Landlock(_)
                 | Self::FsContext(_)
-                | Self::Program(_)
+                | Self::Bpf(_)
                 | Self::Ns(_)
                 | Self::Perf(_)
                 | Self::Ring(_)
@@ -448,7 +450,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::TimerFd(_)
         | FileKind::SignalFd(_)
         | FileKind::Landlock(_)
-        | FileKind::Program(_)
+        | FileKind::Bpf(_)
         | FileKind::Ns(_)
         | FileKind::PidFd(_) => {}
     }

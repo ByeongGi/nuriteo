@@ -11,6 +11,7 @@
  * - gdb stops a program at a breakpoint, looks at it, changes a variable, steps, watches a
  *   variable another thread changes, attaches to a program that runs, and reads a core dump.
  * - perf counts what a program runs and samples where it is.
+ * - bpftool loads a program clang made, which says where a control group may connect to.
  * - unshare, nsenter, ip and bubblewrap make containers: a user's own, and root's with a network.
  * - crun runs an OCI bundle, for root and for a user, and sees to one that goes on by itself.
  *
@@ -758,6 +759,38 @@ gdb -nx -q -batch -p $! -ex 'print spins > 0' -ex 'set var argc=1' -ex detach 2>
   }
   console.log(
     `  ok perf stat counts instructions, and perf record finds the function a program is in most (${Math.round(performance.now() - started)} ms)`
+  );
+
+  // bpftool: a program that counts, refuses and changes where a control group connects to.
+  started = performance.now();
+  const object = await shell.openat(AT.AT_FDCWD, "/tmp/connect.o", O.O_WRONLY | O.O_CREAT | O.O_CLOEXEC, 0o644);
+  await shell.write(object, fs.readFileSync(fixtures.connect));
+  await shell.close(object);
+  const connected = await run(
+    root,
+    [
+      "sh",
+      "-c",
+      `export PATH=$PATH:/usr/sbin; group=/sys/fs/cgroup/connects pins=/sys/fs/bpf
+mkdir $group
+bpftool prog load /tmp/connect.o $pins/connected pinmaps $pins 2> /dev/null; echo loaded $?
+bpftool prog show name connected | sed -n 's/^[0-9]*: \\([a-z_]*\\) .*/\\1/p'
+bpftool cgroup attach $group connect4 pinned $pins/connected multi; echo attached $?
+(echo moved | timeout 20 nc -l -p 2222 -s 127.0.0.1) & sleep 1
+sh -c "echo 0 > $group/cgroup.procs; nc -w 10 127.0.0.1 1111 < /dev/null; nc 127.0.0.1 9 || echo refused"
+bpftool map dump pinned $pins/ports
+bpftool cgroup detach $group connect4 pinned $pins/connected; echo detached $?
+rm $pins/* /tmp/connect.o; bpftool prog show name connected; rmdir $group && echo gone`
+    ],
+    "/bin/sh"
+  );
+  for (const line of ["loaded 0", "cgroup_sock_addr", "attached 0", "moved", "refused", "Found 2 elements", "detached 0", "gone"]) {
+    assert.ok(connected.split("\n").includes(line), `${line} in ${connected}`);
+  }
+  assert.match(connected, /^key: 09 00 00 00 {2}value: 01 00 00 00/mu);
+  assert.match(connected, /^key: 57 04 00 00 {2}value: 01 00 00 00/mu);
+  console.log(
+    `  ok bpftool loads an eBPF program that says where a control group connects to (${Math.round(performance.now() - started)} ms)`
   );
 
   // A core dump: none by the default limit, and with one what gdb reads the end from.

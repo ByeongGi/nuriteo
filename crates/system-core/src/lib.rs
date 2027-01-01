@@ -11,6 +11,8 @@
 #[cfg(feature = "kernel")]
 pub mod abi;
 #[cfg(feature = "kernel")]
+mod bpf;
+#[cfg(feature = "kernel")]
 mod file;
 #[cfg(feature = "kernel")]
 pub mod host;

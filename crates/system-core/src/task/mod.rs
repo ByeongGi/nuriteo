@@ -5,7 +5,6 @@ pub(crate) mod cgroup;
 pub(crate) mod control;
 pub(crate) mod coredump;
 pub(crate) mod cpu;
-pub(crate) mod device;
 pub(crate) mod keys;
 pub(crate) mod landlock;
 pub(crate) mod mappings;
@@ -632,6 +631,8 @@ pub(crate) struct Task {
     pub(crate) perf_plan: crate::file::perf::Plan,
     /// An event wants to know what its runner mapped for a new program.
     pub(crate) perf_maps: bool,
+    /// What the last `bpf` of the task has for `nuriteo_bpf_reply`.
+    pub(crate) bpf_reply: Vec<u8>,
     /// Its keyrings.
     pub(crate) keys: keys::Rings,
     /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
@@ -664,6 +665,7 @@ impl Task {
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
             perf_maps: false,
+            bpf_reply: Vec::new(),
             perf_plan: crate::file::perf::Plan::default(),
             keys: keys::Rings::default(),
             comm: None,
@@ -744,6 +746,8 @@ pub(crate) struct Tasks {
     pub(crate) perf: perf::Events,
     /// The tree of control groups.
     pub(crate) cgroups: cgroup::Cgroups,
+    /// The programs and maps of `bpf`.
+    pub(crate) bpf: crate::bpf::Objects,
     /// The inode number of the next namespace made.
     next_ns: u64,
     /// The number of the last barrier (`syscall/barrier.rs`).
@@ -792,6 +796,7 @@ impl Tasks {
             pid_ns: ns::PidNs::boot(),
             mnt_made: Vec::new(),
             cgroups: cgroup::Cgroups::new(),
+            bpf: crate::bpf::Objects::default(),
             next_ns: ns::FIRST_MADE,
             fences: 0,
         };

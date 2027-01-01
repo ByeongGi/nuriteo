@@ -861,6 +861,49 @@ the last pair is AT_NULL: yes
 a fork's child reads the same: yes
 `;
 
+/** `threads bpf`: maps, what the verifier refuses, and filters of sockets. */
+const BPF = `a hash table: ok, closed on exec yes
+of no type there is: EINVAL
+an array with a long key: EINVAL
+of nothing: EINVAL
+one that is not there: ENOENT
+changed only if it is there: ENOENT
+made: ok, and again: File exists
+one too many: E2BIG
+looked at: ok 7
+its keys: 2 and then ENOENT
+taken away: ok, and again: ENOENT
+frozen: ok, then a change: EPERM
+no map: EINVAL EBADF
+an array begins with ok 0, past its end: ENOENT E2BIG, without one: EINVAL
+no result: EACCES, and it is said why
+no end: EINVAL, and it is said why
+a loop: EINVAL, and it is said why
+what nothing leads to: EINVAL, and it is said why
+below the stack: EACCES, and it is said why
+past the context: EACCES, and it is said why
+a helper there is not: EINVAL, and it is said why
+a division by nothing: EINVAL, and it is said why
+an element not looked for: EACCES, and it is said why
+past an element: EACCES, and it is said why
+before an element: EACCES, and it is said why
+anywhere in an element: EACCES, and it is said why
+no map: EINVAL, and it is said why
+a filter: ok
+taken from a socket that has none: ENOENT
+put on it: ok, what is no program: EINVAL
+nothing is kept: sent 4, received EAGAIN
+two bytes are: sent 4, received 2
+more than there are: sent 4, received 4
+it saw 3
+locked: ok, taken away: EPERM, unlocked: EPERM
+on a socket for datagrams: ok, sent 8, received 6
+a test run: ok, returned 31, 64 bytes
+about it: ok, type 1, an id yes, fixture, maps 0
+about a map: ok, type 2, 4 8 2
+a command there is not: EINVAL
+`;
+
 /** `threads perfevents`: groups, inherited events, and what comes in the memory an event is mapped to. */
 const PERF_EVENTS = `a group: ok ok
 led by a member: EINVAL
@@ -1655,6 +1698,13 @@ async function linuxOnly(): Promise<void> {
     if (native !== "no perf\n") assert.equal(native, PERF_EVENTS, "perfevents on the host");
   }
   console.log("  ok its events are read in groups, go on in threads, and put samples and records in memory");
+  assert.equal(await run("bpf", []), "no bpf\n");
+  assert.equal(await run("bpf", [], await asRoot(machine)), BPF);
+  if (process.platform === "linux") {
+    const native = spawnSync(fixtures.threadsNative, ["bpf"], { encoding: "utf8" }).stdout;
+    if (native !== "no bpf\n") assert.equal(native, BPF, "bpf on the host");
+  }
+  console.log("  ok eBPF programs are verified before they run, share maps, and filter what a socket gets");
   // A file of this kernel alone: there is no host to compare with.
   assert.equal(await run("unsupported", []), UNSUPPORTED);
   console.log(

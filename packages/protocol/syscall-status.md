@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 296 |
+| implemented | 297 |
 | enosys | 55 |
 | not_planned | 6 |
 
@@ -58,6 +58,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8029 | `nuriteo_perf_take` | implemented | takes whole records for the memory at addr, of which the program has read up to tail: as many as fit there and in the buffer. Returns their bytes, which go where the head was |
 | 0x802a | `nuriteo_perf_sample` | implemented | the program of the calling thread is at pc, for the events that take samples of it |
 | 0x802b | `nuriteo_perf_mapped` | implemented | a part of the program or its interpreter that the caller's runner mapped before the program began, which nuriteo_mapped is not told of: length bytes at addr, from offset of the file path, with the protection prot. For the events that asked for mappings |
+| 0x802c | `nuriteo_bpf_reply` | implemented | takes what the last bpf of the caller had to say besides its result: the value or the key of a map, the log of the verifier, what a test run returned (the result, the nanoseconds and the packet), or a struct bpf_prog_info or bpf_map_info, of which that of a program has the ids of its maps and its instructions after it. Returns how many bytes of it were written; the next call goes on after them, and 0 is the end |
 
 ## Linux calls
 

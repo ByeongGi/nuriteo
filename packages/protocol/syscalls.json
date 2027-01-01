@@ -705,6 +705,7 @@
       "SO_SNDLOWAT": 19,
       "SO_RCVTIMEO": 20,
       "SO_SNDTIMEO": 21,
+      "SO_DETACH_FILTER": 27,
       "SO_ACCEPTCONN": 30,
       "SO_SNDBUFFORCE": 32,
       "SO_RCVBUFFORCE": 33,
@@ -742,7 +743,9 @@
       "SCM_CREDENTIALS": 2,
       "SHUT_RD": 0,
       "SHUT_WR": 1,
-      "SHUT_RDWR": 2
+      "SHUT_RDWR": 2,
+      "SO_LOCK_FILTER": 44,
+      "SO_ATTACH_BPF": 50
     },
     "inotify": {
       "IN_ACCESS": 1,
@@ -8502,15 +8505,10 @@
       "name": "bpf",
       "nr": 280,
       "status": "implemented",
-      "doc": "BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE program, BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another",
+      "doc": "the commands on programs, maps and files of a bpf filesystem that crates/system-core/src/syscall/bpf.rs lists; EINVAL for the others. data is the first 160 bytes of union bpf_attr and after them what it points to: for BPF_PROG_LOAD 128 bytes of the licence and the instructions, for the commands on an element of a map the key and the value, for BPF_PROG_TEST_RUN the packet, for BPF_OBJ_PIN and BPF_OBJ_GET the path. What goes back besides a number is got with nuriteo_bpf_reply. For the commands on an element an index of 1 asks how long a key is, and above the low 16 bits how long the value. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another. The commands that look for the next id return it",
       "args": [
         {
           "name": "cmd",
-          "type": "uint",
-          "dir": "in"
-        },
-        {
-          "name": "kind",
           "type": "uint",
           "dir": "in"
         },
@@ -10850,6 +10848,32 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_bpf_reply",
+      "nr": 32812,
+      "extension": true,
+      "status": "implemented",
+      "doc": "takes what the last bpf of the caller had to say besides its result: the value or the key of a map, the log of the verifier, what a test run returned (the result, the nanoseconds and the packet), or a struct bpf_prog_info or bpf_map_info, of which that of a program has the ids of its maps and its instructions after it. Returns how many bytes of it were written; the next call goes on after them, and 0 is the end",
+      "args": [
+        {
+          "name": "reply",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "reply"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
     }
   ]
 }

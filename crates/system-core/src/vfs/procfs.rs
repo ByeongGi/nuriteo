@@ -80,6 +80,8 @@ enum FixedFile {
     /// The KiB of memory for records of `perf_event_open` a user may have: Linux's number,
     /// for tools to go by. The memory is the program's own here.
     PerfMemory,
+    /// `unprivileged_bpf_disabled`.
+    BpfDisabled,
     /// The number `perf_event_open` knows a source of events by.
     EventSource(u32),
 }
@@ -234,6 +236,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/sys/kernel/overflowgid", Some(FixedFile::Overflow)),
     ("/proc/sys/kernel/overflowuid", Some(FixedFile::Overflow)),
     (
+        "/proc/sys/kernel/unprivileged_bpf_disabled",
+        Some(FixedFile::BpfDisabled),
+    ),
+    (
         "/proc/sys/kernel/perf_event_max_sample_rate",
         Some(FixedFile::Settings(&[Setting::PerfSampleRate])),
     ),
@@ -362,6 +368,7 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/sys/devices/system/cpu/possible", Some(FixedFile::Cpus)),
     ("/sys/devices/system/cpu/present", Some(FixedFile::Cpus)),
     ("/sys/fs", None),
+    ("/sys/fs/bpf", None),
     (CGROUP_AT, None),
 ];
 
@@ -1704,7 +1711,7 @@ impl Walker<'_> {
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()
                 .chain([Fs::Cgroup2, Fs::Devtmpfs, Fs::Sockfs])
-                .chain([Fs::Pipefs, Fs::Mqueue])
+                .chain([Fs::Bpf, Fs::Pipefs, Fs::Mqueue])
                 .map(|fs| format!("nodev\t{}\n", fs.name()))
                 // The types that are on a block device.
                 .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
@@ -1743,6 +1750,8 @@ impl Walker<'_> {
             Some(FixedFile::Overflow) => line(&crate::task::userns::OVERFLOW),
             Some(FixedFile::Tainted) => line(&0),
             Some(FixedFile::PerfMemory) => line(&516),
+            // As on Linux from boot; here it stays so.
+            Some(FixedFile::BpfDisabled) => line(&2),
             Some(FixedFile::EventSource(number)) => line(&number),
             Some(FixedFile::Cpus) if info.cpus <= 1 => b"0\n".to_vec(),
             Some(FixedFile::Cpus) => format!("0-{}\n", info.cpus - 1).into_bytes(),

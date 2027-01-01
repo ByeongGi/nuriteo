@@ -1196,7 +1196,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 296 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 297 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1421,7 +1421,7 @@ export type Sys = {
   seccomp(operation: number, flags: number, args: Uint8Array): number;
   getrandom(count: number, flags: number): Uint8Array;
   memfd_create(name: Path, flags: number): number;
-  bpf(cmd: number, kind: number, data: Uint8Array, index: number): number;
+  bpf(cmd: number, data: Uint8Array, index: number): number;
   userfaultfd(flags: number): number;
   membarrier(cmd: number, flags: number, cpu_id: number): number;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
@@ -1495,6 +1495,7 @@ export type Sys = {
   nuriteo_perf_take(addr: number, tail: number, len: number): Uint8Array;
   nuriteo_perf_sample(pc: number): void;
   nuriteo_perf_mapped(addr: number, length: number, offset: number, prot: number, path: Uint8Array): void;
+  nuriteo_bpf_reply(len: number): Uint8Array;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -3113,9 +3114,9 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   bpf: spec<Sys["bpf"]>(
     280,
-    (room, [cmd, kind, data, index]) => {
+    (room, [cmd, data, index]) => {
       const data_ = fitBytes(data, room);
-      return [cmd, kind, input(data_), data_.byteLength, index];
+      return [cmd, input(data_), data_.byteLength, index];
     },
     (result) => result.value
   ),
@@ -3652,5 +3653,13 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [addr, length, offset, prot, input(path_), path_.byteLength];
     },
     () => undefined
+  ),
+  nuriteo_bpf_reply: spec<Sys["nuriteo_bpf_reply"]>(
+    32812,
+    (room, [len]) => {
+      const len_ = fit(len, room);
+      return [output(len_), len_];
+    },
+    (result) => written(result, 0)
   )
 };

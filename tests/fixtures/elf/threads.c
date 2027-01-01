@@ -88,6 +88,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <linux/audit.h>
+#include <linux/bpf.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
 #include <linux/perf_event.h>
@@ -2551,6 +2552,186 @@ static int perf_events(void) {
   struct perf_event_attr bits = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .exclude_kernel = 1, .__reserved_2 = 1};
   printf("something in a reserved field: %s\n", named(perf_join(&bits, -1)));
   perf_records();
+  return 0;
+}
+
+#define INSN(c, d, s, o, i) ((struct bpf_insn){.code = (c), .dst_reg = (d), .src_reg = (s), .off = (o), .imm = (i)})
+#define INSN_MAP(reg, fd) INSN(0x18, reg, BPF_PSEUDO_MAP_FD, 0, fd), INSN(0, 0, 0, 0, 0)
+#define INSN_END INSN(0x95, 0, 0, 0, 0)
+/* r0 = the address of the element 0 of the map, whose key is at the end of the stack. */
+#define INSN_FIND(fd) \
+  INSN(0x62, 10, 0, -4, 0), INSN_MAP(1, fd), INSN(0xbf, 2, 10, 0, 0), INSN(0x07, 2, 0, 0, -4), INSN(0x85, 0, 0, 0, BPF_FUNC_map_lookup_elem)
+
+static long bpf_do(int cmd, union bpf_attr *attr) { return syscall(SYS_bpf, cmd, attr, sizeof *attr); }
+
+static long bpf_make_map(unsigned type, unsigned key, unsigned value, unsigned entries) {
+  union bpf_attr attr;
+  memset(&attr, 0, sizeof attr);
+  attr.map_type = type;
+  attr.key_size = key;
+  attr.value_size = value;
+  attr.max_entries = entries;
+  return bpf_do(BPF_MAP_CREATE, &attr);
+}
+
+static long bpf_on(int cmd, int map, const void *key, const void *value, unsigned long long flags) {
+  union bpf_attr attr;
+  memset(&attr, 0, sizeof attr);
+  attr.map_fd = (unsigned)map;
+  attr.key = (uintptr_t)key;
+  attr.value = (uintptr_t)value;
+  attr.flags = flags;
+  return bpf_do(cmd, &attr);
+}
+
+static char bpf_log[65536];
+
+static long bpf_program(const struct bpf_insn *insns, size_t size) {
+  union bpf_attr attr;
+  memset(&attr, 0, sizeof attr);
+  bpf_log[0] = 0;
+  attr.prog_type = BPF_PROG_TYPE_SOCKET_FILTER;
+  attr.insns = (uintptr_t)insns;
+  attr.insn_cnt = (unsigned)(size / sizeof *insns);
+  attr.license = (uintptr_t) "GPL";
+  attr.log_level = 1;
+  attr.log_size = sizeof bpf_log;
+  attr.log_buf = (uintptr_t)bpf_log;
+  strcpy(attr.prog_name, "fixture");
+  return bpf_do(BPF_PROG_LOAD, &attr);
+}
+#define PROGRAM(...) bpf_program((struct bpf_insn[]){__VA_ARGS__}, sizeof((struct bpf_insn[]){__VA_ARGS__}))
+
+static void bpf_refused(const char *what, long got) {
+  const char *result = named(got);
+  printf("%s: %s%s\n", what, result, bpf_log[0] != 0 ? ", and it is said why" : "");
+  if (got >= 0) close((int)got);
+}
+
+/* bpf: maps, what the verifier refuses, and a filter of a socket. */
+static int bpf_programs(void) {
+  int hash = (int)bpf_make_map(BPF_MAP_TYPE_HASH, 4, 8, 2);
+  if (hash < 0 && (errno == EPERM || errno == ENOSYS)) {
+    printf("no bpf\n");
+    return 0;
+  }
+  printf("a hash table: %s, closed on exec %s\n", named(hash), fcntl(hash, F_GETFD) == FD_CLOEXEC ? "yes" : "no");
+  printf("of no type there is: %s\n", named(bpf_make_map(9999, 4, 8, 1)));
+  printf("an array with a long key: %s\n", named(bpf_make_map(BPF_MAP_TYPE_ARRAY, 8, 8, 1)));
+  printf("of nothing: %s\n", named(bpf_make_map(BPF_MAP_TYPE_HASH, 4, 0, 1)));
+  unsigned one = 1, two = 2, three = 3, next = 0;
+  unsigned long long value = 7, got = 0;
+  printf("one that is not there: %s\n", named(bpf_on(BPF_MAP_LOOKUP_ELEM, hash, &one, &got, 0)));
+  printf("changed only if it is there: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &one, &value, BPF_EXIST)));
+  printf("made: %s", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &one, &value, BPF_NOEXIST)));
+  printf(", and again: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &one, &value, BPF_NOEXIST)));
+  bpf_on(BPF_MAP_UPDATE_ELEM, hash, &two, &value, 0);
+  printf("one too many: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &three, &value, 0)));
+  printf("looked at: %s", named(bpf_on(BPF_MAP_LOOKUP_ELEM, hash, &two, &got, 0)));
+  printf(" %llu\n", got);
+  int keys = 0;
+  const unsigned *from = NULL;
+  for (; bpf_on(BPF_MAP_GET_NEXT_KEY, hash, from, &next, 0) == 0 && keys < 9; keys++) from = &next;
+  printf("its keys: %d and then %s\n", keys, named(-1));
+  printf("taken away: %s", named(bpf_on(BPF_MAP_DELETE_ELEM, hash, &two, NULL, 0)));
+  printf(", and again: %s\n", named(bpf_on(BPF_MAP_DELETE_ELEM, hash, &two, NULL, 0)));
+  union bpf_attr freeze = {.map_fd = (unsigned)hash};
+  printf("frozen: %s", named(bpf_do(BPF_MAP_FREEZE, &freeze)));
+  printf(", then a change: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, hash, &one, &value, 0)));
+  printf("no map: %s %s\n", named(bpf_on(BPF_MAP_LOOKUP_ELEM, 1, &one, &got, 0)), named(bpf_on(BPF_MAP_LOOKUP_ELEM, -1, &one, &got, 0)));
+
+  int array = (int)bpf_make_map(BPF_MAP_TYPE_ARRAY, 4, 8, 2);
+  next = 0;
+  got = 9;
+  printf("an array begins with %s", named(bpf_on(BPF_MAP_LOOKUP_ELEM, array, &next, &got, 0)));
+  printf(" %llu, past its end: %s", got, named(bpf_on(BPF_MAP_LOOKUP_ELEM, array, &two, &got, 0)));
+  printf(" %s", named(bpf_on(BPF_MAP_UPDATE_ELEM, array, &two, &value, 0)));
+  printf(", without one: %s\n", named(bpf_on(BPF_MAP_DELETE_ELEM, array, &next, NULL, 0)));
+
+  /* What the verifier does not let through, with every capability. */
+  bpf_refused("no result", PROGRAM(INSN_END));
+  bpf_refused("no end", PROGRAM(INSN(0xb7, 0, 0, 0, 0)));
+  bpf_refused("a loop", PROGRAM(INSN(0xb7, 0, 0, 0, 0), INSN(0x05, 0, 0, -1, 0), INSN_END));
+  bpf_refused("what nothing leads to", PROGRAM(INSN(0xb7, 0, 0, 0, 0), INSN_END, INSN_END));
+  bpf_refused("below the stack", PROGRAM(INSN(0x7a, 10, 0, -520, 0), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("past the context", PROGRAM(INSN(0x61, 0, 1, 4000, 0), INSN_END));
+  bpf_refused("a helper there is not", PROGRAM(INSN(0x85, 0, 0, 0, 99999), INSN_END));
+  bpf_refused("a division by nothing", PROGRAM(INSN(0xb7, 0, 0, 0, 1), INSN(0x37, 0, 0, 0, 0), INSN_END));
+  bpf_refused("an element not looked for", PROGRAM(INSN_FIND(hash), INSN(0x7a, 0, 0, 0, 1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("past an element",
+              PROGRAM(INSN_FIND(array), INSN(0x15, 0, 0, 1, 0), INSN(0x7a, 0, 0, 8, 1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("before an element",
+              PROGRAM(INSN_FIND(array), INSN(0x15, 0, 0, 1, 0), INSN(0x7a, 0, 0, -8, 1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("anywhere in an element", PROGRAM(INSN(0x61, 7, 1, 0, 0), INSN_FIND(array), INSN(0x15, 0, 0, 2, 0), INSN(0x0f, 0, 7, 0, 0),
+                                                INSN(0x72, 0, 0, 0, 1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("no map", PROGRAM(INSN_FIND(1), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+
+  /* Counts what it sees in the element 0, and keeps as much of a message as its first byte says. */
+  int filter = (int)PROGRAM(INSN(0xbf, 6, 1, 0, 0), INSN_FIND(array), INSN(0x15, 0, 0, 2, 0), INSN(0xb7, 1, 0, 0, 1),
+                            INSN(0xdb, 0, 1, 0, 0), INSN(0x30, 0, 0, 0, 0), INSN_END);
+  printf("a filter: %s\n", named(filter));
+  int pair[2], locked = 1, open = 0;
+  socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0, pair);
+  printf("taken from a socket that has none: %s\n", named(setsockopt(pair[1], SOL_SOCKET, SO_DETACH_BPF, &open, sizeof open)));
+  printf("put on it: %s, what is no program: %s\n", named(setsockopt(pair[1], SOL_SOCKET, SO_ATTACH_BPF, &filter, sizeof filter)),
+         named(setsockopt(pair[1], SOL_SOCKET, SO_ATTACH_BPF, &array, sizeof array)));
+  close(filter);
+  char text[32];
+  printf("nothing is kept: sent %zd", write(pair[0], "\0abc", 4));
+  printf(", received %s\n", named(read(pair[1], text, sizeof text)));
+  printf("two bytes are: sent %zd", write(pair[0], "\2abc", 4));
+  printf(", received %zd\n", read(pair[1], text, sizeof text));
+  printf("more than there are: sent %zd", write(pair[0], "\200abc", 4));
+  printf(", received %zd\n", read(pair[1], text, sizeof text));
+  bpf_on(BPF_MAP_LOOKUP_ELEM, array, &next, &got, 0);
+  printf("it saw %llu\n", got);
+  printf("locked: %s", named(setsockopt(pair[1], SOL_SOCKET, SO_LOCK_FILTER, &locked, sizeof locked)));
+  printf(", taken away: %s", named(setsockopt(pair[1], SOL_SOCKET, SO_DETACH_BPF, &open, sizeof open)));
+  printf(", unlocked: %s\n", named(setsockopt(pair[1], SOL_SOCKET, SO_LOCK_FILTER, &open, sizeof open)));
+  close(pair[0]);
+  close(pair[1]);
+
+  /* A datagram has its header before it: the length in that is what is returned. */
+  int udp = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0), from_udp = socket(AF_INET, SOCK_DGRAM, 0);
+  struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  socklen_t length = sizeof at;
+  bind(udp, (struct sockaddr *)&at, sizeof at);
+  getsockname(udp, (struct sockaddr *)&at, &length);
+  filter = (int)PROGRAM(INSN(0xbf, 6, 1, 0, 0), INSN(0x28, 0, 0, 0, 4), INSN(0x17, 0, 0, 0, 2), INSN_END);
+  printf("on a socket for datagrams: %s", named(setsockopt(udp, SOL_SOCKET, SO_ATTACH_BPF, &filter, sizeof filter)));
+  printf(", sent %zd", sendto(from_udp, "datagram", 8, 0, (struct sockaddr *)&at, sizeof at));
+  printf(", received %zd\n", read(udp, text, sizeof text));
+  close(udp);
+  close(from_udp);
+
+  /* A run of it without a socket, past the Ethernet header, and what there is to know of it. */
+  unsigned char packet[64] = {0}, out[64] = {0};
+  packet[14 + 5] = 33;
+  union bpf_attr test;
+  memset(&test, 0, sizeof test);
+  test.test.prog_fd = (unsigned)filter;
+  test.test.data_in = (uintptr_t)packet;
+  test.test.data_out = (uintptr_t)out;
+  test.test.data_size_in = test.test.data_size_out = sizeof packet;
+  printf("a test run: %s", named(bpf_do(BPF_PROG_TEST_RUN, &test)));
+  printf(", returned %u, %u bytes\n", test.test.retval, test.test.data_size_out);
+  struct bpf_prog_info info;
+  memset(&info, 0, sizeof info);
+  union bpf_attr about;
+  memset(&about, 0, sizeof about);
+  about.info.bpf_fd = (unsigned)filter;
+  about.info.info_len = sizeof info;
+  about.info.info = (uintptr_t)&info;
+  printf("about it: %s", named(bpf_do(BPF_OBJ_GET_INFO_BY_FD, &about)));
+  printf(", type %u, an id %s, %s, maps %u\n", info.type, info.id > 0 ? "yes" : "no", info.name, info.nr_map_ids);
+  struct bpf_map_info of_map;
+  memset(&of_map, 0, sizeof of_map);
+  about.info.bpf_fd = (unsigned)array;
+  about.info.info_len = sizeof of_map;
+  about.info.info = (uintptr_t)&of_map;
+  printf("about a map: %s", named(bpf_do(BPF_OBJ_GET_INFO_BY_FD, &about)));
+  printf(", type %u, %u %u %u\n", of_map.type, of_map.key_size, of_map.value_size, of_map.max_entries);
+  printf("a command there is not: %s\n", named(bpf_do(9999, &about)));
   return 0;
 }
 
@@ -5673,6 +5854,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();
   if (strcmp(mode, "perfevents") == 0) return perf_events();
+  if (strcmp(mode, "bpf") == 0) return bpf_programs();
   if (strcmp(mode, "auxv") == 0) return own_auxv();
   if (strcmp(mode, "landlock") == 0) return landlock();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();

@@ -90,7 +90,7 @@ impl Cx<'_> {
             FileKind::UserFault(faults) => return self.userfault_read(fd, &file, faults, bufs),
             FileKind::TimerFd(timer) => return self.timerfd_read(fd, &file, timer, bufs),
             FileKind::SignalFd(signals) => return self.signalfd_read(fd, &file, signals, bufs),
-            FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) | FileKind::Program(_) => {
+            FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) | FileKind::Bpf(_) => {
                 return Err(Errno::EINVAL.into());
             }
             FileKind::FsContext(context) => {
@@ -171,7 +171,7 @@ impl Cx<'_> {
             | FileKind::Ring(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
-            | FileKind::Program(_)
+            | FileKind::Bpf(_)
             | FileKind::Ns(_) => {
                 return Err(Errno::EINVAL.into());
             }

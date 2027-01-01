@@ -235,6 +235,10 @@ pub(crate) struct Socket {
     pub(crate) groups: Vec<(u32, std::net::IpAddr)>,
     /// A datagram begun with `MSG_MORE`: where it goes, and what is in it so far.
     pub(crate) begun: Option<(std::net::SocketAddr, Vec<u8>)>,
+    /// `SO_ATTACH_BPF`: what says which messages it gets, and how much of them.
+    pub(crate) filter: Option<Rc<crate::bpf::Program>>,
+    /// `SO_LOCK_FILTER`: the filter stays as it is.
+    pub(crate) filter_locked: bool,
 }
 
 impl Socket {
@@ -271,6 +275,8 @@ impl Socket {
             port_locked: false,
             groups: Vec::new(),
             begun: None,
+            filter: None,
+            filter_locked: false,
         }
     }
 

@@ -47,6 +47,9 @@ mod uring;
 mod userfault;
 mod xattr;
 
+pub(crate) use bpf::filtered;
+pub(crate) use sockio::{packet_protocol, udp_header};
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -546,7 +549,8 @@ impl Cx<'_> {
                 Ok(0)
             }
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
-            Syscall::Bpf(a) => cx.bpf(a.cmd, a.kind, a.data, a.index),
+            Syscall::Bpf(a) => cx.bpf(a.cmd, a.data, a.index),
+            Syscall::NuriteoBpfReply(a) => cx.bpf_reply(a.reply),
             Syscall::Seccomp(a) => cx
                 .seccomp(a.operation, a.flags, a.args)
                 .map(|tid| cx.pid_ret(tid)),

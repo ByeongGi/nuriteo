@@ -106,6 +106,17 @@ export function compileRiscv(sources: readonly string[], out: string, options: C
   );
 }
 
+/** An object file of eBPF programs, as libbpf loads them. */
+export function compileBpf(source: string, out: string): void {
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const cache = path.join(TOOLCHAIN, "zig-cache");
+  run(zig(), ["cc", "-target", "bpfel-freestanding", "-O2", "-g", "-c", source, "-o", out], {
+    ...process.env,
+    ZIG_GLOBAL_CACHE_DIR: cache,
+    ZIG_LOCAL_CACHE_DIR: cache
+  });
+}
+
 /** The bytes of `member` in an apk: gzip streams one after another, each a tar without a common end. */
 function apkMember(apk: Uint8Array, member: string): Uint8Array {
   const tar = zlib.gunzipSync(apk);

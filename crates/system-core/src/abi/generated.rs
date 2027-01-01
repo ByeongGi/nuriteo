@@ -730,6 +730,8 @@ pub mod nr {
     pub const NURITEO_PERF_SAMPLE: u32 = 0x802a;
     /// `nuriteo_perf_mapped` (extension).
     pub const NURITEO_PERF_MAPPED: u32 = 0x802b;
+    /// `nuriteo_bpf_reply` (extension).
+    pub const NURITEO_BPF_REPLY: u32 = 0x802c;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1115,6 +1117,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_PERF_TAKE => ("nuriteo_perf_take", Status::Implemented, true),
         nr::NURITEO_PERF_SAMPLE => ("nuriteo_perf_sample", Status::Implemented, true),
         nr::NURITEO_PERF_MAPPED => ("nuriteo_perf_mapped", Status::Implemented, true),
+        nr::NURITEO_BPF_REPLY => ("nuriteo_bpf_reply", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -2666,6 +2669,8 @@ pub mod socket {
     pub const SO_RCVTIMEO: u32 = 20;
     /// `SO_SNDTIMEO`.
     pub const SO_SNDTIMEO: u32 = 21;
+    /// `SO_DETACH_FILTER`.
+    pub const SO_DETACH_FILTER: u32 = 27;
     /// `SO_ACCEPTCONN`.
     pub const SO_ACCEPTCONN: u32 = 30;
     /// `SO_SNDBUFFORCE`.
@@ -2742,6 +2747,10 @@ pub mod socket {
     pub const SHUT_WR: u32 = 1;
     /// `SHUT_RDWR`.
     pub const SHUT_RDWR: u32 = 2;
+    /// `SO_LOCK_FILTER`.
+    pub const SO_LOCK_FILTER: u32 = 44;
+    /// `SO_ATTACH_BPF`.
+    pub const SO_ATTACH_BPF: u32 = 50;
 }
 
 /// `inotify` constants.
@@ -7261,8 +7270,6 @@ pub struct MemfdCreateArgs<'f> {
 pub struct BpfArgs<'f> {
     /// `cmd` argument.
     pub cmd: u32,
-    /// `kind` argument.
-    pub kind: u32,
     /// `data` argument.
     pub data: &'f [u8],
     /// `index` argument.
@@ -8066,6 +8073,13 @@ pub struct NuriteoPerfMappedArgs<'f> {
     pub path: &'f [u8],
 }
 
+/// Arguments of `nuriteo_bpf_reply`.
+#[derive(Debug)]
+pub struct NuriteoBpfReplyArgs<'f> {
+    /// `reply` argument.
+    pub reply: &'f mut [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -8779,6 +8793,8 @@ pub enum Syscall<'f> {
     NuriteoPerfSample(NuriteoPerfSampleArgs),
     /// `nuriteo_perf_mapped` (0x802b).
     NuriteoPerfMapped(NuriteoPerfMappedArgs<'f>),
+    /// `nuriteo_bpf_reply` (0x802c).
+    NuriteoBpfReply(NuriteoBpfReplyArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -9084,6 +9100,7 @@ impl Syscall<'_> {
             Self::NuriteoPerfTake(_) => nr::NURITEO_PERF_TAKE,
             Self::NuriteoPerfSample(_) => nr::NURITEO_PERF_SAMPLE,
             Self::NuriteoPerfMapped(_) => nr::NURITEO_PERF_MAPPED,
+            Self::NuriteoBpfReply(_) => nr::NURITEO_BPF_REPLY,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -10137,9 +10154,8 @@ pub(super) fn decode_args<'f>(
         }),
         nr::BPF => Syscall::Bpf(BpfArgs {
             cmd: uint(a[0]),
-            kind: uint(a[1]),
-            data: r.input(a[2], len(a[3]))?,
-            index: uint(a[4]),
+            data: r.input(a[1], len(a[2]))?,
+            index: uint(a[3]),
         }),
         nr::USERFAULTFD => Syscall::Userfaultfd(UserfaultfdArgs {
             flags: sint(a[0]),
@@ -10505,6 +10521,9 @@ pub(super) fn decode_args<'f>(
             offset: a[2],
             prot: uint(a[3]),
             path: r.input(a[4], len(a[5]))?,
+        }),
+        nr::NURITEO_BPF_REPLY => Syscall::NuriteoBpfReply(NuriteoBpfReplyArgs {
+            reply: r.output(a[0], len(a[1]))?,
         }),
         other => Syscall::Unimplemented(other),
     })

@@ -73,6 +73,7 @@ const SQUASHFS_MAGIC: i64 = 0x7371_7368;
 const EXT_SUPER_MAGIC: i64 = 0xef53;
 const MQUEUE_MAGIC: i64 = 0x1980_0202;
 const CGROUP2_SUPER_MAGIC: i64 = 0x6367_7270;
+const BPF_FS_MAGIC: i64 = 0xcafe_4a11;
 
 /// The filesystem a mount shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +95,8 @@ pub(crate) enum Fs {
     Cgroup2,
     /// The POSIX message queues of an IPC namespace, where `mount` puts them.
     Mqueue,
+    /// The names programs and maps of `bpf` are kept by.
+    Bpf,
     /// pipefs: the inodes of pipes; never mounted on a path.
     Pipefs,
     /// anon_inodefs: the inode epoll and eventfd files share; never mounted on a path.
@@ -124,6 +127,7 @@ impl Fs {
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
             ),
             Self::Mqueue => (MQUEUE_MAGIC, statfs::ST_RELATIME),
+            Self::Bpf => (BPF_FS_MAGIC, statfs::ST_RELATIME),
             Self::Memfs(Backing::Storage) => (magic::TMPFS_MAGIC, statfs::ST_RELATIME),
             // The devices are there to be opened.
             Self::Devtmpfs => (magic::TMPFS_MAGIC, statfs::ST_NOSUID | statfs::ST_RELATIME),
@@ -152,6 +156,7 @@ impl Fs {
             Self::Sysfs => "sysfs",
             Self::Cgroup2 => "cgroup2",
             Self::Mqueue => "mqueue",
+            Self::Bpf => "bpf",
             Self::Pipefs => "pipefs",
             Self::AnonInodefs => "anon_inodefs",
             Self::Sockfs => "sockfs",
@@ -876,6 +881,39 @@ impl Vfs {
     /// # Errors
     /// The errno the store failed with.
     pub(crate) fn create(
+        &mut self,
+        parent: InodeId,
+        name: Vec<u8>,
+        kind: Kind,
+        perm: u32,
+        cred: &Cred,
+        now: Timespec,
+    ) -> Result<InodeId, Errno> {
+        // A file there is a program or a map, which `bpf` puts there.
+        if self.mount_entry(parent.mount).fs == Fs::Bpf
+            && (!matches!(kind, Kind::Dir | Kind::Symlink(_)) || name.contains(&b'.'))
+        {
+            return Err(Errno::EPERM);
+        }
+        self.create_any(parent, name, kind, perm, cred, now)
+    }
+
+    /// The file a program or a map has in a `bpf` filesystem.
+    pub(crate) fn create_pinned(
+        &mut self,
+        parent: InodeId,
+        name: Vec<u8>,
+        perm: u32,
+        cred: &Cred,
+        now: Timespec,
+    ) -> Result<InodeId, Errno> {
+        if name.contains(&b'.') {
+            return Err(Errno::EPERM);
+        }
+        self.create_any(parent, name, Kind::File, perm, cred, now)
+    }
+
+    fn create_any(
         &mut self,
         parent: InodeId,
         name: Vec<u8>,

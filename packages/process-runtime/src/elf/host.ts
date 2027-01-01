@@ -4116,44 +4116,179 @@ function listmount(host: ElfHost): number {
   return ids.length / 8;
 }
 
-/** What `bpf` is asked, and how much of `union bpf_attr` is looked at and may be given. */
-const BPF = { load: 5, query: 16, words: 20, attr: 48, longest: 1 << 16 } as const;
+/**
+ * The commands of `bpf` that have something to read or write besides the attributes, and how
+ * much of `union bpf_attr` the kernel has: all of it that there is.
+ */
+const BPF = {
+  lookup: 1,
+  update: 2,
+  delete: 3,
+  nextKey: 4,
+  load: 5,
+  pin: 6,
+  get: 7,
+  testRun: 10,
+  nextProgram: 11,
+  nextMap: 12,
+  info: 15,
+  query: 16,
+  take: 21,
+  attr: 160,
+  license: 128,
+  longest: 1 << 16,
+  insn: 8
+} as const;
+/** The lengths and the addresses in `struct bpf_prog_info` that are the caller's to give. */
+const BPF_PROG_INFO = { bytes: 232, xlatedLength: 20, xlated: 32, maps: 52, mapIds: 56 } as const;
+/** The most a test run may be given, as on Linux: a page less what the kernel has around it. */
+const BPF_PACKET = PAGE - 320 - 256;
+const BPF_CHUNK = 64 * 1024;
+
+/** What the last `bpf` had to say. */
+function bpfReply(host: ElfHost): Uint8Array {
+  let reply = new Uint8Array(0);
+  for (;;) {
+    const part = host.sys.nuriteo_bpf_reply(BPF_CHUNK);
+    const longer = new Uint8Array(reply.byteLength + part.byteLength);
+    longer.set(reply);
+    longer.set(part, reply.byteLength);
+    reply = longer;
+    if (part.byteLength < BPF_CHUNK) return reply;
+  }
+}
 
 /**
- * `bpf(cmd, attr, size)`. The kernel has a program's instructions, or the first words of the
- * attributes; the ids `BPF_PROG_QUERY` finds are written where the attributes say.
+ * `bpf(cmd, attr, size)`. The kernel has the attributes and, behind them, what they point to;
+ * what it has to say besides a number is got after it and written where they say.
  */
 function bpf(host: ElfHost): number {
   const [cmd, addr, size] = [host.uint(0), host.ptr(1), host.uint(2)];
   if (size > PAGE) return fail(ERRNO.E2BIG);
   const given = host.span(addr, size);
-  const bytes = new Uint8Array(Math.max(size, BPF.attr));
-  bytes.set(given);
+  // Of a later version, and asks for something.
+  if (given.subarray(BPF.attr).some((byte) => byte !== 0)) return fail(ERRNO.E2BIG);
+  const bytes = new Uint8Array(BPF.attr);
+  bytes.set(given.subarray(0, BPF.attr));
   const attr = new DataView(bytes.buffer);
   const word = (at: number): number => attr.getUint32(at, true);
   const pointer = (at: number): number => host.address(attr.getBigUint64(at, true));
-  if (cmd === BPF.load) {
-    const count = word(4);
-    const allowed = count > 0 && count <= BPF.longest;
-    const insns = allowed ? host.span(pointer(8), count * 8) : new Uint8Array(0);
-    return host.invoke(NR.bpf, [cmd, word(0), input(insns), insns.length, 0]);
+  const ask = (more?: Uint8Array, index = 0): number => {
+    const data = new Uint8Array(BPF.attr + (more?.byteLength ?? 0));
+    data.set(bytes);
+    if (more !== undefined) data.set(more, BPF.attr);
+    return host.invoke(NR.bpf, [cmd, input(data), data.length, index]);
+  };
+  const tell = (at: number, value: number): void => {
+    if (size >= at + 4) host.fields(addr + at, 4).setUint32(0, value, true);
+  };
+  switch (cmd) {
+    case BPF.lookup:
+    case BPF.update:
+    case BPF.delete:
+    case BPF.nextKey:
+    case BPF.take: {
+      const sizes = ask(undefined, 1);
+      const [key, value] = [sizes % 65536, Math.floor(sizes / 65536)];
+      const element = new Uint8Array(key + (cmd === BPF.update ? value : 0));
+      const first = cmd === BPF.nextKey && pointer(8) === 0;
+      if (!first) element.set(host.span(pointer(8), key));
+      if (cmd === BPF.update) element.set(host.span(pointer(16), value), key);
+      const result = ask(first ? undefined : element);
+      if (cmd !== BPF.update && cmd !== BPF.delete) host.put(pointer(16), bpfReply(host));
+      return result;
+    }
+    case BPF.load: {
+      const count = word(4);
+      if (count === 0 || count > BPF.longest) return fail(ERRNO.E2BIG);
+      const program = new Uint8Array(BPF.license + count * BPF.insn);
+      if (pointer(16) === 0) return fail(ERRNO.EFAULT);
+      program.set(host.cstring(pointer(16)).subarray(0, BPF.license - 1));
+      program.set(host.span(pointer(8), count * BPF.insn), BPF.license);
+      try {
+        return ask(program);
+      } finally {
+        // The log of the verifier, which above all says why not.
+        if (word(24) !== 0) host.put(pointer(32), bpfReply(host));
+      }
+    }
+    case BPF.pin:
+    case BPF.get:
+      return ask(host.cstring(pointer(0)).slice(0, -1));
+    case BPF.testRun: {
+      const [length, data, out] = [word(8), pointer(16), pointer(24)];
+      if (length > BPF_PACKET) return fail(ERRNO.EINVAL);
+      ask(host.span(data, length));
+      const reply = bpfReply(host);
+      const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+      const packet = reply.subarray(8);
+      const room = word(12);
+      // No room given is that there is enough.
+      const fits = room === 0 || packet.byteLength <= room;
+      if (out !== 0) host.put(out, packet.subarray(0, fits ? undefined : room));
+      tell(4, view.getUint32(0, true));
+      tell(12, packet.byteLength);
+      tell(36, view.getUint32(4, true));
+      return fits || out === 0 ? 0 : fail(ERRNO.ENOSPC);
+    }
+    case BPF.nextProgram:
+    case BPF.nextMap: {
+      tell(4, ask());
+      return 0;
+    }
+    case BPF.info: {
+      ask();
+      return bpfInfo(host, bpfReply(host), { addr: pointer(8), room: word(4), tell });
+    }
+    case BPF.query: {
+      const result = ask();
+      const [found, room, ids] = [result % 2 ** 32, word(24), pointer(16)];
+      tell(12, Math.floor(result / 2 ** 32));
+      tell(24, found);
+      if (room === 0 || ids === 0 || found === 0) return 0;
+      const told = Math.min(room, found);
+      for (let index = 0; index < told; index += 1) {
+        host.fields(ids + index * 4, 4).setUint32(0, ask(undefined, index + 1), true);
+      }
+      return found > room ? fail(ERRNO.ENOSPC) : 0;
+    }
+    default:
+      return ask();
   }
-  const words = bytes.subarray(0, BPF.words);
-  const ask = (index: number): number => host.invoke(NR.bpf, [cmd, 0, input(words), words.length, index]);
-  const result = ask(0);
-  if (cmd !== BPF.query || result < 0) return result;
-  const found = result % 2 ** 32;
-  const room = word(24);
-  const ids = pointer(16);
-  const back = host.fields(addr, size);
-  if (size >= 16) back.setUint32(12, Math.floor(result / 2 ** 32), true);
-  if (size >= 28) back.setUint32(24, found, true);
-  if (room === 0 || ids === 0 || found === 0) return 0;
-  const told = Math.min(room, found);
-  for (let index = 0; index < told; index += 1) {
-    host.fields(ids + index * 4, 4).setUint32(0, ask(index + 1), true);
+}
+
+/** `BPF_OBJ_GET_INFO_BY_FD`: a struct, and for a program what the caller gave room for. */
+function bpfInfo(
+  host: ElfHost,
+  reply: Uint8Array,
+  to: { readonly addr: number; readonly room: number; readonly tell: (at: number, value: number) => void }
+): number {
+  const given = host.span(to.addr, to.room).slice();
+  const whole = reply.byteLength >= BPF_PROG_INFO.bytes;
+  const info = reply.slice(0, whole ? BPF_PROG_INFO.bytes : reply.byteLength);
+  // Of a later version, and asks for something.
+  if (given.subarray(info.byteLength).some((byte) => byte !== 0)) return fail(ERRNO.E2BIG);
+  const asked = new Uint8Array(BPF_PROG_INFO.bytes);
+  asked.set(given.subarray(0, asked.byteLength));
+  const [before, now] = [new DataView(asked.buffer), new DataView(info.buffer)];
+  if (whole) {
+    const maps = now.getUint32(BPF_PROG_INFO.maps, true) * 4;
+    const ids = reply.subarray(info.byteLength, info.byteLength + maps);
+    const insns = reply.subarray(info.byteLength + maps);
+    for (const [length, at, unit, data] of [
+      [BPF_PROG_INFO.maps, BPF_PROG_INFO.mapIds, 4, ids],
+      [BPF_PROG_INFO.xlatedLength, BPF_PROG_INFO.xlated, 1, insns]
+    ] as const) {
+      const place = before.getBigUint64(at, true);
+      const room = Math.min(before.getUint32(length, true) * unit, data.byteLength);
+      if (room > 0) host.put(host.address(place), data.subarray(0, room));
+      now.setBigUint64(at, place, true);
+    }
   }
-  return found > room ? fail(ERRNO.ENOSPC) : 0;
+  const length = Math.min(to.room, info.byteLength);
+  host.put(to.addr, info.subarray(0, length));
+  to.tell(4, length);
+  return 0;
 }
 
 /** `landlock_add_rule(ruleset_fd, rule_type, rule_attr, flags)`: a rule on a file hierarchy. */
