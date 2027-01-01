@@ -81,7 +81,7 @@ impl Cx<'_> {
         };
         let target = self.tasks.task(task).ok_or(Errno::ESRCH)?.pid;
         let cred = self.cred();
-        let theirs = self.tasks.get(target).ok_or(Errno::ESRCH)?.cred;
+        let theirs = &self.tasks.get(target).ok_or(Errno::ESRCH)?.cred;
         if target != self.pid && theirs.uid != cred.uid && !cred.can(cap::SYS_ADMIN) {
             return Err(Errno::EACCES);
         }

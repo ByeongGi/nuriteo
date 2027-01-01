@@ -196,7 +196,7 @@ const ANON_INO: u64 = 1;
 
 impl Vfs {
     /// Allocates the inode of a new pipe, owned by `cred`; the caller acquires it per open end.
-    pub(crate) fn new_pipe_inode(&mut self, cred: Cred, now: Timespec) -> u64 {
+    pub(crate) fn new_pipe_inode(&mut self, cred: &Cred, now: Timespec) -> u64 {
         self.anon.next_ino += 1;
         let ino = self.anon.next_ino;
         self.anon.pipes.insert(
@@ -225,7 +225,7 @@ impl Vfs {
     }
 
     /// Allocates the sockfs inode of a new socket, owned by `cred`, with mode 0777.
-    pub(crate) fn new_socket_inode(&mut self, cred: Cred, now: Timespec) -> u64 {
+    pub(crate) fn new_socket_inode(&mut self, cred: &Cred, now: Timespec) -> u64 {
         self.anon.next_ino += 1;
         let ino = self.anon.next_ino;
         self.anon.sockets.insert(

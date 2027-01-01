@@ -63,7 +63,7 @@ fn set(kernel: &mut Kernel, root: TaskId, name: &str, value: &str) {
 }
 
 fn fork(kernel: &mut Kernel, of: TaskId) -> i64 {
-    raw(kernel, of, nr::NURITEO_FORK, &[0, 0])
+    raw(kernel, of, nr::NURITEO_FORK, &[0, 0, 17])
 }
 
 fn pipe(kernel: &mut Kernel, task: TaskId) -> Result<i64, i64> {

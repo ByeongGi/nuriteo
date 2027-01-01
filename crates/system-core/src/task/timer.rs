@@ -88,6 +88,8 @@ pub(crate) struct Timer {
     pub(crate) clock: Clock,
     /// Made on a wall clock: an absolute time it is set to is a wall time.
     pub(crate) wall: bool,
+    /// How far its clock was ahead of the machine's where it was made: a time namespace says.
+    pub(crate) ahead: Timespec,
     pub(crate) notify: Notify,
     /// The time between expirations; zero for a timer that expires once.
     pub(crate) interval: Timespec,
@@ -104,6 +106,7 @@ impl Timer {
         Self {
             clock,
             wall: false,
+            ahead: Timespec::default(),
             notify,
             interval: Timespec::default(),
             expiry: None,

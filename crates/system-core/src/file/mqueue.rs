@@ -56,7 +56,7 @@ impl Mqueue {
         id: FileId,
         capacity: usize,
         message_size: usize,
-        cred: Cred,
+        cred: &Cred,
         mode: u32,
     ) -> Self {
         Self {
@@ -76,13 +76,30 @@ impl Mqueue {
         self.messages.len()
     }
 
+    /// What a read of its file in a mounted `mqueue` says: the bytes in it, and who is told of
+    /// a message and how, by its number in `viewer`.
+    pub(crate) fn status(&self, viewer: &crate::task::ns::PidNs) -> Vec<u8> {
+        let size: usize = self.messages.iter().map(|(_, data)| data.len()).sum();
+        let (notify, signal, pid) = self.notify.as_ref().map_or((0, 0, 0), |notify| {
+            // `SIGEV_SIGNAL`, `SIGEV_NONE` and `SIGEV_THREAD`.
+            let (kind, signal) = match notify.how {
+                Told::Signal { signal, .. } => (0, signal),
+                Told::Not => (1, 0),
+                Told::Socket { .. } => (2, 0),
+            };
+            (kind, signal, viewer.number(notify.pid.as_u32()))
+        });
+        format!("QSIZE:{size:<10} NOTIFY:{notify:<5} SIGNO:{signal:<5} NOTIFY_PID:{pid:<6}\n")
+            .into_bytes()
+    }
+
     pub(crate) fn full(&self) -> bool {
         self.messages.len() >= self.capacity
     }
 
     /// Whether `cred` may open the queue for reading and for writing, by its mode.
-    pub(crate) fn permits(&self, cred: Cred, read: bool, write: bool) -> bool {
-        if cred.can(crate::task::caps::cap::DAC_OVERRIDE) {
+    pub(crate) fn permits(&self, cred: &Cred, read: bool, write: bool) -> bool {
+        if cred.can_over(self.uid, self.gid, crate::task::caps::cap::DAC_OVERRIDE) {
             return true;
         }
         let shift = if cred.uid == self.uid {

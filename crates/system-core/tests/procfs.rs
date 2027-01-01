@@ -589,7 +589,7 @@ fn a_process_is_named_as_it_was_called_and_a_thread_as_it_names_itself() {
 
     // A fork's child is named as the thread that forked.
     let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
-    fork.arg(0, 0);
+    fork.arg(0, 0).arg(2, 17);
     let child = session.ret(&fork);
     assert_eq!(
         text(&mut session, &format!("/proc/{child}/comm")),
@@ -691,7 +691,10 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "{expected} in {root:?}"
         );
     }
-    assert_eq!(names(session.list("/proc/sys")), ["fs", "kernel", "net"]);
+    assert_eq!(
+        names(session.list("/proc/sys")),
+        ["fs", "kernel", "net", "user"]
+    );
     assert_eq!(names(session.list("/proc/sys/net")), ["core", "ipv4"]);
     assert_eq!(
         names(session.list("/proc/sys/kernel")),
@@ -708,6 +711,8 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "ns_last_pid",
             "osrelease",
             "ostype",
+            "overflowgid",
+            "overflowuid",
             "pid_max",
             "random",
             "sem",
@@ -735,7 +740,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
     );
     assert_eq!(
         text(&mut session, "/proc/filesystems"),
-        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tpipefs\n\text3\n\text2\n\text4\n"
+        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tpipefs\nnodev\tmqueue\n\text3\n\text2\n\text4\n"
     );
     // The interfaces a routing socket tells of, with counters nobody keeps.
     let devices = text(&mut session, "/proc/net/dev");
@@ -802,7 +807,11 @@ fn sys_counts_the_cpus_and_is_a_filesystem_of_its_own() {
         .collect();
     listed.sort();
     assert_eq!(listed, ["online", "possible", "present"]);
-    assert_eq!(session.list("/sys").len(), 4, "., .., devices and fs");
+    assert_eq!(
+        session.list("/sys").len(),
+        5,
+        "., .., class, devices and fs"
+    );
     // Its own device and type, apart from /proc's.
     let mut statfs = FrameBuilder::new(nr::STATFS, 1);
     statfs.input(0, &cstr("/sys/devices")).output(1, 120);
@@ -912,7 +921,7 @@ fn auxv_is_what_the_runner_told_of_and_a_fork_keeps() {
     );
 
     let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
-    fork.arg(0, 0);
+    fork.arg(0, 0).arg(2, 17);
     let child = session.ret(&fork);
     assert!(child > 0, "fork: {child}");
     assert_eq!(session.read_file(&format!("/proc/{child}/auxv")), Ok(auxv));
@@ -999,7 +1008,7 @@ fn memory_figures_are_what_the_runner_told_of() {
     assert_eq!((fields[20], fields[21]), ("8388608", "1024"));
 
     let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
-    fork.arg(0, 0);
+    fork.arg(0, 0).arg(2, 17);
     let child = session.ret(&fork);
     assert_eq!(
         text(&mut session, &format!("/proc/{child}/statm")),

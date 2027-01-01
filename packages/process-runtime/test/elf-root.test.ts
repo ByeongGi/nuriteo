@@ -10,6 +10,7 @@
  * - strace shows the calls of a pipeline and of a process it attaches to.
  * - gdb stops a program at a breakpoint, looks at it, changes a variable, steps, watches a
  *   variable another thread changes, attaches to a program that runs, and reads a core dump.
+ * - unshare, nsenter, ip and bubblewrap make containers: a user's own, and root's with a network.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -25,6 +26,7 @@ import {
   E2FS_PACKAGES,
   GCC_ROOT,
   GIT_PACKAGES,
+  NAMESPACE_PACKAGES,
   OPENRC_PACKAGES,
   TRACE_PACKAGES,
   URING_PACKAGES,
@@ -75,6 +77,102 @@ gcc -D_GNU_SOURCE -o /usr/local/bin/who /tmp/who.c
 chmod 4755 /usr/local/bin/who
 cp /usr/local/bin/who /tmp/who
 chmod 4755 /tmp/who
+`;
+
+/**
+ * The programs of `NAMESPACE_PACKAGES` that are used, in a directory of their own: busybox has an
+ * `unshare`, an `nsenter` and an `ip` too, and the other steps are of its programs.
+ */
+const NAMESPACE_BIN = "opt/namespaces";
+const NAMESPACE_PROGRAM = /^(usr\/bin\/(unshare|nsenter|bwrap)|sbin\/ip)$/u;
+
+/** A user without any rights: root in a user namespace, and there over what is made in it. */
+const ROOTLESS = `exec 2>&1
+PATH=/${NAMESPACE_BIN}:$PATH
+unshare -U id -u
+unshare -Ur sh -c 'id -u; id -g; cat /proc/self/uid_map | xargs; cat /proc/self/setgroups
+  touch /tmp/mine; stat -c "%u %u %n" /tmp/mine /etc/passwd; chown 5 /tmp/mine; hostname other'
+stat -c "%u %n" /tmp/mine
+echo "-- mounts"
+unshare -Urm sh -c 'mount -t tmpfs none /home && echo kept > /home/file && cat /home/file'
+ls /home/file
+echo "-- a pid namespace"
+unshare -Urmpf --mount-proc sh -c 'echo "pid $$"; echo /proc/[0-9]*; umount /proc 2> /dev/null || echo locked'
+echo "-- uts, time and cgroup"
+unshare -Uru sh -c 'hostname inside; hostname'
+test "$(hostname)" != inside && echo "not outside"
+test "$(unshare -UrT --boottime 1000000 cut -d. -f1 /proc/uptime)" -ge 1000000 && echo "booted long ago"
+unshare -UrC cat /proc/self/cgroup
+echo "-- bubblewrap"
+bwrap --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp --unshare-all --uid 0 --gid 0 sh -c '
+  id -u; ls /tmp | wc -l; ls /dev | xargs; touch /etc/new 2> /dev/null || echo "read-only"
+  echo /proc/[0-9]*'
+`;
+const ROOTLESS_OUTPUT = `65534
+0
+0
+0 1000 1
+deny
+0 0 /tmp/mine
+65534 65534 /etc/passwd
+chown: /tmp/mine: Invalid argument
+hostname: sethostname: Operation not permitted
+1000 /tmp/mine
+-- mounts
+kept
+ls: /home/file: No such file or directory
+-- a pid namespace
+pid 1
+/proc/1
+locked
+-- uts, time and cgroup
+inside
+not outside
+booted long ago
+0::/
+-- bubblewrap
+0
+0
+core fd full null ptmx pts random shm stderr stdin stdout tty urandom zero
+read-only
+/proc/1 /proc/2
+`;
+
+/** A network namespace: its loopback is down at first, and its servers are its own. */
+const OWN_NETWORK = `exec 2>&1
+PATH=/${NAMESPACE_BIN}:$PATH
+unshare -Urn sh -c '
+  ls /sys/class/net
+  nc -w 1 127.0.0.1 7000 < /dev/null 2> /dev/null || echo "loopback is down"
+  ip link set lo up; ip -o -4 addr | tr -s " " | cut -d " " -f 2-4
+  (echo from inside | nc -l -p 7000 -s 127.0.0.1) &
+  sleep 0.5; touch /tmp/listening
+  while [ ! -e /tmp/asked ]; do sleep 0.1; done
+  nc 127.0.0.1 7000 < /dev/null; wait' &
+while [ ! -e /tmp/listening ]; do sleep 0.1; done
+nc -w 1 127.0.0.1 7000 < /dev/null 2> /dev/null || echo "not reached from outside"
+touch /tmp/asked; wait; rm /tmp/listening /tmp/asked
+`;
+const OWN_NETWORK_OUTPUT = `lo
+loopback is down
+lo inet 127.0.0.1/8
+not reached from outside
+from inside
+`;
+
+/** What a runtime does as root: a network namespace at the other end of a `veth` pair. */
+const VETH = `exec 2>&1
+PATH=/${NAMESPACE_BIN}:$PATH
+unshare -n sleep 60 & there=$!
+while [ "$(readlink /proc/$there/ns/net)" = "$(readlink /proc/$$/ns/net)" ]; do sleep 0.1; done
+ip link add outer type veth peer name inner
+ip link set inner netns $there
+ip addr add 10.9.0.1/24 dev outer; ip link set outer up
+nsenter -t $there -n sh -c 'ip addr add 10.9.0.2/24 dev inner; ip link set inner up; ls /sys/class/net | xargs'
+(nsenter -t $there -n sh -c 'echo over the pair | nc -l -p 80') &
+sleep 0.5; nc 10.9.0.2 80 < /dev/null
+kill $there; wait
+ls /sys/class/net | xargs
 `;
 
 const HELLO = `#include <math.h>
@@ -252,7 +350,16 @@ try {
     ...TRACE_PACKAGES,
     ...DEBUG_PACKAGES
   ];
-  const entries = alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path));
+  const entries = [
+    ...alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path)),
+    { kind: "dir", path: "opt", mode: 0o755 } as const,
+    { kind: "dir", path: NAMESPACE_BIN, mode: 0o755 } as const,
+    ...alpineRoot(NAMESPACE_PACKAGES).flatMap((entry) => {
+      if (/^usr\/lib\/libmnl/u.test(entry.path)) return [entry];
+      if (!NAMESPACE_PROGRAM.test(entry.path)) return [];
+      return [{ ...entry, path: `${NAMESPACE_BIN}/${entry.path.split("/").at(-1)}` }];
+    })
+  ];
   let started = performance.now();
   await installRoot(root.shell, entries);
   const size = entries.reduce((sum, entry) => sum + (entry.kind === "file" ? entry.bytes.byteLength : 0), 0);
@@ -627,7 +734,7 @@ umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; gre
       "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n" +
       "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0\n" +
       "devtmpfs /dev devtmpfs rw,nosuid,relatime 0 0\n" +
-      "devtmpfs /pts devtmpfs rw,nosuid,relatime 0 0\ndevices\nfs\n/bin/busybox\n0\n0\n"
+      "devtmpfs /pts devtmpfs rw,nosuid,relatime 0 0\nclass\ndevices\nfs\n/bin/busybox\n0\n0\n"
   );
   console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
 
@@ -864,6 +971,14 @@ writes where root does: no
 `
   );
   console.log("  ok a set-user-ID program runs as root for a user, and not from a nosuid mount");
+
+  started = performance.now();
+  assert.equal(await run(machine, ["sh", "-c", ROOTLESS], "/bin/sh"), ROOTLESS_OUTPUT);
+  assert.equal(await run(machine, ["sh", "-c", OWN_NETWORK], "/bin/sh"), OWN_NETWORK_OUTPUT);
+  assert.equal(await run(root, ["sh", "-c", VETH], "/bin/sh"), "inner lo\nover the pair\neth0 lo\n");
+  console.log(
+    `  ok a user's containers by unshare and bubblewrap, and network namespaces alone and joined by a veth pair (${Math.round(performance.now() - started)} ms)`
+  );
 
   // The wall clock is this machine's own: root sets it, and everyone and every new file is of that time.
   // Last, so that nothing above is dated by it.

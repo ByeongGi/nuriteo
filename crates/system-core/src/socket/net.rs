@@ -67,6 +67,8 @@ impl Cover {
 
 #[derive(Debug)]
 struct Binding {
+    /// The network namespace the port is of.
+    ns: u64,
     sock: Weak<std::cell::RefCell<Socket>>,
     proto: Proto,
     port: u16,
@@ -92,7 +94,8 @@ pub(crate) const RELAY_BUFFER: usize = 262_144;
 pub(crate) struct Net {
     bindings: Vec<Binding>,
     unix_paths: BTreeMap<InodeId, Weak<std::cell::RefCell<Socket>>>,
-    unix_abstract: BTreeMap<Vec<u8>, Weak<std::cell::RefCell<Socket>>>,
+    /// By the network namespace each is of, and the name.
+    unix_abstract: BTreeMap<(u64, Vec<u8>), Weak<std::cell::RefCell<Socket>>>,
     last_ephemeral: u16,
     last_autobind: u32,
     pub(crate) relays: BTreeMap<ConnId, Relay>,
@@ -109,6 +112,7 @@ pub(crate) fn overlap(a: SocketAddr, a_v6only: bool, b: SocketAddr, b_v6only: bo
 /// The binding rules of one socket.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BindRequest {
+    pub(crate) ns: u64,
     pub(crate) proto: Proto,
     pub(crate) addr: SocketAddr,
     pub(crate) v6only: bool,
@@ -135,7 +139,7 @@ impl Net {
         self.live();
         let cover = Cover::new(request.addr, request.v6only);
         let port = match request.addr.port() {
-            0 => self.ephemeral(request.proto, cover, request.ports)?,
+            0 => self.ephemeral(request, cover)?,
             port => {
                 if self.conflicts(request, cover, port) {
                     return Err(Errno::EADDRINUSE);
@@ -144,6 +148,7 @@ impl Net {
             }
         };
         self.bindings.push(Binding {
+            ns: request.ns,
             sock: Rc::downgrade(sock),
             proto: request.proto,
             port,
@@ -158,6 +163,7 @@ impl Net {
     fn conflicts(&self, request: BindRequest, cover: Cover, port: u16) -> bool {
         self.bindings
             .iter()
+            .filter(|binding| binding.ns == request.ns)
             .filter(|binding| binding.proto == request.proto && binding.port == port)
             .filter(|binding| binding.cover.overlaps(cover))
             .any(|binding| {
@@ -174,12 +180,8 @@ impl Net {
             })
     }
 
-    fn ephemeral(
-        &mut self,
-        proto: Proto,
-        cover: Cover,
-        (first, last): (u16, u16),
-    ) -> Result<u16, Errno> {
+    fn ephemeral(&mut self, request: BindRequest, cover: Cover) -> Result<u16, Errno> {
+        let (first, last) = request.ports;
         let span = u32::from(last - first) + 1;
         for _ in 0..span {
             self.last_ephemeral = match self.last_ephemeral {
@@ -188,7 +190,10 @@ impl Net {
             };
             let port = self.last_ephemeral;
             let taken = self.bindings.iter().any(|binding| {
-                binding.proto == proto && binding.port == port && binding.cover.overlaps(cover)
+                binding.ns == request.ns
+                    && binding.proto == request.proto
+                    && binding.port == port
+                    && binding.cover.overlaps(cover)
             });
             if !taken {
                 return Ok(port);
@@ -233,10 +238,11 @@ impl Net {
         });
     }
 
-    /// The best socket bound for `dest` on `proto` that `accept` passes, preferring a named
+    /// The best socket of the network namespace `ns` bound for `dest` on `proto` that `accept` passes, preferring a named
     /// address over a wildcard, then the earliest binding.
     pub(crate) fn find(
         &self,
+        ns: u64,
         proto: Proto,
         dest: SocketAddr,
         accept: impl Fn(&Socket) -> bool,
@@ -244,7 +250,7 @@ impl Net {
         let dest = canonical(dest);
         let mut best: Option<(u8, SocketRef)> = None;
         for binding in &self.bindings {
-            if binding.proto != proto || binding.port != dest.port() {
+            if binding.ns != ns || binding.proto != proto || binding.port != dest.port() {
                 continue;
             }
             let Some(score) = binding.cover.matches(dest.ip()) else {
@@ -263,11 +269,11 @@ impl Net {
         best.map(|(_, sock)| sock)
     }
 
-    /// Every listening IP socket with its bound address.
-    pub(crate) fn listeners(&self) -> Vec<(SocketAddr, SocketRef)> {
+    /// Every listening IP socket of the network namespace `ns` with its bound address.
+    pub(crate) fn listeners(&self, ns: u64) -> Vec<(SocketAddr, SocketRef)> {
         self.bindings
             .iter()
-            .filter(|binding| binding.proto == Proto::Tcp)
+            .filter(|binding| binding.ns == ns && binding.proto == Proto::Tcp)
             .filter_map(|binding| binding.sock.upgrade())
             .filter(|sock| matches!(sock.borrow().link, Link::Listen(_)))
             .filter_map(|sock| {
@@ -283,14 +289,15 @@ impl Net {
 
     /// Takes an abstract name; `EADDRINUSE` when a live socket holds it.
     pub(crate) fn bind_abstract(&mut self, name: Vec<u8>, sock: &SocketRef) -> Result<(), Errno> {
+        let key = (sock.borrow().ns.ino, name);
         if self
             .unix_abstract
-            .get(&name)
+            .get(&key)
             .is_some_and(|held| held.strong_count() > 0)
         {
             return Err(Errno::EADDRINUSE);
         }
-        self.unix_abstract.insert(name, Rc::downgrade(sock));
+        self.unix_abstract.insert(key, Rc::downgrade(sock));
         Ok(())
     }
 
@@ -305,10 +312,16 @@ impl Net {
         }
     }
 
-    /// The socket bound to a Unix name, if it is still open.
-    pub(crate) fn unix(&self, inode: Option<InodeId>, name: &UnixAddr) -> Option<SocketRef> {
+    /// The socket bound to a Unix name, if it is still open. An abstract name is one of the
+    /// network namespace `ns`; a file is the same one in each.
+    pub(crate) fn unix(
+        &self,
+        ns: u64,
+        inode: Option<InodeId>,
+        name: &UnixAddr,
+    ) -> Option<SocketRef> {
         match (name, inode) {
-            (UnixAddr::Abstract(name), _) => self.unix_abstract.get(name)?.upgrade(),
+            (UnixAddr::Abstract(name), _) => self.unix_abstract.get(&(ns, name.clone()))?.upgrade(),
             (UnixAddr::Path(_), Some(inode)) => self.unix_paths.get(&inode)?.upgrade(),
             (UnixAddr::Path(_) | UnixAddr::Unnamed, _) => None,
         }

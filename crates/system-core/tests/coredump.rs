@@ -80,7 +80,9 @@ impl Rig {
     }
 
     fn fork(&mut self) -> TaskId {
-        let pid = self.call(self.first, &plain(nr::NURITEO_FORK, &[0])).0;
+        let pid = self
+            .call(self.first, &plain(nr::NURITEO_FORK, &[0, 0, 17]))
+            .0;
         TaskId::from_raw(u32::try_from(pid).expect("a pid"))
     }
 

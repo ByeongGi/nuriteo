@@ -13,6 +13,7 @@ pub(crate) mod settings;
 pub(crate) mod signal;
 pub(crate) mod timer;
 pub(crate) mod unsupported;
+pub(crate) mod userns;
 
 use self::settings::{Setting, Settings};
 use std::cell::RefCell;
@@ -20,12 +21,15 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use self::caps::{Caps, cap};
-use crate::abi::{Mode, RLIM_INFINITY, Rlimit, StackT, Timespec, rlimit, signal as sig};
+use crate::abi::{Errno, Mode, RLIM_INFINITY, Rlimit, StackT, Timespec, rlimit, signal as sig};
 use crate::file::FdTable;
 use crate::file::pty::Pty;
-use crate::vfs::Vnode;
+use crate::socket::netif::NetNs;
+use crate::vfs::{NsKind, Vnode};
 use cpu::CpuClock;
+use ns::NsFile;
 use signal::{Actions, Pending, SigSet, Signal};
+use userns::{IdKind, UserNsRef};
 
 /// A process id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -120,7 +124,7 @@ pub struct ProcessImage {
 }
 
 /// The user a process runs as: the one regular user, or root when the host started it so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Cred {
     /// The effective user: whom permission checks see and who owns the files it creates.
     pub(crate) uid: u32,
@@ -142,6 +146,8 @@ pub(crate) struct Cred {
     pub(crate) groups: Groups,
     /// The capabilities it has and how they change.
     pub(crate) caps: Caps,
+    /// The user namespace it is in, where the capabilities count.
+    pub(crate) user_ns: UserNsRef,
 }
 
 /// The supplementary groups of a process: at most [`Groups::MAX`], where Linux takes 65536.
@@ -201,18 +207,19 @@ impl Cred {
             sgid: gid,
             groups: Groups::one(gid),
             caps: Caps::of(uid),
+            user_ns: UserNsRef::BOOT,
         }
     }
 
     /// Whether `gid` is its effective group or one of its supplementary groups.
-    pub(crate) fn in_group(self, gid: u32) -> bool {
+    pub(crate) fn in_group(&self, gid: u32) -> bool {
         self.gid == gid || self.groups.as_slice().contains(&gid)
     }
 
     /// As it is for a permission check `access` makes: the real user and group in place of
     /// the effective ones, and the capabilities a real root has.
-    pub(crate) fn real(self) -> Self {
-        let effective = if self.ruid == 0 {
+    pub(crate) fn real(&self) -> Self {
+        let effective = if Some(self.ruid) == self.root() {
             self.caps.permitted
         } else {
             0
@@ -226,34 +233,88 @@ impl Cred {
                 effective,
                 ..self.caps
             },
-            ..self
+            ..self.clone()
         }
     }
 
-    /// Whether it has the capability `cap` in effect: one part of what root may do.
-    pub(crate) fn can(self, cap: u32) -> bool {
+    /// The user that is root in its user namespace, by the kernel's number.
+    pub(crate) fn root(&self) -> Option<u32> {
+        self.user_ns.known(IdKind::User, 0)
+    }
+
+    /// Whether it may do the part `cap` of what root may to what the kernel has one of, which
+    /// belongs to the user namespace there is from boot: Linux `capable`.
+    pub(crate) fn can(&self, cap: u32) -> bool {
+        self.user_ns.is_boot() && self.can_here(cap)
+    }
+
+    /// Whether it has the capability `cap` in its own user namespace.
+    pub(crate) fn can_here(&self, cap: u32) -> bool {
         self.caps.effective & (1 << cap) != 0
+    }
+
+    /// Whether it has the capability `cap` over what belongs to `ns`, as Linux `cap_capable`:
+    /// in `ns` itself or a namespace above it by what it holds, and in every namespace its
+    /// user made by being above it.
+    pub(crate) fn can_in(&self, ns: &UserNsRef, cap: u32) -> bool {
+        let mut at = ns;
+        loop {
+            if *at == self.user_ns {
+                return self.can_here(cap);
+            }
+            let Some(parent) = at.parent() else {
+                return false;
+            };
+            if *parent == self.user_ns && at.owner() == self.uid {
+                return true;
+            }
+            at = parent;
+        }
+    }
+
+    /// Whether the capability `cap` counts for a file of `uid` and `gid`: it does where its
+    /// user namespace has names for both (Linux `capable_wrt_inode_uidgid`).
+    pub(crate) fn can_over(&self, uid: u32, gid: u32, cap: u32) -> bool {
+        self.can_here(cap)
+            && self.user_ns.show(IdKind::User, uid).is_some()
+            && self.user_ns.show(IdKind::Group, gid).is_some()
+    }
+
+    /// Becomes the one who has every capability in the new namespace `ns`, and none outside.
+    pub(crate) fn enter(&mut self, ns: UserNsRef) {
+        self.caps = Caps {
+            permitted: caps::ALL,
+            effective: caps::ALL,
+            inheritable: 0,
+            bounding: caps::ALL,
+            keep: false,
+            ..self.caps
+        };
+        self.user_ns = ns;
     }
 
     /// Whether it may do what the owner `uid` of a file may: the owner itself, or one with
     /// `CAP_FOWNER`.
-    pub(crate) fn owns(self, uid: u32) -> bool {
-        self.can(cap::FOWNER) || self.uid == uid
+    pub(crate) fn owns(&self, uid: u32) -> bool {
+        self.uid == uid
+            || self.can_here(cap::FOWNER) && self.user_ns.show(IdKind::User, uid).is_some()
     }
 
     /// The credentials file access is checked with: the filesystem user and group in place of
     /// the effective ones. As Linux, root acting as another user for files loses the
     /// capabilities over files, and a user acting as root for files has those it is permitted.
-    pub(crate) fn for_files(self) -> Self {
+    pub(crate) fn for_files(&self) -> Self {
         const OVER_FILES: u64 = 1 << cap::CHOWN
             | 1 << cap::DAC_OVERRIDE
             | 1 << cap::DAC_READ_SEARCH
             | 1 << cap::FOWNER
             | 1 << cap::MKNOD;
-        let mut cred = self;
-        if self.uid == 0 && self.fsuid != 0 {
+        let mut cred = self.clone();
+        let root = self.root();
+        let (is_root, files_root) = (Some(self.uid) == root, Some(self.fsuid) == root);
+        if is_root && !files_root {
             cred.caps.effective &= !OVER_FILES;
-        } else if self.uid != 0 && self.fsuid == 0 {
+        } else if !is_root && files_root {
             cred.caps.effective |= cred.caps.permitted & OVER_FILES;
         }
         cred.uid = self.fsuid;
@@ -395,6 +456,9 @@ pub(crate) struct Process {
     pub(crate) pid_ns_children: Rc<ns::PidNs>,
     /// The control group it is in.
     pub(crate) cgroup: u32,
+    /// The signal its parent is sent when it ends; `None` for nothing. A child of another
+    /// signal than `SIGCHLD` is waited for with `__WCLONE` or `__WALL` only.
+    pub(crate) exit_signal: Option<Signal>,
     pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
@@ -517,14 +581,12 @@ pub(crate) struct Task {
     /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
     /// made it. `None` is the name of its process's image.
     pub(crate) comm: Option<Vec<u8>>,
-    /// The UTS namespace the task is in.
-    pub(crate) uts: Rc<ns::Uts>,
-    /// The IPC namespace the task is in.
-    pub(crate) ipc: Rc<ns::IpcNs>,
+    /// The namespaces the task is in.
+    pub(crate) ns: ns::Spaces,
 }
 
 impl Task {
-    fn new(pid: Pid, mask: SigSet, now: Timespec, uts: Rc<ns::Uts>, ipc: Rc<ns::IpcNs>) -> Self {
+    fn new(pid: Pid, mask: SigSet, now: Timespec, ns: ns::Spaces) -> Self {
         Self {
             pid,
             mask,
@@ -543,8 +605,7 @@ impl Task {
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
             comm: None,
-            uts,
-            ipc,
+            ns,
         }
     }
 }
@@ -598,10 +659,11 @@ pub(crate) struct Tasks {
     load: cpu::Load,
     /// The CPU time of the processes that are gone: reaped, with every thread ended.
     gone_cpu: Timespec,
-    /// The UTS namespace there is from boot.
-    uts: Rc<ns::Uts>,
-    /// The IPC namespace there is from boot.
-    ipc: Rc<ns::IpcNs>,
+    /// The namespaces there are from boot.
+    spaces: ns::Spaces,
+    /// The namespaces made since, by kind and who made them: as many as `/proc/sys/user`
+    /// allows are there at a time.
+    ns_made: Vec<(NsKind, u32, std::rc::Weak<dyn std::any::Any>)>,
     /// The IPC namespaces made since, to see when one ends.
     ipc_made: Vec<(u64, std::rc::Weak<ns::IpcNs>)>,
     /// The mount namespace there is from boot.
@@ -631,14 +693,12 @@ impl Tasks {
             trace: ptrace::Trace::default(),
             load: cpu::Load::started(start),
             gone_cpu: Timespec::default(),
-            uts: ns::Uts::boot(),
-            ipc: Rc::new(ns::IpcNs {
-                ino: crate::vfs::NsKind::Ipc.boot_ino(),
-                settings: Settings::default(),
-            }),
+            spaces: ns::Spaces::boot(),
+            ns_made: Vec::new(),
             ipc_made: Vec::new(),
             mnt: Rc::new(ns::MntNs {
-                ino: crate::vfs::NsKind::Mnt.boot_ino(),
+                ino: NsKind::Mnt.boot_ino(),
+                owner: UserNsRef::BOOT,
                 root: std::cell::Cell::new(init_cwd),
             }),
             pid_ns: ns::PidNs::boot(),
@@ -661,6 +721,7 @@ impl Tasks {
                 pid_ns: Rc::clone(&tasks.pid_ns),
                 pid_ns_children: Rc::clone(&tasks.pid_ns),
                 cgroup: cgroup::ROOT,
+                exit_signal: Some(Signal::CHLD),
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
                 ioprio: 0,
@@ -742,7 +803,7 @@ impl Tasks {
     /// The value of a setting for the process `pid`: the system's, or of its IPC namespace.
     pub(crate) fn setting_of(&self, pid: Pid, setting: Setting) -> u64 {
         if setting.of_ipc() {
-            self.ipc_of(pid).settings.get(setting)
+            self.spaces_of(pid).ipc.settings.get(setting)
         } else {
             self.settings.get(setting)
         }
@@ -766,7 +827,7 @@ impl Tasks {
         self.wrapped && self.uses(id)
     }
 
-    fn uses(&self, id: u32) -> bool {
+    pub(crate) fn uses(&self, id: u32) -> bool {
         self.tasks.contains_key(&TaskId(id))
             || self
                 .processes
@@ -776,12 +837,26 @@ impl Tasks {
 
     /// Adds a single-task child of `parent` in its process group and session, with its cwd,
     /// umask, user, and limits, the given descriptors, signal table, and mask.
-    pub(crate) fn spawn(&mut self, parent: Pid, child: Child) -> TaskId {
+    ///
+    /// What the child's [`Birth`] says of it is as `clone3` asked; the numbers it asked for
+    /// are free.
+    pub(crate) fn spawn(&mut self, maker: Pid, child: Child) -> TaskId {
         self.count_load(child.start);
-        let pid = self.allocate();
-        let from = self.processes.get_mut(&parent).expect("the parent exists");
-        from.children.push(pid);
-        from.pid_ns_children.admit(pid.0);
+        let birth = child.birth;
+        let parent = birth.parent.unwrap_or(maker);
+        let from = self.processes.get(&maker).expect("the maker exists");
+        let asked = birth.tids.get(from.pid_ns_children.depth()).copied();
+        let pid = asked.map_or_else(|| self.allocate(), Pid);
+        // The ids to come may run into one that was asked for, so they are looked at from now
+        // on, and this one may have been another's before.
+        if asked.is_some() {
+            self.wrapped = true;
+            self.reuses += 1;
+        }
+        let up = self.processes.get_mut(&parent).expect("the parent exists");
+        up.children.push(pid);
+        let from = self.processes.get(&maker).expect("the maker exists");
+        from.pid_ns_children.admit(pid.0, &birth.tids);
         let process = Process {
             generation: self.reuses,
             pid,
@@ -793,7 +868,8 @@ impl Tasks {
             mnt: Rc::clone(&from.mnt),
             pid_ns: Rc::clone(&from.pid_ns_children),
             pid_ns_children: Rc::clone(&from.pid_ns_children),
-            cgroup: from.cgroup,
+            cgroup: birth.cgroup.unwrap_or(from.cgroup),
+            exit_signal: birth.signal,
             umask: from.umask,
             nice: from.nice,
             ioprio: from.ioprio,
@@ -812,7 +888,7 @@ impl Tasks {
             cred: match child.cred {
                 Some(cred) => cred,
                 None if from.pid == Pid::INIT => Cred::USER,
-                None => from.cred,
+                None => from.cred.clone(),
             },
             limits: from.limits,
             image: child.image,
@@ -837,7 +913,7 @@ impl Tasks {
             timers: timer::Timers::default(),
         };
         self.processes.insert(pid, process);
-        let mut first = Task::new(pid, child.mask, child.start, child.uts, child.ipc);
+        let mut first = Task::new(pid, child.mask, child.start, child.ns);
         first.seccomp = child.seccomp;
         first.landlock = child.landlock;
         first.sched = child.sched;
@@ -851,10 +927,10 @@ impl Tasks {
         self.count_load(now);
         let id = TaskId(self.allocate().0);
         if let Some(process) = self.processes.get(&pid) {
-            process.pid_ns.admit(id.0);
+            process.pid_ns.admit(id.0, &[]);
         }
-        let (uts, ipc) = (self.uts_of(pid), self.ipc_of(pid));
-        self.tasks.insert(id, Task::new(pid, mask, now, uts, ipc));
+        let spaces = self.spaces_of(pid).clone();
+        self.tasks.insert(id, Task::new(pid, mask, now, spaces));
         self.processes
             .get_mut(&pid)
             .expect("the process exists")
@@ -962,54 +1038,135 @@ impl Tasks {
         self.tasks.values()
     }
 
-    /// The UTS namespace of the process `pid`: the one its first thread is in. A process with
-    /// no thread, as the init of the kernel, is in the one there is from boot.
-    pub(crate) fn uts_of(&self, pid: Pid) -> Rc<ns::Uts> {
+    /// The namespaces of the process `pid`: those its first thread is in. A process with no
+    /// thread, as the init of the kernel, is in the ones there are from boot.
+    pub(crate) fn spaces_of(&self, pid: Pid) -> &ns::Spaces {
         self.get(pid)
             .and_then(|process| process.tasks.first())
             .and_then(|task| self.task(*task))
-            .map_or_else(|| Rc::clone(&self.uts), |task| Rc::clone(&task.uts))
+            .map_or(&self.spaces, |task| &task.ns)
     }
 
-    /// The UTS namespace with the inode number `ino` that a thread is in.
-    pub(crate) fn uts_by_ino(&self, ino: u64) -> Option<Rc<ns::Uts>> {
-        if self.uts.ino == ino {
-            return Some(Rc::clone(&self.uts));
+    /// The namespace of `kind` with the inode number `ino` that a thread is in.
+    pub(crate) fn ns_by_ino(&self, kind: NsKind, ino: u64) -> Option<NsFile> {
+        let spaces =
+            || std::iter::once(&self.spaces).chain(self.tasks.values().map(|task| &task.ns));
+        let all = || self.processes.values();
+        match kind.of() {
+            NsKind::Uts => spaces()
+                .find(|ns| ns.uts.ino == ino)
+                .map(|ns| NsFile::Uts(Rc::clone(&ns.uts))),
+            NsKind::Ipc => spaces()
+                .find(|ns| ns.ipc.ino == ino)
+                .map(|ns| NsFile::Ipc(Rc::clone(&ns.ipc))),
+            NsKind::Net => spaces()
+                .find(|ns| ns.net.ino == ino)
+                .map(|ns| NsFile::Net(Rc::clone(&ns.net))),
+            NsKind::Cgroup => spaces()
+                .find(|ns| ns.cgroup.ino == ino)
+                .map(|ns| NsFile::Cgroup(Rc::clone(&ns.cgroup))),
+            NsKind::Time | NsKind::TimeForChildren => spaces()
+                .flat_map(|ns| [&ns.time, &ns.time_children])
+                .find(|ns| ns.ino == ino)
+                .map(|ns| NsFile::Time(Rc::clone(ns))),
+            NsKind::Mnt => all()
+                .find(|process| process.mnt.ino == ino)
+                .map(|process| NsFile::Mnt(Rc::clone(&process.mnt))),
+            NsKind::Pid | NsKind::PidForChildren => all()
+                .flat_map(|process| [&process.pid_ns, &process.pid_ns_children])
+                .find(|ns| ns.ino == ino)
+                .map(|ns| NsFile::Pid(Rc::clone(ns))),
+            NsKind::User => all()
+                .map(|process| &process.cred.user_ns)
+                .find(|ns| ns.ino() == ino)
+                .map(|ns| NsFile::User(ns.clone())),
         }
-        self.tasks
-            .values()
-            .find(|task| task.uts.ino == ino)
-            .map(|task| Rc::clone(&task.uts))
     }
 
-    /// The IPC namespace of the process `pid`: the one its first thread is in.
-    pub(crate) fn ipc_of(&self, pid: Pid) -> Rc<ns::IpcNs> {
-        self.get(pid)
-            .and_then(|process| process.tasks.first())
-            .and_then(|task| self.task(*task))
-            .map_or_else(|| Rc::clone(&self.ipc), |task| Rc::clone(&task.ipc))
-    }
-
-    /// The IPC namespace with the inode number `ino` that a thread is in.
-    pub(crate) fn ipc_by_ino(&self, ino: u64) -> Option<Rc<ns::IpcNs>> {
-        if self.ipc.ino == ino {
-            return Some(Rc::clone(&self.ipc));
+    /// The number of a namespace that the user `maker` makes, whose liveness `watch` tells
+    /// once it is made.
+    ///
+    /// # Errors
+    /// `ENOSPC` when the user has as many of the kind as `/proc/sys/user` allows.
+    pub(crate) fn number_ns(&mut self, kind: NsKind, maker: u32) -> Result<u64, Errno> {
+        self.ns_made.retain(|(_, _, made)| made.strong_count() > 0);
+        let held = self
+            .ns_made
+            .iter()
+            .filter(|(of, by, _)| *of == kind && *by == maker)
+            .count();
+        if held as u64 >= self.settings.get(Setting::most_of(kind)) {
+            return Err(Errno::ENOSPC);
         }
-        self.tasks
-            .values()
-            .find(|task| task.ipc.ino == ino)
-            .map(|task| Rc::clone(&task.ipc))
+        self.next_ns += 1;
+        Ok(self.next_ns - 1)
+    }
+
+    /// Counts a namespace [`Self::number_ns`] numbered for as long as it is there.
+    pub(crate) fn count_ns<T: 'static>(&mut self, kind: NsKind, maker: u32, made: &Rc<T>) {
+        let watch = Rc::downgrade(made);
+        self.ns_made.push((kind, maker, watch));
     }
 
     /// A new, empty IPC namespace.
-    pub(crate) fn new_ipc(&mut self) -> Rc<ns::IpcNs> {
-        self.next_ns += 1;
+    pub(crate) fn new_ipc(&mut self, cred: &Cred) -> Result<Rc<ns::IpcNs>, Errno> {
         let made = Rc::new(ns::IpcNs {
-            ino: self.next_ns - 1,
+            ino: self.number_ns(NsKind::Ipc, cred.uid)?,
+            owner: cred.user_ns.clone(),
             settings: Settings::default(),
         });
+        self.count_ns(NsKind::Ipc, cred.uid, &made);
         self.ipc_made.push((made.ino, Rc::downgrade(&made)));
-        made
+        Ok(made)
+    }
+
+    /// A new user namespace under that of `cred`, made by its user.
+    pub(crate) fn new_user(&mut self, cred: &Cred) -> Result<UserNsRef, Errno> {
+        let ino = self.number_ns(NsKind::User, cred.uid)?;
+        let made = cred.user_ns.child(ino, cred.uid, cred.gid)?;
+        self.ns_made
+            .push((NsKind::User, cred.uid, made.downgrade()));
+        Ok(made)
+    }
+
+    /// A new network namespace, with a loopback that is down.
+    pub(crate) fn new_net(&mut self, cred: &Cred) -> Result<Rc<NetNs>, Errno> {
+        let ino = self.number_ns(NsKind::Net, cred.uid)?;
+        let made = NetNs::made(ino, cred.user_ns.clone());
+        self.count_ns(NsKind::Net, cred.uid, &made);
+        Ok(made)
+    }
+
+    /// A new cgroup namespace, in which the group `root` is the root of the tree.
+    pub(crate) fn new_cgroup_ns(
+        &mut self,
+        cred: &Cred,
+        root: u32,
+    ) -> Result<Rc<ns::CgroupNs>, Errno> {
+        let made = Rc::new(ns::CgroupNs {
+            ino: self.number_ns(NsKind::Cgroup, cred.uid)?,
+            owner: cred.user_ns.clone(),
+            root,
+        });
+        self.count_ns(NsKind::Cgroup, cred.uid, &made);
+        Ok(made)
+    }
+
+    /// A new time namespace, whose clocks are those of `from` until they are set.
+    pub(crate) fn new_time(
+        &mut self,
+        cred: &Cred,
+        from: &ns::TimeNs,
+    ) -> Result<Rc<ns::TimeNs>, Errno> {
+        let made = Rc::new(ns::TimeNs {
+            ino: self.number_ns(NsKind::Time, cred.uid)?,
+            owner: cred.user_ns.clone(),
+            monotonic: from.monotonic.clone(),
+            boottime: from.boottime.clone(),
+            entered: std::cell::Cell::new(false),
+        });
+        self.count_ns(NsKind::Time, cred.uid, &made);
+        Ok(made)
     }
 
     /// The IPC namespaces that ended since this was last asked: no thread is in them and no
@@ -1028,28 +1185,19 @@ impl Tasks {
         ended
     }
 
-    /// The mount namespace with the inode number `ino` that a process is in.
-    pub(crate) fn mnt_by_ino(&self, ino: u64) -> Option<Rc<ns::MntNs>> {
-        self.processes
-            .values()
-            .find(|process| process.mnt.ino == ino)
-            .map(|process| Rc::clone(&process.mnt))
-    }
-
-    /// A new PID namespace under `parent`.
-    pub(crate) fn new_pid_ns(&mut self, parent: &Rc<ns::PidNs>) -> Rc<ns::PidNs> {
-        self.next_ns += 1;
-        ns::PidNs::made(self.next_ns - 1, Some(Rc::clone(parent)))
-    }
-
-    /// The PID namespace with the inode number `ino` that a process is in or starts its
-    /// children in.
-    pub(crate) fn pid_ns_by_ino(&self, ino: u64) -> Option<Rc<ns::PidNs>> {
-        self.processes
-            .values()
-            .flat_map(|process| [&process.pid_ns, &process.pid_ns_children])
-            .find(|ns| ns.ino == ino)
-            .map(Rc::clone)
+    /// A new PID namespace under `parent`, that belongs to the user namespace of `cred`.
+    pub(crate) fn new_pid_ns(
+        &mut self,
+        cred: &Cred,
+        parent: &Rc<ns::PidNs>,
+    ) -> Result<Rc<ns::PidNs>, Errno> {
+        if parent.depth() >= ns::PID_DEPTH {
+            return Err(Errno::ENOSPC);
+        }
+        let ino = self.number_ns(NsKind::Pid, cred.uid)?;
+        let made = ns::PidNs::made(ino, Some(Rc::clone(parent)), cred.user_ns.clone());
+        self.count_ns(NsKind::Pid, cred.uid, &made);
+        Ok(made)
     }
 
     /// The processes of the PID namespace `ns` and of the namespaces under it that have not
@@ -1065,14 +1213,15 @@ impl Tasks {
 
     /// A new mount namespace, whose root `root` will be set to; its number is the one the
     /// mounts copied for it are made under.
-    pub(crate) fn new_mnt(&mut self, root: Vnode) -> Rc<ns::MntNs> {
-        self.next_ns += 1;
+    pub(crate) fn new_mnt(&mut self, cred: &Cred, root: Vnode) -> Result<Rc<ns::MntNs>, Errno> {
         let made = Rc::new(ns::MntNs {
-            ino: self.next_ns - 1,
+            ino: self.number_ns(NsKind::Mnt, cred.uid)?,
+            owner: cred.user_ns.clone(),
             root: std::cell::Cell::new(root),
         });
+        self.count_ns(NsKind::Mnt, cred.uid, &made);
         self.mnt_made.push((made.ino, Rc::downgrade(&made)));
-        made
+        Ok(made)
     }
 
     /// The mount namespaces that ended since this was last asked.
@@ -1091,9 +1240,11 @@ impl Tasks {
     }
 
     /// A new UTS namespace with the names of `from`.
-    pub(crate) fn new_uts(&mut self, from: &ns::Uts) -> Rc<ns::Uts> {
-        self.next_ns += 1;
-        from.copy(self.next_ns - 1)
+    pub(crate) fn new_uts(&mut self, cred: &Cred, from: &ns::Uts) -> Result<Rc<ns::Uts>, Errno> {
+        let ino = self.number_ns(NsKind::Uts, cred.uid)?;
+        let made = from.copy(ino, cred.user_ns.clone());
+        self.count_ns(NsKind::Uts, cred.uid, &made);
+        Ok(made)
     }
 
     /// The pid or task id allocated last.
@@ -1235,10 +1386,13 @@ impl Tasks {
     /// Whether the group of `pid` and every group above it has room for one more task, by
     /// its `pids.max`.
     pub(crate) fn cgroup_has_room(&self, pid: Pid) -> bool {
-        let Some(process) = self.get(pid) else {
-            return true;
-        };
-        self.cgroups.up_from(process.cgroup).into_iter().all(|id| {
+        self.get(pid)
+            .is_none_or(|process| self.group_has_room(process.cgroup))
+    }
+
+    /// Whether one more thread is within the limits of the control group and those above it.
+    pub(crate) fn group_has_room(&self, group: u32) -> bool {
+        self.cgroups.up_from(group).into_iter().all(|id| {
             let limit = self.cgroups.get(id).and_then(|group| group.pids_max);
             limit.is_none_or(|limit| self.cgroup_tasks(id) < limit)
         })
@@ -1256,14 +1410,37 @@ impl Tasks {
     }
 }
 
+/// What `clone3` may say of the process it makes, and `fork` does not.
+#[derive(Debug, Clone)]
+pub(crate) struct Birth {
+    /// The signal its parent is sent when it ends; `None` for nothing.
+    pub(crate) signal: Option<Signal>,
+    /// Its parent, when that is not who makes it.
+    pub(crate) parent: Option<Pid>,
+    /// Its control group, when that is not the one of who makes it.
+    pub(crate) cgroup: Option<u32>,
+    /// The numbers it gets in its PID namespace and the ones above it, as far as there are.
+    pub(crate) tids: Vec<u32>,
+}
+
+impl Default for Birth {
+    fn default() -> Self {
+        Self {
+            signal: Some(Signal::CHLD),
+            parent: None,
+            cgroup: None,
+            tids: Vec::new(),
+        }
+    }
+}
+
 /// What a new child starts with besides what it inherits from its parent.
 #[derive(Debug)]
 pub(crate) struct Child {
     pub(crate) image: ProcessImage,
-    /// The UTS namespace of the thread that starts it.
-    pub(crate) uts: Rc<ns::Uts>,
-    /// The IPC namespace of the thread that starts it.
-    pub(crate) ipc: Rc<ns::IpcNs>,
+    pub(crate) birth: Birth,
+    /// The namespaces it starts in, from those of the thread that starts it.
+    pub(crate) ns: ns::Spaces,
     pub(crate) fds: FdTable,
     pub(crate) actions: Actions,
     pub(crate) mask: SigSet,
