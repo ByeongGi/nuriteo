@@ -450,7 +450,7 @@ fn mounts_lists_the_mount_table_and_proc_mounts_links_to_it() {
             "devtmpfs /dev devtmpfs rw,nosuid,relatime 0 0",
             "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0",
             "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0",
-            "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0",
+            "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime,nsdelegate 0 0",
         ],
         "every mount in mount order, flags as statfs reports them"
     );

@@ -23,7 +23,7 @@ use system_storage::{FileStore, Ino, NewInode, NodeKind, RenameMode, Seek, SetAt
 use crate::file::pty::Pty;
 
 pub(crate) use anon::{AnonClass, AnonNode, NsKind};
-pub(crate) use cgroupfs::CgFile;
+pub(crate) use cgroupfs::{CgFile, weight_of};
 pub(crate) use inode::{DevNumber, InodeId};
 pub(crate) use mounts::{Mount, ProcView, Propagation};
 pub(crate) use procfs::{

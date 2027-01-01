@@ -557,7 +557,7 @@ impl Cx<'_> {
             Syscall::NuriteoLocked(a) => cx.set_locked(a.bytes, a.more),
             Syscall::SetRobustList(a) => cx.set_robust_list(a.head, a.len),
             Syscall::GetRobustList(a) => cx.get_robust_list(a.pid, a.head, a.len),
-            Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
+            Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident, a.touched),
             Syscall::NuriteoProgram => cx.open_program(),
             Syscall::OpenTree(a) => cx.open_tree(a.dirfd, a.path.as_bytes(), a.flags, None),
             Syscall::OpenTreeAttr(a) => {
@@ -962,6 +962,12 @@ impl Cx<'_> {
             created: Cell::new(false),
             tree: Cell::new(None),
             generation: self.generation(node),
+            opener: matches!(node, Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(..))).then(|| {
+                Box::new(crate::file::Opener {
+                    cred: self.fs_cred(),
+                    cgroup_ns: Rc::clone(&self.me().ns.cgroup),
+                })
+            }),
             quiet: self.opens == Opens::ForEvent,
             kind,
         });

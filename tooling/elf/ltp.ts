@@ -27,6 +27,9 @@ const CONFIG = path.join(ROOT, "tooling/elf/ltp-config.h");
 const SOURCE = path.join(ROOT, "target/elf-toolchain/ltp");
 const SYSCALLS = path.join(SOURCE, "testcases/kernel/syscalls");
 const CONTAINERS = path.join(SOURCE, "testcases/kernel/containers");
+/** Of the tests of control groups, the directories of programs: the others are shell scripts for v1. */
+const CONTROLLERS = path.join(SOURCE, "testcases/kernel/controllers");
+const CONTROLLER_TESTS: ReadonlySet<string> = new Set(["cgroup", "memcg"]);
 const OUT = path.join(ROOT, "target/elf-fixtures/ltp");
 const CACHE = path.join(ROOT, "target/elf-toolchain/zig-cache");
 
@@ -121,14 +124,14 @@ function run(command: string, args: readonly string[], cwd?: string): void {
 function source(): void {
   const version = path.join(SOURCE, "lib/ltp-version.h");
   const wanted = `#define LTP_VERSION "${RELEASE}"\n`;
-  // A source that is there from before the container tests were built has none of them.
-  const complete = fs.existsSync(version) && fs.existsSync(CONTAINERS);
+  // A source that is there from before the tests of containers or control groups were built lacks them.
+  const complete = fs.existsSync(version) && fs.existsSync(CONTAINERS) && fs.existsSync(CONTROLLERS);
   if (!complete || fs.readFileSync(version, "utf8") !== wanted) {
     fs.rmSync(SOURCE, { recursive: true, force: true });
     fs.mkdirSync(SOURCE, { recursive: true });
     const archive = path.join(SOURCE, `${ARCHIVE}.tar.xz`);
     fetchChecked(URL_, archive, SHA256);
-    const tests = ["testcases/kernel/syscalls", "testcases/kernel/containers"];
+    const tests = ["syscalls", "containers", "controllers"].map((name) => `testcases/kernel/${name}`);
     const members = ["include", "lib", "libs", "runtest", ...tests];
     run("tar", ["-xJf", archive, "-C", SOURCE, "--strip-components=1", ...members.map((name) => `${ARCHIVE}/${name}`)]);
     fs.rmSync(archive);
@@ -148,9 +151,10 @@ function programs(): Map<string, Program> {
     const common = (DIRECTORY_COMMON[directory] ?? []).map((file) => path.join(SYSCALLS, directory, `${file}.c`));
     found.set(name, { name, directory, sources: [...files, ...common] });
   };
-  for (const parent of [SYSCALLS, CONTAINERS]) {
+  for (const parent of [SYSCALLS, CONTAINERS, CONTROLLERS]) {
     for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
       if (!entry.isDirectory() || leftOut.has(entry.name) || entry.name === "nftw") continue;
+      if (parent === CONTROLLERS && !CONTROLLER_TESTS.has(entry.name)) continue;
       for (const file of fs.readdirSync(path.join(parent, entry.name))) {
         const name = path.basename(file, ".c");
         if (!file.endsWith(".c") || (DIRECTORY_COMMON[entry.name] ?? []).includes(name)) continue;
@@ -178,7 +182,7 @@ export function ltpTests(): LtpTest[] {
   source();
   const known = programs();
   const tests = new Map<string, LtpTest>();
-  for (const list of ["syscalls", "syscalls-ipc", "containers"]) {
+  for (const list of ["syscalls", "syscalls-ipc", "containers", "controllers"]) {
     for (const line of fs.readFileSync(path.join(SOURCE, "runtest", list), "utf8").split("\n")) {
       const [tag, program, ...args] = line.trim().split(/\s+/u);
       if (tag === undefined || program === undefined || tag.startsWith("#")) continue;

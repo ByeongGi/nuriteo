@@ -6,7 +6,8 @@ use crate::abi::{
     mode, statx,
 };
 use crate::task::caps::cap;
-use crate::vfs::{AnonNode, Follow, Fs, Vnode, flag};
+use crate::task::cgroup::Owner;
+use crate::vfs::{AnonNode, Follow, Fs, ProcNode, Vnode, flag};
 
 /// Ownership and mode of a node, as `chmod` and `chown` check them.
 #[derive(Clone, Copy)]
@@ -286,6 +287,11 @@ impl Cx<'_> {
             Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root) => {
                 return Err(Errno::EOPNOTSUPP);
             }
+            Vnode::Proc(_, ProcNode::Cgroup(..)) => {
+                self.vfs.require_writable_mount(node)?;
+                let attr = self.walker().attr(node);
+                (attr.uid, attr.gid, attr.perm, attr.is_dir())
+            }
             Vnode::Proc(..) => return Err(Errno::EPERM),
         };
         Ok(Meta {
@@ -347,6 +353,17 @@ impl Cx<'_> {
                 inode.uid = uid.unwrap_or(inode.uid);
                 inode.gid = gid.unwrap_or(inode.gid);
                 inode.ctime = now;
+            }
+            Vnode::Proc(_, ProcNode::Cgroup(group, file)) => {
+                let was = self.walker().attr(node);
+                let owner = Owner {
+                    uid: uid.unwrap_or(was.uid),
+                    gid: gid.unwrap_or(was.gid),
+                    perm,
+                };
+                if let Some(group) = self.tasks.cgroups.get_mut(group) {
+                    group.owners.insert(file.ordinal(), owner);
+                }
             }
             Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root)
             | Vnode::Proc(..) => {
