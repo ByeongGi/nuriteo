@@ -114,18 +114,15 @@ impl Cx<'_> {
         }
         let id = self.vfs.canon(Self::xattr_inode(node)?);
         self.may_set_xattr(id, name)?;
-        let held = self
-            .vfs
-            .xattrs
-            .get(&id)
-            .is_some_and(|all| all.contains_key(name));
+        let held = self.vfs.xattrs_of(id).contains_key(name);
         if held && flags & XATTR_CREATE != 0 {
             return Err(Errno::EEXIST);
         }
         if !held && flags & XATTR_REPLACE != 0 {
             return Err(Errno::ENODATA);
         }
-        self.vfs.set_xattr(id, name, value)?;
+        let now = self.now();
+        self.vfs.set_xattr(id, name, Some(value), now)?;
         self.xattr_changed(id);
         Ok(0)
     }
@@ -166,9 +163,11 @@ impl Cx<'_> {
         space(name)?;
         let id = self.vfs.canon(Self::xattr_inode(node)?);
         self.may_set_xattr(id, name)?;
-        if !self.vfs.remove_xattr(id, name) {
+        if !self.vfs.xattrs_of(id).contains_key(name) {
             return Err(Errno::ENODATA);
         }
+        let now = self.now();
+        self.vfs.set_xattr(id, name, None, now)?;
         self.xattr_changed(id);
         Ok(0)
     }

@@ -52,6 +52,12 @@ impl Cx<'_> {
         };
         let node = self.resolve_or_empty(dirfd, path, flags & at::AT_EMPTY_PATH != 0, follow)?;
         let (mount, ino) = match node {
+            // The number of a file of an overlay is only one while it is known.
+            Vnode::Inode(id)
+                if flags & AT_HANDLE_FID == 0 && self.vfs.overlay(id.mount).is_some() =>
+            {
+                return Err(Errno::EOPNOTSUPP);
+            }
             Vnode::Inode(id) => (id.mount, id.ino.0),
             // A file of `/proc` or `/sys`, a pipe or a socket has no number to open it by, but
             // one that tells it from others.
