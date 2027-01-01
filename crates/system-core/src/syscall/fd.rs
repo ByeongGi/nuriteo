@@ -265,13 +265,16 @@ impl Cx<'_> {
         if first > last {
             return Err(Errno::EINVAL);
         }
-        match flags {
-            CloseRangeFlags::Close => {
-                for entry in self.proc_mut().fds.remove_range(first, last) {
-                    self.close_entry(entry);
-                }
-            }
-            CloseRangeFlags::SetCloexec => self.proc_mut().fds.set_cloexec_range(first, last),
+        // The threads of a process have one table whatever they ask for.
+        if flags.unshare {
+            self.own_files();
+        }
+        if flags.mark {
+            self.proc().fds.set_cloexec_range(first, last);
+            return Ok(0);
+        }
+        for entry in self.proc().fds.remove_range(first, last) {
+            self.close_entry(entry);
         }
         Ok(0)
     }
@@ -459,7 +462,7 @@ impl Cx<'_> {
                 Cloexec::Keep => 0,
             }),
             FcntlCmd::SetFd(cloexec) => {
-                self.proc_mut().fds.get_mut(fd)?.cloexec = cloexec;
+                self.proc().fds.set_cloexec(fd, cloexec)?;
                 Ok(0)
             }
             FcntlCmd::GetFl => Ok(i64::from(raw.flags.get().bits())),

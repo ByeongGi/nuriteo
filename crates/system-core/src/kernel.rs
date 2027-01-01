@@ -458,7 +458,7 @@ impl Kernel {
         root: bool,
     ) -> Option<TaskId> {
         let from = self.tasks.live(parent)?;
-        let (cwd, root_dir) = (from.cwd, from.root);
+        let (cwd, root_dir) = (from.cwd(), from.root());
         let walker = crate::vfs::Walker {
             vfs: &self.vfs,
             tasks: &self.tasks,
@@ -477,6 +477,8 @@ impl Kernel {
             birth: Birth::default(),
             ns: self.tasks.spaces_of(parent).of_child(),
             fds: FdTable::default(),
+            joins: None,
+            shares_place: false,
             actions: Actions::default(),
             mask: SigSet::EMPTY,
             start: self.host.monotonic(),

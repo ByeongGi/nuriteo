@@ -45,6 +45,12 @@ impl Cx<'_> {
         if flags & CLONE_FILES != 0 && self.proc().fds.end() > most {
             return Err(Errno::EMFILE);
         }
+        if flags & CLONE_FILES != 0 {
+            self.own_files();
+        }
+        if flags & (CLONE_FS | NsKind::Mnt.flag() | NsKind::User.flag()) != 0 {
+            self.own_place();
+        }
         let made = |kind: NsKind| flags & kind.flag() != 0;
         if flags & namespaces() == 0 {
             return Ok(0);
@@ -102,13 +108,32 @@ impl Cx<'_> {
         Ok(0)
     }
 
+    /// Gives the caller a table of descriptors of its own, when it shares one.
+    pub(super) fn own_files(&mut self) {
+        let process = self.proc_mut();
+        if process.fds.is_shared() {
+            process.fds = process.fds.copy();
+        }
+    }
+
+    /// Gives the caller a root, a working directory and a umask of its own, when it shares them.
+    fn own_place(&mut self) {
+        if !self.proc().shares_place() {
+            return;
+        }
+        let place = Rc::new(crate::task::Place::clone(&self.proc().place));
+        self.vfs.acquire(place.cwd.get());
+        self.vfs.acquire(place.root.get());
+        self.proc_mut().place = place;
+    }
+
     /// The credentials of the caller once it is in a user namespace of its own.
     ///
     /// # Errors
     /// `EPERM` for a caller whose root is not that of its mount namespace, which it could
     /// leave otherwise, and what [`crate::task::userns::UserNsRef::child`] fails with.
     pub(super) fn in_a_new_user_ns(&mut self) -> Result<Cred, Errno> {
-        if self.proc().root != self.proc().mnt.root.get() {
+        if self.proc().root() != self.proc().mnt.root.get() {
             return Err(Errno::EPERM);
         }
         let mut cred = self.cred().clone();
@@ -219,7 +244,8 @@ impl Cx<'_> {
     /// Whether the caller, once it has `cred`, may enter `ns`: it takes `CAP_SYS_ADMIN` over
     /// the namespace and where the caller is.
     fn may_enter(&self, cred: &Cred, ns: &NsFile) -> Result<(), Errno> {
-        let alone = self.proc().tasks.len() == 1;
+        let single = self.proc().tasks.len() == 1;
+        let alone = single && !self.proc().shares_place();
         if let NsFile::User(user) = ns {
             // Not the one it is in: that would give back capabilities it gave up.
             if *user == cred.user_ns || !alone {
@@ -240,7 +266,7 @@ impl Cx<'_> {
             NsFile::Pid(to) if !self.proc().pid_ns.holds(to) || to.ended() => Err(Errno::EINVAL),
             NsFile::Mnt(_) if !cred.can_here(cap::SYS_CHROOT) => Err(Errno::EPERM),
             NsFile::Mnt(_) if !alone => Err(Errno::EINVAL),
-            NsFile::Time(_) if !alone => Err(Errno::EUSERS),
+            NsFile::Time(_) if !single => Err(Errno::EUSERS),
             _ => Ok(()),
         }
     }
@@ -313,7 +339,7 @@ impl Cx<'_> {
             copy.map_or(node, |(_, copy)| node.in_mount(*copy))
         };
         made.root.set(copy_of(self.vfs, old));
-        let (root, cwd) = (self.proc().root, self.proc().cwd);
+        let (root, cwd) = (self.proc().root(), self.proc().cwd());
         let (root, cwd) = (copy_of(self.vfs, root), copy_of(self.vfs, cwd));
         self.set_root(root);
         self.set_cwd(cwd);
@@ -337,7 +363,7 @@ impl Cx<'_> {
             return Err(Errno::ENOTDIR);
         }
         let mnt = Rc::clone(&self.proc().mnt);
-        let old = self.proc().root;
+        let old = self.proc().root();
         if !self.vfs.is_in(new, mnt.ino) || !self.vfs.is_in(old, mnt.ino) {
             return Err(Errno::EINVAL);
         }
@@ -364,25 +390,18 @@ impl Cx<'_> {
         if mnt.root.get() == old {
             mnt.root.set(new);
         }
-        let inside: Vec<_> = self
+        let inside = self
             .tasks
             .processes()
-            .filter(|process| Rc::ptr_eq(&process.mnt, &mnt))
-            .map(|process| (process.pid, process.root == old, process.cwd == old))
-            .collect();
-        for (pid, root, cwd) in inside {
-            for moved in [root, cwd] {
-                if moved {
+            .filter(|process| Rc::ptr_eq(&process.mnt, &mnt));
+        // Those that share a place are moved as the first of them is.
+        for process in inside {
+            for at in [&process.place.root, &process.place.cwd] {
+                if at.get() == old {
+                    at.set(new);
                     self.vfs.acquire(new);
                     self.vfs.release(old);
                 }
-            }
-            let process = self.tasks.get_mut(pid).expect("it was listed");
-            if root {
-                process.root = new;
-            }
-            if cwd {
-                process.cwd = new;
             }
         }
         Ok(0)

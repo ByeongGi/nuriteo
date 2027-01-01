@@ -692,7 +692,7 @@ impl Cx<'_> {
             tasks: self.tasks,
             pid: self.pid,
             cred: self.fs_cred(),
-            root: self.proc().root,
+            root: self.proc().root(),
         }
     }
 
@@ -741,7 +741,7 @@ impl Cx<'_> {
         if let Some((_, pinned)) = self.state.pins.iter().find(|(pinned, _)| *pinned == fd) {
             return Ok(Rc::clone(pinned));
         }
-        Ok(Rc::clone(&self.proc().fds.get(fd)?.file))
+        Ok(self.proc().fds.get(fd)?.file)
     }
 
     /// Keeps `file` as what `fd` means to this call if it parks and runs again.
@@ -780,14 +780,14 @@ impl Cx<'_> {
     /// The directory a relative path starts from.
     fn base(&self, dirfd: DirFd, path: &[u8]) -> Result<Vnode, Errno> {
         if path.first() == Some(&b'/') {
-            return Ok(self.proc().root);
+            return Ok(self.proc().root());
         }
         self.dirfd_node(dirfd, Require::Directory)
     }
 
     fn dirfd_node(&self, dirfd: DirFd, require: Require) -> Result<Vnode, Errno> {
         let DirFd::Fd(fd) = dirfd else {
-            return Ok(self.proc().cwd);
+            return Ok(self.proc().cwd());
         };
         let file = self.file_raw(fd)?;
         if self.outlived(&file) {
@@ -886,13 +886,13 @@ impl Cx<'_> {
 
     fn set_cwd(&mut self, dir: Vnode) {
         self.vfs.acquire(dir);
-        let old = std::mem::replace(&mut self.proc_mut().cwd, dir);
+        let old = self.proc().place.cwd.replace(dir);
         self.vfs.release(old);
     }
 
     fn set_root(&mut self, dir: Vnode) {
         self.vfs.acquire(dir);
-        let old = std::mem::replace(&mut self.proc_mut().root, dir);
+        let old = self.proc().place.root.replace(dir);
         self.vfs.release(old);
     }
 }

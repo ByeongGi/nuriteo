@@ -347,8 +347,8 @@ impl Cx<'_> {
             self.tasks.note_unsupported(self.pid, kind, request, args);
         }
         match request {
-            IoctlRequest::Fioclex => self.proc_mut().fds.get_mut(fd)?.cloexec = Cloexec::Close,
-            IoctlRequest::Fionclex => self.proc_mut().fds.get_mut(fd)?.cloexec = Cloexec::Keep,
+            IoctlRequest::Fioclex => self.proc().fds.set_cloexec(fd, Cloexec::Close)?,
+            IoctlRequest::Fionclex => self.proc().fds.set_cloexec(fd, Cloexec::Keep)?,
             IoctlRequest::Fionbio(arg) => set_flag(&file, open::O_NONBLOCK, int(arg) != 0),
             IoctlRequest::Fioasync(arg) => {
                 let on = int(arg) != 0;

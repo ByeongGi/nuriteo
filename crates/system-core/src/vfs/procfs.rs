@@ -1247,6 +1247,7 @@ impl Walker<'_> {
                 self.process(pid).map_or_else(Vec::new, |process| {
                     process
                         .fds
+                        .entries()
                         .iter()
                         .map(|(fd, _)| entry(ProcNode::Pid(pid, PidNode::Fd(fd.as_u32()))))
                         .collect()
@@ -1347,10 +1348,10 @@ impl Walker<'_> {
         let link = match entry {
             PidNode::Cwd => process
                 .filter(|process| !process.is_zombie())
-                .map(|process| Link::Jump(process.cwd)),
+                .map(|process| Link::Jump(process.cwd())),
             PidNode::Root => process
                 .filter(|process| !process.is_zombie())
-                .map(|process| Link::Jump(process.root)),
+                .map(|process| Link::Jump(process.root())),
             // The file itself. A program of the host's is none, and has a name only.
             PidNode::Exe => process
                 .filter(|process| !process.is_zombie() && !process.image.path.is_empty())
@@ -1825,7 +1826,10 @@ impl Facts<'_> {
         if self.state == RunState::Zombie {
             return 0;
         }
-        match self.process.fds.iter().map(|(fd, _)| fd.as_u32()).max() {
+        match u32::try_from(self.process.fds.end())
+            .ok()
+            .and_then(|end| end.checked_sub(1))
+        {
             Some(top) if top >= 64 => (top / 128 + 1).next_power_of_two() * 128,
             _ => 64,
         }
@@ -1936,7 +1940,10 @@ impl Facts<'_> {
             writeln!(out, "{key}:\t{value}").expect("write to string");
         };
         line("Name", &String::from_utf8_lossy(&self.comm()));
-        line("Umask", &format!("{:04o}", process.umask.bits()));
+        line(
+            "Umask",
+            &format!("{:04o}", process.place.umask.get().bits()),
+        );
         line(
             "State",
             &format!("{} ({})", self.state.letter(), self.state.word()),
@@ -2045,7 +2052,7 @@ impl Walker<'_> {
             return Vec::new();
         };
         let from = Walker {
-            root: process.root,
+            root: process.root(),
             ..self.clone()
         };
         let here = |mount: &Mount| mount.ns == Some(process.mnt.ino);

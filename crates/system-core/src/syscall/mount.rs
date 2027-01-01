@@ -521,7 +521,7 @@ impl Cx<'_> {
             }
         };
         self.tasks.processes().any(|process| {
-            process.fds.iter().any(|(_, entry)| {
+            process.fds.entries().iter().any(|(_, entry)| {
                 let writes = matches!(entry.file.access(), Access::Write | Access::ReadWrite);
                 let there = match entry.file.kind {
                     FileKind::Regular(file) => of(file.mount) == of(id),
@@ -553,7 +553,7 @@ impl Cx<'_> {
         self.require_here(root)?;
         let lazy = flags & MNT_DETACH != 0;
         // The root of the caller stays; what Linux does is to make it read-only.
-        if root == self.proc().root && self.vfs.is_mount_root(root) && !lazy {
+        if root == self.proc().root() && self.vfs.is_mount_root(root) && !lazy {
             let id = self.vfs.mount_of(root);
             if self.vfs.owner(id) == Vfs::ROOT_MOUNT {
                 return Err(Errno::EBUSY);
