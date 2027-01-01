@@ -29,6 +29,17 @@ export type Loaded = {
   readonly base: number;
   /** The end of the program's last segment, where its heap starts. */
   readonly end: number;
+  /** What of the program's file, and of its interpreter's, is mapped where. */
+  readonly program: readonly Part[];
+  readonly interpreter: readonly Part[];
+};
+
+/** Pages read from a file: the address, the end, where in the file they are from, and their `PROT_*`. */
+export type Part = {
+  readonly start: number;
+  readonly end: number;
+  readonly offset: number;
+  readonly prot: number;
 };
 
 type Header = {
@@ -41,6 +52,7 @@ type Header = {
 
 type Segment = {
   readonly type: number;
+  readonly flags: number;
   readonly offset: number;
   readonly vaddr: number;
   readonly filesz: number;
@@ -77,6 +89,7 @@ function segments(file: Uint8Array, { phoff, phent, phnum }: Header): Segment[] 
     const at = phoff + index * phent;
     return {
       type: view.getUint32(at, true),
+      flags: view.getUint32(at + 4, true),
       offset: small(view, at + 8, "a segment offset"),
       vaddr: small(view, at + 16, "a segment address"),
       filesz: small(view, at + 32, "a segment size"),
@@ -100,7 +113,11 @@ type Placed = {
   readonly header: Header;
   readonly parts: readonly Segment[];
   readonly end: number;
+  readonly files: readonly Part[];
 };
+
+/** `PF_*` of a segment as `PROT_*`: the bits are the same three in the other order. */
+const protection = (flags: number): number => ((flags & 4) >> 2) | (flags & 2) | ((flags & 1) << 2);
 
 /** Copies the segments of `file` into the memory `memory` returns, which `space` may make grow; `place` picks the load address of a relocatable one. */
 function place(
@@ -128,7 +145,15 @@ function place(
     if (filesz > memsz || offset + filesz > file.byteLength) throw new NotRunnable("truncated segment");
     bytes.set(file.subarray(offset, offset + filesz), vaddr + bias);
   }
-  return { bias, header: head, parts, end: high + bias };
+  const files = loads
+    .filter(({ filesz }) => filesz > 0)
+    .map(({ offset, vaddr, filesz, flags }) => ({
+      start: pageDown(vaddr + bias),
+      end: pageUp(vaddr + bias + filesz),
+      offset: pageDown(offset),
+      prot: protection(flags)
+    }));
+  return { bias, header: head, parts, end: high + bias, files };
 }
 
 /** The path a `PT_INTERP` segment names, without its NUL. */
@@ -166,14 +191,21 @@ export function load(
         ? 0
         : holder.vaddr + head.phoff - holder.offset + bias;
   const programEntry = head.entry + bias;
-  const fixed = { programEntry, phdr, phent: head.phent, phnum: head.phnum, end: program.end };
+  const fixed = {
+    programEntry,
+    phdr,
+    phent: head.phent,
+    phnum: head.phnum,
+    end: program.end,
+    program: program.files
+  };
   const interpreter = interpreterOf(file, parts);
-  if (interpreter === undefined) return { ...fixed, entry: programEntry, base: 0 };
+  if (interpreter === undefined) return { ...fixed, entry: programEntry, base: 0, interpreter: [] };
   const linker = place(read(interpreter), memory, space, (length) => {
     // Only the address is wanted: `place` claims the range again.
     const at = space.map(length);
     if (at !== undefined) space.unmap(at, length);
     return at;
   });
-  return { ...fixed, entry: linker.header.entry + linker.bias, base: linker.bias };
+  return { ...fixed, entry: linker.header.entry + linker.bias, base: linker.bias, interpreter: linker.files };
 }

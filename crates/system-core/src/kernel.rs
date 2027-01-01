@@ -650,7 +650,7 @@ impl Kernel {
         let asks = matches!(
             number,
             nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
-        );
+        ) || state.resume == Resume::Asked;
         if !op && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
             if asks {
                 self.tasks.trace.withdraw(task);

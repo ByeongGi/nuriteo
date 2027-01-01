@@ -332,6 +332,10 @@ const ROOT_PACKAGES = {
     file: "strace-6.9-r0.apk",
     sha256: "1af8c4d5264c26fa5fb79f45adac5b4379c58e6a3e2fe8b4948b22ea253f75d0"
   },
+  gdb: {
+    file: "gdb-14.2-r1.apk",
+    sha256: "75de7113fcca8d216281b7682013ff75abdfa60a6fabf6b78705d0feb3f21d31"
+  },
   "lua5.4-libs": {
     file: "lua5.4-libs-5.4.6-r1.apk",
     sha256: "5d614e92d026973db637122140f2400d88b0ebc9ddc8a25698a78cde0cee7eef"
@@ -607,6 +611,20 @@ export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburin
 
 /** strace, which shows the system calls of a program as it makes them, and what it loads. */
 export const TRACE_PACKAGES: readonly RootPackage[] = ["libbz2", "xz-libs", "libelf", "musl-fts", "libdw", "strace"];
+
+/**
+ * gdb with what it loads, Python's library among it: gdb runs its own scripts at its start. The
+ * root has the rest from the other lists.
+ */
+export const DEBUG_PACKAGES: readonly RootPackage[] = [
+  "libexpat",
+  "libstdc++",
+  "readline",
+  "libffi",
+  "mpdecimal",
+  "python3",
+  "gdb"
+];
 
 /** vim with its runtime files, and the terminal descriptions it draws by. */
 export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];

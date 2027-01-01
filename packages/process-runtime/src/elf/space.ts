@@ -152,8 +152,10 @@ const STACK_TOP = 20;
 const LOCKED_COUNT = 21;
 const LOCKED_PAGES = 22;
 const LOCK_NEW = 23;
+/** Where the table of the files mapped is (elf/files.ts), or 0 before the first. */
+const FILES = 24;
 /** Who waits on the futexes of the process's own memory (elf/waiters.ts). */
-const WAITERS = 24;
+const WAITERS = 25;
 /** More threads than a process has, and room for some that wait on many futexes at once. */
 const WAITERS_SIZE = waitersSize(2048);
 const RANGES = WAITERS + WAITERS_SIZE;
@@ -290,6 +292,17 @@ export class Space {
   adoptGuard(set: number): number {
     const had = Atomics.compareExchange(this.#words, GUARD, 0, set);
     return had === 0 ? set : had;
+  }
+
+  /** Where the table of the files mapped is, or 0 when none is. */
+  get fileTable(): number {
+    return Atomics.load(this.#words, FILES);
+  }
+
+  /** Makes the pages at `table` the table unless a thread already made one, and returns the table. */
+  adoptFileTable(table: number): number {
+    const had = Atomics.compareExchange(this.#words, FILES, 0, table);
+    return had === 0 ? table : had;
   }
 
   /** Moves when translated code may no longer be what the memory holds. */
