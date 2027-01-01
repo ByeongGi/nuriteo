@@ -550,6 +550,8 @@ pub(crate) struct NetNs {
     pub(crate) rules: RefCell<Rc<Ruleset>>,
     pub(crate) tracks: track::Table,
     pub(crate) parts: RefCell<Reassembly>,
+    /// The numbers other namespaces have here, by which the other end of a pair is told of.
+    ids: RefCell<BTreeMap<i32, Weak<NetNs>>>,
     /// What holds for every interface, and what one made later starts with.
     pub(crate) conf_all: Cell<Conf>,
     pub(crate) conf_default: Cell<Conf>,
@@ -610,6 +612,7 @@ impl NetNs {
             rules: RefCell::default(),
             tracks: track::Table::default(),
             parts: RefCell::default(),
+            ids: RefCell::default(),
             conf_all: Cell::default(),
             conf_default: Cell::default(),
         })
@@ -732,7 +735,7 @@ impl NetNs {
                 mtu: None,
             };
             // A second address of one network shares the route of the first.
-            let _ = fib.add(route, true, false, false);
+            let _ = fib.add(route, true, false, true);
         }
     }
 
@@ -961,6 +964,49 @@ impl NetNs {
             }
         }
         Ok(())
+    }
+
+    /// The number another namespace has here, if it has one.
+    pub(super) fn known_id(&self, of: &Rc<Self>) -> Option<i32> {
+        let ids = self.ids.borrow();
+        let found = ids.iter().find(|(_, known)| known.as_ptr() == Rc::as_ptr(of));
+        found.map(|(id, _)| *id)
+    }
+
+    /// The number another namespace has here, which it gets now if it had none.
+    pub(super) fn id_of(&self, of: &Rc<Self>) -> i32 {
+        if let Some(id) = self.known_id(of) {
+            return id;
+        }
+        let mut ids = self.ids.borrow_mut();
+        ids.retain(|_, known| known.strong_count() > 0);
+        let id = (0..).find(|id| !ids.contains_key(id)).expect("a free number");
+        ids.insert(id, Rc::downgrade(of));
+        id
+    }
+
+    /// Gives another namespace the number `id`, or with a negative one a free one.
+    pub(super) fn name_id(&self, of: &Rc<Self>, id: i32) -> Result<(), Errno> {
+        if self.known_id(of).is_some() {
+            return Err(Errno::EEXIST);
+        }
+        if id < 0 {
+            self.id_of(of);
+            return Ok(());
+        }
+        let mut ids = self.ids.borrow_mut();
+        ids.retain(|_, known| known.strong_count() > 0);
+        if ids.contains_key(&id) {
+            return Err(Errno::ENOSPC);
+        }
+        ids.insert(id, Rc::downgrade(of));
+        Ok(())
+    }
+
+    pub(super) fn all_ids(&self) -> Vec<i32> {
+        let ids = self.ids.borrow();
+        let live = ids.iter().filter(|(_, known)| known.strong_count() > 0);
+        live.map(|(id, _)| *id).collect()
     }
 
     /// Sets what `/proc/sys/net/*/conf` has for all interfaces, for those to come, or for one.

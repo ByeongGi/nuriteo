@@ -178,6 +178,8 @@ pub(crate) struct Options {
     pub(crate) tell_ttl: bool,
     pub(crate) tell_tos: bool,
     pub(crate) tell_time: bool,
+    /// `IP_RECVERR`: everything that goes wrong is told, and kept to be read.
+    pub(crate) tell_errors: bool,
     /// `IP_HDRINCL`: a raw socket is given the header too.
     pub(crate) whole: bool,
 }
@@ -214,6 +216,7 @@ impl Options {
             tell_ttl: false,
             tell_tos: false,
             tell_time: false,
+            tell_errors: false,
             whole: false,
         }
     }
@@ -227,6 +230,8 @@ pub(crate) const SO_TIMESTAMP: u32 = 29;
 pub(crate) const IP_TOS: u32 = 1;
 pub(crate) const IP_TTL: u32 = 2;
 pub(crate) const IP_PKTINFO: u32 = 8;
+pub(crate) const IP_RECVERR: u32 = 11;
+pub(crate) const IPV6_RECVERR: u32 = 25;
 pub(crate) const IPV6_PKTINFO: u32 = 50;
 pub(crate) const IPV6_HOPLIMIT: u32 = 52;
 pub(crate) const IPV6_TCLASS: u32 = 67;
@@ -270,6 +275,8 @@ pub(crate) struct Socket {
     pub(crate) groups: Vec<(u32, std::net::IpAddr)>,
     /// A datagram begun with `MSG_MORE`: where it goes, and what is in it so far.
     pub(crate) begun: Option<(std::net::SocketAddr, Vec<u8>)>,
+    /// What went wrong with what was sent, for who asked to be told all of it: `IP_RECVERR`.
+    pub(crate) failures: queue::RecvQueue,
     /// The types of ICMP messages a raw socket does not want, a bit for each.
     pub(crate) filter: [u32; 8],
 }
@@ -308,6 +315,7 @@ impl Socket {
             port_locked: false,
             groups: Vec::new(),
             begun: None,
+            failures: queue::RecvQueue::default(),
             filter: [0; 8],
         }
     }
@@ -417,7 +425,7 @@ impl Socket {
     }
 
     fn error_bits(&self) -> u32 {
-        if self.error.is_some() {
+        if self.error.is_some() || !self.failures.is_empty() {
             epoll::EPOLLERR
         } else {
             0

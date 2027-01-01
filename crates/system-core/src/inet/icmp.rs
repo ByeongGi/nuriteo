@@ -11,7 +11,7 @@ use crate::socket::addr::{SockAddr, canonical};
 use crate::socket::net::Proto;
 use crate::socket::netif::{Interface, NetNs};
 use crate::socket::queue::Record;
-use crate::socket::{Kind, Socket};
+use crate::socket::{IP_RECVERR, IPV6_RECVERR, Kind, Socket, Told};
 
 const UNREACHABLE: u8 = 3;
 const EXPIRED: u8 = 11;
@@ -24,6 +24,8 @@ const ADVERTISE: u8 = 136;
 /// The bytes of a packet that what went wrong with it carries.
 const ABOUT_V4: usize = 548;
 const ABOUT_V6: usize = 1232;
+/// What a socket keeps of what went wrong until it is read.
+const FAILURES_MAX: usize = 64;
 
 /// What went wrong with a packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,22 +68,44 @@ impl Trouble {
     }
 }
 
-/// What a socket is told when a message comes about what it sent; `None` for what is no error.
-fn errno(proto: u8, kind: u8, code: u8) -> Option<Errno> {
+/// What a socket is told when a message comes about what it sent, and whether that is final:
+/// what may pass is told only to who asks for all. `None` for what is no error.
+fn errno(proto: u8, kind: u8, code: u8) -> Option<(Errno, bool)> {
     Some(match (proto, kind, code) {
-        (ICMP, UNREACHABLE, 0 | 6 | 9 | 11) => Errno::ENETUNREACH,
-        (ICMP, UNREACHABLE, 2) => Errno::ENOPROTOOPT,
-        (ICMP, UNREACHABLE, 3) => Errno::ECONNREFUSED,
-        (ICMP, UNREACHABLE, 4) => Errno::EMSGSIZE,
-        (ICMP, UNREACHABLE | EXPIRED, _) => Errno::EHOSTUNREACH,
-        (ICMPV6, UNREACHABLE_V6, 0) => Errno::ENETUNREACH,
-        (ICMPV6, UNREACHABLE_V6, 1 | 5 | 6) => Errno::EACCES,
-        (ICMPV6, UNREACHABLE_V6, 4) => Errno::ECONNREFUSED,
-        (ICMPV6, UNREACHABLE_V6 | EXPIRED_V6, _) => Errno::EHOSTUNREACH,
-        (ICMPV6, TOO_BIG_V6, _) => Errno::EMSGSIZE,
-        (ICMPV6, PARAMETER_V6, _) => Errno::EPROTO,
+        (ICMP, UNREACHABLE, 0 | 11) => (Errno::ENETUNREACH, false),
+        (ICMP, UNREACHABLE, 6 | 9) => (Errno::ENETUNREACH, true),
+        (ICMP, UNREACHABLE, 2) => (Errno::ENOPROTOOPT, true),
+        (ICMP, UNREACHABLE, 3) => (Errno::ECONNREFUSED, true),
+        (ICMP, UNREACHABLE, 4) => (Errno::EMSGSIZE, false),
+        (ICMP, UNREACHABLE, 10 | 13..=15) => (Errno::EHOSTUNREACH, true),
+        (ICMP, UNREACHABLE | EXPIRED, _) => (Errno::EHOSTUNREACH, false),
+        (ICMPV6, UNREACHABLE_V6, 0) => (Errno::ENETUNREACH, false),
+        (ICMPV6, UNREACHABLE_V6, 1 | 5 | 6) => (Errno::EACCES, true),
+        (ICMPV6, UNREACHABLE_V6, 4) => (Errno::ECONNREFUSED, true),
+        (ICMPV6, UNREACHABLE_V6 | EXPIRED_V6, _) => (Errno::EHOSTUNREACH, false),
+        (ICMPV6, TOO_BIG_V6, _) => (Errno::EMSGSIZE, false),
+        (ICMPV6, PARAMETER_V6, _) => (Errno::EPROTO, true),
         _ => return None,
     })
+}
+
+/// The control message about what went wrong: `struct sock_extended_err`, and who says it.
+fn told(errno: Errno, from: IpAddr, body: &[u8]) -> Told {
+    let v4 = from.is_ipv4();
+    let mut out = errno.as_raw().to_le_bytes().to_vec();
+    // `SO_EE_ORIGIN_ICMP` and the one of ICMPv6.
+    out.extend_from_slice(&[if v4 { 2 } else { 3 }, body[0], body[1], 0]);
+    let word = u32::from_be_bytes(body[4..8].try_into().expect("four"));
+    let too_big = if v4 { [UNREACHABLE, 4] } else { [TOO_BIG_V6, 0] };
+    let info = if body[..2] == too_big { word } else { 0 };
+    out.extend_from_slice(&info.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&SockAddr::Inet(SocketAddr::new(from, 0)).encode(!v4));
+    if v4 {
+        (crate::abi::socket::IPPROTO_IP, IP_RECVERR, out)
+    } else {
+        (crate::abi::socket::IPPROTO_IPV6, IPV6_RECVERR, out)
+    }
 }
 
 /// The question who has an IPv6 address: to whom it goes, and the message.
@@ -171,8 +195,8 @@ impl Stack<'_> {
                 }
             }
             (proto, kind) => {
-                if let Some(errno) = errno(proto, kind, body[1]) {
-                    self.failed(ns, errno, &body[8..]);
+                if let Some(why) = errno(proto, kind, body[1]) {
+                    self.failed(ns, why, ip.src, body);
                 }
             }
         }
@@ -266,8 +290,16 @@ impl Stack<'_> {
         any
     }
 
-    /// Something a socket sent did not get there: `part` is the beginning of it.
-    fn failed(&mut self, ns: &Rc<NetNs>, errno: Errno, part: &[u8]) {
+    /// Something a socket sent did not get there, as `by` says in the message `body`, which
+    /// has the beginning of it.
+    fn failed(
+        &mut self,
+        ns: &Rc<NetNs>,
+        (errno, last): (Errno, bool),
+        by: IpAddr,
+        body: &[u8],
+    ) {
+        let part = &body[8..];
         let Some(ip) = Ip::read_part(part) else {
             return;
         };
@@ -279,6 +311,9 @@ impl Stack<'_> {
         }
         let connected = |sock: &Socket| {
             let peer = sock.remote.as_ref().and_then(SockAddr::inet);
+            if peer.is_none() {
+                return sock.opts.tell_errors;
+            }
             peer.map(canonical).is_some_and(|peer| {
                 peer.ip() == to.ip() && (peer.port() == to.port() || portless(sock))
             })
@@ -298,6 +333,18 @@ impl Stack<'_> {
         };
         if let Some(sock) = found {
             let mut s = sock.borrow_mut();
+            if s.opts.tell_errors {
+                // The datagram itself, or the whole of a message of ICMP.
+                let skip = if ip.proto == UDP { 8 } else { 0 };
+                let data = part.get(ip.body + skip..).unwrap_or(&[]).to_vec();
+                let mut record = Record::new(data, Some(SockAddr::Inet(to)), Vec::new());
+                record.told = vec![told(errno, by, body)];
+                if s.failures.messages() < FAILURES_MAX {
+                    s.failures.push(record);
+                }
+            } else if !last {
+                return;
+            }
             s.error = Some(errno);
             s.queues.wake_all(self.woken);
         }

@@ -5,6 +5,7 @@
 //! Of the kinds of links there are `dummy`, `veth` and `bridge`. Routes with several ways and
 //! the parts of a bridge that are switches' own (VLANs, the spanning tree) are `EOPNOTSUPP`.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::rc::Rc;
@@ -38,6 +39,8 @@ const RTM_GETNEIGH: u16 = 30;
 const RTM_NEWRULE: u16 = 32;
 const RTM_DELRULE: u16 = 33;
 const RTM_GETRULE: u16 = 34;
+const RTM_NEWNSID: u16 = 88;
+const RTM_GETNSID: u16 = 90;
 
 /// `RTNLGRP_*`: the groups that are told what changed.
 const GROUP_LINK: u32 = 1;
@@ -51,6 +54,7 @@ const IFLA_BROADCAST: u16 = 2;
 const IFLA_IFNAME: u16 = 3;
 const IFLA_MTU: u16 = 4;
 const IFLA_LINK: u16 = 5;
+const IFLA_QDISC: u16 = 6;
 const IFLA_MASTER: u16 = 10;
 const IFLA_TXQLEN: u16 = 13;
 const IFLA_OPERSTATE: u16 = 16;
@@ -58,7 +62,9 @@ const IFLA_LINKMODE: u16 = 17;
 const IFLA_LINKINFO: u16 = 18;
 const IFLA_NET_NS_PID: u16 = 19;
 const IFLA_STATS64: u16 = 23;
+const IFLA_GROUP: u16 = 27;
 const IFLA_NET_NS_FD: u16 = 28;
+const IFLA_LINK_NETNSID: u16 = 37;
 /// Bytes of `struct rtnl_link_stats64`.
 const STATS64: usize = 200;
 /// In `IFLA_LINKINFO`: what kind of interface, and what only that kind has.
@@ -78,7 +84,12 @@ const IFA_ADDRESS: u16 = 1;
 const IFA_LOCAL: u16 = 2;
 const IFA_LABEL: u16 = 3;
 const IFA_BROADCAST: u16 = 4;
+const IFA_CACHEINFO: u16 = 6;
 const IFA_FLAGS: u16 = 8;
+const IFA_PROTO: u16 = 11;
+/// `IFAPROT_*`: the kernel gave it to the loopback, or for the link.
+const PROTO_LOOPBACK: u8 = 1;
+const PROTO_LINK: u8 = 3;
 /// An address that was configured, and does not expire.
 const IFA_F_PERMANENT: u8 = 0x80;
 const IFA_F_NOPREFIXROUTE: u32 = 0x200;
@@ -98,14 +109,22 @@ const RTA_MULTIPATH: u16 = 9;
 const RTA_TABLE: u16 = 15;
 const RTA_MARK: u16 = 16;
 const RTA_VIA: u16 = 18;
+const RTA_PREF: u16 = 20;
 const RTA_ENCAP: u16 = 22;
 /// In `RTA_METRICS`: the largest packet.
 const RTAX_MTU: u16 = 2;
 const RTNH_F_ONLINK: u32 = 4;
+const RTNH_F_LINKDOWN: u32 = 16;
 /// What was found for one address, and is no route of a table.
 const RTM_F_CLONED: u32 = 0x200;
 /// `RT_SCOPE_NOWHERE`, by which a request to delete says that any will do.
 const SCOPE_NOWHERE: u8 = 255;
+
+/// In a message about the number a namespace has in another, which is an `rtgenmsg`.
+const RTGENMSG: usize = 4;
+const NETNSA_NSID: u16 = 1;
+const NETNSA_PID: u16 = 2;
+const NETNSA_FD: u16 = 3;
 
 const NDA_DST: u16 = 1;
 const NDA_LLADDR: u16 = 2;
@@ -138,12 +157,17 @@ fn link(ns: &NetNs, interface: &Interface, flags: u16, asked: Asked) -> Vec<u8> 
     attribute(&mut body, IFLA_OPERSTATE, &[ns.state(interface)]);
     attribute(&mut body, IFLA_LINKMODE, &[0]);
     attribute(&mut body, IFLA_MTU, &interface.mtu.to_le_bytes());
+    attribute(&mut body, IFLA_GROUP, &0_u32.to_le_bytes());
+    // What is sent does not wait in a queue.
+    attribute(&mut body, IFLA_QDISC, b"noqueue\0");
     attribute(&mut body, IFLA_ADDRESS, &interface.mac);
     attribute(&mut body, IFLA_BROADCAST, &interface.broadcast_mac());
-    // An index means something only in the namespace it is of, so the other end is named only
-    // when it is in this one.
-    if let Some((_, peer)) = interface.peer().filter(|(of, _)| of.ino == ns.ino) {
+    // An index means something only in the namespace it is of, which has a number here.
+    if let Some((of, peer)) = interface.peer() {
         attribute(&mut body, IFLA_LINK, &peer.to_le_bytes());
+        if of.ino != ns.ino {
+            attribute(&mut body, IFLA_LINK_NETNSID, &ns.id_of(&of).to_le_bytes());
+        }
     }
     if let Some(master) = interface.master {
         attribute(&mut body, IFLA_MASTER, &master.to_le_bytes());
@@ -195,6 +219,13 @@ fn address(interface: &Interface, own: &Address, asked: Asked) -> Vec<u8> {
     let more = if own.no_route { IFA_F_NOPREFIXROUTE } else { 0 };
     let flags = u32::from(IFA_F_PERMANENT) | more;
     attribute(&mut body, IFA_FLAGS, &flags.to_le_bytes());
+    // Valid and preferred for ever, and made and changed at no known time.
+    let times = [u32::MAX, u32::MAX, 0, 0].map(u32::to_le_bytes).concat();
+    attribute(&mut body, IFA_CACHEINFO, &times);
+    if own.ip.is_ipv6() && (own.ip.is_loopback() || link_local(own.ip)) {
+        let by = if own.ip.is_loopback() { PROTO_LOOPBACK } else { PROTO_LINK };
+        attribute(&mut body, IFA_PROTO, &[by]);
+    }
     message(RTM_NEWADDR, NLM_F_MULTI, asked, &body)
 }
 
@@ -510,7 +541,14 @@ fn table_byte(table: u32) -> u8 {
 }
 
 /// An `rtmsg` and the attributes of a route, or with `found` of the way to one address.
-fn route(kind: u16, route: &Route, found: Option<(&Way, IpAddr)>, flags: u16, asked: Asked) -> Vec<u8> {
+fn route(
+    ns: &NetNs,
+    kind: u16,
+    route: &Route,
+    found: Option<(&Way, IpAddr)>,
+    flags: u16,
+    asked: Asked,
+) -> Vec<u8> {
     let v4 = route.to.ip.is_ipv4();
     let onlink = route.hop.is_some_and(|hop| hop.onlink && hop.via.is_some());
     let length = match found {
@@ -523,7 +561,10 @@ fn route(kind: u16, route: &Route, found: Option<(&Way, IpAddr)>, flags: u16, as
     body.extend_from_slice(&[route.scope, route.kind]);
     let more = if onlink { RTNH_F_ONLINK } else { 0 };
     let cloned = if found.is_some() { RTM_F_CLONED } else { 0 };
-    body.extend_from_slice(&(more | cloned).to_le_bytes());
+    let device = route.hop.and_then(|hop| ns.device(hop.device));
+    let down = device.is_some_and(|device| !ns.carrier(&device));
+    let down = if down { RTNH_F_LINKDOWN } else { 0 };
+    body.extend_from_slice(&(more | cloned | down).to_le_bytes());
     attribute(&mut body, RTA_TABLE, &route.table.to_le_bytes());
     let to = found.map_or(route.to.ip, |(_, to)| to);
     if length > 0 {
@@ -546,6 +587,9 @@ fn route(kind: u16, route: &Route, found: Option<(&Way, IpAddr)>, flags: u16, as
         let mut metrics = Vec::new();
         attribute(&mut metrics, RTAX_MTU, &mtu.to_le_bytes());
         attribute(&mut body, RTA_METRICS, &metrics);
+    }
+    if !v4 {
+        attribute(&mut body, RTA_PREF, &[0]);
     }
     message(kind, flags, asked, &body)
 }
@@ -734,7 +778,7 @@ fn get_route(ns: &NetNs, body: &[u8], asked: Asked) -> Result<Vec<u8>, Errno> {
     }
     (shown.metric, shown.protocol) = (0, 0);
     shown.scope = fib::SCOPE_UNIVERSE;
-    Ok(route(RTM_NEWROUTE, &shown, Some((&way, to)), 0, asked))
+    Ok(route(ns, RTM_NEWROUTE, &shown, Some((&way, to)), 0, asked))
 }
 
 // ---- Rules ---------------------------------------------------------------------------------
@@ -935,7 +979,7 @@ pub(crate) fn picture(ns: &NetNs) -> Picture {
     }
     let fib = ns.fib.borrow();
     for one in &fib.routes {
-        let told = route(RTM_NEWROUTE, one, None, 0, asked);
+        let told = route(ns, RTM_NEWROUTE, one, None, 0, asked);
         let group = GROUP_ROUTE[usize::from(one.to.ip.is_ipv6())];
         all.insert((2, told[HEADER..].to_vec()), (group, told, RTM_DELROUTE));
     }
@@ -968,6 +1012,55 @@ pub(crate) fn news(before: &Picture, after: &Picture) -> Vec<(u32, Vec<u8>)> {
         }
     }
     all
+}
+
+/// Messages as datagrams, each with as many as a reader of a page or two takes.
+fn datagrams(told: impl IntoIterator<Item = Vec<u8>>) -> Vec<Vec<u8>> {
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    for one in told {
+        match all.last_mut() {
+            Some(last) if last.len() + one.len() <= 8192 => last.extend(one),
+            _ => all.push(one),
+        }
+    }
+    all
+}
+
+/// The order in which a table is told: of IPv4 by address, and of IPv6 what is in a network
+/// before the network.
+fn in_order(one: &Route, other: &Route) -> Ordering {
+    let (a, b) = (one.to, other.to);
+    let by_address = a.ip.cmp(&b.ip).then(b.length.cmp(&a.length));
+    if a.ip.is_ipv4() || b.ip.is_ipv4() || a == b {
+        return by_address;
+    }
+    if a.has(b.ip) && a.length < b.length {
+        return Ordering::Greater;
+    }
+    if b.has(a.ip) && b.length < a.length {
+        return Ordering::Less;
+    }
+    by_address
+}
+
+/// The number a namespace has in another.
+fn namespace(id: i32, flags: u16, asked: Asked) -> Vec<u8> {
+    let mut body = vec![0; RTGENMSG];
+    attribute(&mut body, NETNSA_NSID, &id.to_le_bytes());
+    message(RTM_NEWNSID, flags, asked, &body)
+}
+
+/// The namespace a request about its number names, and the number.
+fn namespace_asked(body: &[u8], find: Find<'_>) -> Result<(Rc<NetNs>, i32), Errno> {
+    let found = attributes(body.get(RTGENMSG..).ok_or(Errno::EINVAL)?);
+    let number = |kind| value_of(&found, kind).map(|value| word(value, 0)).transpose();
+    let named = match (number(NETNSA_PID)?, number(NETNSA_FD)?) {
+        (Some(pid), _) => Named::Pid(pid),
+        (None, Some(fd)) => Named::Fd(fd),
+        (None, None) => return Err(Errno::EINVAL),
+    };
+    let id = number(NETNSA_NSID)?.map_or(-1, u32::cast_signed);
+    Ok((find(named)?, id))
 }
 
 /// What the kernel answers to one datagram a routing socket of `ns` sent it, as the datagrams
@@ -1007,7 +1100,7 @@ pub(crate) fn answer(
                 let links = interfaces
                     .iter()
                     .map(|one| link(ns, one, NLM_F_MULTI, asked));
-                answers.push(links.flatten().collect());
+                answers.extend(datagrams(links));
                 answers.push(done());
                 continue;
             }
@@ -1033,13 +1126,11 @@ pub(crate) fn answer(
                     }
                     for one in &interfaces {
                         for own in one.addresses.iter().filter(|own| own.ip.is_ipv4() == v4) {
-                            addresses.extend(address(one, own, asked));
+                            addresses.push(address(one, own, asked));
                         }
                     }
                 }
-                if !addresses.is_empty() {
-                    answers.push(addresses);
-                }
+                answers.extend(datagrams(addresses));
                 answers.push(done());
                 continue;
             }
@@ -1049,9 +1140,11 @@ pub(crate) fn answer(
                 let flags = NLM_F_MULTI;
                 let told: Vec<Vec<u8>> = match kind {
                     RTM_GETROUTE => {
-                        let all = [ns.fib.borrow().routes.clone(), ns.local_routes()].concat();
+                        let mut all = ns.fib.borrow().routes.clone();
+                        all.sort_by(in_order);
+                        all.extend(ns.local_routes());
                         let all = all.iter().filter(|one| fits(one.to.ip.is_ipv4()));
-                        all.map(|one| route(RTM_NEWROUTE, one, None, flags, asked)).collect()
+                        all.map(|one| route(ns, RTM_NEWROUTE, one, None, flags, asked)).collect()
                     }
                     RTM_GETRULE => {
                         let fib = ns.fib.borrow();
@@ -1065,23 +1158,26 @@ pub(crate) fn answer(
                             .collect()
                     }
                 };
-                // As many in one datagram as a reader of a page or two takes.
-                let mut part = Vec::new();
-                for one in told {
-                    if part.len() + one.len() > 8192 {
-                        answers.push(std::mem::take(&mut part));
-                    }
-                    part.extend(one);
-                }
-                if !part.is_empty() {
-                    answers.push(part);
-                }
+                answers.extend(datagrams(told));
                 answers.push(done());
                 continue;
             }
+            RTM_GETNSID if dump => {
+                let all = ns.all_ids().into_iter();
+                let told = all.map(|id| namespace(id, NLM_F_MULTI, asked));
+                answers.extend(datagrams(told));
+                answers.push(done());
+                continue;
+            }
+            RTM_GETNSID => namespace_asked(body, find).map(|(of, _)| {
+                // One that has none is told of as -1.
+                let id = ns.known_id(&of).unwrap_or(-1);
+                answers.push(namespace(id, 0, asked));
+            }),
             RTM_GETROUTE => get_route(ns, body, asked).map(|found| answers.push(found)),
             RTM_NEWLINK | RTM_SETLINK | RTM_DELLINK | RTM_NEWADDR | RTM_DELADDR | RTM_NEWROUTE
             | RTM_DELROUTE | RTM_NEWNEIGH | RTM_DELNEIGH | RTM_NEWRULE | RTM_DELRULE
+            | RTM_NEWNSID
                 if !able =>
             {
                 Err(Errno::EPERM)
@@ -1101,6 +1197,9 @@ pub(crate) fn answer(
             RTM_NEWRULE | RTM_DELRULE => change_rule(ns, kind == RTM_NEWRULE, flags, body),
             RTM_NEWNEIGH | RTM_DELNEIGH => {
                 change_neighbour(ns, kind == RTM_NEWNEIGH, flags, body)
+            }
+            RTM_NEWNSID => {
+                namespace_asked(body, find).and_then(|(of, id)| ns.name_id(&of, id))
             }
             RTM_NEWLINK => new_link(ns, flags, body, find),
             RTM_SETLINK => new_link(ns, flags & !(NLM_F_CREATE | NLM_F_EXCL), body, find),

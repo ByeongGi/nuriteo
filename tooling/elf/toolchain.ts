@@ -396,6 +396,33 @@ const ROOT_PACKAGES = {
     file: "iproute2-minimal-6.9.0-r0.apk",
     sha256: "911fc0346a46b4db3093cbd2586ae68ebdd73dcce2a6e6dca0b019cdaa16d626"
   },
+  libnftnl: {
+    file: "libnftnl-1.2.6-r0.apk",
+    sha256: "cb3e99bbfedde434ae938db63cd848e177d41906c99cc4809532e52db6435fcc"
+  },
+  nftables: {
+    file: "nftables-1.0.9-r2.apk",
+    sha256: "601daad6b080b8c36c82bfe2f2c387aeee023b6da46fa4e76b033846cb4360aa"
+  },
+  "iputils-ping": {
+    file: "iputils-ping-20240117-r0.apk",
+    sha256: "278fa15b1191314925fcde81589cec413317e392c9fe6f928cc7994c4b266d23"
+  },
+  libslirp: {
+    file: "libslirp-4.8.0-r0.apk",
+    sha256: "1cd7b67932c93d5e1a1dc6b4314dee4a97259d884f5cddcc923eea8370f115b9",
+    community: true
+  },
+  slirp4netns: {
+    file: "slirp4netns-1.2.3-r0.apk",
+    sha256: "e8c8444f14c7b205a5bfd9b85a6976394f853dc6a2aa0cd43b082620687fc5f5",
+    community: true
+  },
+  passt: {
+    file: "passt-2024.11.21-r0.apk",
+    sha256: "59ef05c9bb30fbb503bd1c7ae92140336e29af05c19a53079e530a16c8795473",
+    community: true
+  },
   "util-linux-misc": {
     file: "util-linux-misc-2.40.1-r1.apk",
     sha256: "5fee069ee8f7c4235a5984a1590b5a333fe97a2701b8527a287c5721c5d0dee8"
@@ -933,6 +960,20 @@ export const NAMESPACE_PACKAGES: readonly RootPackage[] = [
   "umount",
   "findmnt",
   "bubblewrap"
+];
+
+/**
+ * What works with packets: `nft`, which makes the rules of a firewall, `ping` of iputils, and
+ * slirp4netns and passt, which give a user's network namespace a way out through a tunnel. They
+ * also need `libmnl` of `NAMESPACE_PACKAGES`, readline, gmp and jansson, and slirp4netns glib.
+ */
+export const NETWORK_PACKAGES: readonly RootPackage[] = [
+  "libnftnl",
+  "nftables",
+  "iputils-ping",
+  "libslirp",
+  "slirp4netns",
+  "passt"
 ];
 
 /**

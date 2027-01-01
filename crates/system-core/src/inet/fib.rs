@@ -285,7 +285,7 @@ impl Fib {
         let there = self.routes.iter().position(|known| known.same(&route));
         match there {
             Some(at) if replace => self.routes[at] = route,
-            Some(at) if !append || self.routes[at] == route => return Err(Errno::EEXIST),
+            Some(_) if !append || self.routes.contains(&route) => return Err(Errno::EEXIST),
             None if !create => return Err(Errno::ENOENT),
             _ if self.routes.len() >= ROUTES_MAX => return Err(Errno::ENOSPC),
             _ => self.routes.push(route),

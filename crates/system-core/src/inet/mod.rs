@@ -763,7 +763,7 @@ impl Stack<'_> {
             return;
         }
         let waiting = std::mem::take(&mut known.waiting);
-        if !sure && known.mac == Some(mac) && known.state != Nud::Failed {
+        if there && !sure && known.mac == Some(mac) && known.state != Nud::Failed {
             // That it asks itself says nothing new.
             return;
         }

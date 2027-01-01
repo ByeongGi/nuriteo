@@ -9,7 +9,7 @@ use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
 use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
 use crate::socket::netif::{NetNs, RELAY_INDEX};
 use crate::socket::{
-    Domain, IP_PKTINFO, IPV6_TCLASS, Kind, Link, MAX_BUF, Phase, SO_TIMESTAMP, Socket,
+    Domain, IP_PKTINFO, IP_RECVERR, IPV6_RECVERR, IPV6_TCLASS, Kind, Link, MAX_BUF, Phase, SO_TIMESTAMP, Socket,
 };
 use crate::task::caps::cap;
 
@@ -241,6 +241,9 @@ impl Cx<'_> {
                     (Level::Ip, so::IP_TTL) => opts.ttl = ranged(value, 255)?,
                     (Level::Ip, IP_HDRINCL) if kind == Kind::Raw => opts.whole = value != 0,
                     (Level::Ip, IP_PKTINFO) => opts.tell_place = value != 0,
+                    (Level::Ip, IP_RECVERR) | (Level::Ipv6, IPV6_RECVERR) => {
+                        opts.tell_errors = value != 0;
+                    }
                     (Level::Ip, IP_RECVTTL) => opts.tell_ttl = value != 0,
                     (Level::Ip, IP_RECVTOS) => opts.tell_tos = value != 0,
                     (Level::Ipv6, IPV6_RECVPKTINFO) => opts.tell_place = value != 0,
@@ -365,6 +368,9 @@ impl Cx<'_> {
                     (Level::Ip, IP_HDRINCL) if s.kind == Kind::Raw => i32::from(s.opts.whole),
                     (Level::Ip, IP_PKTINFO) | (Level::Ipv6, IPV6_RECVPKTINFO) => {
                         i32::from(s.opts.tell_place)
+                    }
+                    (Level::Ip, IP_RECVERR) | (Level::Ipv6, IPV6_RECVERR) => {
+                        i32::from(s.opts.tell_errors)
                     }
                     (Level::Ip, IP_RECVTTL) | (Level::Ipv6, IPV6_RECVHOPLIMIT) => {
                         i32::from(s.opts.tell_ttl)

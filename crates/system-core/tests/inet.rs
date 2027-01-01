@@ -346,9 +346,8 @@ fn a_pair_carries_echoes_of_both_protocols() {
     net.reaches(two, "fd01::1");
     // Nobody has this one: who sent is told after it was asked for three times.
     assert_eq!(net.ping(one, "8.8.8.8"), Err(errno(Errno::ENETUNREACH)));
-    let fd = net.socket(one, so::AF_INET, so::SOCK_DGRAM, 0);
-    assert_eq!(net.named(one, nr::CONNECT, fd, "10.1.0.9", 7), 0);
-    assert_eq!(net.send(one, fd, b"hello", None), 5);
+    let fd = net.socket(one, so::AF_INET, so::SOCK_STREAM, 0);
+    net.named(one, nr::CONNECT, fd, "10.1.0.9", 7);
     net.wait(4);
     assert_eq!(net.receive(one, fd, 9).0, errno(Errno::EHOSTUNREACH));
 }

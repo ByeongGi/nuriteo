@@ -746,9 +746,20 @@ impl Cx<'_> {
     ) -> Result<Received, Stop> {
         let (file, sock) = self.socket_of(fd)?;
         let nonblock = file.flags.get().has(open::O_NONBLOCK) || flags & so::MSG_DONTWAIT != 0;
-        // There is no error queue and no urgent data to take.
         if flags & MSG_ERRQUEUE != 0 && sock.borrow().domain != Domain::Unix {
-            return Err(Errno::EAGAIN.into());
+            let mut s = sock.borrow_mut();
+            let taken = s.failures.read_message(bufs, false).ok_or(Errno::EAGAIN)?;
+            if s.failures.is_empty() {
+                s.error = None;
+            }
+            let cut = if taken.message > taken.bytes { so::MSG_TRUNC } else { 0 };
+            return Ok(Received {
+                ret: count(taken.bytes),
+                from: taken.from,
+                flags: MSG_ERRQUEUE | cut,
+                fds: Vec::new(),
+                told: taken.told,
+            });
         }
         let kind = sock.borrow().kind;
         if flags & so::MSG_OOB != 0 {
