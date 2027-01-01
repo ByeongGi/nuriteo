@@ -723,6 +723,9 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "ostype",
             "overflowgid",
             "overflowuid",
+            "perf_event_max_sample_rate",
+            "perf_event_mlock_kb",
+            "perf_event_paranoid",
             "pid_max",
             "random",
             "sem",
@@ -819,8 +822,8 @@ fn sys_counts_the_cpus_and_is_a_filesystem_of_its_own() {
     assert_eq!(listed, ["online", "possible", "present"]);
     assert_eq!(
         session.list("/sys").len(),
-        5,
-        "., .., class, devices and fs"
+        6,
+        "., .., bus, class, devices and fs"
     );
     // Its own device and type, apart from /proc's.
     let mut statfs = FrameBuilder::new(nr::STATFS, 1);

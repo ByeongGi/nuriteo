@@ -205,6 +205,8 @@ impl Cx<'_> {
             .unwrap_or(name.len());
         let name = &name[..end.min(crate::task::COMM_MAX)];
         self.me_mut().comm = Some(name.to_vec());
+        let task = self.task;
+        self.sys().perf_named(task, false);
         Ok(0)
     }
 

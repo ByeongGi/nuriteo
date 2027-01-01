@@ -28,6 +28,7 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork, type ChildAsked } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
+import { Perf, mapRecords } from "./perf.ts";
 import { MAPPED, changedFiles, filesOf, forgetFiles, noteFile, pathOf, tellMapped } from "./files.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { GUARD, KIND, PROT, RIGHT } from "./rights.ts";
@@ -302,7 +303,7 @@ const SIGINFO_SIZE = 128;
 const UC = { stack: 16, sigmask: 40, regs: 176, fp: 432, size: 960 } as const;
 const FRAME_SIZE = SIGINFO_SIZE + UC.size;
 /** What the handler says when `nuriteo_sigtake` has no signal. */
-const OWED = { trace: 1, cut: 2 } as const;
+const OWED = { trace: 1, cut: 2, perf: 4 } as const;
 /** `nuriteo_sigtake`'s reply: the handler, its flags and the mask to restore, then the siginfo. */
 const TAKEN = { handler: 0, flags: 8, mask: 16, info: 32, size: 160 } as const;
 
@@ -337,6 +338,9 @@ const IOCTL_SHAPES = [
   ["PERF_EVENT_IOC_DISABLE", "value", 0],
   ["PERF_EVENT_IOC_REFRESH", "value", 0],
   ["PERF_EVENT_IOC_RESET", "value", 0],
+  ["PERF_EVENT_IOC_PERIOD", "in", 8],
+  ["PERF_EVENT_IOC_SET_OUTPUT", "value", 0],
+  ["PERF_EVENT_IOC_PAUSE_OUTPUT", "value", 0],
   ["PERF_EVENT_IOC_ID", "out", 8],
   ["LOOP_SET_FD", "value", 0],
   ["LOOP_CLR_FD", "none", 0],
@@ -469,6 +473,8 @@ export class ElfHost {
   readonly window: Window;
   /** What this thread tells the kernel while it is traced. */
   readonly tracing: Tracing;
+  /** What this thread does for the events of `perf_event_open`. */
+  readonly perf: Perf;
   /** How the call that is to be made again was cut short, or 0. */
   #restart = 0;
   /** The milliseconds a sleep or a futex wait that was cut short had left, for when it is made again. */
@@ -511,6 +517,7 @@ export class ElfHost {
     this.sys = syncSys(process.raw);
     this.window = new Window(process.arena, this);
     this.tracing = new Tracing(this);
+    this.perf = new Perf(this);
   }
 
   get altstack(): { readonly sp: number; readonly size: number; readonly disabled: boolean } {
@@ -1174,6 +1181,7 @@ export class ElfHost {
       else if (signal !== 0) taken += 1;
       else if (owed === 0) return taken;
       if ((owed & OWED.cut) !== 0) loseFiles(this);
+      if ((owed & OWED.perf) !== 0) this.perf.work();
       if ((owed & OWED.trace) !== 0) this.tracing.active = true;
     }
   }
@@ -2894,6 +2902,10 @@ function mapMemory(host: ElfHost): number {
     const ring = mapRing(host, fd, offset, length);
     if (ring !== undefined) return ring;
   }
+  if (access === O.O_RDWR && !fixed && sharing && offset === 0) {
+    const records = mapRecords(host, fd, length, prot & PROT.all);
+    if (records !== undefined) return records;
+  }
   // A memfd sealed against writing is not mapped shared for writing either.
   const sealed = !anonymous && sharing && access === O.O_RDWR && writeSealed(host, fd);
   if (sealed && writes) return -ERRNO.EPERM;
@@ -2942,11 +2954,12 @@ function mapMemory(host: ElfHost): number {
   if (!anonymous) {
     const start = at;
     const load = (addr: number): void => void loadMapped(host, addr, length);
+    const runs = (prot & PROT.exec) === 0 ? 0 : MAPPED.runs;
     let there: number | undefined;
     try {
       if (shared) there = mapShared(host, fd, offset, start, length, load);
       else {
-        there = tellMapped(host, fd, offset, start, length, sharing ? MAPPED.readOnly : MAPPED.private);
+        there = tellMapped(host, fd, offset, start, length, (sharing ? MAPPED.readOnly : MAPPED.private) + runs);
         if (there === undefined) {
           const read = loadFile(host, fd, offset, start, length);
           // A device has no end, and what Linux does with one that does is its own affair.
@@ -3594,13 +3607,23 @@ function ppoll(host: ElfHost): number | undefined {
     const limit = host.filled(NR.prlimit64, [0, RLIMIT_NOFILE, 0, output(16)]);
     if (BigInt(count) > new DataView(limit.buffer).getBigUint64(0, true)) return -ERRNO.EINVAL;
   }
+  host.perf.look();
   return pollAll(host);
+}
+
+/** A call that waits for descriptors, before which the kernel learns what was read of the memory for records. */
+function looked(call: Call): Call {
+  return (host) => {
+    host.perf.look();
+    return call(host);
+  };
 }
 
 /** `pselect6` as the `ppoll` it is: the kernel has only the latter. */
 function pselect(host: ElfHost): number {
   const count = host.int(0);
   if (count < 0 || count > FD_SETSIZE) return -ERRNO.EINVAL;
+  host.perf.look();
   const sets = [host.ptr(1), host.ptr(2), host.ptr(3)];
   const events = [POLLIN, POLLOUT, POLLPRI];
   const width = Math.ceil(count / 64) * 8;
@@ -5309,10 +5332,13 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.rt_tgsigqueueinfo, pass(NR.rt_tgsigqueueinfo, "i", "i", "i", { in: SIGINFO_SIZE })],
   [NR.epoll_create1, pass(NR.epoll_create1, "i")],
   [NR.epoll_ctl, pass(NR.epoll_ctl, "i", "i", "i", { in: 16, nullable: true })],
-  [NR.epoll_pwait, pass(NR.epoll_pwait, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", "i", SIGMASK, "u")],
+  [
+    NR.epoll_pwait,
+    looked(pass(NR.epoll_pwait, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", "i", SIGMASK, "u"))
+  ],
   [
     NR.epoll_pwait2,
-    pass(NR.epoll_pwait2, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", TIMESPEC, SIGMASK, "u")
+    looked(pass(NR.epoll_pwait2, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", TIMESPEC, SIGMASK, "u"))
   ],
   [NR.dup, pass(NR.dup, "i")],
   [NR.dup3, pass(NR.dup3, "i", "i", "i")],

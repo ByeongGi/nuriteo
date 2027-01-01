@@ -10,6 +10,7 @@
  * - strace shows the calls of a pipeline and of a process it attaches to.
  * - gdb stops a program at a breakpoint, looks at it, changes a variable, steps, watches a
  *   variable another thread changes, attaches to a program that runs, and reads a core dump.
+ * - perf counts what a program runs and samples where it is.
  * - unshare, nsenter, ip and bubblewrap make containers: a user's own, and root's with a network.
  * - crun runs an OCI bundle, for root and for a user, and sees to one that goes on by itself.
  *
@@ -31,6 +32,7 @@ import {
   GIT_PACKAGES,
   NAMESPACE_PACKAGES,
   OPENRC_PACKAGES,
+  PERF_PACKAGES,
   SQUASHFS_PACKAGES,
   TRACE_PACKAGES,
   URING_PACKAGES,
@@ -408,6 +410,13 @@ int main(void) {
 }
 `;
 
+/** A program that is three times as long in one function as in another. */
+const SAMPLED = `volatile unsigned long x;
+__attribute__((noinline)) void hot(void) { for (long i = 0; i < 90000000; i++) x += i; }
+__attribute__((noinline)) void warm(void) { for (long i = 0; i < 30000000; i++) x += i; }
+int main(void) { hot(); warm(); return 0; }
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 // No built-in programs: every program of this machine is the distribution's.
@@ -434,7 +443,8 @@ try {
     ...DEBUG_PACKAGES,
     ...SQUASHFS_PACKAGES,
     ...CONTAINER_PACKAGES,
-    ...WATCH_PACKAGES
+    ...WATCH_PACKAGES,
+    ...PERF_PACKAGES
   ];
   const entries = [
     ...alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path)),
@@ -709,6 +719,47 @@ gdb -nx -q -batch -p $! -ex 'print spins > 0' -ex 'set var argc=1' -ex detach 2>
     `  ok gdb breaks, steps, changes a variable, watches one in a thread and attaches (${Math.round(performance.now() - started)} ms)`
   );
 
+  // perf: what nothing here counts is said so, and the samples are where the program was.
+  started = performance.now();
+  await run(
+    machine,
+    ["sh", "-c", `cd /tmp && cat > sampled.c <<'EOF'\n${SAMPLED}EOF\ngcc -O1 -o sampled sampled.c`],
+    "/bin/sh"
+  );
+  const counts = await run(
+    machine,
+    ["sh", "-c", "cd /tmp && perf stat -x, -e instructions:u,cycles:u,task-clock,cache-misses ./sampled 2>&1"],
+    "/bin/sh"
+  );
+  const countOf = (event: string): string | undefined =>
+    counts
+      .split("\n")
+      .find((line) => line.split(",")[2] === event)
+      ?.split(",")[0];
+  // Five instructions a turn or so, and those of the dynamic linker.
+  const instructions = Number(countOf("instructions:u"));
+  assert.ok(instructions > 480_000_000 && instructions < 1_200_000_000, counts);
+  assert.equal(countOf("cycles:u"), countOf("instructions:u"));
+  assert.ok(Number(countOf("task-clock")) > 0, counts);
+  assert.equal(countOf("cache-misses"), "<not supported>", counts);
+  for (const event of ["cycles", "cpu-clock"]) {
+    const reported = await run(
+      machine,
+      [
+        "sh",
+        "-c",
+        `cd /tmp && perf record -q -F 1000 -e ${event} -o samples ./sampled 2> /dev/null && perf report -i samples --stdio 2> /dev/null; rm samples`
+      ],
+      "/bin/sh"
+    );
+    const shareOf = (name: string): number =>
+      Number(new RegExp(`^ +([\\d.]+)% +sampled +sampled +\\[\\.\\] ${name}`, "mu").exec(reported)?.[1]);
+    assert.ok(shareOf("hot") > 1.5 * shareOf("warm") && shareOf("warm") > 5, reported);
+  }
+  console.log(
+    `  ok perf stat counts instructions, and perf record finds the function a program is in most (${Math.round(performance.now() - started)} ms)`
+  );
+
   // A core dump: none by the default limit, and with one what gdb reads the end from.
   started = performance.now();
   const source = await shell.openat(AT.AT_FDCWD, "/tmp/crashes.c", O.O_WRONLY | O.O_CREAT | O.O_CLOEXEC, 0o644);
@@ -911,7 +962,7 @@ umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; gre
   assert.equal(
     await run(root, ["sh", "-c", NEWROOT], "/bin/sh"),
     "4\n/\nproc /proc proc rw,relatime 0 0\nsys /sys sysfs rw,relatime 0 0\n" +
-      "dev /dev devtmpfs rw,relatime 0 0\ndevpts /pts devtmpfs rw,relatime 0 0\nclass\ndevices\nfs\n/bin/busybox\n0\n0\n"
+      "dev /dev devtmpfs rw,relatime 0 0\ndevpts /pts devtmpfs rw,relatime 0 0\nbus\nclass\ndevices\nfs\n/bin/busybox\n0\n0\n"
   );
   console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
 

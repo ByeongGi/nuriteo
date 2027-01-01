@@ -360,7 +360,12 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_userfault_wait": 0x8026,
   "nuriteo_keyctl_get": 0x801b,
   "nuriteo_key_data": 0x801c,
-  "nuriteo_writefile": 0x8023
+  "nuriteo_writefile": 0x8023,
+  "nuriteo_perf_map": 0x8027,
+  "nuriteo_perf_work": 0x8028,
+  "nuriteo_perf_take": 0x8029,
+  "nuriteo_perf_sample": 0x802a,
+  "nuriteo_perf_mapped": 0x802b
 });
 
 export const ERRNO = Object.freeze({
@@ -715,6 +720,9 @@ export const SYSCALL_FLAGS = Object.freeze({
     "PERF_EVENT_IOC_DISABLE": 9217,
     "PERF_EVENT_IOC_REFRESH": 9218,
     "PERF_EVENT_IOC_RESET": 9219,
+    "PERF_EVENT_IOC_PERIOD": 1074275332,
+    "PERF_EVENT_IOC_SET_OUTPUT": 9221,
+    "PERF_EVENT_IOC_PAUSE_OUTPUT": 1074013193,
     "PERF_EVENT_IOC_ID": 2148017159,
     "LOOP_SET_FD": 19456,
     "LOOP_CLR_FD": 19457,

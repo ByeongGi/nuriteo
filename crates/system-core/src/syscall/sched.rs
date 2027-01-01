@@ -89,6 +89,15 @@ pub(crate) struct Sched {
 }
 
 impl Sched {
+    /// The processor the task is said to be on: the first it may run on.
+    pub(crate) fn cpu(&self) -> u32 {
+        let allowed = self.affinity.iter().flatten().enumerate();
+        let first = allowed.into_iter().find(|(_, byte)| **byte != 0);
+        first.map_or(0, |(index, byte)| {
+            u32::try_from(index * 8).expect("a CPU number") + byte.trailing_zeros()
+        })
+    }
+
     /// Whether the task may start others: the time of a `SCHED_DEADLINE` task is its alone,
     /// so it does only with `SCHED_RESET_ON_FORK`.
     pub(crate) fn may_start(&self) -> bool {
@@ -467,6 +476,7 @@ impl Cx<'_> {
             return Err(Errno::EBUSY);
         }
         sched.affinity = Some(allowed);
+        self.sys().perf_moved(task);
         Ok(0)
     }
 
@@ -486,18 +496,8 @@ impl Cx<'_> {
 
     /// `getcpu`: the first CPU the caller may run on, on node 0.
     pub(super) fn getcpu(&mut self, cpu: Option<&mut [u8]>, node: Option<&mut [u8]>) -> SysResult {
-        let allowed = self.me().sched.affinity.clone();
-        let first = allowed
-            .iter()
-            .flatten()
-            .enumerate()
-            .find(|(_, byte)| **byte != 0)
-            .map_or(0, |(index, byte)| {
-                index * 8 + byte.trailing_zeros() as usize
-            });
         if let Some(cpu) = cpu {
-            let first = u32::try_from(first).expect("a CPU number");
-            cpu[..4].copy_from_slice(&first.to_le_bytes());
+            cpu[..4].copy_from_slice(&self.me().sched.cpu().to_le_bytes());
         }
         if let Some(node) = node {
             node[..4].fill(0);

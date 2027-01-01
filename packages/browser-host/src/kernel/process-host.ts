@@ -1,6 +1,6 @@
 import { attachChannel, isTaskId } from "../../../protocol/src/kernel-channel/index.ts";
 import type { ChannelEndpoint, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
-import { CHANNEL_WORD } from "../../../protocol/src/kernel-channel/layout.ts";
+import { CHANNEL_WORD, readInstructions } from "../../../protocol/src/kernel-channel/layout.ts";
 import { INIT_TASK, KernelHost } from "./kernel-host.ts";
 import type { KernelHostOptions } from "./kernel-host.ts";
 import type { ProcessImage } from "./process-image.ts";
@@ -123,7 +123,8 @@ export class ProcessHost {
         },
         signalPending: (task, pending) => {
           if (host !== undefined) host.#signal(task, pending);
-        }
+        },
+        instructions: (task) => (host === undefined ? 0 : host.#instructions(task))
       }
     });
     host = new ProcessHost(kernel, options.factory);
@@ -250,6 +251,15 @@ export class ProcessHost {
   #stop(pid: number): void {
     const process = this.#processes.get(pid);
     if (process !== undefined) this.#forget(process);
+  }
+
+  #instructions(task: number): number {
+    if (!isTaskId(task)) return 0;
+    for (const process of this.#processes.values()) {
+      const channel = process.tasks.get(task);
+      if (channel !== undefined) return readInstructions(channel);
+    }
+    return 0;
   }
 
   #signal(task: number, pending: boolean): void {

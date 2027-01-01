@@ -10,6 +10,7 @@ pub(crate) mod keys;
 pub(crate) mod landlock;
 pub(crate) mod mappings;
 pub(crate) mod ns;
+pub(crate) mod perf;
 pub(crate) mod ptrace;
 pub(crate) mod seccomp;
 pub(crate) mod settings;
@@ -627,6 +628,10 @@ pub(crate) struct Task {
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock layers the task restricted itself with.
     pub(crate) landlock: landlock::Domain,
+    /// What its runner was last told to do for the events that count it.
+    pub(crate) perf_plan: crate::file::perf::Plan,
+    /// An event wants to know what its runner mapped for a new program.
+    pub(crate) perf_maps: bool,
     /// Its keyrings.
     pub(crate) keys: keys::Rings,
     /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
@@ -658,6 +663,8 @@ impl Task {
             slack: Slack::default(),
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
+            perf_maps: false,
+            perf_plan: crate::file::perf::Plan::default(),
             keys: keys::Rings::default(),
             comm: None,
             ns,
@@ -733,6 +740,8 @@ pub(crate) struct Tasks {
     pid_ns: Rc<ns::PidNs>,
     /// The mount namespaces made that have not ended.
     mnt_made: Vec<(u64, std::rc::Weak<ns::MntNs>)>,
+    /// The events of `perf_event_open`.
+    pub(crate) perf: perf::Events,
     /// The tree of control groups.
     pub(crate) cgroups: cgroup::Cgroups,
     /// The inode number of the next namespace made.
@@ -758,6 +767,7 @@ impl Tasks {
     /// The table with only pid 1: the in-kernel init, owned by root, with no runner.
     pub(crate) fn new(init_cwd: Vnode, start: Timespec) -> Self {
         let mut tasks = Self {
+            perf: perf::Events::default(),
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             timed: BTreeSet::new(),
@@ -1136,6 +1146,10 @@ impl Tasks {
 
     pub(crate) fn threads(&self) -> impl Iterator<Item = &Task> {
         self.tasks.values()
+    }
+
+    pub(crate) fn task_ids(&self) -> Vec<TaskId> {
+        self.tasks.keys().copied().collect()
     }
 
     /// The namespaces of the process `pid`: those its first thread is in. A process with no

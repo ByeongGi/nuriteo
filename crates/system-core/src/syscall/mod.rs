@@ -531,6 +531,20 @@ impl Cx<'_> {
             Syscall::NuriteoMapWrite(a) => cx.map_write(a.addr, a.data),
             Syscall::NuriteoMapPath(a) => cx.map_path(a.addr, a.buf),
             Syscall::NuriteoMapCuts(a) => cx.map_cuts(a.cuts),
+            Syscall::NuriteoPerfMap(a) => cx.perf_map(a.fd, a.addr, a.length),
+            Syscall::NuriteoPerfWork(a) => cx.perf_work(a.after, a.all != 0, a.work),
+            Syscall::NuriteoPerfTake(a) => cx.perf_take(a.addr, a.tail, a.records),
+            Syscall::NuriteoPerfMapped(a) => {
+                let task = cx.task;
+                let place = [a.addr, a.length, a.offset].map(i64::cast_unsigned);
+                cx.sys().perf_loaded(task, place, a.prot, a.path);
+                Ok(0)
+            }
+            Syscall::NuriteoPerfSample(a) => {
+                let task = cx.task;
+                cx.sys().perf_sample(task, a.pc.cast_unsigned());
+                Ok(0)
+            }
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
             Syscall::Bpf(a) => cx.bpf(a.cmd, a.kind, a.data, a.index),
             Syscall::Seccomp(a) => cx

@@ -102,8 +102,8 @@ pub(crate) enum FileKind {
     Inotify(Rc<RefCell<inotify::Inotify>>),
     /// A fanotify group.
     Fanotify(Rc<RefCell<fanotify::Fanotify>>),
-    /// A counter `perf_event_open` made.
-    Perf(Rc<RefCell<perf::Counter>>),
+    /// An event `perf_event_open` made.
+    Perf(Rc<RefCell<perf::Event>>),
     /// An io_uring.
     Ring(Rc<RefCell<uring::Ring>>),
     /// A Landlock ruleset being filled.
@@ -180,6 +180,7 @@ impl FileKind {
             Self::Inotify(inotify) => inotify.borrow().poll(),
             Self::Fanotify(group) => group.borrow().poll(),
             Self::Ring(ring) => ring.borrow().poll(),
+            Self::Perf(event) => event.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _, opened) => pty.borrow().slave_poll(*opened),
@@ -193,7 +194,6 @@ impl FileKind {
             | Self::FsContext(_)
             | Self::Program(_)
             | Self::Ns(_)
-            | Self::Perf(_)
             | Self::Path(_) => ALWAYS_READY,
         }
     }
@@ -251,6 +251,7 @@ impl FileKind {
             Self::Inotify(inotify) => Some(inotify.borrow().queues),
             Self::Fanotify(group) => Some(group.borrow().queues),
             Self::Ring(ring) => Some(ring.borrow().queues),
+            Self::Perf(event) => Some(event.borrow().queues),
             Self::Socket(sock) => Some(sock.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
@@ -263,7 +264,6 @@ impl FileKind {
             | Self::FsContext(_)
             | Self::Program(_)
             | Self::Ns(_)
-            | Self::Perf(_)
             | Self::Path(_) => None,
         }
     }
@@ -352,6 +352,8 @@ pub(crate) enum Closed {
     Socket(SocketRef),
     /// A userfaultfd: the threads that wait for it must go on.
     UserFault(Rc<RefCell<userfault::UserFault>>),
+    /// An event, which goes on while it is mapped.
+    Perf(Rc<RefCell<perf::Event>>),
 }
 
 /// Drops one reference to an open file description, closing it when it was the last.
@@ -427,6 +429,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         }
         FileKind::UserFault(file) => closed = Closed::UserFault(Rc::clone(file)),
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
+        FileKind::Perf(event) => closed = Closed::Perf(Rc::clone(event)),
         // What it still runs is given up, once the call that closed it returned.
         FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),
         FileKind::FsContext(context) => match context.borrow().phase {
@@ -447,7 +450,6 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::Landlock(_)
         | FileKind::Program(_)
         | FileKind::Ns(_)
-        | FileKind::Perf(_)
         | FileKind::PidFd(_) => {}
     }
     if file.writes.get() {

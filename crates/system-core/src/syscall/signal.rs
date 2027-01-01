@@ -381,11 +381,13 @@ impl Cx<'_> {
         let taken = if dumping { None } else { self.sys().take(task) };
         let Some(delivery) = taken else {
             // No signal, and a handler that no signal has: the runner is to call
-            // `nuriteo_trace`, or `nuriteo_map_cuts`.
+            // `nuriteo_trace`, `nuriteo_map_cuts` or `nuriteo_perf_work`.
             let owes = u64::from(self.sys().owes(task));
+            let pid = self.pid;
+            let perf = u64::from(self.sys().owes_perf(pid, task));
             let cut = u64::from(self.proc().maps.is_cut());
             // Nothing too is said: the frame may hold what the last call put there.
-            out[..8].copy_from_slice(&(owes + 2 * cut).to_le_bytes());
+            out[..8].copy_from_slice(&(owes + 2 * cut + 4 * perf).to_le_bytes());
             return Ok(0);
         };
         NuriteoSignal {

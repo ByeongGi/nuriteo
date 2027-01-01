@@ -2396,6 +2396,164 @@ static int perf_counters(void) {
   return 0;
 }
 
+static long perf_join(struct perf_event_attr *attr, int leader) {
+  attr->size = sizeof *attr;
+  return syscall(SYS_perf_event_open, attr, 0, -1, leader, 0);
+}
+
+static __attribute__((noinline)) void perf_spin(unsigned long turns) {
+  for (unsigned long i = 0; i < turns; i++) spun += i;
+}
+
+static void *perf_spinner(void *ran) {
+  perf_spin(3000000);
+  struct timespec used;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &used);
+  *(unsigned long long *)ran = (unsigned long long)used.tv_nsec;
+  return NULL;
+}
+
+static volatile sig_atomic_t perf_in, perf_hup;
+static void perf_told(int signal, siginfo_t *info, void *context) {
+  (void)signal, (void)context;
+  if (info->si_code == POLL_IN) perf_in++;
+  if (info->si_code == POLL_HUP) perf_hup++;
+}
+
+/* What perf_event_open puts in memory: samples, and records of what happened to the program. */
+static void perf_records(void) {
+  struct perf_event_attr attr = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .disabled = 1,
+                                 .sample_period = 1000000, .wakeup_events = 1, .exclude_kernel = 1, .comm = 1, .task = 1,
+                                 .sample_type = PERF_SAMPLE_IP | PERF_SAMPLE_TID | PERF_SAMPLE_TIME | PERF_SAMPLE_PERIOD};
+  int fd = (int)perf_join(&attr, -1);
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  printf("a buffer of three pages: %s\n", mmap(NULL, 4 * page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED ? named(-1) : "ok");
+  struct perf_event_mmap_page *head = mmap(NULL, 9 * page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (head == MAP_FAILED) {
+    printf("a buffer of eight: %s\n", named(-1));
+    return;
+  }
+  printf("a buffer of eight: after %s, %s\n", head->data_offset == page ? "a page" : "?", head->data_size == 8 * page ? "all of it" : "?");
+  struct pollfd waiting = {.fd = fd, .events = POLLIN};
+  printf("nothing to read: %d\n", poll(&waiting, 1, 0));
+  ioctl(fd, PERF_EVENT_IOC_ENABLE, 0);
+  prctl(PR_SET_NAME, "sampled");
+  for (int tries = 0; tries < 2000 && head->data_head < 600; tries++) perf_spin(300000);
+  int ready = poll(&waiting, 1, 5000);
+  printf("samples came: %d, %s\n", ready, waiting.revents & POLLIN ? "to read" : "?");
+  pid_t child = fork();
+  if (child == 0) _exit(0);
+  waitpid(child, NULL, 0);
+  ioctl(fd, PERF_EVENT_IOC_DISABLE, 0);
+  prctl(PR_SET_NAME, "threads");
+  unsigned long long end = __atomic_load_n(&head->data_head, __ATOMIC_ACQUIRE), at = 0, last = 0;
+  int samples = 0, mine = 0, ordered = 1, periods = 1, here = 0, comms = 0, forks = 0, others = 0;
+  while (at < end) {
+    unsigned char record[256];
+    struct perf_event_header header;
+    for (size_t i = 0; i < sizeof header; i++) ((unsigned char *)&header)[i] = ((unsigned char *)head)[page + (at + i) % (8 * page)];
+    for (size_t i = 0; i < header.size && i < sizeof record; i++) record[i] = ((unsigned char *)head)[page + (at + i) % (8 * page)];
+    unsigned int *ids = (unsigned int *)(record + 8);
+    if (header.type == PERF_RECORD_SAMPLE) {
+      unsigned long long *words = (unsigned long long *)(record + 8);
+      samples++;
+      if (ids[2] == (unsigned int)getpid() && ids[3] == (unsigned int)gettid()) mine++;
+      if (words[2] < last) ordered = 0;
+      last = words[2];
+      if (words[3] < 1000000) periods = 0;
+      if (words[0] >= (unsigned long)perf_spin && words[0] < (unsigned long)perf_spin + 200) here++;
+    } else if (header.type == PERF_RECORD_COMM) {
+      if (strcmp((char *)record + 16, "sampled") == 0) comms++;
+    } else if (header.type == PERF_RECORD_FORK) {
+      if (ids[0] == (unsigned int)child && ids[1] == (unsigned int)getpid()) forks++;
+    } else if (header.type != PERF_RECORD_THROTTLE && header.type != PERF_RECORD_UNTHROTTLE) others++;
+    at += header.size;
+  }
+  __atomic_store_n(&head->data_tail, end, __ATOMIC_RELEASE);
+  printf("some samples: %s, all of this thread: %s, one after the other: %s, a period each: %s\n", samples > 5 ? "yes" : "no",
+         samples == mine ? "yes" : "no", ordered ? "yes" : "no", periods ? "yes" : "no");
+  printf("most are where the program was: %s\n", here * 2 > samples ? "yes" : "no");
+  printf("named %d, forked %d, others %d\n", comms, forks, others);
+  printf("unmapped: %s\n", named(munmap(head, 9 * page)));
+
+  struct sigaction action = {.sa_sigaction = perf_told, .sa_flags = SA_SIGINFO | SA_RESTART};
+  sigaction(SIGUSR1, &action, NULL);
+  fcntl(fd, F_SETOWN, getpid());
+  fcntl(fd, F_SETSIG, SIGUSR1);
+  fcntl(fd, F_SETFL, O_ASYNC);
+  printf("for two samples: %s\n", named(ioctl(fd, PERF_EVENT_IOC_REFRESH, 2)));
+  for (int tries = 0; tries < 2000 && perf_hup == 0; tries++) perf_spin(300000);
+  unsigned long long before = 0, after = 0;
+  read(fd, &before, sizeof before);
+  perf_spin(300000);
+  read(fd, &after, sizeof after);
+  printf("told of %d and then of the end %d, where it stopped: %s\n", perf_in, perf_hup, before == after ? "yes" : "no");
+  printf("another period: %s, and none: %s\n", named(ioctl(fd, PERF_EVENT_IOC_PERIOD, &(unsigned long long){2000000})),
+         named(ioctl(fd, PERF_EVENT_IOC_PERIOD, &(unsigned long long){0})));
+  printf("records to where its own go: %s\n", named(ioctl(fd, PERF_EVENT_IOC_SET_OUTPUT, fd)));
+  close(fd);
+}
+
+/* perf_event_open: groups, threads that inherit an event, and samples. */
+static int perf_events(void) {
+  struct perf_event_attr clock = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .disabled = 1, .exclude_kernel = 1,
+                                  .read_format = PERF_FORMAT_GROUP | PERF_FORMAT_ID | PERF_FORMAT_TOTAL_TIME_ENABLED};
+  int leader = (int)perf_join(&clock, -1);
+  if (leader < 0 && (errno == EACCES || errno == EPERM || errno == ENOSYS)) {
+    printf("no perf\n");
+    return 0;
+  }
+  struct perf_event_attr second = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_CPU_CLOCK, .exclude_kernel = 1};
+  int member = (int)perf_join(&second, leader);
+  printf("a group: %s %s\n", named(leader), named(member));
+  printf("led by a member: %s\n", named(perf_join(&second, member)));
+  printf("led by what is no event: %s\n", named(perf_join(&second, 1)));
+  perf_spin(300000);
+  unsigned long long all[16] = {0}, ids[2] = {0}, one = 1;
+  read(member, &one, sizeof one);
+  printf("a member waits for its leader: %llu\n", one);
+  ioctl(leader, PERF_EVENT_IOC_ENABLE, 0);
+  perf_spin(3000000);
+  ioctl(leader, PERF_EVENT_IOC_DISABLE, 0);
+  ssize_t got = read(leader, all, sizeof all);
+  ioctl(leader, PERF_EVENT_IOC_ID, &ids[0]);
+  ioctl(member, PERF_EVENT_IOC_ID, &ids[1]);
+  printf("read at once: %zd bytes, %llu events, both counted %s, by their ids %s\n", got, all[0], all[2] > 0 && all[4] > 0 ? "yes" : "no",
+         all[3] == ids[0] && all[5] == ids[1] && ids[0] != ids[1] ? "yes" : "no");
+  ioctl(member, PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP);
+  read(leader, all, sizeof all);
+  printf("reset together: %llu %llu, the time stays: %s\n", all[2], all[4], all[1] > 0 ? "yes" : "no");
+  close(member);
+  close(leader);
+
+  struct perf_event_attr inherited = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .inherit = 1, .exclude_kernel = 1};
+  struct perf_event_attr own = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .exclude_kernel = 1};
+  int with = (int)perf_join(&inherited, -1), without = (int)perf_join(&own, -1);
+  pthread_t thread;
+  unsigned long long threads = 0, alone = 0, ran = 0;
+  pthread_create(&thread, NULL, perf_spinner, &ran);
+  pthread_join(thread, NULL);
+  read(with, &threads, sizeof threads);
+  read(without, &alone, sizeof alone);
+  printf("a thread is counted when it inherits: %s\n", threads - alone > ran / 2 ? "yes" : "no");
+  printf("refresh of one that is inherited: %s\n", named(ioctl(with, PERF_EVENT_IOC_REFRESH, 1)));
+  printf("a buffer for one that is inherited: %s\n", mmap(NULL, 4096, PROT_READ, MAP_SHARED, with, 0) == MAP_FAILED ? named(-1) : "ok");
+  printf("stopped by its opener: %s\n", named(prctl(PR_TASK_PERF_EVENTS_DISABLE, 0, 0, 0, 0)));
+  read(without, &alone, sizeof alone);
+  perf_spin(300000);
+  read(without, &threads, sizeof threads);
+  printf("it counts no more: %s\n", alone == threads ? "yes" : "no");
+  close(with);
+  close(without);
+
+  struct perf_event_attr often = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .freq = 1, .sample_freq = 100000000, .exclude_kernel = 1};
+  printf("more samples than there may be: %s\n", named(perf_join(&often, -1)));
+  struct perf_event_attr bits = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .exclude_kernel = 1, .__reserved_2 = 1};
+  printf("something in a reserved field: %s\n", named(perf_join(&bits, -1)));
+  perf_records();
+  return 0;
+}
+
 /* /proc/unsupported: what this program asked for that the kernel does not have. Not a file of Linux. */
 static int unsupported_calls(void) {
   syscall(1023, 7L, 8L, 0L);
@@ -5514,6 +5672,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();
+  if (strcmp(mode, "perfevents") == 0) return perf_events();
   if (strcmp(mode, "auxv") == 0) return own_auxv();
   if (strcmp(mode, "landlock") == 0) return landlock();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();

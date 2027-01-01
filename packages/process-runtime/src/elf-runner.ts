@@ -46,8 +46,6 @@ function addressSpace(envp: readonly string[]): number {
  * are for a limit, or an engine, that has no room for the first.
  */
 const HEAP_ROOMS = [256 << 20, 64 << 20, 16 << 20];
-/** Instructions between looks at the signal word. */
-const SLICE = 1 << 20;
 /** In a program's environment: it writes `translator: <n> merges` to its standard error when it exits, for a test to read. */
 const TRANSLATOR_REPORT = "NURITEO_TRANSLATOR_REPORT=1";
 /**
@@ -324,12 +322,14 @@ const NOT_TRIED: Tried = { at: -1n, pc: -1 };
  */
 function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): never {
   const { signals } = context;
-  const { machine } = host;
+  const { machine, perf } = host;
   let tried: Tried = NOT_TRIED;
   // A new program, and the child of a traced one, may stop before the first instruction.
   if (signals.pending || host.tracing.active) host.deliverSignals();
   for (;;) {
-    switch (jit === undefined ? machine.run(SLICE) : jit.run(SLICE)) {
+    const exit = jit === undefined ? machine.run(perf.budget) : jit.run(perf.budget);
+    perf.ran();
+    switch (exit) {
       case EXIT.budget:
         break;
       case EXIT.flush:

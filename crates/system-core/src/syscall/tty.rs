@@ -408,6 +408,9 @@ impl Cx<'_> {
             | IoctlRequest::PerfEventIocDisable(_)
             | IoctlRequest::PerfEventIocRefresh(_)
             | IoctlRequest::PerfEventIocReset(_)
+            | IoctlRequest::PerfEventIocPeriod(_)
+            | IoctlRequest::PerfEventIocSetOutput(_)
+            | IoctlRequest::PerfEventIocPauseOutput(_)
             | IoctlRequest::PerfEventIocId(_)
             | IoctlRequest::LoopSetFd(_)
             | IoctlRequest::LoopClrFd

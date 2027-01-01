@@ -300,6 +300,31 @@ const ROOT_PACKAGES = {
     file: "squashfs-tools-4.6.1-r1.apk",
     sha256: "00dd1432a651d89f5729f5de21d948bba02fdd943a3bb7ed43f84e0648b38f5c"
   },
+  /** What counts and samples with `perf_event_open`, and what it loads. */
+  perf: {
+    file: "perf-6.6.31-r0.apk",
+    sha256: "436c3d828874e231d47bc710eb51a252a38e7556966b4fc39e54515d6f9ccc89",
+    community: true
+  },
+  libtraceevent: {
+    file: "libtraceevent-1.8.2-r0.apk",
+    sha256: "474f1c6f7749912254fae55abe963a51d033d995302cf4537512dd61fcf3a56d",
+    community: true
+  },
+  numactl: {
+    file: "numactl-2.0.18-r0.apk",
+    sha256: "25aa90b1653b5e595fa4275cdc3cf1357435f2658c3bf1902366f19ec7e8d75c"
+  },
+  slang: {
+    file: "slang-2.3.3-r3.apk",
+    sha256: "fcdd4fb9bd41079b4fe23245bcc062526d16f76cd23d5f06adff9227098ef786"
+  },
+  /** What loads and shows BPF programs and maps. */
+  bpftool: {
+    file: "bpftool-6.6.31-r0.apk",
+    sha256: "8f5594ad11d8a51be71ba78ae29f902ffa5d2443c2247bd9e5fa5581510fa762",
+    community: true
+  },
   /** A container runtime, and what it loads beside `libcap2`. */
   crun: {
     file: "crun-1.17-r0.apk",
@@ -767,6 +792,12 @@ export const COREUTILS_PACKAGES: readonly RootPackage[] = [
   "utmps-libs",
   "coreutils"
 ];
+
+/**
+ * perf and bpftool. They also need `libcrypto3` of `COREUTILS_PACKAGES`, libelf and libdw of
+ * `TRACE_PACKAGES`, and Python of `DEBUG_PACKAGES`.
+ */
+export const PERF_PACKAGES: readonly RootPackage[] = ["libtraceevent", "numactl", "slang", "perf", "bpftool"];
 
 /** strace, which shows the system calls of a program as it makes them, and what it loads. */
 export const TRACE_PACKAGES: readonly RootPackage[] = ["libbz2", "xz-libs", "libelf", "musl-fts", "libdw", "strace"];

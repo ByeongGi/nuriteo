@@ -563,6 +563,7 @@ impl Kernel {
         made.sched = sched;
         made.slack = slack;
         made.ns = spaces;
+        self.sys().perf_cloned(sibling, thread);
         self.sys().cloned(sibling, thread);
         Some(thread)
     }

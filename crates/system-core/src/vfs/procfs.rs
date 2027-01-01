@@ -77,6 +77,11 @@ enum FixedFile {
     KeyUsers,
     /// The CPUs there are, as a range.
     Cpus,
+    /// The KiB of memory for records of `perf_event_open` a user may have: Linux's number,
+    /// for tools to go by. The memory is the program's own here.
+    PerfMemory,
+    /// The number `perf_event_open` knows a source of events by.
+    EventSource(u32),
 }
 
 /// What a file under `/proc` that can be written changes.
@@ -229,6 +234,18 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/sys/kernel/overflowgid", Some(FixedFile::Overflow)),
     ("/proc/sys/kernel/overflowuid", Some(FixedFile::Overflow)),
     (
+        "/proc/sys/kernel/perf_event_max_sample_rate",
+        Some(FixedFile::Settings(&[Setting::PerfSampleRate])),
+    ),
+    (
+        "/proc/sys/kernel/perf_event_mlock_kb",
+        Some(FixedFile::PerfMemory),
+    ),
+    (
+        "/proc/sys/kernel/perf_event_paranoid",
+        Some(FixedFile::Settings(&[Setting::PerfParanoid])),
+    ),
+    (
         "/proc/sys/kernel/pid_max",
         Some(FixedFile::Settings(&[Setting::PidMax])),
     ),
@@ -323,6 +340,19 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
     ("/proc/sysvipc/shm", Some(FixedFile::SysvIpc(SysvIpc::Shm))),
     (SYS, None),
+    ("/sys/bus", None),
+    ("/sys/bus/event_source", None),
+    ("/sys/bus/event_source/devices", None),
+    ("/sys/bus/event_source/devices/cpu", None),
+    (
+        "/sys/bus/event_source/devices/cpu/type",
+        Some(FixedFile::EventSource(4)),
+    ),
+    ("/sys/bus/event_source/devices/software", None),
+    (
+        "/sys/bus/event_source/devices/software/type",
+        Some(FixedFile::EventSource(1)),
+    ),
     ("/sys/class", None),
     (NET_AT, None),
     ("/sys/devices", None),
@@ -1684,7 +1714,14 @@ impl Walker<'_> {
             Some(FixedFile::Settings(settings)) => {
                 let values: Vec<String> = settings
                     .iter()
-                    .map(|setting| self.tasks.setting_of(self.pid, *setting).to_string())
+                    .map(|setting| {
+                        let value = self.tasks.setting_of(self.pid, *setting);
+                        if *setting == Setting::PerfParanoid {
+                            value.cast_signed().to_string()
+                        } else {
+                            value.to_string()
+                        }
+                    })
                     .collect();
                 line(&values.join("	"))
             }
@@ -1705,6 +1742,8 @@ impl Walker<'_> {
             Some(FixedFile::Version) => line(&identity::VERSION),
             Some(FixedFile::Overflow) => line(&crate::task::userns::OVERFLOW),
             Some(FixedFile::Tainted) => line(&0),
+            Some(FixedFile::PerfMemory) => line(&516),
+            Some(FixedFile::EventSource(number)) => line(&number),
             Some(FixedFile::Cpus) if info.cpus <= 1 => b"0\n".to_vec(),
             Some(FixedFile::Cpus) => format!("0-{}\n", info.cpus - 1).into_bytes(),
         }

@@ -100,7 +100,7 @@ impl Cx<'_> {
                 scatter(message.as_bytes(), bufs);
                 return Ok(count(message.len().min(room)));
             }
-            FileKind::Perf(counter) => return Ok(self.perf_read(counter, bufs)?),
+            FileKind::Perf(event) => return Ok(self.perf_read(event, bufs)?),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
             FileKind::Socket(_) => {

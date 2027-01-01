@@ -126,7 +126,12 @@ impl Cx<'_> {
         self.pid = caller;
         let started = prepared.and_then(|image| self.host.start_process(pid, image));
         match started {
-            Ok(()) => Ok(i64::from(pid.as_u32())),
+            Ok(()) => {
+                let parent = self.task;
+                self.sys().perf_cloned(parent, task);
+                self.sys().perf_execed(task);
+                Ok(i64::from(pid.as_u32()))
+            }
             Err(errno) => {
                 self.discard_child(task, pid);
                 Err(errno)
@@ -360,6 +365,7 @@ impl Cx<'_> {
         match started {
             Ok(()) => {
                 let parent = self.task;
+                self.sys().perf_cloned(parent, task);
                 self.sys().cloned(parent, task);
                 if self.tasks.trace.is_traced(task) || self.proc().maps.is_cut() {
                     self.sys().settle(pid);
@@ -475,6 +481,8 @@ impl Cx<'_> {
         let pid = self.pid;
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
+        let caller = self.task;
+        self.sys().perf_leads(caller, main);
         for task in self.proc().tasks.clone() {
             for parked in self.waits.cancel_task(task) {
                 for (_, pinned) in parked.state.pins {
@@ -484,11 +492,11 @@ impl Cx<'_> {
             if task != main {
                 if task != self.task {
                     self.sys().trace_ended(task, pid, ExitStatus::Exited(0));
+                    self.sys().perf_ended(task);
                 }
                 self.tasks.remove_task(task, now);
             }
         }
-        let caller = self.task;
         self.sys()
             .execed(caller, main, loaded.image.kind == ImageKind::Elf);
         // A new program has nothing attached, nor mapped.
@@ -503,15 +511,19 @@ impl Cx<'_> {
         }
         self.arena_settle();
         let image = self.become_image(loaded);
+        self.sys().perf_execed(main);
+        let counted = self.host.instructions(main);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
         let entry = self.tasks.task_mut(main).expect("the main task stays");
         (entry.flagged, entry.raised, entry.asleep) = (false, false, false);
         entry.fence = None;
+        entry.cpu.instructions += counted;
+        entry.perf_plan = crate::file::perf::Plan::default();
         self.host.stop_process(pid);
         if self.host.start_process(pid, image).is_err() {
             self.sys()
                 .exit_with(pid, ExitStatus::Exited(CANNOT_RUN), Started::No);
-        } else if self.tasks.trace.is_traced(main) {
+        } else if self.tasks.trace.is_traced(main) || !self.tasks.perf.is_empty() {
             self.sys().settle(pid);
         }
         Err(Stop::Replaced)
