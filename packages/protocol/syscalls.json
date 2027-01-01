@@ -10492,7 +10492,7 @@
     },
     {
       "name": "nuriteo_barrier",
-      "nr": 32803,
+      "nr": 32804,
       "extension": true,
       "status": "implemented",
       "doc": "returns when every other thread of the process that ran program code has come out of it once: what one of them was in the middle of when the call was made is done by then",
@@ -10501,7 +10501,7 @@
     },
     {
       "name": "nuriteo_userfault",
-      "nr": 32804,
+      "nr": 32805,
       "extension": true,
       "status": "implemented",
       "doc": "what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. With an fd of -1 op 2 is for every userfaultfd of the process, as the memory is unmapped. ESRCH when the memory the file is for is not the caller's",
@@ -10536,7 +10536,7 @@
     },
     {
       "name": "nuriteo_userfault_wait",
-      "nr": 32805,
+      "nr": 32806,
       "extension": true,
       "status": "implemented",
       "doc": "the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, and 2 when it is to fail with SIGBUS",
@@ -10624,6 +10624,51 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_writefile",
+      "nr": 32803,
+      "extension": true,
+      "status": "implemented",
+      "doc": "openat(dirfd, path, O_WRONLY | O_CREAT | O_CLOEXEC, mode), with O_TRUNC when offset is 0, + pwrite64 at offset + close, in one round trip: no process sees the file between the truncation and the write, and one that watches it with inotify is told of one change. Returns the bytes written; what one call did not carry goes at its offset in the next",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "count"
+          }
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        },
+        {
+          "name": "offset",
+          "type": "off",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     }
   ]
 }

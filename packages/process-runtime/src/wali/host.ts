@@ -225,7 +225,7 @@ export class Wali {
     this.#module = module;
     this.#arena = new Arena(
       {
-        size: () => memory.buffer.byteLength,
+        size: () => this.#grown(Number.POSITIVE_INFINITY).byteLength,
         grow: (pages) => {
           try {
             memory.grow(pages);
@@ -235,8 +235,8 @@ export class Wali {
             throw error;
           }
         },
-        zero: (start, end) => this.bytes().fill(0, start, end),
-        move: (to, from, length) => this.bytes().copyWithin(to, from, from + length)
+        zero: (start, end) => this.bytes(end).fill(0, start, end),
+        move: (to, from, length) => this.bytes(Math.max(to, from) + length).copyWithin(to, from, from + length)
       },
       arena
     );
@@ -248,9 +248,22 @@ export class Wali {
     return { module: this.#module, memory: this.#memory, arena: this.arena.state };
   }
 
-  /** The memory as 32-bit words, for futexes; undefined when the memory is not shared. */
-  words(): Int32Array | undefined {
-    const buffer = this.#memory?.buffer as ArrayBufferLike | undefined;
+  /**
+   * The memory's buffer, holding the bytes up to `end` if the memory does. After another thread
+   * grew a shared memory, `buffer` keeps its old length until the engine gets to telling this
+   * thread; a growth by nothing has it told now.
+   */
+  #grown(end: number): ArrayBufferLike {
+    const memory = this.#memory ?? fail(ERRNO.EFAULT);
+    const buffer: ArrayBufferLike = memory.buffer;
+    if (buffer.byteLength >= end || !(buffer instanceof SharedArrayBuffer)) return buffer;
+    memory.grow(0);
+    return memory.buffer;
+  }
+
+  /** The memory as 32-bit words up to `end` bytes at least, for futexes; undefined when the memory is not shared. */
+  words(end: number): Int32Array | undefined {
+    const buffer = this.#memory === undefined ? undefined : this.#grown(end);
     if (!(buffer instanceof SharedArrayBuffer)) return undefined;
     if (this.#words?.buffer !== buffer) this.#words = new Int32Array(buffer, 0, buffer.byteLength >>> 2);
     return this.#words;
@@ -268,10 +281,9 @@ export class Wali {
     return this.#arena ?? fail(ERRNO.ENOMEM);
   }
 
-  /** The memory as bytes; a view made before the memory grew covers only its old size. */
-  bytes(): Uint8Array {
-    const buffer = this.#memory?.buffer;
-    if (buffer === undefined) return fail(ERRNO.EFAULT);
+  /** The memory as bytes, up to `end` at least if there are as many; a view made before the memory grew covers only its old size. */
+  bytes(end = 0): Uint8Array {
+    const buffer = this.#grown(end);
     if (this.#bytes?.buffer !== buffer || this.#bytes.byteLength !== buffer.byteLength) {
       this.#bytes = new Uint8Array(buffer);
       this.#view = new DataView(buffer);
@@ -286,8 +298,8 @@ export class Wali {
 
   /** `length` bytes of the memory at `ptr`; `EFAULT` when they are not all inside it. */
   span(ptr: number, length: number): Uint8Array {
-    const bytes = this.bytes();
     const start = ptr >>> 0;
+    const bytes = this.bytes(start + length);
     if (length < 0 || start + length > bytes.byteLength) return fail(ERRNO.EFAULT);
     return bytes.subarray(start, start + length);
   }
@@ -301,8 +313,9 @@ export class Wali {
 
   /** The C string at `ptr`, without its NUL. */
   path(ptr: number): Uint8Array {
-    const bytes = this.bytes();
     const start = ptr >>> 0;
+    // A path runs on to its NUL, which is at most this far.
+    const bytes = this.bytes(start + PATH_MAX);
     if (start >= bytes.byteLength) return fail(ERRNO.EFAULT);
     const end = bytes.indexOf(0, start);
     if (end < 0) return fail(ERRNO.EFAULT);
@@ -1112,7 +1125,8 @@ const CALLS: Readonly<Record<string, Call>> = {
   msync: () => 0,
   madvise(host, [addr = 0, length = 0, advice = 0]) {
     if (advice === MADV_DONTNEED && host.arena.owns(addr >>> 0, length >>> 0)) {
-      host.bytes().fill(0, addr >>> 0, (addr >>> 0) + pageUp(length >>> 0));
+      const end = (addr >>> 0) + pageUp(length >>> 0);
+      host.bytes(end).fill(0, addr >>> 0, end);
     }
     return 0;
   },
@@ -1235,7 +1249,7 @@ const CALLS: Readonly<Record<string, Call>> = {
   // can only end by its timeout or by a signal.
   futex(host, [addr = 0, op = 0, value = 0, timeout = 0, , value3 = 0]) {
     const command = op & FUTEX_CMD;
-    const words = host.words();
+    const words = host.words((addr >>> 0) + 4);
     const index = (addr >>> 0) / 4;
     if (!Number.isInteger(index)) return fail(ERRNO.EINVAL);
     if (words === undefined || index >= words.length) {

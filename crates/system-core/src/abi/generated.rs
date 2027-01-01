@@ -709,15 +709,17 @@ pub mod nr {
     /// `nuriteo_map_cuts` (extension).
     pub const NURITEO_MAP_CUTS: u32 = 0x8022;
     /// `nuriteo_barrier` (extension).
-    pub const NURITEO_BARRIER: u32 = 0x8023;
+    pub const NURITEO_BARRIER: u32 = 0x8024;
     /// `nuriteo_userfault` (extension).
-    pub const NURITEO_USERFAULT: u32 = 0x8024;
+    pub const NURITEO_USERFAULT: u32 = 0x8025;
     /// `nuriteo_userfault_wait` (extension).
-    pub const NURITEO_USERFAULT_WAIT: u32 = 0x8025;
+    pub const NURITEO_USERFAULT_WAIT: u32 = 0x8026;
     /// `nuriteo_keyctl_get` (extension).
     pub const NURITEO_KEYCTL_GET: u32 = 0x801b;
     /// `nuriteo_key_data` (extension).
     pub const NURITEO_KEY_DATA: u32 = 0x801c;
+    /// `nuriteo_writefile` (extension).
+    pub const NURITEO_WRITEFILE: u32 = 0x8023;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1097,6 +1099,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_USERFAULT_WAIT => ("nuriteo_userfault_wait", Status::Implemented, true),
         nr::NURITEO_KEYCTL_GET => ("nuriteo_keyctl_get", Status::Implemented, true),
         nr::NURITEO_KEY_DATA => ("nuriteo_key_data", Status::Implemented, true),
+        nr::NURITEO_WRITEFILE => ("nuriteo_writefile", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7963,6 +7966,21 @@ pub struct NuriteoKeyDataArgs<'f> {
     pub data: &'f [u8],
 }
 
+/// Arguments of `nuriteo_writefile`.
+#[derive(Debug)]
+pub struct NuriteoWritefileArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `mode` argument.
+    pub mode: Mode,
+    /// `buf` argument.
+    pub buf: &'f [u8],
+    /// `offset` argument.
+    pub offset: i64,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -8646,16 +8664,18 @@ pub enum Syscall<'f> {
     NuriteoMapPath(NuriteoMapPathArgs<'f>),
     /// `nuriteo_map_cuts` (0x8022).
     NuriteoMapCuts(NuriteoMapCutsArgs<'f>),
-    /// `nuriteo_barrier` (0x8023).
+    /// `nuriteo_barrier` (0x8024).
     NuriteoBarrier,
-    /// `nuriteo_userfault` (0x8024).
+    /// `nuriteo_userfault` (0x8025).
     NuriteoUserfault(NuriteoUserfaultArgs),
-    /// `nuriteo_userfault_wait` (0x8025).
+    /// `nuriteo_userfault_wait` (0x8026).
     NuriteoUserfaultWait(NuriteoUserfaultWaitArgs),
     /// `nuriteo_keyctl_get` (0x801b).
     NuriteoKeyctlGet(NuriteoKeyctlGetArgs<'f>),
     /// `nuriteo_key_data` (0x801c).
     NuriteoKeyData(NuriteoKeyDataArgs<'f>),
+    /// `nuriteo_writefile` (0x8023).
+    NuriteoWritefile(NuriteoWritefileArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8954,6 +8974,7 @@ impl Syscall<'_> {
             Self::NuriteoUserfaultWait(_) => nr::NURITEO_USERFAULT_WAIT,
             Self::NuriteoKeyctlGet(_) => nr::NURITEO_KEYCTL_GET,
             Self::NuriteoKeyData(_) => nr::NURITEO_KEY_DATA,
+            Self::NuriteoWritefile(_) => nr::NURITEO_WRITEFILE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -10336,6 +10357,13 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_KEY_DATA => Syscall::NuriteoKeyData(NuriteoKeyDataArgs {
             data: r.input(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_WRITEFILE => Syscall::NuriteoWritefile(NuriteoWritefileArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            mode: Mode::from_raw(a[2]),
+            buf: r.input(a[3], len(a[4]))?,
+            offset: a[5],
         }),
         other => Syscall::Unimplemented(other),
     })

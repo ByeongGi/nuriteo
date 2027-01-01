@@ -139,8 +139,11 @@ static int timers(void) {
   struct itimerspec every = {{0, 5000000}, {0, 5000000}};
   timer_settime(timer, 0, &every, NULL);
   sigprocmask(SIG_SETMASK, &old, NULL);
+  /* Counted from here: on a busy machine some came before, each at the return from the last one's handler. */
+  const int earlier = fired;
   volatile unsigned long spun = 0;
-  while (fired < 3) spun += 1;
+  do spun += 1;
+  while (fired < earlier + 3);
   sigprocmask(SIG_BLOCK, &blocked, NULL);
   printf("interval: fired three times while computing %d, overrun %d\n", spun > 0, timer_getoverrun(timer) >= 0);
   printf("delete %d\n", timer_delete(timer));
@@ -3487,7 +3490,8 @@ static int wall_clock(void) {
   struct timex state;
   memset(&state, 0, sizeof state);
   printf("adjtimex reads: %s\n", adjtimex(&state) >= 0 ? "ok" : strerror(errno));
-  printf("the tick: %ld\n", (long)state.tick);
+  // A machine whose clock is kept in step with another has one a little off.
+  printf("the tick is near 10000: %s\n", state.tick >= 9000 && state.tick <= 11000 ? "yes" : "no");
   printf("its time is the wall's: %s\n", state.time.tv_sec - now.tv_sec <= 1 ? "yes" : "no");
   memset(&state, 0, sizeof state);
   state.modes = ADJ_STATUS;
