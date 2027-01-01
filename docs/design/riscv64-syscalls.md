@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 249 |
-| 실행기 | 38 |
-| 없음 | 36 |
+| 커널 | 251 |
+| 실행기 | 39 |
+| 없음 | 33 |
 
 ## 시스템 콜
 
@@ -286,8 +286,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 279 | `memfd_create` | 커널 | an unnamed file in memory, open for reading and writing; the name is shown by /proc/<pid>/fd as /memfd:name (deleted). With MFD_ALLOW_SEALING or MFD_NOEXEC_SEAL fcntl F_ADD_SEALS seals it against shrinking, growing, writing and a change of its execute bits; without, it starts sealed against seals |
 | 280 | `bpf` | 커널 | BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE program, BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another |
 | 281 | `execveat` | 실행기 |  |
-| 282 | `userfaultfd` | 없음 |  |
-| 283 | `membarrier` | 없음 |  |
+| 282 | `userfaultfd` | 커널 | a file that tells of the faults in ranges of the caller's memory: O_CLOEXEC, O_NONBLOCK and UFFD_USER_MODE_ONLY, without which it takes CAP_SYS_PTRACE or vm.unprivileged_userfaultfd. What its ioctl requests do is the runner's work, with nuriteo_userfault |
+| 283 | `membarrier` | 커널 | every other thread that runs program code, of the process or of all that run riscv64 programs, passes a full memory barrier before the call returns: each is made to come out of its code and call the kernel, which a thread that waits in a call has done. ENOSYS for a process of another kind, whose threads do not look between instructions. No restartable sequences: those commands are EINVAL |
 | 284 | `mlock2` | 실행기 |  |
 | 285 | `copy_file_range` | 실행기 |  |
 | 286 | `preadv2` | 실행기 |  |
@@ -337,7 +337,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 459 | `lsm_get_self_attr` | 없음 |  |
 | 460 | `lsm_set_self_attr` | 없음 |  |
 | 461 | `lsm_list_modules` | 없음 |  |
-| 462 | `mseal` | 없음 |  |
+| 462 | `mseal` | 실행기 |  |
 | 467 | `open_tree_attr` | 커널 | open_tree, and mount_setattr on what it opened |
 | 468 | `file_getattr` | 커널 | the struct file_attr of a file: its FS_XFLAG_* flags. The size of the caller's struct is its runner's matter |
 | 469 | `file_setattr` | 커널 | sets the FS_XFLAG_* flags of a file: IMMUTABLE, APPEND, NODUMP and NOATIME, as tmpfs has. An extent size or a project is EOPNOTSUPP |
@@ -346,7 +346,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 실행기가 넘기는 요청이다. 그 밖의 요청은 `ENOTTY`다.
 
-`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `PERF_EVENT_IOC_ENABLE`, `PERF_EVENT_IOC_DISABLE`, `PERF_EVENT_IOC_REFRESH`, `PERF_EVENT_IOC_RESET`, `PERF_EVENT_IOC_ID`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_CTL_GET_FREE`, `BLKROGET`, `BLKGETSIZE`, `BLKSSZGET`, `BLKGETSIZE64`, `NS_GET_USERNS`, `NS_GET_PARENT`, `NS_GET_NSTYPE`, `NS_GET_OWNER_UID`, `NS_GET_MNTNS_ID`, `FS_IOC_GETFLAGS`, `FS_IOC_SETFLAGS`, `FS_IOC_FSGETXATTR`, `FS_IOC_FSSETXATTR`, `RNDGETENTCNT`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCSIFFLAGS`, `SIOCGIFADDR`, `SIOCSIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCSIFNETMASK`, `SIOCGIFMTU`, `SIOCSIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`, `SIOCSIFTXQLEN`, `TCGETA`, `TCSETA`, `TCSETAW`, `TCSETAF`
+`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `USERFAULTFD_IOC_NEW`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `PERF_EVENT_IOC_ENABLE`, `PERF_EVENT_IOC_DISABLE`, `PERF_EVENT_IOC_REFRESH`, `PERF_EVENT_IOC_RESET`, `PERF_EVENT_IOC_ID`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_CTL_GET_FREE`, `BLKROGET`, `BLKGETSIZE`, `BLKSSZGET`, `BLKGETSIZE64`, `NS_GET_USERNS`, `NS_GET_PARENT`, `NS_GET_NSTYPE`, `NS_GET_OWNER_UID`, `NS_GET_MNTNS_ID`, `FS_IOC_GETFLAGS`, `FS_IOC_SETFLAGS`, `FS_IOC_FSGETXATTR`, `FS_IOC_FSSETXATTR`, `RNDGETENTCNT`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCSIFFLAGS`, `SIOCGIFADDR`, `SIOCSIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCSIFNETMASK`, `SIOCGIFMTU`, `SIOCSIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`, `SIOCSIFTXQLEN`, `TCGETA`, `TCSETA`, `TCSETAW`, `TCSETAF`, `UFFDIO_API`, `UFFDIO_REGISTER`, `UFFDIO_UNREGISTER`, `UFFDIO_WAKE`, `UFFDIO_COPY`, `UFFDIO_ZEROPAGE`, `UFFDIO_MOVE`, `UFFDIO_WRITEPROTECT`, `UFFDIO_CONTINUE`, `UFFDIO_POISON`
 
 ## fcntl 명령
 

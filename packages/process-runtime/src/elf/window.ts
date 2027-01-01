@@ -146,6 +146,13 @@ export class Window {
     });
   }
 
+  /** Puts `guard` of `GUARD` on the pages, which the process holds, or with `on` false takes it off. */
+  guard(addr: number, length: number, guard: number, on: boolean): void {
+    const pages = this.#pages(addr, length);
+    if (pages === undefined || length <= 0) return;
+    this.#host.space.exclusive(() => this.#host.machine.windowRights.guard(...pages, guard, on));
+  }
+
   /** The pages the process holds, in runs of one kind (elf/rights.ts), by their offsets in the window. */
   get kinds(): readonly (readonly [start: number, end: number, kind: number])[] {
     if (!this.#host.space.shares) return [];

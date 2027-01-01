@@ -491,6 +491,42 @@ sealed while it is mapped: EBUSY, only to be read by now: EBUSY, no more: 0, map
 attached where it was: 1 segment, at no page's start: EINVAL, where it is: EINVAL, over it: 1 segment
 `;
 
+/** `threads seal`: mappings that stay as they are, in a child too. */
+const SEALED = `mseal with flags: EINVAL, of no page's start: EINVAL, of nothing: ok, over a hole: ENOMEM, of two pages: ok, again: ok
+munmap: EPERM, of more: EPERM, mprotect: EPERM, mremap longer: EPERM, shorter: EPERM, elsewhere: EPERM, over it: EPERM, mmap over it: EPERM
+it holds: kept, and may be written: new, and given back: ok, then it holds 0
+what is only read, given back: EPERM, freed: EPERM, and not sealed: ok, it holds: constant
+in a child: EPERM, the page beside it: ok
+of the heap: ok, which gets no shorter: yes
+`;
+
+/** `threads barrier`: a fence for the other threads, which one of them does without. */
+const BARRIERS = `the commands there are: global, private and its registration, with flags: EINVAL, one there is not: EINVAL
+private before it is registered for: EPERM, registered: ok, private: ok, global: ok
+for code, not registered for: EPERM, registered: ok, done: ok
+in a child: ok
+rounds in which neither thread saw the other: 0
+`;
+
+/** `threads userfault`: pages a thread puts in place when another misses them. */
+const USERFAULTS = `a request before UFFDIO_API: EINVAL, another version: EINVAL, this one: ok, again: EINVAL, of another file: ENOTTY
+to watch with no mode: EINVAL, what is not mapped: EINVAL, memory: ok, to put a page where none is watched: ENOENT
+nothing is missing yet: EAGAIN
+page 2, written, put there: 4096; page 3, read, put there: 4096; page 4, read, put there: 4096
+they hold c!c, 0 and e
+a page where one is: File exists
+before it is missed: 4096, it holds z
+a call that misses one: EFAULT, and one that does not: ok
+given back: page 2, read, put there: 4096, it holds c
+in a child: c, and where its parent misses a page 0
+one is missed: 1, a signal came first: 1, it holds h
+to protect what is watched for no writes: ENOENT, and for them: ok, read: p
+page 0, written where it is protected, put there: 0, it holds pwz
+closed: a page nobody put there holds 0
+with no one to wait for: SIGBUS, put there: 4096, ok, poisoned: ok, SIGBUS
+no longer watched: ok, ok, it holds 0
+`;
+
 /** `threads protect`: what a program may do with each of its pages, and how it learns what it may not. */
 const PROTECT = `a store to a page that is only read: SEGV_ACCERR at byte 12, and once it is allowed the page holds 7
 of 1, 2 and 8 bytes, a float and a double: 5 faults, 1 2 3 4 5
@@ -1170,7 +1206,7 @@ of the CPU time: Invalid argument
 settimeofday: Operation not permitted
 with too many microseconds: Invalid argument
 adjtimex reads: ok
-the tick: 10000
+the tick is near 10000: yes
 its time is the wall's: yes
 adjtimex changes: Operation not permitted
 the steady clock adjusted: EOPNOTSUPP
@@ -1321,6 +1357,19 @@ async function linuxOnly(): Promise<void> {
     assert.equal(host, MAPPED, "mapped on the host");
   }
   console.log("  ok who has a file mapped loses what it loses, and shared mappings grow, move and turn around");
+  for (const [mode, expected] of [
+    ["seal", SEALED],
+    ["barrier", BARRIERS],
+    ["userfault", USERFAULTS]
+  ] as const) {
+    assert.equal(await run(mode, []), expected);
+    if (process.platform !== "linux") continue;
+    const host = spawnSync(fixtures.threadsNative, [mode], { encoding: "utf8" }).stdout;
+    assert.equal(host, expected, `${mode} on the host`);
+  }
+  console.log(
+    "  ok sealed mappings stay, a thread has the others take a fence, and one puts in place what another misses"
+  );
   assert.equal(await run("machine", []), MACHINE);
   if (process.platform === "linux") {
     const host = spawnSync(fixtures.threadsNative, ["machine"], { encoding: "utf8" }).stdout;

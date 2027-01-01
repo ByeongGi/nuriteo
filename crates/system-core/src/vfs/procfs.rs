@@ -313,6 +313,11 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         "/proc/sys/user/max_uts_namespaces",
         Some(FixedFile::Settings(&[Setting::MaxUtsNs])),
     ),
+    ("/proc/sys/vm", None),
+    (
+        "/proc/sys/vm/unprivileged_userfaultfd",
+        Some(FixedFile::Settings(&[Setting::UnprivilegedUserfaultfd])),
+    ),
     ("/proc/sysvipc", None),
     ("/proc/sysvipc/msg", Some(FixedFile::SysvIpc(SysvIpc::Msg))),
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
