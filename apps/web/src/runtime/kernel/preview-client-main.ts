@@ -6,18 +6,21 @@
  */
 import "@nuriteo/browser-host/preview/client";
 
+import { ARRIVAL_PATH } from "#src/runtime/kernel/preview-arrival.ts";
+
 const app = new URL(import.meta.url).searchParams.get("app");
 const parent = window.parent !== window ? window.parent : null;
 
 if (app !== null && parent !== null) {
   // `waiting`: the preview's own page, up until the guest answers this address. `replace`: the page changed its address in place.
   const waiting = document.querySelector("script[data-vk-preview]") !== null;
+  const currentPath = (): string => `${location.pathname}${location.search}${location.hash}`;
   const report = (replace = false): void =>
     parent.postMessage(
       {
         type: "nuriteo-preview:location",
         version: 1,
-        path: `${location.pathname}${location.search}${location.hash}`,
+        path: currentPath(),
         replace,
         waiting
       },
@@ -51,5 +54,8 @@ if (app !== null && parent !== null) {
   }
   addEventListener("popstate", () => report());
   addEventListener("hashchange", () => report());
-  report();
+  // The prelude reported the address the page started with; what its scripts made of it since takes that one's place.
+  const arrival: unknown = Reflect.get(window, ARRIVAL_PATH);
+  if (arrival === undefined) report();
+  else if (arrival !== currentPath()) report(true);
 }

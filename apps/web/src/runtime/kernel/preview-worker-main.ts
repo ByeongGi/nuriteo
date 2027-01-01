@@ -8,16 +8,20 @@ import { keptAsset } from "@nuriteo/browser-host/preview/kept-assets";
 import { servePreview } from "@nuriteo/browser-host/preview/service-worker";
 import type { PreviewWorkerScope } from "@nuriteo/browser-host/preview/service-worker";
 
+import { arrivalPrelude } from "#src/runtime/kernel/preview-arrival.ts";
 import { KERNEL_PREVIEW_FILES, KERNEL_PREVIEW_ROOT } from "#src/runtime/kernel/kernel-preview-origin.ts";
 
 const scope = self as unknown as PreviewWorkerScope;
 
 // The worker's own query names the app; the client it puts in every page needs it too.
-const clientScript = `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.client}${new URL(scope.location.href).search}`;
+const { search, searchParams } = new URL(scope.location.href);
+const app = searchParams.get("app");
+const clientScript = `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.client}${search}`;
 
 servePreview(scope, {
   clientScript,
   client: () => keptAsset(clientScript),
+  ...(app === null ? {} : { prelude: arrivalPrelude(app) }),
   embedderPolicy: "require-corp",
   messages: {
     connecting: "미리보기를 프로젝트에 연결하는 중…",

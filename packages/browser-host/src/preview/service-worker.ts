@@ -52,6 +52,11 @@ export type PreviewWorkerOptions = {
    * must then serve it for as long as the preview is open.
    */
   readonly client?: () => Promise<Response>;
+  /**
+   * Source of a classic script that runs first in every guest page, before the page is parsed and so
+   * before `clientScript`, which is a module.
+   */
+  readonly prelude?: string;
   /** Requests the worker leaves to the network besides `ASSET_PREFIX`, such as the lab's TypeScript. */
   readonly passThrough?: (url: URL) => boolean;
   /** `require-corp` (the product's choice) or `credentialless`, for documents an isolated app embeds. */
@@ -454,7 +459,8 @@ export function servePreview(scope: PreviewWorkerScope, options: PreviewWorkerOp
   const cookieShim = async (): Promise<Response> =>
     new Response(
       COOKIE_SHIM_SOURCE.replace("__COOKIES__", JSON.stringify(await jar.forScript()).replaceAll("<", "\\u003c")) +
-        WEBSOCKET_PRELUDE_SOURCE,
+        WEBSOCKET_PRELUDE_SOURCE +
+        (options.prelude ?? ""),
       {
         headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", ...isolation }
       }

@@ -52,6 +52,7 @@ const server = http.createServer((req, res) => {
     case '/nonce': return html(page('nonce', '<script nonce="n0nce">document.cookie = "seen=1"</script>'), { 'content-security-policy': "script-src 'nonce-n0nce' 'strict-dynamic'; frame-ancestors 'none'" });
     case '/login': return html(page('login'), { 'set-cookie': ['sid=s1; Path=/; HttpOnly; SameSite=Strict', 'theme=dark; Path=/', 'other=1; Path=/elsewhere'] });
     case '/admin': res.writeHead(302, { location: '/signin' }); return res.end();
+    case '/moved': return html(page('moved', '<script>location.replace("/signin")</script>'));
     case '/signin': return html(page('signin'));
     case '/guarded': return html(page('guarded', '<script type="module">setTimeout(() => history.replaceState(null, "", "/guest"), 300)</script>'));
     case '/languages': return html(page(req.headers['accept-language'] ?? 'none'));
@@ -219,32 +220,57 @@ try {
   check("a WebSocket handshake carries the preview's cookies");
 
   const back = page.getByRole("button", { name: "미리보기 뒤로" });
+  const addressShows = (value: string): Promise<unknown> =>
+    page.waitForFunction(
+      (expected) =>
+        (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === expected,
+      value,
+      { timeout: 10_000 }
+    );
   await visit("/two");
   await shows("/two", "two", "#t");
   await visit("/admin");
   await shows("/signin", "signin", "#t");
-  await page.waitForFunction(
-    () => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/signin",
-    undefined,
-    { timeout: 10_000 }
-  );
+  await addressShows("/signin");
   await back.click();
   await shows("/two", "two", "#t");
   await visit("/guarded");
-  await page.waitForFunction(
-    () => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/guest",
-    undefined,
-    { timeout: 10_000 }
-  );
+  await addressShows("/guest");
   await back.click();
   await shows("/two", "two", "#t");
   await frame.evaluate(() => location.assign("/signin"));
   await shows("/signin", "signin", "#t");
+  // The page shows a moment before the pane hears of it, and back goes from where the pane knows it is.
+  await addressShows("/signin");
   await back.click();
   await shows("/two", "two", "#t");
   check(
     "back passes over an address that redirected, by the server or by history.replaceState, and still returns from a link"
   );
+
+  // While the guest still streams a page, the pane already has it in its history.
+  await frame.evaluate(() => location.assign("/stream"));
+  await frame.waitForSelector("#shell", { timeout: 10_000 });
+  await addressShows("/stream");
+  await back.click();
+  await shows("/two", "two", "#t");
+  await visit("/stream");
+  await frame.waitForSelector("#shell", { timeout: 10_000 });
+  await frame.evaluate(() => location.assign("/signin"));
+  await shows("/signin", "signin", "#t");
+  await addressShows("/signin");
+  await back.click();
+  await frame.waitForSelector("#shell", { timeout: 15_000 });
+  assert.equal(await frame.evaluate(() => location.pathname), "/stream");
+  await visit("/two");
+  await shows("/two", "two", "#t");
+  // A page that redirects itself as it starts is passed over, though the pane heard of it.
+  await visit("/moved");
+  await shows("/signin", "signin", "#t");
+  await addressShows("/signin");
+  await back.click();
+  await shows("/two", "two", "#t");
+  check("back returns to and from a page the guest still streams, and passes over one whose script redirects at once");
 
   await visit("/languages");
   await frame.waitForFunction(
