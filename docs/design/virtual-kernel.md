@@ -201,7 +201,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 확장 속성(`setxattr`, `getxattr`, `listxattr`, `removexattr`과 `l`, `f` 변형)은 inode에 붙은 이름과 값이다. `user.*`는 일반 파일과 디렉터리에만 두며 파일의 읽기·쓰기 권한을 따르고, sticky 디렉터리는 소유자만 바꾼다. `trusted.*`와 `security.*`는 root만 바꾸고, `trusted.*`는 사용자에게 보이지 않는다. 접근 제어 목록이 없으므로 `system.*`와 이름 공간이 없는 이름은 `EOPNOTSUPP`이다. 값은 저장소가 아니라 커널의 메모리에 inode가 사는 동안 둔다. 그래서 저장되는 파일 시스템의 속성도 커널이 다시 뜨면 사라진다(`syscall/xattr.rs`).
 
-이름 있는 파이프(`mknodat`의 `S_IFIFO`)는 열려 있는 동안만 파이프 객체를 가진다. 읽는 쪽의 `open`은 쓰는 쪽을, 쓰는 쪽의 `open`은 읽는 쪽을 기다리는데, 서로 상대가 기다리는 것을 상대가 있는 것으로 쳐서 두 `open`이 함께 끝난다. `O_NONBLOCK`으로 읽기는 바로 열리고 쓰기는 읽는 쪽이 없으면 `ENXIO`이며, `O_RDWR`은 양 끝을 한 번에 연다. 그래서 `openat`은 기다릴 수 있는 호출이다. 열린 FIFO의 `fstat`은 파일 시스템의 inode가 아니라 파이프의 것을 보고한다. `mknodat`은 일반 파일, FIFO, 소켓 노드를 만들고 문자 장치는 root만 만든다.
+이름 있는 파이프(`mknodat`의 `S_IFIFO`)는 열려 있는 동안만 파이프 객체를 가진다. 읽는 쪽의 `open`은 쓰는 쪽을, 쓰는 쪽의 `open`은 읽는 쪽을 기다리는데, 서로 상대가 기다리는 것을 상대가 있는 것으로 쳐서 두 `open`이 함께 끝난다. `O_NONBLOCK`으로 읽기는 바로 열리고 쓰기는 읽는 쪽이 없으면 `ENXIO`이며, `O_RDWR`은 양 끝을 한 번에 연다. 쓰는 쪽이 아직 없을 때 `O_NONBLOCK`으로 연 읽는 쪽은 `poll`에 `POLLHUP`을 보이지 않는다: 있던 적 없는 쪽은 끊긴 것이 아니다. 그래서 `openat`은 기다릴 수 있는 호출이다. 열린 FIFO의 `fstat`은 파일 시스템의 inode가 아니라 파이프의 것을 보고한다. `mknodat`은 일반 파일, FIFO, 소켓 노드를 만들고 문자 장치는 root만 만든다.
 
 `memfd_create`는 `/dev/shm`의 파일 시스템에 이름 없는 파일을 만들어 연다. 이름은 `/proc/<pid>/fd`의 링크가 `/memfd:이름 (deleted)`로 보인다. `MFD_ALLOW_SEALING`이나 `MFD_NOEXEC_SEAL`로 만든 파일은 `fcntl`의 `F_ADD_SEALS`로 봉인한다. `F_SEAL_SHRINK`와 `F_SEAL_GROW`는 크기를 줄이거나 늘리는 `ftruncate`, `fallocate`, 끝을 넘는 쓰기를, `F_SEAL_WRITE`와 `F_SEAL_FUTURE_WRITE`는 쓰기와 쓰기 가능한 공유 매핑을, `F_SEAL_EXEC`는 실행 비트를 바꾸는 `fchmod`를 `EPERM`으로 막고, `F_SEAL_SEAL`은 봉인을 더 못 하게 한다. 그렇게 만들지 않은 파일은 처음부터 `F_SEAL_SEAL`이다. Linux와 다른 점이 하나 있다. 이미 있는 쓰기 가능한 공유 매핑은 커널이 모르므로 `F_SEAL_WRITE`가 `EBUSY`를 내지 않는다.
 
@@ -215,7 +215,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 |---|---|---|
 | `/` | 프로젝트, `node_modules`, 홈 디렉터리, `/usr`, `/etc`, `/bin` | 영속 저장소(6.4절) |
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
-| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`, `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
+| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`(그 안의 `ptmx`는 컨테이너의 `/dev/ptmx`가 가리키는 것), `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
 | `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `comm`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `statm`, `status` | 합성 |
 | `/sys` | 디렉터리 `fs/cgroup`(그 위에 `cgroup2`), `devices/system/cpu/`의 `online`, `possible`, `present` | 합성(sysfs) |
 
@@ -412,12 +412,16 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
     - `/proc`은 그것을 마운트한 프로세스의 네임스페이스로 보인다. 목록과 `/proc/<n>`의 번호, `self`, `status`의 `Pid`·`PPid`·`NSpid`·`NStgid`, `stat`이 그 네임스페이스의 번호다. 안에서 자기 번호로 보려면 새로 마운트해야 하며 `unshare --mount-proc`이 그렇게 한다. 그 네임스페이스에 없는 프로세스에게 `self`는 `ENOENT`다. `unshare -p -f --mount-proc /sbin/init`으로 BusyBox init이 pid 1로 `inittab`을 돌리고 `poweroff`로 끝난다. 그 `inittab`이 OpenRC를 부르면 Alpine의 부팅 순서가 그대로 돈다: `openrc sysinit`, `boot`, `default`가 `/run`과 `/dev/shm`을 붙이고 호스트 이름을 정하고 `start-stop-daemon`으로 서비스를 띄우며, `rc-status`와 `rc-service`가 그 상태를 읽고, `openrc shutdown`이 서비스를 멈추고 남은 프로세스를 끝낸다(`elf-root.test.ts`). 커널 쪽에서 따로 맞춘 것은 없다. systemd는 돌려 보지 않았다.
 - 제어 그룹(cgroup v2, `task/cgroup.rs`, `vfs/cgroupfs.rs`, `syscall/cgroup.rs`): `/sys/fs/cgroup` 아래 디렉터리가 그룹이고 프로세스는 하나의 그룹에 있다. 부팅 때는 모두 루트 그룹에 있고 자식은 부모의 그룹에서 시작한다.
   - `mkdir`이 그룹을 만들고 `rmdir`이 지운다(프로세스나 하위 그룹이 있으면 `EBUSY`). `cgroup.procs`에 pid를 쓰면(0은 자기 자신) 그 프로세스가 옮겨 간다. `/proc/<pid>/cgroup`은 `0::/경로`다.
-  - 파일은 `cgroup.controllers`, `cgroup.subtree_control`, `cgroup.procs`, `cgroup.threads`, `cgroup.events`, `cgroup.type`, `pids.max`, `pids.current`, `memory.max`, `memory.current`, `cpu.max`, `cpu.stat`이다. 루트 그룹에는 Linux처럼 제한 파일이 없다.
+  - 파일은 `cgroup.controllers`, `cgroup.subtree_control`, `cgroup.procs`, `cgroup.threads`, `cgroup.events`, `cgroup.type`, `cgroup.freeze`, `cgroup.kill`, `pids.max`, `pids.current`, `memory.max`, `memory.current`, `cpu.max`, `cpu.stat`이다. 루트 그룹에는 Linux처럼 제한 파일이 없다.
   - 지키는 제한은 `pids.max` 하나다. 그 그룹이나 위 그룹이 가득 차면 프로세스를 새로 만드는 호출이 root에게도 `EAGAIN`이고, 가득 찬 그룹으로 옮겨 가는 것도 `EAGAIN`이다. 호스트가 만드는 스레드는 세기만 하고 막지 않는다.
-  - `memory.max`와 `cpu.max`는 쓴 값을 그대로 돌려줄 뿐 아무것도 막지 않는다. 프로그램의 메모리는 러너의 것이고, 그룹에 시간을 덜 주는 스케줄러가 없다. `memory.current`는 러너가 알린 상주 메모리의 합이고 `cpu.stat`은 지금 그 그룹에 있는 프로세스의 CPU 시간이고, 사용자 시간과 시스템 시간을 나눠 준다.
-  - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다. `cgroup.freeze`, `cgroup.kill`, 스레드 모드, 위임(일반 사용자의 그룹), v1 계층은 없다.
-- 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4`가 파일이나 loop 장치에 든 ext 파일 시스템을 읽기 전용으로 붙인다.
+  - `memory.max`와 `cpu.max`는 쓴 값을 그대로 돌려줄 뿐 아무것도 막지 않는다. 프로그램의 메모리는 러너의 것이고, 그룹에 시간을 덜 주는 스케줄러가 없다. `memory.current`는 러너가 알린 상주 메모리의 합이고 `cpu.stat`은 지금 그 그룹에 있는 프로세스의 CPU 시간이며, 사용자 시간과 시스템 시간을 나눠 준다.
+  - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다. 스레드 모드, 위임(일반 사용자의 그룹), v1 계층은 없다.
+  - `cgroup.freeze`에 1을 쓰면 그 그룹과 아래 그룹의 프로세스가 멈춘다(`Process.frozen`). 멈춘 신호(`SIGSTOP`)를 받은 프로세스와 같은 자리에서 기다리되 부모에게 알리지 않고 `SIGCONT`로 풀리지 않는다. 얼어 있는 그룹으로 옮겨 온 프로세스도 멈추고, `SIGKILL`은 듣는다. `cgroup.kill`에 1을 쓰면 그 아래가 모두 `SIGKILL`로 끝난다.
+  - 그룹이 쓸 수 있는 장치는 `bpf`로 붙인 프로그램이 정한다(`task/device.rs`, `syscall/bpf.rs`). `BPF_PROG_TYPE_CGROUP_DEVICE` 프로그램을 읽어 들여(`BPF_PROG_LOAD`) 검사하고 실제로 돌린다. 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`, `BPF_PROG_GET_FD_BY_ID`가 있다. 명령은 산술, 비교, 앞으로 가는 점프, 문맥 읽기뿐이다. 맵, 헬퍼 호출, 스택, 뒤로 가는 점프를 쓰는 프로그램은 거절하고, `bpf`의 나머지 명령은 `ENOSYS`다.
+- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만들고, 일반 사용자로는 사용자 네임스페이스 안에서 제어 그룹 없이 돈다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. crun은 컨테이너마다 세션 키링을 만든다. podman과 dockerd가 쓰는 overlayfs와 네트워크 브리지, netfilter는 없고, 그 둘은 돌려 보지 않았다.
+- 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `system-storage/src/squash.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 읽기 전용으로 붙인다. ext를 읽는 범위는 다음과 같다.
   - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호다. 체크섬은 검증하지 않는다.
+  - squashfs는 4.0 판만 읽는다: 슈퍼블록, inode 표, 디렉터리, 조각(fragment), 저장하지 않은 0 블록, id 표, 확장 속성, 장치와 파이프와 소켓. 압축은 gzip(`flate2`의 순수 Rust 구현인 `zlib-rs`), zstd(`ruzstd`), lz4(직접 쓴 블록 해독기)다. xz, lzma, lzo로 압축한 이미지는 `EINVAL`이다: 관리되는 작은 순수 Rust 해독기가 없다. 이미지는 아무나 만든 것일 수 있으므로 길이와 위치를 모두 확인하고, 잘못된 곳은 `EIO`나 없는 파일로 보인다.
   - 붙이지 않는 이미지는 `EINVAL`이다: 재생할 저널이 남은 것(`needs_recovery`), 인라인 데이터, 암호화, 대소문자 무시 디렉터리, `meta_bg`, 압축. `ext2`로는 저널과 ext4 기능이 없는 이미지만, `ext3`으로는 저널이 있고 ext4 기능이 없는 이미지만 붙는다.
   - 쓰기는 전부 `EROFS`다. 쓰기용으로 붙이려 하면 `EACCES`라서 `mount`가 읽기 전용으로 다시 시도한다. `remount,rw`는 `EROFS`다.
   - 이미지 바이트는 붙일 때 한 번 읽어 메모리에 둔다. 붙인 뒤 원본 파일을 고쳐도 보이지 않고, 이미지 크기만큼 메모리를 쓴다.

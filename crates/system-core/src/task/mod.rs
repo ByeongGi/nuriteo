@@ -5,6 +5,7 @@ pub(crate) mod cgroup;
 pub(crate) mod control;
 pub(crate) mod coredump;
 pub(crate) mod cpu;
+pub(crate) mod device;
 pub(crate) mod keys;
 pub(crate) mod landlock;
 pub(crate) mod ns;
@@ -498,6 +499,8 @@ pub(crate) struct Process {
     /// Live tasks, the main task first.
     pub(crate) tasks: Vec<TaskId>,
     pub(crate) life: Life,
+    /// Its control group is frozen: it does not go on, and who waits for it is not told.
+    pub(crate) frozen: bool,
     pub(crate) report: Option<JobReport>,
     pub(crate) actions: Actions,
     /// Signals sent to the process as a whole.
@@ -785,6 +788,7 @@ impl Tasks {
                 children: Vec::new(),
                 tasks: Vec::new(),
                 life: Life::Running,
+                frozen: false,
                 report: None,
                 actions: Actions::default(),
                 shared: Pending::default(),
@@ -943,6 +947,7 @@ impl Tasks {
             children: Vec::new(),
             tasks: vec![TaskId(pid.0)],
             life: Life::Running,
+            frozen: self.cgroups.is_frozen(birth.cgroup.unwrap_or(from.cgroup)),
             report: None,
             actions: child.actions,
             shared: Pending::default(),
@@ -1307,7 +1312,8 @@ impl Tasks {
             .values()
             .filter(|task| !task.cpu.is_parked())
             .filter_map(|task| self.get(task.pid))
-            .filter(|process| process.life == Life::Running && process.runs_a_program())
+            .filter(|process| process.life == Life::Running && !process.frozen)
+            .filter(|process| process.runs_a_program())
             .count()
     }
 
@@ -1372,6 +1378,11 @@ impl Tasks {
         self.processes
             .values()
             .filter(move |process| process.cgroup == id && !process.is_zombie())
+    }
+
+    /// The pids of the group `id` and of the groups below it.
+    pub(crate) fn pids_under_cgroup(&self, id: u32) -> Vec<Pid> {
+        self.under_cgroup(id).map(|process| process.pid).collect()
     }
 
     /// The processes of the group `id` and of the groups below it.

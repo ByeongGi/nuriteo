@@ -84,6 +84,8 @@ const SEED: &[Seed] = &[
     Seed::Block("/dev/loop6", 7, 6),
     Seed::Block("/dev/loop7", 7, 7),
     Seed::Dir("/dev/pts", 0o755, Cred::ROOT),
+    // As of a devpts mounted with `ptmxmode=666`: a container has `/dev/ptmx` a link to it.
+    Seed::Device("/dev/pts/ptmx", 5, 2),
     // Where libc keeps POSIX shared memory and named semaphores: anyone's to write, as `/tmp`.
     Seed::Dir("/dev/shm", 0o1777, Cred::ROOT),
     Seed::Symlink("/dev/fd", "/proc/self/fd"),

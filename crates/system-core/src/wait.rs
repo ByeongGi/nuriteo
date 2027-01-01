@@ -264,6 +264,16 @@ impl WaitQueues {
         assert!(previous.is_none(), "{task:?} {slot:?} parked twice");
     }
 
+    /// The time does not wake a parked call any more; it has its deadline still.
+    pub(crate) fn forget_deadline(&mut self, task: TaskId, slot: Slot) {
+        let Some(parked) = self.parked.get(&(task, slot)) else {
+            return;
+        };
+        if let Some(deadline) = parked.state.deadline {
+            self.timers.remove(&(deadline, (parked.seq, task, slot)));
+        }
+    }
+
     /// Removes a parked call from every index.
     pub(crate) fn take(&mut self, task: TaskId, slot: Slot) -> Option<Parked> {
         let parked = self.parked.remove(&(task, slot))?;

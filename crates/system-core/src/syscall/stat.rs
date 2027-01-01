@@ -52,7 +52,7 @@ impl Cx<'_> {
         };
         let attr = self.walker().attr(node);
         let mount = self.vfs.mount_entry(attr.mount);
-        let stored = matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs | Fs::Ext(_));
+        let stored = mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs);
         let requested = a.mask.bits();
         let mut mask = statx::STATX_BASIC_STATS | statx::STATX_MNT_ID;
         // Either of the two ids, in the one field there is.
@@ -156,7 +156,7 @@ impl Cx<'_> {
                 (blocks, used, blocks, self.vfs.inode_count(id))
             }
             // An image is full: what it holds is all it will hold.
-            Fs::Ext(_) => {
+            Fs::Ext(_) | Fs::Squashfs => {
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
                 let files = self.vfs.inode_count(id);
                 (used, used, files, files)

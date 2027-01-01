@@ -66,6 +66,8 @@ pub(crate) enum Backing {
     Memory,
 }
 
+/// `f_type` of squashfs.
+const SQUASHFS_MAGIC: i64 = 0x7371_7368;
 /// `f_type` of ext2, ext3 and ext4.
 const EXT_SUPER_MAGIC: i64 = 0xef53;
 const MQUEUE_MAGIC: i64 = 0x1980_0202;
@@ -81,6 +83,8 @@ pub(crate) enum Fs {
     /// An ext2, ext3 or ext4 image, read and not written; the name is the type it was
     /// mounted as.
     Ext(&'static str),
+    /// A squashfs image, which is never written.
+    Squashfs,
     /// `/proc`: synthesized from kernel state on every lookup.
     Proc,
     /// `/sys`: the files that say how many CPUs there are.
@@ -98,6 +102,11 @@ pub(crate) enum Fs {
 }
 
 impl Fs {
+    /// Whether it is an image in a file, which is read and not written.
+    pub(crate) fn is_image(self) -> bool {
+        matches!(self, Self::Ext(_) | Self::Squashfs)
+    }
+
     /// The `statfs` type magic and the mount flags, which `/proc/mounts` spells out.
     pub(crate) fn statfs_kind(self) -> (i64, i64) {
         match self {
@@ -122,6 +131,7 @@ impl Fs {
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_RELATIME,
             ),
             Self::Ext(_) => (EXT_SUPER_MAGIC, statfs::ST_RDONLY | statfs::ST_RELATIME),
+            Self::Squashfs => (SQUASHFS_MAGIC, statfs::ST_RDONLY | statfs::ST_RELATIME),
             Self::Pipefs => (magic::PIPEFS_MAGIC, 0),
             Self::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
             Self::Sockfs => (magic::SOCKFS_MAGIC, 0),
@@ -136,6 +146,7 @@ impl Fs {
             Self::Memfs(Backing::Memory) => "tmpfs",
             Self::Devtmpfs => "devtmpfs",
             Self::Ext(name) => name,
+            Self::Squashfs => "squashfs",
             Self::Proc => "proc",
             Self::Sysfs => "sysfs",
             Self::Cgroup2 => "cgroup2",
@@ -1145,6 +1156,15 @@ impl Vfs {
     /// Bytes stored in regular files and symlinks of one mount.
     pub(crate) fn used_bytes(&self, mount: MountId) -> u64 {
         self.store(mount).usage().bytes
+    }
+
+    /// The extended attributes of the file `id`.
+    pub(crate) fn xattrs_of(&self, id: InodeId) -> BTreeMap<Vec<u8>, Vec<u8>> {
+        if let Some(all) = self.xattrs.get(&id) {
+            return all.clone();
+        }
+        let image = self.store(id.mount).xattrs(id.ino);
+        image.unwrap_or_default()
     }
 
     /// Inodes of one mount.

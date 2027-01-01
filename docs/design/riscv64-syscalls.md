@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 248 |
+| 커널 | 249 |
 | 실행기 | 37 |
-| 없음 | 38 |
+| 없음 | 37 |
 
 ## 시스템 콜
 
@@ -284,7 +284,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 277 | `seccomp` | 커널 | SECCOMP_SET_MODE_STRICT, SECCOMP_SET_MODE_FILTER (flags TSYNC, LOG and SPEC_ALLOW; a listener is EINVAL) and SECCOMP_GET_ACTION_AVAIL. Here args is the bytes the third argument points to and len their length: the struct sock_filter array of the program, or the action asked about. A filter needs no_new_privs or CAP_SYS_ADMIN. The kernel keeps the filters and what a thread starts inherits them; the caller's runner asks nuriteo_seccomp before each call |
 | 278 | `getrandom` | 커널 |  |
 | 279 | `memfd_create` | 커널 | an unnamed file in memory, open for reading and writing; the name is shown by /proc/<pid>/fd as /memfd:name (deleted). With MFD_ALLOW_SEALING or MFD_NOEXEC_SEAL fcntl F_ADD_SEALS seals it against shrinking, growing, writing and a change of its execute bits; without, it starts sealed against seals |
-| 280 | `bpf` | 없음 |  |
+| 280 | `bpf` | 커널 | BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE program, BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another |
 | 281 | `execveat` | 실행기 |  |
 | 282 | `userfaultfd` | 없음 |  |
 | 283 | `membarrier` | 없음 |  |

@@ -750,7 +750,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
     );
     assert_eq!(
         text(&mut session, "/proc/filesystems"),
-        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tpipefs\nnodev\tmqueue\n\text3\n\text2\n\text4\n"
+        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tpipefs\nnodev\tmqueue\n\text3\n\text2\n\text4\n\tsquashfs\n"
     );
     // The interfaces a routing socket tells of, with counters nobody keeps.
     let devices = text(&mut session, "/proc/net/dev");
@@ -949,9 +949,9 @@ fn unsupported_counts_what_programs_asked_for_in_vain() {
     assert_eq!(text(&mut session, "/proc/unsupported"), "");
     // A call the table lists and the kernel lacks, twice; an option and a request nobody knows.
     for first in [1, 5] {
-        let mut bpf = FrameBuilder::new(nr::BPF, 1);
-        bpf.arg(0, first).arg(1, 2);
-        assert_eq!(session.ret(&bpf), errno(Errno::ENOSYS));
+        let mut dcookie = FrameBuilder::new(nr::LOOKUP_DCOOKIE, 1);
+        dcookie.arg(0, first).arg(1, 2);
+        assert_eq!(session.ret(&dcookie), errno(Errno::ENOSYS));
     }
     let mut prctl = FrameBuilder::new(nr::PRCTL, 1);
     prctl.arg(0, 9999).arg(1, 3);
@@ -971,11 +971,11 @@ fn unsupported_counts_what_programs_asked_for_in_vain() {
     told.arg(0, 9);
     assert_eq!(session.ret(&told), errno(Errno::EINVAL));
 
-    let bpf = nr::BPF;
+    let dcookie = nr::LOOKUP_DCOOKIE;
     assert_eq!(
         text(&mut session, "/proc/unsupported"),
         format!(
-            "{pid} init syscall {bpf} bpf 2 0x5 0x2 0x0 0x0 0x0 0x0\n\
+            "{pid} init syscall {dcookie} lookup_dcookie 2 0x5 0x2 0x0 0x0 0x0 0x0\n\
              {pid} init syscall 1023 - 1 0x1 0x2 0x3 0x4 0x5 0x6\n\
              {pid} init ioctl 0xdead - 1 {fd:#x} 0xdead 0x7 0x0 0x0 0x0\n\
              {pid} init fcntl 777 - 1 {fd:#x} 0x309 0x4 0x0 0x0 0x0\n\

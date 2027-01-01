@@ -1626,7 +1626,7 @@ impl Walker<'_> {
                 .chain([Fs::Pipefs, Fs::Mqueue])
                 .map(|fs| format!("nodev\t{}\n", fs.name()))
                 // The types that are on a block device.
-                .chain(["ext3", "ext2", "ext4"].map(|name| format!("\t{name}\n")))
+                .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
                 .flat_map(String::into_bytes)
                 .collect(),
             Some(FixedFile::NetDev) => net_dev(&self.own_net()),

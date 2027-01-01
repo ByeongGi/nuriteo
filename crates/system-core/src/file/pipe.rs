@@ -40,6 +40,8 @@ pub(crate) struct Pipe {
     slots: usize,
     pub(crate) readers: u32,
     pub(crate) writers: u32,
+    /// How often a named pipe was opened to be written.
+    pub(crate) opened: u32,
 }
 
 impl Pipe {
@@ -52,6 +54,7 @@ impl Pipe {
             slots: DEFAULT_SLOTS,
             readers: 1,
             writers: 1,
+            opened: 0,
         }
     }
 

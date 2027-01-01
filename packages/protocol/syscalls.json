@@ -8464,7 +8464,40 @@
     {
       "name": "bpf",
       "nr": 280,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE program, BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another",
+      "args": [
+        {
+          "name": "cmd",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "kind",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        },
+        {
+          "name": "index",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "long"
     },
     {
       "name": "execveat",
