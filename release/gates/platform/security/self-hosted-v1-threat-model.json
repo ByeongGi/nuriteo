@@ -49,9 +49,11 @@
       "controls": [
         "disabled by default and refused without an allow rule",
         "resolved-address check with no second resolution",
-        "private, link-local, loopback and own addresses refused",
-        "write role and Origin check",
-        "per-user limits and audit events"
+        "private, link-local and loopback addresses refused unless a block inside their range is allowed; wider blocks refused at startup",
+        "own addresses refused unless named exactly, and everything else but exact rules while they are unknown",
+        "write role and exact Origin check, repeated every 30 seconds independently of the client and without renewing the login session",
+        "per-user limits that count refusals, lookups still running and session opens",
+        "audit events at open, every 10 minutes while active and at close; metered logs of refusals and failed connections"
       ],
       "evidence": [
         "crates/nuriteo-server/src/network_gateway/policy.rs",

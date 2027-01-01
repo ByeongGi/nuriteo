@@ -9,7 +9,7 @@ import net from "node:net";
 import os from "node:os";
 
 import { hostName, mayResolve, mayReveal, parseGatewayPolicy, refuses } from "./gateway-policy.ts";
-import type { GatewayPolicy, GatewayRules } from "./gateway-policy.ts";
+import type { GatewayPolicy, GatewayRules, Protocol } from "./gateway-policy.ts";
 import { decodeFrame, encodeFrame, GATEWAY_CHUNK, GATEWAY_VERSION, GATEWAY_WINDOW } from "./gateway-wire.ts";
 import type { Endpoint, GatewayFailure, GatewayFrame } from "./gateway-wire.ts";
 import { canonicalIp, formatIp, parseIp } from "./ip.ts";
@@ -215,12 +215,13 @@ export class NodeGateway {
   }
 
   /** Why `to` is closed to the guest, asked with the address that is connected to next. */
-  #refusal(to: Endpoint): GatewayFailure | undefined {
+  #refusal(protocol: Protocol, to: Endpoint): GatewayFailure | undefined {
     const address = formatIp(to.ip);
     const since = performance.now() - NAME_MS;
     const known = [...(this.#names.get(address) ?? [])].filter(([, at]) => at > since).map(([name]) => name);
-    const own = this.#interfaces().some((mine) => mine.address === address);
-    const refused = refuses(this.#policy, to.ip, to.port, known, own);
+    // To connect to the unspecified address is to connect to this machine.
+    const own = to.ip.every((byte) => byte === 0) || this.#interfaces().some((mine) => mine.address === address);
+    const refused = refuses(this.#policy, protocol, to.ip, to.port, known, own);
     const limited =
       this.#tunnels.size + this.#flows.size >= this.#limits.connections || this.#bytes >= this.#limits.bytes;
     if (refused === undefined && !limited) return undefined;
@@ -230,7 +231,7 @@ export class NodeGateway {
 
   #connect(id: number, to: Endpoint): void {
     if (this.#tunnels.has(id)) return;
-    const refusal = this.#refusal(to);
+    const refusal = this.#refusal("tcp", to);
     if (refusal !== undefined) return this.#send({ kind: "failed", id, reason: refusal });
     // An address and not a name: what was checked is what is connected to.
     const socket = net.connect({ ...this.#route(to), allowHalfOpen: true });
@@ -328,7 +329,7 @@ export class NodeGateway {
     const key = `${guest} ${shown(to)}`;
     let flow = this.#flows.get(key);
     if (flow === undefined) {
-      if (this.#refusal(to) !== undefined) return;
+      if (this.#refusal("udp", to) !== undefined) return;
       const peer = this.#route(to);
       const socket = dgram.createSocket(net.isIPv4(peer.host) ? "udp4" : "udp6");
       const opened: Flow = { socket, target: shown(to), timer: this.#flowTimer(key), sent: 0, received: 0 };

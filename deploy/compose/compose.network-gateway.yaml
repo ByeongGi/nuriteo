@@ -7,6 +7,16 @@ services:
     environment:
       NURITEO_NETWORK_GATEWAY_ENABLED: "true"
       NURITEO_NETWORK_GATEWAY_ALLOW: ${NURITEO_NETWORK_GATEWAY_ALLOW:?set NURITEO_NETWORK_GATEWAY_ALLOW}
+      # Without a value Compose passes these on when they are set and leaves them out otherwise.
+      # Every setting Core has for the gateway belongs here: one that is missing is dropped silently.
+      NURITEO_NETWORK_GATEWAY_DENY:
+      NURITEO_NETWORK_GATEWAY_CONNECTIONS:
+      NURITEO_NETWORK_GATEWAY_HOURLY_MIB:
+    # Each connection takes a descriptor beside those of the database, storage and the browsers.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
   web:
     environment:
       NURITEO_NETWORK_GATEWAY_ENABLED: "true"

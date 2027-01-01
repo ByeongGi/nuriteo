@@ -35,7 +35,7 @@ use crate::identity::BrowserMethod;
 
 use super::ProjectId;
 use super::http_routes::{BrowserHeaders, map_error, parse_owner, parse_project_id, validation};
-use super::http_service::ProjectHttpService;
+use super::http_service::{ProjectHttpService, SessionUse};
 use room::{ConnectionId, MemberHandle, MemberIdentity, Room};
 pub(crate) use socket::Credentials;
 
@@ -194,7 +194,12 @@ async fn connect(
     let project_id = parse_project_id(&project_id, &request_id, REALTIME)?;
     let browser = BrowserHeaders::read(&headers, &request_id, REALTIME)?;
     let grant = service
-        .realtime_grant(browser.request(BrowserMethod::Get), owner, project_id)
+        .realtime_grant(
+            browser.request(BrowserMethod::Get),
+            SessionUse::Renew,
+            owner,
+            project_id,
+        )
         .await
         .map_err(|error| map_error(error, request_id.clone(), REALTIME))?;
     let upgrade = upgrade.map_err(|_| validation(&request_id, REALTIME, "upgrade"))?;
