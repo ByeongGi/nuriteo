@@ -1,9 +1,10 @@
 //! The exports of the WebAssembly build: one machine per memory, one hart per instance.
 //!
-//! The module imports its memory, which the host makes large enough for the module's own pages
-//! and the guest's address space after them, and grows as the program maps more ([`rv_resize`]). The process's first instance calls [`rv_init`] once with
-//! where that space is, lays the program out in it, fills the registers through the pointer
-//! [`rv_cpu`] returns, and then alternates [`rv_run`] with answering what it returned for.
+//! The module imports its memory, which the host makes large enough for the module's own pages,
+//! the two tables of what the program may do with each page, and the guest's address space after
+//! them, and grows as the program maps more. The process's first instance calls [`rv_init`] once
+//! with where these are, lays the program out in the space, fills the registers through the
+//! pointer [`rv_cpu`] returns, and then alternates [`rv_run`] with answering what it returned for.
 //!
 //! A guest thread is a second instance over the same memory, on a host thread of its own. It
 //! shares everything [`rv_init`] set up, so it calls only [`rv_run`], with registers the host
@@ -26,97 +27,36 @@ static mut MACHINE: Machine = Machine {
     tables: None,
 };
 
-/// Sets up the guest's address space: `size` zeroed bytes at offset `base` of the memory, with
-/// `base` a multiple of 8. Returns 1, or 0 when called a second time.
+/// Sets up the guest's address space at offset `base` of the memory, a multiple of 8. At `own`
+/// there is a byte for each of its [`crate::OWN_PAGES`] pages that says what the program may do
+/// with it ([`crate::access`]), and at `window` one for each of the [`crate::WINDOW_PAGES`] of
+/// the memory processes share. The host may change them whenever it likes; a page it gives any
+/// access to must be there. Returns 1, or 0 when called a second time.
 #[unsafe(no_mangle)]
-pub extern "C" fn rv_init(base: u32, size: u32) -> u32 {
+pub extern "C" fn rv_init(base: u32, own: u32, window: u32) -> u32 {
     // SAFETY: the host calls this once, from the process's first instance, before any thread exists.
     let machine = unsafe { &mut *addr_of_mut!(MACHINE) };
     if machine.memory.is_some() || !base.is_multiple_of(8) {
         return 0;
     }
-    // SAFETY: the host made the memory with these bytes for the guest alone.
-    machine.memory = Some(unsafe { Memory::new(base as *mut u8, u64::from(size)) });
+    // SAFETY: the host made the memory with these bytes for the guest and the two tables.
+    machine.memory =
+        Some(unsafe { Memory::new(base as *mut u8, own as *const u8, window as *const u8) });
     machine.tables = Some(Tables::new());
     1
 }
 
-/// Makes the guest's address space `size` bytes, which the host has just grown the memory for.
-/// Returns 1, or 0 before [`rv_init`].
-///
-/// # Safety
-///
-/// The memory must have `size` bytes after the `base` that [`rv_init`] was given, and `size`
-/// must be no less than it was.
+/// Whether the `len` bytes at guest address `addr`, at most a page of them, are shared memory
+/// the program may read, or with `write` may write: what translated code asks before
+/// [`rv_far_load`] and [`rv_far_store`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rv_resize(size: u32) -> u32 {
-    // SAFETY: after `rv_init` the memory is only read; what this sets is atomic.
-    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
-        return 0;
-    };
-    // SAFETY: the caller's contract.
-    unsafe { memory.resize(u64::from(size)) };
-    1
-}
-
-/// Where the bytes of address space are counted, or null before [`rv_init`]: a host thread reads
-/// it to learn that another one grew the memory.
-#[unsafe(no_mangle)]
-pub extern "C" fn rv_size() -> *const u64 {
-    // SAFETY: after `rv_init` the memory is only read.
-    let memory = unsafe { &*addr_of!(MACHINE.memory) };
-    memory.as_ref().map_or(core::ptr::null(), |memory| {
-        memory.size_cell().as_ptr().cast_const()
-    })
-}
-
-/// From now on the byte at `held` and those after it say which pages of the memory processes
-/// share this one was given, a bit for each. Returns 1, or 0 before [`rv_init`].
-///
-/// # Safety
-///
-/// `held` must point at a bit for every page of the window ([`crate::WINDOW_SIZE`] over 4096
-/// of them), which stay readable while the machine runs.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rv_window(held: *mut u8) -> u32 {
-    // SAFETY: after `rv_init` the memory is only read; what this sets is atomic.
-    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
-        return 0;
-    };
-    // SAFETY: the caller's contract.
-    unsafe { memory.share(held) };
-    1
-}
-
-/// From now on the byte at `guard` and those after it say which pages of the memory the program
-/// may not read, a bit for each: a load that discards its result faults there. Returns 1, or
-/// 0 before [`rv_init`].
-///
-/// # Safety
-///
-/// `guard` must point at a bit for every page of the memory, which stay readable while the
-/// machine runs.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rv_guard(guard: *mut u8) -> u32 {
-    // SAFETY: after `rv_init` the memory is only read; what this sets is atomic.
-    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
-        return 0;
-    };
-    // SAFETY: the caller's contract.
-    unsafe { memory.guard(guard) };
-    1
-}
-
-/// Whether the `len` bytes at guest address `addr` are shared memory the process was given:
-/// what translated code asks before [`rv_far_load`] and [`rv_far_store`].
-#[unsafe(no_mangle)]
-pub extern "C" fn rv_far_can(addr: u64, len: u32) -> u32 {
+pub extern "C" fn rv_far_can(addr: u64, len: u32, write: u32) -> u32 {
     // SAFETY: after `rv_init` the memory is only read.
     let memory = unsafe { &*addr_of!(MACHINE.memory) };
     u32::from(
         memory
             .as_ref()
-            .is_some_and(|memory| memory.shares(addr, u64::from(len))),
+            .is_some_and(|memory| memory.shares(addr, u64::from(len), write != 0)),
     )
 }
 

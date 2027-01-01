@@ -249,6 +249,23 @@ export function segmentAt(host: ElfHost, addr: number): { readonly id: number; r
   });
 }
 
+/**
+ * The file a shared mapping around `addr` goes back to: the addresses of the mapping, where in
+ * the file it starts, the descriptor, and where the copy of what was read is, or 0. Undefined
+ * when there is none the runner has a descriptor of.
+ */
+export function fileBehind(
+  host: ElfHost,
+  addr: number
+): { start: number; end: number; offset: number; fd: number; copy: number } | undefined {
+  return withTable(host, false, (entries) => {
+    const entry = entries.find((other) => addr >= other.addr && addr < other.addr + other.length && other.fd >= 0);
+    if (entry === undefined) return undefined;
+    const { addr: start, length, offset, fd, copy } = entry;
+    return { start, end: start + length, offset, fd, copy };
+  });
+}
+
 /** `msync`: writes back what changed in `[addr, addr + length)`. */
 export function syncShared(host: ElfHost, addr: number, length: number): void {
   const end = addr + pageUp(length);

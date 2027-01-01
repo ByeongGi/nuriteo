@@ -50,6 +50,7 @@ const WRITE: i64 = 2;
 const MAPS: i64 = 3;
 const NEW_REGS: i64 = 4;
 const UNTRACED: i64 = 8;
+const ALLOWED: i64 = 32;
 
 const WNOHANG: i64 = 1;
 const WUNTRACED: i64 = 2;
@@ -414,7 +415,8 @@ fn memory_is_read_and_written_by_the_runner() {
     assert!(rig.submit(first, &read).is_none());
     assert_eq!(rig.reply(other).expect("cut short").0, -514);
     assert_eq!(rig.take(other), (0, 1));
-    assert_eq!(rig.arrive(other, CHECK, 0, &regs(0)), Some(READ));
+    // Only a tracer reaches what the process itself may not use.
+    assert_eq!(rig.arrive(other, CHECK, 0, &regs(0)), Some(READ | ALLOWED));
     assert_eq!(rig.arrive(other, SERVED, 3, b"abc"), Some(UNTRACED));
     let (ret, out) = rig.reply(first).expect("answered");
     assert_eq!((ret, &out[..3]), (3, &b"abc"[..]));

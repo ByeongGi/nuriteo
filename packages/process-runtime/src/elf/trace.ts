@@ -12,6 +12,7 @@ import { writeCore } from "./core.ts";
 import { changedFiles } from "./files.ts";
 import { mapsOf, openMaps } from "./host.ts";
 import type { ElfHost } from "./host.ts";
+import { RIGHT } from "./rights.ts";
 import { PAGE } from "./space.ts";
 import { inWindow } from "./window.ts";
 
@@ -22,8 +23,8 @@ export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4 } as co
 const SERVED = 5;
 const DUMPED = 6;
 
-/** What the kernel answers: the low two bits, and the flags above them. */
-const NEXT = { mask: 3, read: 1, write: 2, maps: 3, registers: 4, untraced: 8, dump: 16 } as const;
+/** What the kernel answers: the low two bits, and the flags above them; `allowed` has a read or a write go by what the program may do itself. */
+const NEXT = { mask: 3, read: 1, write: 2, maps: 3, registers: 4, untraced: 8, dump: 16, allowed: 32 } as const;
 /** The reply: an address and a length, and then registers or the bytes to write. */
 const REPLY = { size: 4112, length: 8, data: 16 } as const;
 const REGISTERS = 528;
@@ -57,15 +58,17 @@ export class Tracing {
 
   /** The thread is at `point`; returns when it may go on, with the registers its tracer left. */
   at(point: number, value = 0): void {
-    const { machine } = this.#host;
+    const host = this.#host;
+    const { machine } = host;
     let answer = this.#tell(point, value, machine.state.slice(0, REGISTERS));
     for (;;) {
       const { next, addr, length, data } = answer;
       if ((next & NEXT.mask) === NEXT.read) {
-        const bytes = this.peek(addr, length);
+        const bytes = this.peek(addr, (next & NEXT.allowed) === 0 ? length : host.reach(addr, length, RIGHT.read));
         answer = this.#tell(SERVED, bytes.byteLength, bytes);
       } else if ((next & NEXT.mask) === NEXT.write) {
-        answer = this.#tell(SERVED, this.poke(addr, data.subarray(0, length)), new Uint8Array(0));
+        const most = (next & NEXT.allowed) === 0 ? length : host.reach(addr, length, RIGHT.write);
+        answer = this.#tell(SERVED, this.poke(addr, data.subarray(0, most)), new Uint8Array(0));
       } else if ((next & NEXT.mask) === NEXT.maps) {
         const lines = mapsOf(this.#host, addr === 1);
         answer = this.#tell(SERVED, lines.byteLength, lines);
@@ -95,10 +98,10 @@ export class Tracing {
     });
   }
 
-  /** The bytes at `addr`, up to the first page that is not mapped. */
+  /** The bytes at `addr`, up to the first page that is not mapped: having no access does not keep a tracer off. */
   peek(addr: number, length: number): Uint8Array {
     const bytes = new Uint8Array(length);
-    const done = this.#pages(addr, length, (at, size) => bytes.set(this.#held(at, size), at - addr));
+    const done = this.#pages(addr, length, (at, size) => bytes.set(this.#host.held(at, size), at - addr));
     return bytes.subarray(0, done);
   }
 
@@ -111,16 +114,10 @@ export class Tracing {
     const host = this.#host;
     changedFiles(host, addr, data.byteLength);
     return this.#pages(addr, data.byteLength, (at, size) => {
-      this.#held(at, size).set(data.subarray(at - addr, at - addr + size));
+      host.held(at, size).set(data.subarray(at - addr, at - addr + size));
       // After the bytes are there: a thread that looks between the two translates them once more.
       if (at < host.machine.size) host.space.changing(at, at + size);
     });
-  }
-
-  /** Mapped memory as it is, also where the program has no access: that does not keep a tracer off. */
-  #held(at: number, size: number): Uint8Array {
-    const { bytes, window } = this.#host;
-    return at < bytes.byteLength ? bytes.subarray(at, at + size) : (window.span(at, size) ?? new Uint8Array(size));
   }
 
   /** Runs `work` on the part of each page of a range that is mapped; how many bytes those are. */
@@ -194,7 +191,7 @@ export function ptrace(host: ElfHost): number {
       if (length % 8 !== 0) return -ERRNO.EINVAL;
       const given = Math.min(length, set.byteLength);
       host.put(at, set.subarray(0, given));
-      host.fields(host.ptr(3), IOVEC).setBigUint64(8, BigInt(given), true);
+      host.fields(host.ptr(3), IOVEC, RIGHT.write).setBigUint64(8, BigInt(given), true);
       return 0;
     }
     case REQUEST.getSyscallInfo: {
@@ -247,7 +244,7 @@ export function ownMemory(host: ElfHost, nr: number, detailed: boolean): number 
   const from = given < 0 ? host.invoke(NR.lseek, [fd, 0, SEEK.current]) : given;
   let done = 0;
   for (const { addr, length } of wanted) {
-    const span = host.span(addr, length);
+    const span = host.span(addr, length, writes ? RIGHT.read : RIGHT.write);
     const bytes = writes ? undefined : host.tracing.peek(from + done, length);
     if (bytes !== undefined) span.set(bytes);
     const moved = bytes?.byteLength ?? host.tracing.poke(from + done, span.slice());
@@ -286,13 +283,12 @@ export function processVm(host: ElfHost, writes: boolean): number {
   const own = pid === host.tid || pid === host.invoke(NR.getpid, []);
   const move = (at: number, addr: number, length: number): number => {
     if (own) {
-      if (!host.mapped(addr, length)) return -ERRNO.EFAULT;
       if (writes) host.put(addr, host.span(at, length).slice());
       else host.put(at, host.span(addr, length).slice());
       return length;
     }
     if (writes) return host.invoke(NR.process_vm_writev, [pid, addr, input(host.span(at, length)), length]);
-    host.span(at, length);
+    host.span(at, length, RIGHT.write);
     const out = { addr: at, length, written: "ret", unit: 1 } as const;
     return host.invoke(NR.process_vm_readv, [pid, addr, output(length), length], [out]);
   };
