@@ -5,6 +5,7 @@
 use std::cell::Cell;
 
 use crate::abi::Errno;
+use crate::vfs::NsKind;
 
 /// One number. Those from [`Setting::MsgMax`] on are an IPC namespace's own; the others are
 /// the system's.
@@ -36,6 +37,15 @@ pub(crate) enum Setting {
     /// The ports given to a socket that asks for none.
     PortFirst,
     PortLast,
+    /// The namespaces of each kind a user may have made that are still there.
+    MaxCgroupNs,
+    MaxIpcNs,
+    MaxMntNs,
+    MaxNetNs,
+    MaxPidNs,
+    MaxTimeNs,
+    MaxUserNs,
+    MaxUtsNs,
     /// Whether the name of a core gets the pid of its process when `core_pattern` has it not.
     CoreUsesPid,
     /// The longest message, the bytes of a new queue, and the most queues.
@@ -86,6 +96,15 @@ impl Setting {
             Self::Somaxconn => (4096, 0, INT),
             Self::PortFirst => (32_768, 1, 65_535),
             Self::PortLast => (60_999, 1, 65_535),
+            // Half the threads there may be, as Linux sets them at boot.
+            Self::MaxCgroupNs
+            | Self::MaxIpcNs
+            | Self::MaxMntNs
+            | Self::MaxNetNs
+            | Self::MaxPidNs
+            | Self::MaxTimeNs
+            | Self::MaxUserNs
+            | Self::MaxUtsNs => (16_384, 0, INT),
             Self::CoreUsesPid => (0, 0, INT),
             // The runners have room for a text of this many bytes.
             Self::MsgMax => (8192, 0, 8192),
@@ -100,6 +119,20 @@ impl Setting {
             Self::MqMessages | Self::MqMessagesDefault => (10, 1, 65_536),
             Self::MqSize | Self::MqSizeDefault => (8192, 128, 16 << 20),
             Self::MqQueues => (256, 0, INT),
+        }
+    }
+
+    /// The one that limits the namespaces of `kind`.
+    pub(crate) fn most_of(kind: NsKind) -> Self {
+        match kind.of() {
+            NsKind::Cgroup => Self::MaxCgroupNs,
+            NsKind::Ipc => Self::MaxIpcNs,
+            NsKind::Mnt => Self::MaxMntNs,
+            NsKind::Net => Self::MaxNetNs,
+            NsKind::Pid | NsKind::PidForChildren => Self::MaxPidNs,
+            NsKind::Time | NsKind::TimeForChildren => Self::MaxTimeNs,
+            NsKind::User => Self::MaxUserNs,
+            NsKind::Uts => Self::MaxUtsNs,
         }
     }
 
@@ -136,8 +169,14 @@ impl Setting {
 }
 
 /// The values of the settings that were changed.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Settings([Cell<Option<u64>>; COUNT]);
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self([const { Cell::new(None) }; COUNT])
+    }
+}
 
 impl Settings {
     pub(crate) fn get(&self, setting: Setting) -> u64 {

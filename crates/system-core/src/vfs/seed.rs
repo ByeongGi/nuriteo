@@ -28,7 +28,7 @@ impl std::fmt::Display for SeedError {
 impl std::error::Error for SeedError {}
 
 /// One entry of the boot tree, created in order.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Seed {
     Dir(&'static str, u32, Cred),
     Mount(&'static str, Fs, u32),
@@ -149,7 +149,7 @@ fn place(
 ) -> Result<(), Errno> {
     let (dir, name) = parent(vfs, seed.path())?;
     let existing = vfs.entry(dir, &name);
-    match (*seed, existing) {
+    match (seed.clone(), existing) {
         (Seed::Mount(_, fs, perm), Some(at)) if vfs.is_dir(at) => {
             vfs.mount(at, fs, perm, now, store);
         }
@@ -157,28 +157,28 @@ fn place(
         (Seed::Dir(..), Some(at)) if !vfs.is_dir(at) => return Err(Errno::ENOTDIR),
         (_, Some(_)) => {}
         (Seed::Dir(_, perm, cred), None) => {
-            vfs.create(dir, name, Kind::Dir, perm, cred, now)?;
+            vfs.create(dir, name, Kind::Dir, perm, &cred, now)?;
         }
         (Seed::File(_, perm, contents), None) => {
-            let file = vfs.create(dir, name, Kind::File, perm, Cred::ROOT, now)?;
+            let file = vfs.create(dir, name, Kind::File, perm, &Cred::ROOT, now)?;
             vfs.write(file, 0, contents, now)?;
         }
         (Seed::Symlink(_, target), None) => {
             let kind = Kind::Symlink(target.as_bytes().to_vec());
-            vfs.create(dir, name, kind, 0o777, Cred::ROOT, now)?;
+            vfs.create(dir, name, kind, 0o777, &Cred::ROOT, now)?;
         }
         // What says which loop device is free is root's to ask, as the devices are.
         (Seed::Device(_, major @ 10, minor), None) => {
             let kind = Kind::CharDev(DevNumber { major, minor });
-            vfs.create(dir, name, kind, 0o660, Cred::ROOT, now)?;
+            vfs.create(dir, name, kind, 0o660, &Cred::ROOT, now)?;
         }
         (Seed::Device(_, major, minor), None) => {
             let kind = Kind::CharDev(DevNumber { major, minor });
-            vfs.create(dir, name, kind, 0o666, Cred::ROOT, now)?;
+            vfs.create(dir, name, kind, 0o666, &Cred::ROOT, now)?;
         }
         (Seed::Block(_, major, minor), None) => {
             let kind = Kind::BlockDev(DevNumber { major, minor });
-            vfs.create(dir, name, kind, 0o660, Cred::ROOT, now)?;
+            vfs.create(dir, name, kind, 0o660, &Cred::ROOT, now)?;
         }
     }
     Ok(())

@@ -23,7 +23,9 @@ use crate::abi::{
 };
 use crate::file::FileKind;
 use crate::task::caps::cap;
+use crate::task::ns::IpcNs;
 use crate::task::settings::Setting;
+use crate::task::userns::{IdKind, UserNsRef};
 use crate::task::{Cred, Pid, TaskId};
 use crate::vfs::{Follow, InodeId, SysvIpc, Vnode};
 use crate::wait::WaitKey;
@@ -84,10 +86,12 @@ const SHMID_SIZE: usize = 112;
 const SEMBUF_SIZE: usize = 6;
 
 /// Who owns an object and who may use it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Perm {
-    /// The IPC namespace the object is in, by its inode number.
+    /// The IPC namespace the object is in, by its inode number, and the user namespace that
+    /// belongs to.
     ns: u64,
+    users: UserNsRef,
     key: i32,
     uid: u32,
     gid: u32,
@@ -97,9 +101,10 @@ struct Perm {
 }
 
 impl Perm {
-    fn new(ns: u64, key: i32, cred: Cred, flags: i32) -> Self {
+    fn new(ns: &IpcNs, key: i32, cred: &Cred, flags: i32) -> Self {
         Self {
-            ns,
+            ns: ns.ino,
+            users: ns.owner.clone(),
             key,
             uid: cred.uid,
             gid: cred.gid,
@@ -111,8 +116,8 @@ impl Perm {
 
     /// Whether `cred` has every bit of `want`: as the owner or the creator, else by group,
     /// else as anyone. Root has them all.
-    fn permits(&self, cred: Cred, want: u32) -> bool {
-        if cred.can(cap::IPC_OWNER) {
+    fn permits(&self, cred: &Cred, want: u32) -> bool {
+        if cred.can_in(&self.users, cap::IPC_OWNER) {
             return true;
         }
         let granted = if cred.uid == self.uid || cred.uid == self.cuid {
@@ -126,17 +131,18 @@ impl Perm {
     }
 
     /// Whether `cred` may change or remove the object.
-    fn owned_by(&self, cred: Cred) -> bool {
-        cred.can(cap::SYS_ADMIN) || cred.uid == self.uid || cred.uid == self.cuid
+    fn owned_by(&self, cred: &Cred) -> bool {
+        cred.can_in(&self.users, cap::SYS_ADMIN) || cred.uid == self.uid || cred.uid == self.cuid
     }
 
-    fn encode(&self, out: &mut [u8]) {
+    /// The `ipc64_perm`, for a reader in the user namespace `viewer`.
+    fn encode(&self, out: &mut [u8], viewer: &UserNsRef) {
         let fields = [
             self.key.cast_unsigned(),
-            self.uid,
-            self.gid,
-            self.cuid,
-            self.cgid,
+            viewer.uid(self.uid),
+            viewer.gid(self.gid),
+            viewer.uid(self.cuid),
+            viewer.gid(self.cgid),
             self.mode,
         ];
         for (index, field) in fields.iter().enumerate() {
@@ -144,8 +150,9 @@ impl Perm {
         }
     }
 
-    /// `IPC_SET`: the owner, the group and the mode of the `ipc64_perm` in `from`.
-    fn set(&mut self, from: &[u8]) {
+    /// `IPC_SET`: the owner, the group and the mode of the `ipc64_perm` in `from`,
+    /// by the names of `caller`.
+    fn set(&mut self, from: &[u8], caller: &UserNsRef) -> Result<(), Errno> {
         let field = |index: usize| {
             u32::from_le_bytes(
                 from[index * 4..index * 4 + 4]
@@ -153,9 +160,11 @@ impl Perm {
                     .expect("four bytes"),
             )
         };
-        self.uid = field(1);
-        self.gid = field(2);
+        let uid = caller.known(IdKind::User, field(1)).ok_or(Errno::EINVAL)?;
+        let gid = caller.known(IdKind::Group, field(2)).ok_or(Errno::EINVAL)?;
+        (self.uid, self.gid) = (uid, gid);
         self.mode = field(5) & 0o777 | self.mode & SHM_LOCKED;
+        Ok(())
     }
 }
 
@@ -371,7 +380,7 @@ fn find(
     found: Option<(i32, Perm)>,
     key: i32,
     flags: i32,
-    cred: Cred,
+    cred: &Cred,
 ) -> Result<Option<i32>, Errno> {
     let Some((id, perm)) = found.filter(|_| key != 0) else {
         return if key == 0 || flags & IPC_CREAT != 0 {
@@ -394,7 +403,7 @@ fn find(
 impl Cx<'_> {
     /// The IPC namespace of the calling thread, which the objects it sees are in.
     fn ipc_ns(&self) -> u64 {
-        self.me().ipc.ino
+        self.me().ns.ipc.ino
     }
 
     /// An IPC namespace that no thread is in and no file is open on ends: its queues and
@@ -433,7 +442,7 @@ impl Cx<'_> {
         for file in self.ipc.reap() {
             self.vfs.release(Vnode::Inode(file));
         }
-        self.vfs.mqueues.retain(|(of, _), _| *of != ns);
+        self.vfs.end_queues(ns);
     }
 
     fn seconds(&self) -> i64 {
@@ -458,8 +467,8 @@ impl Cx<'_> {
             .queues
             .iter()
             .find(|(_, queue)| queue.perm.key == a.key && queue.perm.ns == ns)
-            .map(|(id, queue)| (*id, queue.perm));
-        if let Some(id) = find(found, a.key, a.msgflg, cred)? {
+            .map(|(id, queue)| (*id, queue.perm.clone()));
+        if let Some(id) = find(found, a.key, a.msgflg, &cred)? {
             return Ok(i64::from(id));
         }
         let there = self.ipc.queues.values().filter(|queue| queue.perm.ns == ns);
@@ -472,7 +481,7 @@ impl Cx<'_> {
         self.ipc.queues.insert(
             id,
             Queue {
-                perm: Perm::new(ns, a.key, cred, a.msgflg),
+                perm: Perm::new(&self.me().ns.ipc, a.key, &cred, a.msgflg),
                 messages: VecDeque::new(),
                 bytes: 0,
                 limit,
@@ -498,7 +507,7 @@ impl Cx<'_> {
             .get_mut(&a.msqid)
             .filter(|found| found.perm.ns == ns)
             .ok_or(gone)?;
-        if !queue.perm.permits(cred, WRITE) {
+        if !queue.perm.permits(&cred, WRITE) {
             return Err(Errno::EACCES.into());
         }
         if queue.bytes + a.mtext.len() > queue.limit {
@@ -530,7 +539,7 @@ impl Cx<'_> {
             .get_mut(&a.msqid)
             .filter(|found| found.perm.ns == ns)
             .ok_or(gone)?;
-        if !queue.perm.permits(cred, READ) {
+        if !queue.perm.permits(&cred, READ) {
             return Err(Errno::EACCES.into());
         }
         // The first message, the first of a type, the first not of it, or the first of the
@@ -613,11 +622,11 @@ impl Cx<'_> {
             .ok_or(Errno::EINVAL)?;
         match a.cmd {
             IPC_STAT | MSG_STAT | MSG_STAT_ANY => {
-                if a.cmd != MSG_STAT_ANY && !queue.perm.permits(cred, READ) {
+                if a.cmd != MSG_STAT_ANY && !queue.perm.permits(&cred, READ) {
                     return Err(Errno::EACCES);
                 }
                 a.stat.fill(0);
-                queue.perm.encode(a.stat);
+                queue.perm.encode(a.stat, &cred.user_ns);
                 put(a.stat, PERM_SIZE, queue.sent);
                 put(a.stat, PERM_SIZE + 8, queue.received);
                 put(a.stat, PERM_SIZE + 16, queue.changed);
@@ -636,7 +645,7 @@ impl Cx<'_> {
                 if a.set.len() < MSQID_SIZE {
                     return Err(Errno::EFAULT);
                 }
-                if !queue.perm.owned_by(cred) {
+                if !queue.perm.owned_by(&cred) {
                     return Err(Errno::EPERM);
                 }
                 let limit = u64::from_le_bytes(
@@ -648,13 +657,13 @@ impl Cx<'_> {
                 if limit > most && !cred.can(cap::SYS_RESOURCE) {
                     return Err(Errno::EPERM);
                 }
-                queue.perm.set(a.set);
+                queue.perm.set(a.set, &cred.user_ns)?;
                 queue.limit = limit;
                 queue.changed = now;
                 self.woken.push(WaitKey::Ipc(a.msqid));
             }
             IPC_RMID => {
-                if !queue.perm.owned_by(cred) {
+                if !queue.perm.owned_by(&cred) {
                     return Err(Errno::EPERM);
                 }
                 self.ipc.queues.remove(&a.msqid);
@@ -670,8 +679,8 @@ impl Cx<'_> {
         let cred = self.cred();
         let asked = usize::try_from(a.nsems).map_err(|_| Errno::EINVAL)?;
         let found = self.ipc.set_keys.get(&(ns, a.key));
-        let found = found.map(|id| (*id, self.ipc.sets[id].perm));
-        if let Some(id) = find(found, a.key, a.semflg, cred)? {
+        let found = found.map(|id| (*id, self.ipc.sets[id].perm.clone()));
+        if let Some(id) = find(found, a.key, a.semflg, &cred)? {
             if asked > self.ipc.sets[&id].semaphores.len() {
                 return Err(Errno::EINVAL);
             }
@@ -688,7 +697,7 @@ impl Cx<'_> {
         }
         let now = self.seconds();
         let id = self.ipc.add_set(Set {
-            perm: Perm::new(ns, a.key, cred, a.semflg),
+            perm: Perm::new(&self.me().ns.ipc, a.key, &cred, a.semflg),
             semaphores: vec![Semaphore::default(); asked],
             operated: 0,
             changed: now,
@@ -746,7 +755,7 @@ impl Cx<'_> {
             return Err(Errno::EFBIG.into());
         }
         let alters = operations.iter().any(|(_, change, _)| *change != 0);
-        if !set.perm.permits(cred, if alters { WRITE } else { READ }) {
+        if !set.perm.permits(&cred, if alters { WRITE } else { READ }) {
             return Err(Errno::EACCES.into());
         }
         let mut values: Vec<i32> = set.semaphores.iter().map(|sem| sem.value).collect();
@@ -840,7 +849,8 @@ impl Cx<'_> {
             GETVAL | GETPID | GETNCNT | GETZCNT | GETALL | IPC_STAT | SEM_STAT
         );
         let writes = matches!(a.cmd, SETVAL | SETALL);
-        if (reads && !set.perm.permits(cred, READ)) || (writes && !set.perm.permits(cred, WRITE)) {
+        if (reads && !set.perm.permits(&cred, READ)) || (writes && !set.perm.permits(&cred, WRITE))
+        {
             return Err(Errno::EACCES);
         }
         let one = matches!(a.cmd, GETVAL | GETPID | GETNCNT | GETZCNT | SETVAL);
@@ -869,7 +879,7 @@ impl Cx<'_> {
             }
             IPC_STAT | SEM_STAT | SEM_STAT_ANY => {
                 a.out[..SEMID_SIZE].fill(0);
-                set.perm.encode(a.out);
+                set.perm.encode(a.out, &cred.user_ns);
                 put(a.out, PERM_SIZE, set.operated);
                 put(a.out, PERM_SIZE + 8, set.changed);
                 put(a.out, PERM_SIZE + 16, count(set.semaphores.len()));
@@ -911,14 +921,14 @@ impl Cx<'_> {
                 if a.set.len() < SEMID_SIZE {
                     return Err(Errno::EFAULT);
                 }
-                if !set.perm.owned_by(cred) {
+                if !set.perm.owned_by(&cred) {
                     return Err(Errno::EPERM);
                 }
-                set.perm.set(a.set);
+                set.perm.set(a.set, &cred.user_ns)?;
                 set.changed = now;
             }
             IPC_RMID => {
-                if !set.perm.owned_by(cred) {
+                if !set.perm.owned_by(&cred) {
                     return Err(Errno::EPERM);
                 }
                 self.ipc.remove_set(a.semid);
@@ -931,7 +941,7 @@ impl Cx<'_> {
 
     /// Makes an unnamed file on the file system of `/dev/shm`, held once: the memory of a
     /// shared memory segment or of a `memfd_create`.
-    pub(super) fn memory_file(&mut self, perm: u32, owner: Cred) -> Result<InodeId, Errno> {
+    pub(super) fn memory_file(&mut self, perm: u32, owner: &Cred) -> Result<InodeId, Errno> {
         let now = self.now();
         let mut hops = 0;
         let walker = self.walker();
@@ -954,8 +964,8 @@ impl Cx<'_> {
             .find(|(_, segment)| {
                 segment.perm.key == a.key && segment.perm.ns == ns && !segment.removed
             })
-            .map(|(id, segment)| (*id, segment.perm));
-        if let Some(id) = find(found, a.key, a.shmflg, cred)? {
+            .map(|(id, segment)| (*id, segment.perm.clone()));
+        if let Some(id) = find(found, a.key, a.shmflg, &cred)? {
             if size > self.ipc.segments[&id].size {
                 return Err(Errno::EINVAL);
             }
@@ -982,7 +992,7 @@ impl Cx<'_> {
             return Err(Errno::ENOSPC);
         }
         let now = self.now();
-        let file = self.memory_file(0o600, Cred::ROOT)?;
+        let file = self.memory_file(0o600, &Cred::ROOT)?;
         if let Err(errno) = self.vfs.truncate(file, size, now) {
             self.vfs.release(Vnode::Inode(file));
             return Err(errno);
@@ -992,7 +1002,7 @@ impl Cx<'_> {
         self.ipc.segments.insert(
             id,
             Segment {
-                perm: Perm::new(ns, a.key, cred, a.shmflg),
+                perm: Perm::new(&self.me().ns.ipc, a.key, &cred, a.shmflg),
                 size,
                 file,
                 attached: BTreeMap::new(),
@@ -1019,7 +1029,7 @@ impl Cx<'_> {
             .filter(|found| found.perm.ns == ns)
             .ok_or(Errno::EINVAL)?;
         let want = if read_only { READ } else { READ | WRITE };
-        if !segment.perm.permits(cred, want) {
+        if !segment.perm.permits(&cred, want) {
             return Err(Errno::EACCES);
         }
         let access = if read_only {
@@ -1097,11 +1107,11 @@ impl Cx<'_> {
             .ok_or(Errno::EINVAL)?;
         match a.cmd {
             IPC_STAT | SHM_STAT | SHM_STAT_ANY => {
-                if a.cmd != SHM_STAT_ANY && !segment.perm.permits(cred, READ) {
+                if a.cmd != SHM_STAT_ANY && !segment.perm.permits(&cred, READ) {
                     return Err(Errno::EACCES);
                 }
                 a.stat.fill(0);
-                segment.perm.encode(a.stat);
+                segment.perm.encode(a.stat, &cred.user_ns);
                 let attached: u32 = segment.attached.values().sum();
                 put(
                     a.stat,
@@ -1123,14 +1133,14 @@ impl Cx<'_> {
                 if a.set.len() < SHMID_SIZE {
                     return Err(Errno::EFAULT);
                 }
-                if !segment.perm.owned_by(cred) {
+                if !segment.perm.owned_by(&cred) {
                     return Err(Errno::EPERM);
                 }
-                segment.perm.set(a.set);
+                segment.perm.set(a.set, &cred.user_ns)?;
                 segment.changed = now;
             }
             IPC_RMID => {
-                if !segment.perm.owned_by(cred) {
+                if !segment.perm.owned_by(&cred) {
                     return Err(Errno::EPERM);
                 }
                 // Its key names nothing from now on; those attached keep it until they let go.
@@ -1141,7 +1151,7 @@ impl Cx<'_> {
             }
             // Memory is never paged out; the mark is there to be read.
             SHM_LOCK | SHM_UNLOCK => {
-                if !segment.perm.owned_by(cred) {
+                if !segment.perm.owned_by(&cred) {
                     return Err(Errno::EPERM);
                 }
                 segment.perm.mode &= !SHM_LOCKED;
@@ -1168,10 +1178,14 @@ impl Cx<'_> {
         }
         .to_string();
         let head = |id: i32, perm: &Perm| format!("{:>10} {id:>10}  {:>4o}", perm.key, perm.mode);
+        let users = &self.cred().user_ns;
         let owners = |perm: &Perm| {
             format!(
                 "{:>5} {:>5} {:>5} {:>5}",
-                perm.uid, perm.gid, perm.cuid, perm.cgid
+                users.uid(perm.uid),
+                users.gid(perm.gid),
+                users.uid(perm.cuid),
+                users.gid(perm.cgid)
             )
         };
         match of {

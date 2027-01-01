@@ -36,7 +36,7 @@ fn length(bytes: &[u8]) -> i64 {
 }
 
 fn fork(kernel: &mut Kernel, of: TaskId) -> TaskId {
-    let pid = raw(kernel, of, nr::NURITEO_FORK, &[0, 0]);
+    let pid = raw(kernel, of, nr::NURITEO_FORK, &[0, 0, 17]);
     TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")))
 }
 
@@ -465,13 +465,9 @@ fn a_child_is_made_in_namespaces_of_its_own() {
     const CLONE_NEWPID: i64 = 0x2000_0000;
     const CLONE_NEWNET: i64 = 0x4000_0000;
     let (mut kernel, user, root) = boot();
-    let fork = |kernel: &mut Kernel, of, flags| raw(kernel, of, nr::NURITEO_FORK, &[0, flags]);
+    let fork = |kernel: &mut Kernel, of, flags| raw(kernel, of, nr::NURITEO_FORK, &[0, flags, 17]);
     assert_eq!(fork(&mut kernel, user, CLONE_NEWUTS), errno(Errno::EPERM));
-    assert_eq!(
-        fork(&mut kernel, root, CLONE_NEWNET),
-        errno(Errno::EINVAL),
-        "there is one network"
-    );
+    assert_eq!(fork(&mut kernel, user, CLONE_NEWNET), errno(Errno::EPERM));
     let pid = fork(&mut kernel, root, CLONE_NEWPID | CLONE_NEWUTS);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
     assert_eq!(raw(&mut kernel, child, nr::GETPID, &[]), 1);

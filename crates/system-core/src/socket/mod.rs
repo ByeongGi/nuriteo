@@ -143,6 +143,7 @@ pub(crate) struct Options {
     pub(crate) reuseport: bool,
     pub(crate) keepalive: bool,
     pub(crate) broadcast: bool,
+    pub(crate) no_check: bool,
     pub(crate) oobinline: bool,
     pub(crate) passcred: bool,
     pub(crate) rcvbuf: u32,
@@ -173,6 +174,7 @@ impl Options {
             reuseport: false,
             keepalive: false,
             broadcast: false,
+            no_check: false,
             oobinline: false,
             passcred: false,
             rcvbuf: if tcp { TCP_RCVBUF } else { DEFAULT_BUF },
@@ -214,6 +216,8 @@ pub(crate) struct Socket {
     pub(crate) error: Option<Errno>,
     pub(crate) opts: Options,
     pub(crate) cred: Ucred,
+    /// The network namespace it was made in, where it stays.
+    pub(crate) ns: Rc<netif::NetNs>,
     pub(crate) peer_cred: Option<Ucred>,
     /// A path-bound Unix socket's inode, which keeps the binding findable.
     pub(crate) path_inode: Option<crate::vfs::InodeId>,
@@ -241,6 +245,7 @@ impl Socket {
         kind: Kind,
         protocol: u32,
         cred: Ucred,
+        ns: Rc<netif::NetNs>,
     ) -> Self {
         Self {
             queues: Queues::new(id),
@@ -257,6 +262,7 @@ impl Socket {
             error: None,
             opts: Options::new(domain, kind),
             cred,
+            ns,
             peer_cred: None,
             path_inode: None,
             relay_blocked: false,

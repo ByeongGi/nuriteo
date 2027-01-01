@@ -7,7 +7,7 @@
 use super::{Cx, Require, SysResult, count};
 use crate::abi::{DirFd, Errno, OpenFlags, at};
 use crate::task::caps::cap;
-use crate::vfs::{Follow, InodeId, MountId, Vnode};
+use crate::vfs::{Follow, InodeId, MountId, Vfs, Vnode};
 
 /// `FILEID_INO64_GEN`: a 64-bit inode number and a generation.
 const HANDLE_TYPE: i32 = 0x81;
@@ -62,8 +62,8 @@ impl Cx<'_> {
             _ => return Err(Errno::EOPNOTSUPP),
         };
         let within = self.filesystem(mount, node);
-        let mount = self.vfs.mount_entry(mount).dev.minor;
-        out[..4].copy_from_slice(&mount.cast_signed().to_le_bytes());
+        let mount = i32::try_from(Vfs::mount_number(mount)).expect("few mounts");
+        out[..4].copy_from_slice(&mount.to_le_bytes());
         out[4..8].copy_from_slice(&HANDLE_TYPE.to_le_bytes());
         out[8..16].copy_from_slice(&ino.to_le_bytes());
         out[16..].copy_from_slice(&within.to_le_bytes());

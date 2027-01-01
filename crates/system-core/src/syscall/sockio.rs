@@ -4,19 +4,23 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
-use super::socket::source_ip;
+use super::socket::relay_ip;
 use super::{CallResult, Cx, Stop, count};
 use crate::abi::{
     Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
 };
-use crate::file::{FdEntry, OpenFile};
-use crate::socket::addr::{SockAddr, canonical, family_of, is_loopback, parse_v4, parse_v6};
+use crate::file::{FdEntry, FileKind, OpenFile};
+use crate::socket::addr::{SockAddr, canonical, family_of, parse_v4, parse_v6};
 use crate::socket::conn::{self, v6};
 use crate::socket::net::{Proto, RELAY_BUFFER};
+use crate::socket::netif::{Named, NetNs, Route};
 use crate::socket::queue::Record;
 use crate::socket::{
     Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef,
 };
+use crate::task::Pid;
+use crate::task::caps::cap;
+use crate::task::ns::NsFile;
 use crate::wait::{Resume, WaitKey};
 
 /// `SCM_MAX_FD`: descriptors one message may carry.
@@ -310,10 +314,16 @@ impl Cx<'_> {
         if data.len() > limit {
             return Err(Errno::EMSGSIZE.into());
         }
-        let outside = !is_loopback(dest.ip());
-        if outside {
-            self.outside(sock, dest)?;
-        }
+        let from = Rc::clone(&sock.borrow().ns);
+        // `None` is the namespace of what is outside the kernel.
+        let (ns, route_source) = match from.route(canonical(dest).ip())? {
+            Route::Outside => {
+                self.outside(sock, dest)?;
+                (None, relay_ip(dest))
+            }
+            Route::Here(source) => (Some(from.ino), source),
+            Route::There(ns, source) => (Some(ns.ino), source),
+        };
         if flags & so::MSG_MORE != 0 {
             sock.borrow_mut().begun = Some((dest, data.to_vec()));
             return Ok(count(sent));
@@ -324,6 +334,7 @@ impl Cx<'_> {
                 Domain::Inet | Domain::Unix | Domain::Netlink => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             };
             let request = crate::socket::net::BindRequest {
+                ns: from.ino,
                 proto: Proto::Udp,
                 addr: SocketAddr::new(any, 0),
                 v6only,
@@ -345,17 +356,17 @@ impl Cx<'_> {
                 .and_then(SockAddr::inet)
                 .expect("bound above");
             let ip = if local.ip().is_unspecified() {
-                canonical(SocketAddr::new(source_ip(dest, domain), 0)).ip()
+                route_source
             } else {
                 local.ip()
             };
             SocketAddr::new(ip, local.port())
         };
-        if outside {
+        let Some(ns) = ns else {
             self.host.net_datagram(from.port(), canonical(dest), data);
             return Ok(count(sent));
-        }
-        let receiver = self.net.find(Proto::Udp, dest, |other| {
+        };
+        let receiver = self.net.find(ns, Proto::Udp, dest, |other| {
             other
                 .remote
                 .as_ref()
@@ -417,17 +428,45 @@ impl Cx<'_> {
         {
             return Err(Errno::ECONNREFUSED);
         }
-        let mut s = sock.borrow_mut();
-        let port = match s.local {
-            Some(SockAddr::Netlink { port, .. }) => port,
-            _ => self.pid.as_u32(),
+        let (ns, port) = {
+            let s = sock.borrow();
+            let port = match s.local {
+                Some(SockAddr::Netlink { port, .. }) => port,
+                _ => self.pid.as_u32(),
+            };
+            (Rc::clone(&s.ns), port)
         };
+        let able = self.cred().can_in(&ns.owner, cap::NET_ADMIN);
+        let find = |named| self.net_ns(named);
+        let answers = crate::socket::netif::answer(&ns, data, port, able, &find);
         let kernel = SockAddr::Netlink { port: 0, groups: 0 };
-        for answer in crate::socket::netif::answer(data, port) {
+        let mut s = sock.borrow_mut();
+        for answer in answers {
             s.rx.push(Record::new(answer, Some(kernel.clone()), Vec::new()));
         }
         s.queues.wake_readers(self.woken);
         Ok(count(data.len()))
+    }
+
+    /// The network namespace a request of a routing socket names, where the caller may put an
+    /// interface.
+    fn net_ns(&self, named: Named) -> Result<Rc<NetNs>, Errno> {
+        let ns = match named {
+            Named::Pid(pid) => {
+                let pid = Pid::new(self.pid_in(pid));
+                self.tasks.live(pid).ok_or(Errno::ESRCH)?;
+                Rc::clone(&self.tasks.spaces_of(pid).net)
+            }
+            Named::Fd(fd) => match &self.file(Fd::new(fd))?.kind {
+                FileKind::Ns(NsFile::Net(ns)) => Rc::clone(ns),
+                _ => return Err(Errno::EINVAL),
+            },
+        };
+        if self.cred().can_in(&ns.owner, cap::NET_ADMIN) {
+            Ok(ns)
+        } else {
+            Err(Errno::EPERM)
+        }
     }
 
     fn unix_dgram_send(
@@ -532,8 +571,8 @@ impl Cx<'_> {
         // Its pid as the sender knows it, which is how it goes to the receiver: one in
         // another PID namespace is not given the number it knows the sender by.
         if claimed.pid.cast_unsigned() != self.pid_out(own.pid)
-            || claimed.uid != own.uid
-            || claimed.gid != own.gid
+            || claimed.uid != self.uid_out(own.uid)
+            || claimed.gid != self.gid_out(own.gid)
         {
             return Err(Errno::EPERM);
         }

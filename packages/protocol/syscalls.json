@@ -432,7 +432,11 @@
       "FS_IOC_SETFLAGS": 1074292226,
       "FS_IOC_FSGETXATTR": 2149341215,
       "FS_IOC_FSSETXATTR": 1075599392,
-      "RNDGETENTCNT": 2147766784
+      "RNDGETENTCNT": 2147766784,
+      "NS_GET_USERNS": 46849,
+      "NS_GET_PARENT": 46850,
+      "NS_GET_NSTYPE": 46851,
+      "NS_GET_OWNER_UID": 46852
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -674,6 +678,7 @@
       "SO_RCVBUF": 8,
       "SO_KEEPALIVE": 9,
       "SO_OOBINLINE": 10,
+      "SO_NO_CHECK": 11,
       "SO_PRIORITY": 12,
       "SO_LINGER": 13,
       "SO_REUSEPORT": 15,
@@ -3186,6 +3191,16 @@
                 "fixed": 4
               },
               "written": "all"
+            },
+            "NS_GET_USERNS": null,
+            "NS_GET_PARENT": null,
+            "NS_GET_NSTYPE": null,
+            "NS_GET_OWNER_UID": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
             }
           }
         },
@@ -4713,7 +4728,7 @@
       "name": "unshare",
       "nr": 97,
       "status": "implemented",
-      "doc": "CLONE_NEWUTS, CLONE_NEWIPC, CLONE_NEWNS and CLONE_NEWPID, by a thread with CAP_SYS_ADMIN: a new UTS namespace has the names of the old, a new IPC namespace is empty, a new mount namespace is a copy of the mounts, and after CLONE_NEWPID (once, in a process of one thread) the children start in a new PID namespace, the first as its pid 1. The other namespaces are not made (EINVAL, as a kernel built without them). CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
+      "doc": "Every CLONE_NEW* flag. CLONE_NEWUSER takes no right and comes first; the others take CAP_SYS_ADMIN in the caller's user namespace. A new UTS namespace has the names of the old, an IPC namespace is empty, a mount namespace is a copy of the mounts, a network namespace has a loopback that is down, and a cgroup namespace has the caller's group as its root. After CLONE_NEWPID (once, in a process of one thread) and CLONE_NEWTIME the children start in the new one. CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
       "args": [
         {
           "name": "flags",
@@ -8078,7 +8093,7 @@
       "name": "setns",
       "nr": 268,
       "status": "implemented",
-      "doc": "fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN. Joining a UTS, an IPC or a mount namespace changes the names, the IPC objects and the mounts the caller sees; joining a PID namespace, which must be the caller's own or one below it, is where its children start. The others are the ones every thread is in",
+      "doc": "fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN over the namespace and where the caller is. Every kind can be joined: a user namespace by a process of one thread that is not in it already, a mount namespace with CAP_SYS_CHROOT, and a PID namespace, which must be the caller's own or one below it, as where its children start",
       "args": [
         {
           "name": "fd",
@@ -9188,7 +9203,7 @@
       "nr": 32772,
       "extension": true,
       "status": "implemented",
-      "doc": "fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. The CLONE_NEW flags among flags give the child namespaces of its own. Returns the child pid to the parent; the child's runner resumes the program itself",
+      "doc": "fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. flags are those of clone3 that the kernel carries out: the CLONE_NEW flags give the child namespaces of its own, CLONE_PARENT the parent of the caller, CLONE_CLEAR_SIGHAND default signal handlers, and CLONE_INTO_CGROUP the control group whose directory cgroup is open on. signal is what the parent is sent when the child ends, 0 for nothing. tids are the numbers the child gets, four bytes each, in its PID namespace and the ones above. Returns the child pid to the caller; the child's runner resumes the program itself",
       "args": [
         {
           "name": "token",
@@ -9197,8 +9212,32 @@
         },
         {
           "name": "flags",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "signal",
           "type": "uint",
           "dir": "in"
+        },
+        {
+          "name": "cgroup",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "tids",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "count"
+          }
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "tids"
         }
       ],
       "ret": "pid"
@@ -9328,7 +9367,7 @@
       "nr": 32778,
       "extension": true,
       "status": "implemented",
-      "doc": "the SIOCGIF requests of ioctl on a socket, whose argument is a struct ifreq read and written; here the interface is named by name, or for SIOCGIFNAME by index. SIOCGIFNAME, SIOCGIFFLAGS, SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFMTU, SIOCGIFHWADDR, SIOCGIFINDEX and SIOCGIFTXQLEN write the ifreq to out, and SIOCGIFCONF one ifreq for every interface with its IPv4 address. Returns the bytes written, which are whole ifreqs and as many as out holds. The interfaces are lo and eth0, the host's relay",
+      "doc": "the SIOCGIF and SIOCSIF requests of ioctl on a socket, whose argument is a struct ifreq read and written; here the interface is named by name, or for SIOCGIFNAME by index, which for a SIOCSIF request is the value to set: the flags, the MTU, the queue length, or the IPv4 address as it lies in memory. SIOCGIFNAME, SIOCGIFFLAGS, SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFMTU, SIOCGIFHWADDR, SIOCGIFINDEX and SIOCGIFTXQLEN write the ifreq to out, and SIOCGIFCONF one ifreq for every interface with its IPv4 address. Returns the bytes written, which are whole ifreqs and as many as out holds. The interfaces are those of the network namespace of the socket: in the one from boot lo and eth0, the host's relay",
       "args": [
         {
           "name": "fd",

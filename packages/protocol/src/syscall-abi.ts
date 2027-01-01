@@ -713,7 +713,11 @@ export const SYSCALL_FLAGS = Object.freeze({
     "FS_IOC_SETFLAGS": 1074292226,
     "FS_IOC_FSGETXATTR": 2149341215,
     "FS_IOC_FSSETXATTR": 1075599392,
-    "RNDGETENTCNT": 2147766784
+    "RNDGETENTCNT": 2147766784,
+    "NS_GET_USERNS": 46849,
+    "NS_GET_PARENT": 46850,
+    "NS_GET_NSTYPE": 46851,
+    "NS_GET_OWNER_UID": 46852
   }),
   "magic": Object.freeze({
     "TMPFS_MAGIC": 16914836,
@@ -955,6 +959,7 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SO_RCVBUF": 8,
     "SO_KEEPALIVE": 9,
     "SO_OOBINLINE": 10,
+    "SO_NO_CHECK": 11,
     "SO_PRIORITY": 12,
     "SO_LINGER": 13,
     "SO_REUSEPORT": 15,

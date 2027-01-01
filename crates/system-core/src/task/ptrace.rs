@@ -1112,9 +1112,9 @@ impl Sys<'_> {
         };
         process.tasks.iter().any(|task| {
             self.tasks.trace.tracee(*task).is_some_and(|tracee| {
-                self.tasks
-                    .get(tracee.tracer)
-                    .is_none_or(|tracer| !tracer.cred.can(cap::SYS_PTRACE))
+                self.tasks.get(tracee.tracer).is_none_or(|tracer| {
+                    !tracer.cred.can_in(&process.cred.user_ns, cap::SYS_PTRACE)
+                })
             })
         })
     }

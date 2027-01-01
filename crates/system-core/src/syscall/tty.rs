@@ -35,7 +35,7 @@ impl Cx<'_> {
                 let slave = self.new_file_id();
                 let now = self.now();
                 self.vfs
-                    .new_pty(self.fs_cred(), now, |index, inode| {
+                    .new_pty(&self.fs_cred(), now, |index, inode| {
                         Pty::new(index, master, slave, inode)
                     })
                     .map(|pty| FileKind::PtyMaster(pty, node))
@@ -412,6 +412,10 @@ impl Cx<'_> {
             | IoctlRequest::LoopConfigure(_)
             | IoctlRequest::LoopCtlGetFree
             | IoctlRequest::Blkroget(_)
+            | IoctlRequest::NsGetUserns
+            | IoctlRequest::NsGetParent
+            | IoctlRequest::NsGetNstype
+            | IoctlRequest::NsGetOwnerUid(_)
             | IoctlRequest::Blkgetsize(_)
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)

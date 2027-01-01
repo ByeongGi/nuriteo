@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use super::{Cx, SysResult};
 use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
 use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
-use crate::socket::netif::{INTERFACES, RELAY_INDEX};
+use crate::socket::netif::{NetNs, RELAY_INDEX};
 use crate::socket::{Domain, Kind, Link, MAX_BUF, Phase, Socket};
 use crate::task::caps::cap;
 
@@ -76,7 +76,7 @@ impl Cx<'_> {
         value: &[u8],
     ) -> SysResult {
         let (_, sock) = self.socket_of(fd)?;
-        let able = self.cred().can(cap::NET_ADMIN);
+        let able = self.cred().can_in(&sock.borrow().ns.owner, cap::NET_ADMIN);
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
         match level(level_raw) {
@@ -157,6 +157,8 @@ impl Cx<'_> {
                     }
                     so::SO_PRIORITY if !(0..=6).contains(&value) => return Err(Errno::EPERM),
                     so::SO_PRIORITY => opts.priority = value.cast_unsigned(),
+                    // Nothing here has a checksum to leave out.
+                    so::SO_NO_CHECK => opts.no_check = on,
                     _ => return Err(Errno::ENOPROTOOPT),
                 }
                 Ok(0)
@@ -248,8 +250,8 @@ impl Cx<'_> {
                     let mut bytes = vec![0; Ucred::SIZE];
                     Ucred {
                         pid: cred.map_or(0, |cred| self.pid_out(cred.pid).cast_signed()),
-                        uid: cred.map_or(NO_ID, |cred| cred.uid),
-                        gid: cred.map_or(NO_ID, |cred| cred.gid),
+                        uid: cred.map_or(NO_ID, |cred| self.uid_out(cred.uid)),
+                        gid: cred.map_or(NO_ID, |cred| self.gid_out(cred.gid)),
                     }
                     .encode(&mut bytes);
                     bytes
@@ -275,6 +277,7 @@ impl Cx<'_> {
                         so::SO_RCVLOWAT => s.opts.rcvlowat,
                         so::SO_SNDLOWAT => 1,
                         so::SO_PRIORITY => s.opts.priority,
+                        so::SO_NO_CHECK => u32::from(s.opts.no_check),
                         _ => return Err(Errno::ENOPROTOOPT),
                     };
                     value.to_le_bytes().to_vec()
@@ -343,7 +346,7 @@ fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<R
         | (Level::Ipv6, so::IPV6_DROP_MEMBERSHIP) => false,
         _ => return None,
     };
-    let (index, group) = match group_asked(name, v6, value) {
+    let (index, group) = match group_asked(&s.ns, name, v6, value) {
         Ok(asked) => asked,
         Err(errno) => return Some(Err(errno)),
     };
@@ -364,7 +367,8 @@ fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<R
 }
 
 /// The interface and the group an option names.
-fn group_asked(name: u32, v6: bool, value: &[u8]) -> Result<(u32, IpAddr), Errno> {
+fn group_asked(ns: &NetNs, name: u32, v6: bool, value: &[u8]) -> Result<(u32, IpAddr), Errno> {
+    let interfaces = ns.interfaces();
     let word = |at: usize| {
         let bytes = value.get(at..at + 4).ok_or(Errno::EINVAL)?;
         Ok(u32::from_le_bytes(bytes.try_into().expect("4 bytes")))
@@ -404,7 +408,10 @@ fn group_asked(name: u32, v6: bool, value: &[u8]) -> Result<(u32, IpAddr), Errno
         _ => {
             let index = if value.len() >= 12 { word(8)? } else { 0 };
             let address = v4_at(4)?;
-            let by_address = INTERFACES.iter().find(|known| known.v4 == address);
+            let by_address = interfaces.iter().find(|known| {
+                let own = |own: &crate::socket::netif::Address| own.ip == IpAddr::V4(address);
+                known.addresses.iter().any(own)
+            });
             let index = match (index, by_address) {
                 (0, Some(known)) => known.index,
                 (0, None) if !address.is_unspecified() => return Err(Errno::ENODEV),
@@ -416,9 +423,13 @@ fn group_asked(name: u32, v6: bool, value: &[u8]) -> Result<(u32, IpAddr), Errno
     if !group.is_multicast() {
         return Err(Errno::EINVAL);
     }
-    // No interface named is the one that leads outside.
-    let index = if index == 0 { RELAY_INDEX } else { index };
-    if !INTERFACES.iter().any(|known| known.index == index) {
+    // No interface named is the one that leads outside, or what a namespace has last.
+    let index = match index {
+        0 if ns.is_boot() => RELAY_INDEX,
+        0 => interfaces.last().map_or(0, |last| last.index),
+        index => index,
+    };
+    if !interfaces.iter().any(|known| known.index == index) {
         return Err(Errno::ENODEV);
     }
     Ok((index, group))

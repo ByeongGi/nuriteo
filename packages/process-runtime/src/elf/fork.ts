@@ -23,7 +23,19 @@ const CHUNK = 1 << 19;
 const EVERY_SIGNAL = (1n << 64n) - 1n;
 const WORDS_PER_PAGE = PAGE / 4;
 
-/** What `clone` asked for the child: its flags, and the stack, thread pointer and tid address it gave. */
+/**
+ * What the kernel is asked for the child: the flags of `clone3`, without the exit signal that
+ * is apart; the descriptor of the control group it starts in, or -1; and the numbers it gets in
+ * its PID namespace and those above, four bytes each.
+ */
+export type ChildAsked = {
+  readonly flags: number;
+  readonly signal: number;
+  readonly cgroup: number;
+  readonly tids: Uint8Array;
+};
+
+/** What the child's runner applies: the flags, and the stack, thread pointer and tid address `clone` gave. */
 export type Cloned = { readonly flags: number; readonly stack: number; readonly tls: number; readonly ctid: number };
 
 /** The descriptors of the pipe as one token, and back. */
@@ -91,7 +103,7 @@ const MARKS = PAGE - 1;
  * pid, or a negative errno. Every signal is blocked while the state is on its way, so no handler
  * runs between the two halves; the child restores the mask from what it reads.
  */
-export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
+export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): number {
   const { machine, space } = host;
   const [read, write] = sys.pipe2(O.O_CLOEXEC);
   const token = tokenOf(read, write);
@@ -104,7 +116,7 @@ export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
   const hadPipeSignal = (sys.rt_sigpending() & (1n << BigInt(SIG.SIGPIPE - 1))) !== 0n;
   let pid: number;
   try {
-    pid = sys.nuriteo_fork(token, cloned.flags);
+    pid = sys.nuriteo_fork(token, cloned.flags, cloned.signal, cloned.cgroup, cloned.tids);
   } catch (error) {
     sys.close(read);
     sys.close(write);

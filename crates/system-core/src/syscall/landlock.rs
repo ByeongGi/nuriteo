@@ -130,7 +130,7 @@ impl Cx<'_> {
 
     pub(super) fn landlock_restrict_self(&mut self, ruleset: Fd, flags: u32) -> SysResult {
         let cred = self.cred();
-        if !cred.caps.no_new_privs && !cred.can(cap::SYS_ADMIN) {
+        if !cred.caps.no_new_privs && !cred.can_here(cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
         }
         if flags != 0 {

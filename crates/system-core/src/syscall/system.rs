@@ -1,6 +1,9 @@
 //! Handlers for system-wide facts: identity, memory, randomness, and clocks.
 
+use std::rc::Rc;
+
 use super::{Cx, SysResult, count};
+use crate::abi::clock;
 use crate::abi::signal as sig;
 use crate::abi::{ClockId, Errno, Gid, Sysinfo, Timespec, Timeval, Timezone, Tms, Utsname};
 use crate::identity;
@@ -8,8 +11,9 @@ use crate::task::caps::cap;
 use crate::task::control::Target;
 use crate::task::settings::{Setting, numbers};
 use crate::task::signal::{Signal, info};
+use crate::task::userns::{IdKind, UserNsRef};
 use crate::task::{Pid, TaskId, coredump};
-use crate::time::ticks;
+use crate::time::{add, ticks};
 use crate::vfs::Change;
 
 /// Resolution of the high-resolution clocks.
@@ -45,7 +49,7 @@ fn uts_bytes(name: &[u8]) -> [u8; 65] {
 
 impl Cx<'_> {
     pub(super) fn uname(&mut self, out: &mut [u8]) -> SysResult {
-        let names = self.me().uts.names.borrow();
+        let names = self.me().ns.uts.names.borrow();
         Utsname {
             sysname: uts_field(identity::SYSNAME),
             nodename: uts_bytes(&names[0]),
@@ -61,13 +65,13 @@ impl Cx<'_> {
     /// `sethostname` (`which` 0) and `setdomainname` (1): the names of the UTS namespace the
     /// thread is in.
     pub(super) fn set_name(&mut self, which: usize, name: &[u8]) -> SysResult {
-        if !self.cred().can(cap::SYS_ADMIN) {
+        if !self.cred().can_in(&self.me().ns.uts.owner, cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
         }
         if name.len() > NAME_MAX {
             return Err(Errno::EINVAL);
         }
-        self.me().uts.names.borrow_mut()[which] = name.to_vec();
+        self.me().ns.uts.names.borrow_mut()[which] = name.to_vec();
         Ok(0)
     }
 
@@ -88,7 +92,7 @@ impl Cx<'_> {
                 }
                 for (setting, value) in accepted {
                     if setting.of_ipc() {
-                        self.me().ipc.settings.set(setting, value);
+                        self.me().ns.ipc.settings.set(setting, value);
                     } else {
                         self.tasks.settings.set(setting, value);
                     }
@@ -98,7 +102,7 @@ impl Cx<'_> {
                 let name = data.split(|byte| matches!(byte, b'\n' | 0)).next();
                 let name = name.unwrap_or_default();
                 let name = &name[..name.len().min(NAME_MAX)];
-                self.me().uts.names.borrow_mut()[which] = name.to_vec();
+                self.me().ns.uts.names.borrow_mut()[which] = name.to_vec();
             }
             Change::CoreFilter(pid) => {
                 let filter = coredump::filter(data)?;
@@ -116,6 +120,79 @@ impl Cx<'_> {
                 let viewer = std::rc::Rc::clone(&self.proc().pid_ns);
                 self.tasks.set_last_id(&viewer, last);
             }
+            Change::IdMap(pid, kind) => {
+                let ns = self.user_ns_of(pid)?;
+                let cred = self.cred();
+                if !cred.can_in(&ns, cap::SYS_ADMIN) {
+                    return Err(Errno::EPERM);
+                }
+                let set_id = match kind {
+                    IdKind::User => cap::SETUID,
+                    IdKind::Group => cap::SETGID,
+                };
+                let parent = ns.parent().ok_or(Errno::EPERM)?;
+                let able = cred.can_in(parent, set_id);
+                let writer = (cred.uid, cred.gid);
+                ns.write_map(kind, data, writer, &cred.user_ns, able)?;
+            }
+            Change::Setgroups(pid) => {
+                let ns = self.user_ns_of(pid)?;
+                if !self.cred().can_in(&ns, cap::SYS_ADMIN) {
+                    return Err(Errno::EPERM);
+                }
+                ns.set_setgroups(data)?;
+            }
+            Change::Clocks(pid) => self.set_clocks(pid, data)?,
+        }
+        Ok(())
+    }
+
+    fn user_ns_of(&self, pid: Pid) -> Result<UserNsRef, Errno> {
+        let process = self.tasks.live(pid).ok_or(Errno::ESRCH)?;
+        Ok(process.cred.user_ns.clone())
+    }
+
+    /// A write to `/proc/<pid>/timens_offsets`: lines of a clock, by name or number, and the
+    /// seconds and nanoseconds it is ahead. Once a process is in the namespace the clocks stay.
+    fn set_clocks(&self, pid: Pid, data: &[u8]) -> Result<(), Errno> {
+        self.tasks.live(pid).ok_or(Errno::ESRCH)?;
+        let ns = Rc::clone(&self.tasks.spaces_of(pid).time_children);
+        let text = std::str::from_utf8(data).map_err(|_| Errno::EINVAL)?;
+        let mut asked = Vec::new();
+        for line in text.trim_end_matches('\n').split('\n') {
+            let fields: Vec<&str> = line.split_ascii_whitespace().collect();
+            let [clock, seconds, nanos] = fields[..] else {
+                return Err(Errno::EINVAL);
+            };
+            let clock = match clock {
+                "monotonic" | "1" => &ns.monotonic,
+                "boottime" | "7" => &ns.boottime,
+                _ => return Err(Errno::EINVAL),
+            };
+            let by = Timespec {
+                tv_sec: seconds.parse().map_err(|_| Errno::EINVAL)?,
+                tv_nsec: nanos.parse().map_err(|_| Errno::EINVAL)?,
+            };
+            if !(0..1_000_000_000).contains(&by.tv_nsec) {
+                return Err(Errno::EINVAL);
+            }
+            asked.push((clock, by));
+        }
+        if !self.cred().can_in(&ns.owner, cap::SYS_TIME) {
+            return Err(Errno::EPERM);
+        }
+        // Neither clock may be before zero, or so far ahead that it ends.
+        let now = self.host.monotonic().tv_sec;
+        for (_, by) in &asked {
+            if !(0..=i64::MAX / 2_000_000_000).contains(&now.saturating_add(by.tv_sec)) {
+                return Err(Errno::ERANGE);
+            }
+        }
+        if ns.entered.get() {
+            return Err(Errno::EACCES);
+        }
+        for (clock, by) in asked {
+            clock.set(by);
         }
         Ok(())
     }
@@ -231,7 +308,7 @@ impl Cx<'_> {
         const HALT: u32 = 0xcdef_0123;
         const POWER_OFF: u32 = 0x4321_fedc;
         const RESTART2: u32 = 0xa1b2_c3d4;
-        if !self.cred().can(cap::SYS_BOOT) {
+        if !self.cred().can_in(&self.proc().pid_ns.owner, cap::SYS_BOOT) {
             return Err(Errno::EPERM);
         }
         if magic != MAGIC || !MAGIC2.contains(&magic2) {
@@ -279,7 +356,8 @@ impl Cx<'_> {
 
     pub(super) fn sysinfo(&mut self, out: &mut [u8]) -> SysResult {
         let info = self.system_info();
-        let uptime = info.uptime.tv_sec + i64::from(info.uptime.tv_nsec != 0);
+        let up = add(info.uptime, self.ahead(ClockId::Boottime));
+        let uptime = up.tv_sec + i64::from(up.tv_nsec != 0);
         Sysinfo {
             uptime,
             loads: info.load.map(crate::vfs::fixed_load),
@@ -304,13 +382,34 @@ impl Cx<'_> {
         Ok(count(buf.len()))
     }
 
+    /// How far the caller's time namespace has the clock ahead of the machine's.
+    pub(super) fn ahead(&self, clock: ClockId) -> Timespec {
+        let ns = &self.me().ns.time;
+        match clock {
+            ClockId::Boottime => ns.boottime.get(),
+            ClockId::Monotonic | ClockId::MonotonicRaw | ClockId::MonotonicCoarse => {
+                ns.monotonic.get()
+            }
+            _ => Timespec::default(),
+        }
+    }
+
+    /// [`Cx::ahead`] of the clock with the number `clock`, for a time on it.
+    pub(super) fn ahead_of(&self, clock: i32) -> Timespec {
+        match clock.cast_unsigned() {
+            clock::CLOCK_MONOTONIC => self.ahead(ClockId::Monotonic),
+            clock::CLOCK_BOOTTIME | clock::CLOCK_BOOTTIME_ALARM => self.ahead(ClockId::Boottime),
+            _ => Timespec::default(),
+        }
+    }
+
     fn clock(&self, clock: ClockId) -> Timespec {
         match clock {
             ClockId::Realtime | ClockId::RealtimeCoarse | ClockId::Tai => self.now(),
             ClockId::Monotonic
             | ClockId::MonotonicRaw
             | ClockId::MonotonicCoarse
-            | ClockId::Boottime => self.host.monotonic(),
+            | ClockId::Boottime => add(self.host.monotonic(), self.ahead(clock)),
             ClockId::ProcessCputime => self.tasks.cpu_time(self.proc(), self.host.monotonic()),
             ClockId::ThreadCputime => self.me().cpu.used(self.host.monotonic()),
         }
@@ -334,7 +433,10 @@ impl Cx<'_> {
     }
 
     pub(super) fn getgroups(&mut self, size: i32, list: &mut [u8]) -> SysResult {
-        getgroups(self.cred().groups.as_slice(), size, list)
+        let cred = self.cred();
+        let groups = cred.groups.as_slice().iter();
+        let groups: Vec<u32> = groups.map(|gid| self.gid_out(*gid)).collect();
+        getgroups(&groups, size, list)
     }
 
     pub(super) fn clock_gettime(&mut self, clock: ClockId, out: &mut [u8]) -> SysResult {

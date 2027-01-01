@@ -11,8 +11,9 @@ use crate::abi::{Errno, MountArgs};
 use crate::file::Device;
 use crate::file::FileKind;
 use crate::task::caps::cap;
+use crate::task::userns::UserNsRef;
 use crate::vfs::loopdev::Image;
-use crate::vfs::{FileType, Follow, Fs, Vfs, Vnode};
+use crate::vfs::{FileType, Follow, Fs, NsKind, Vfs, Vnode};
 
 const MS_RDONLY: i64 = 1;
 /// `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV` and `MS_NOEXEC`, which have the values of their `ST_*`.
@@ -68,7 +69,7 @@ fn options(data: &[u8]) -> Result<Options, Errno> {
 
 impl Cx<'_> {
     pub(super) fn mount(&mut self, a: &MountArgs<'_>) -> SysResult {
-        if !self.cred().can(cap::SYS_ADMIN) {
+        if !self.cred().can_in(&self.proc().mnt.owner, cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
         }
         let flags = if a.flags & MS_MGC_MASK == MS_MGC_VAL {
@@ -93,6 +94,21 @@ impl Cx<'_> {
             if kept & MS_RDONLY != 0 && was & MS_RDONLY == 0 && self.written_to(target) {
                 return Err(Errno::EBUSY);
             }
+            // What came from a namespace above is not loosened: the filesystem is not the
+            // caller's, and the flags of its mount stay.
+            if self.vfs.mount_entry(mount).foreign
+                && (flags & MS_BIND == 0 || was & MS_KEPT & !kept != 0)
+            {
+                return Err(Errno::EPERM);
+            }
+            // `/proc` and `/sys` are one mount wherever they are, so their flags are those of the
+            // namespace from boot: another has them as they are.
+            if matches!(target, Vnode::Proc(_))
+                && self.proc().mnt.ino != NsKind::Mnt.boot_ino()
+                && was & MS_KEPT != kept & MS_KEPT
+            {
+                return Err(Errno::EPERM);
+            }
             // An image is read and not written, whatever is asked.
             if matches!(self.vfs.mount_entry(mount).fs, Fs::Ext(_)) && kept & MS_RDONLY == 0 {
                 return Err(Errno::EROFS);
@@ -107,6 +123,7 @@ impl Cx<'_> {
             return Err(Errno::ENOTDIR);
         }
         let fstype = a.fstype.as_ref().map_or(&b""[..], |name| name.as_bytes());
+        self.may_mount(fstype)?;
         match fstype {
             b"tmpfs" | b"ramfs" => {}
             b"ext2" => return self.mount_image(a, target, "ext2", kept),
@@ -115,10 +132,8 @@ impl Cx<'_> {
             // The tree of control groups is in `/sys` from boot: mounting it there is done,
             // and there is no other place for it.
             b"cgroup2" => {
-                let tree = crate::vfs::ProcNode::Cgroup(
-                    crate::task::cgroup::ROOT,
-                    crate::vfs::CgFile::Dir,
-                );
+                let tree =
+                    crate::vfs::ProcNode::Cgroup(self.me().ns.cgroup.root, crate::vfs::CgFile::Dir);
                 return if target == Vnode::Proc(tree) {
                     Ok(0)
                 } else {
@@ -127,7 +142,7 @@ impl Cx<'_> {
             }
             // There is one of each, and it is mounted here too: what Linux does for these,
             // but for a devpts, which is a new one there.
-            b"proc" | b"sysfs" | b"devtmpfs" | b"devpts" => {
+            b"proc" | b"sysfs" | b"mqueue" | b"devtmpfs" | b"devpts" => {
                 // On the `/proc` or `/sys` there is, a second is what is there already: it
                 // shows each reader the processes of its own PID namespace as it is, which is
                 // what `unshare --mount-proc` mounts one for.
@@ -145,6 +160,10 @@ impl Cx<'_> {
                 match fstype {
                     b"proc" => self.vfs.mount_also(Fs::Proc, at),
                     b"sysfs" => self.vfs.mount_also(Fs::Sysfs, at),
+                    b"mqueue" => {
+                        let ns = self.me().ns.ipc.ino;
+                        self.vfs.mount_queues(ns, at);
+                    }
                     b"devtmpfs" => drop(self.vfs.bind(dev, at)),
                     _ => drop(self.vfs.bind(pts.ok_or(Errno::ENODEV)?, at)),
                 }
@@ -154,11 +173,32 @@ impl Cx<'_> {
         }
         let found = options(a.data.as_ref().map_or(&b""[..], |data| data.as_bytes()))?;
         let at = Vfs::stored(target).map_err(|_| Errno::EBUSY)?;
+        let (uid, gid) = (self.uid_in(found.uid)?, self.gid_in(found.gid)?);
         let cred = self.cred();
-        let owner = (found.uid.unwrap_or(cred.uid), found.gid.unwrap_or(cred.gid));
+        let owner = (uid.unwrap_or(cred.uid), gid.unwrap_or(cred.gid));
         let now = self.now();
         self.vfs.mount_tmpfs(at, found.perm, owner, kept, now);
         Ok(0)
+    }
+
+    /// Whether the caller may mount a filesystem of the type `fstype`, besides having the
+    /// right to change what is mounted: one that shows a namespace takes the right over that
+    /// one, and one that reads what it is given, as an image, over the machine.
+    fn may_mount(&self, fstype: &[u8]) -> Result<(), Errno> {
+        let spaces = &self.me().ns;
+        let of = match fstype {
+            b"proc" => self.proc().pid_ns.owner.clone(),
+            b"sysfs" => spaces.net.owner.clone(),
+            b"cgroup2" => spaces.cgroup.owner.clone(),
+            b"mqueue" => spaces.ipc.owner.clone(),
+            b"ext2" | b"ext3" | b"ext4" | b"devtmpfs" => UserNsRef::BOOT,
+            _ => return Ok(()),
+        };
+        if self.cred().can_in(&of, cap::SYS_ADMIN) {
+            Ok(())
+        } else {
+            Err(Errno::EPERM)
+        }
     }
 
     /// Mounts the ext2, ext3 or ext4 filesystem in the file `source` on `target`, read-only.
@@ -216,14 +256,14 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `MS_BIND`: the directory `source` is mounted on `target` too, with `MS_REC` and what is
+    /// `MS_BIND`: the directory or file `source` is mounted on `target` too, with `MS_REC` and what is
     /// mounted under it. `MS_MOVE`: the mount at `source` goes to `target`.
     fn mount_again(&mut self, a: &MountArgs<'_>, target: Vnode, flags: i64) -> SysResult {
         let source = a.source.as_ref().ok_or(Errno::EFAULT)?;
         let source = self.resolve_at(crate::abi::DirFd::Cwd, source.as_bytes(), Follow::Yes)?;
         let (from, onto) = (self.walker().attr(source), self.walker().attr(target));
-        // A file is bound on a file on Linux; only directories are here.
-        if !from.is_dir() || !onto.is_dir() {
+        // A directory goes on a directory, and a file of any kind on one that is none.
+        if from.is_dir() != onto.is_dir() {
             return Err(Errno::ENOTDIR);
         }
         let at = Vfs::stored(target).map_err(|_| Errno::EINVAL)?;
@@ -236,8 +276,7 @@ impl Cx<'_> {
             if !self.vfs.is_mount_root(source) {
                 return Err(Errno::EINVAL);
             }
-            let fs = self.vfs.mount_entry(self.vfs.mount_of(source)).fs;
-            self.vfs.mount_also(fs, at);
+            self.vfs.mount_at_too(self.vfs.mount_of(source), at);
             return Ok(0);
         }
         let source = Vfs::stored(source).map_err(|_| Errno::EINVAL)?;
@@ -266,7 +305,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn umount(&mut self, target: &[u8], flags: i32) -> SysResult {
-        if !self.cred().can(cap::SYS_ADMIN) {
+        if !self.cred().can_in(&self.proc().mnt.owner, cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
         }
         if flags & !(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW) != 0
@@ -293,6 +332,9 @@ impl Cx<'_> {
                 .name()
                 .and_then(|name| walker.entry(parent.dir, name))
                 .and_then(Vnode::inode);
+            if at.is_some_and(|at| self.vfs.is_locked(at)) {
+                return Err(Errno::EINVAL);
+            }
             if at.is_some_and(|at| self.vfs.unmount_also(at)) {
                 return Ok(0);
             }

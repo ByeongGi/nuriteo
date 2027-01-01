@@ -42,7 +42,7 @@ fn a_forked_child_holds_what_its_parent_held() {
     let (mut kernel, clock, parent) = boot();
     assert_eq!(map(&mut kernel, parent, 3), 4, "page 1, never used");
     assert_eq!(map(&mut kernel, parent, 2), 16, "page 4");
-    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0]);
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0, 0, 17]);
     assert!(pid > 0);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
     assert_eq!(unmap(&mut kernel, parent, 1, 3), 0);
@@ -60,7 +60,7 @@ fn a_forked_child_holds_what_its_parent_held() {
 #[test]
 fn a_process_that_ends_holds_nothing() {
     let (mut kernel, clock, parent) = boot();
-    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0]);
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0, 0, 17]);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
     assert_eq!(map(&mut kernel, child, 4), 4);
     let mut frame = FrameBuilder::new(nr::EXIT_GROUP, 1);
@@ -106,7 +106,7 @@ fn processes_that_map_a_file_are_given_the_same_pages() {
     )
     .0;
     assert!(fd >= 0);
-    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0]);
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0, 0, 17]);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
     // The first to map it fills the pages; whoever maps it meanwhile waits.
     assert_eq!(
@@ -159,7 +159,7 @@ fn a_process_that_ends_while_it_fills_pages_leaves_them_to_the_next() {
         &openat("/tmp/shared", open::O_RDWR | open::O_CREAT, 0o600),
     )
     .0;
-    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0]);
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0, 0, 17]);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
     assert_eq!(map_file(&mut kernel, child, fd, 2), 4 + 2);
     let mut wait = FrameBuilder::new(nr::NURITEO_SHARED_MAP, 1);

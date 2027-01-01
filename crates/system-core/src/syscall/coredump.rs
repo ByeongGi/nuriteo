@@ -105,7 +105,7 @@ impl Cx<'_> {
                     continue;
                 }
                 Some(b'h') => {
-                    name.extend(in_a_name(&self.me().uts.names.borrow()[0]));
+                    name.extend(in_a_name(&self.me().ns.uts.names.borrow()[0]));
                     continue;
                 }
                 Some(b'p') => {
@@ -209,8 +209,16 @@ impl Cx<'_> {
         let mut info = [0; PRPSINFO];
         info[1] = b'R';
         info[3] = process.nice.to_le_bytes()[0];
-        put(&mut info, 16, &process.cred.ruid.to_le_bytes());
-        put(&mut info, 20, &process.cred.rgid.to_le_bytes());
+        put(
+            &mut info,
+            16,
+            &self.uid_out(process.cred.ruid).to_le_bytes(),
+        );
+        put(
+            &mut info,
+            20,
+            &self.gid_out(process.cred.rgid).to_le_bytes(),
+        );
         self.put_ids(&mut info[24..40], self.pid.as_u32());
         let name = process.comm();
         put(&mut info, 40, &name[..name.len().min(15)]);

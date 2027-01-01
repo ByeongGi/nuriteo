@@ -141,12 +141,12 @@ impl Cx<'_> {
         let me = self.proc();
         // Linux `kill_ok_by_cred`: the sender's real or effective user is the target's real or
         // saved one, or the sender is root.
-        let (from, to) = (me.cred, process.cred);
+        let (from, to) = (&me.cred, &process.cred);
         let same_user = [from.uid, from.ruid]
             .iter()
             .any(|uid| *uid == to.ruid || *uid == to.suid);
         let allowed = pid == self.pid
-            || from.can(cap::KILL)
+            || from.can_in(&to.user_ns, cap::KILL)
             || same_user
             || (signal == Some(Signal::CONT) && process.sid == me.sid);
         if !allowed {
@@ -628,7 +628,7 @@ impl Cx<'_> {
             Some(theirs) if !ended => theirs,
             _ => return Err(Errno::ESRCH),
         };
-        self.may_access(theirs.cred)?;
+        self.may_access(&theirs.cred)?;
         let file = Rc::clone(&theirs.fds.get(target)?.file);
         let limit = self.fd_limit();
         let entry = FdEntry {
@@ -641,10 +641,13 @@ impl Cx<'_> {
 
     /// Linux's `ptrace_may_access` of a process that runs as `them`: root, or the user it runs
     /// as and was started as.
-    pub(super) fn may_access(&self, them: Cred) -> Result<(), Errno> {
+    pub(super) fn may_access(&self, them: &Cred) -> Result<(), Errno> {
         let me = self.cred();
         let same = me.uid == them.uid && me.uid == them.ruid && me.uid == them.suid;
-        if same || me.can(cap::SYS_PTRACE) {
+        // As Linux `cap_ptrace_access_check` has it, one's own user is not enough for a process
+        // in another user namespace or with capabilities the caller lacks.
+        let no_more = me.user_ns == them.user_ns && them.caps.permitted & !me.caps.permitted == 0;
+        if same && no_more || me.can_in(&them.user_ns, cap::SYS_PTRACE) {
             Ok(())
         } else {
             Err(Errno::EPERM)

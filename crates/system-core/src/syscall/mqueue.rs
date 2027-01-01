@@ -2,7 +2,8 @@
 //! `mq_notify`, `mq_getsetattr`.
 //!
 //! A queue lives under its name until it is unlinked and the last descriptor of it closes.
-//! The names are not files: there is no `/dev/mqueue`.
+//! The names are files where `mqueue` is mounted, which is nowhere until someone does; those
+//! files are read and removed, and not opened as queues.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -87,58 +88,18 @@ impl Cx<'_> {
             open::O_RDWR => (true, true),
             _ => return Err(Errno::EINVAL),
         };
-        let queue = match self.vfs.mqueues.get(&(self.me().ipc.ino, name.to_vec())) {
+        let queue = match self.vfs.mqueues.get(&(self.me().ns.ipc.ino, name.to_vec())) {
             Some(_) if flags.has(open::O_CREAT) && flags.has(open::O_EXCL) => {
                 return Err(Errno::EEXIST);
             }
             Some(queue) => {
-                if !queue.borrow().permits(cred, read, write) {
+                if !queue.borrow().permits(&cred, read, write) {
                     return Err(Errno::EACCES);
                 }
                 Rc::clone(queue)
             }
             None if !flags.has(open::O_CREAT) => return Err(Errno::ENOENT),
-            None => {
-                let ns = self.me().ipc.ino;
-                let there = self.vfs.mqueues.keys().filter(|(of, _)| *of == ns);
-                if there.count() >= self.size_of(Setting::MqQueues) && !cred.can(cap::SYS_RESOURCE)
-                {
-                    return Err(Errno::ENOSPC);
-                }
-                let messages = self.size_of(Setting::MqMessages);
-                let message = self.size_of(Setting::MqSize);
-                let (capacity, size) = match attr {
-                    None => (
-                        self.size_of(Setting::MqMessagesDefault).min(messages),
-                        self.size_of(Setting::MqSizeDefault).min(message),
-                    ),
-                    Some(attr) => {
-                        let privileged = cred.can(cap::SYS_RESOURCE);
-                        let most = if privileged {
-                            (MESSAGES_MOST, MESSAGE_SIZE_MOST)
-                        } else {
-                            (messages, message)
-                        };
-                        let asked =
-                            |index| usize::try_from(long(attr, index)).ok().filter(|n| *n > 0);
-                        match (asked(1), asked(2)) {
-                            (Some(capacity), Some(size))
-                                if capacity <= most.0 && size <= most.1 =>
-                            {
-                                (capacity, size)
-                            }
-                            _ => return Err(Errno::EINVAL),
-                        }
-                    }
-                };
-                let id = self.new_file_id();
-                let mode = mode & 0o777 & !self.proc().umask.bits();
-                let queue = Rc::new(RefCell::new(Mqueue::new(id, capacity, size, cred, mode)));
-                self.vfs
-                    .mqueues
-                    .insert((self.me().ipc.ino, name.to_vec()), Rc::clone(&queue));
-                queue
-            }
+            None => self.new_queue(self.me().ns.ipc.ino, name, attr, mode)?,
         };
         let status = access | (flags.bits() & open::O_NONBLOCK);
         // As Linux, the descriptor closes on exec whatever was asked.
@@ -149,13 +110,86 @@ impl Cx<'_> {
         )
     }
 
+    /// Makes the queue `name` in the IPC namespace `ns`, as large as `attr` asks or by default.
+    fn new_queue(
+        &mut self,
+        ns: u64,
+        name: &[u8],
+        attr: Option<&[u8]>,
+        mode: u32,
+    ) -> Result<Rc<RefCell<Mqueue>>, Errno> {
+        // One that ended while its queues are mounted has no more made.
+        if self.vfs.ended_queues.contains(&ns) {
+            return Err(Errno::EACCES);
+        }
+        let cred = self.fs_cred();
+        let there = self.vfs.mqueues.keys().filter(|(of, _)| *of == ns);
+        if there.count() >= self.size_of(Setting::MqQueues) && !cred.can(cap::SYS_RESOURCE) {
+            return Err(Errno::ENOSPC);
+        }
+        let messages = self.size_of(Setting::MqMessages);
+        let message = self.size_of(Setting::MqSize);
+        let (capacity, size) = match attr {
+            None => (
+                self.size_of(Setting::MqMessagesDefault).min(messages),
+                self.size_of(Setting::MqSizeDefault).min(message),
+            ),
+            Some(attr) => {
+                let privileged = cred.can(cap::SYS_RESOURCE);
+                let most = if privileged {
+                    (MESSAGES_MOST, MESSAGE_SIZE_MOST)
+                } else {
+                    (messages, message)
+                };
+                let asked = |index| usize::try_from(long(attr, index)).ok().filter(|n| *n > 0);
+                match (asked(1), asked(2)) {
+                    (Some(capacity), Some(size)) if capacity <= most.0 && size <= most.1 => {
+                        (capacity, size)
+                    }
+                    _ => return Err(Errno::EINVAL),
+                }
+            }
+        };
+        let id = self.new_file_id();
+        let mode = mode & 0o777 & !self.proc().umask.bits();
+        let queue = Rc::new(RefCell::new(Mqueue::new(id, capacity, size, &cred, mode)));
+        self.vfs
+            .mqueues
+            .insert((ns, name.to_vec()), Rc::clone(&queue));
+        Ok(queue)
+    }
+
+    /// `open` with `O_CREAT` of a name there is not in a mounted `mqueue`: a queue of the
+    /// size a queue has when none is asked for, open as one.
+    pub(super) fn create_queue(
+        &mut self,
+        ns: u64,
+        name: &[u8],
+        flags: OpenFlags,
+        mode: u32,
+    ) -> SysResult {
+        let queue = self.new_queue(ns, name, None, mode)?;
+        let kept = flags.bits() & (open::O_ACCMODE | open::O_NONBLOCK);
+        let cloexec = if flags.has(open::O_CLOEXEC) {
+            Cloexec::Close
+        } else {
+            Cloexec::Keep
+        };
+        self.install(FileKind::Mqueue(queue), OpenFlags::from_bits(kept), cloexec)
+    }
+
     /// `mq_unlink`: by the owner of the queue, as a file is removed from a sticky directory.
     pub(super) fn mq_unlink(&mut self, name: &[u8]) -> SysResult {
         if name.len() > NAME_MAX {
             return Err(Errno::ENAMETOOLONG);
         }
+        self.unlink_queue(self.me().ns.ipc.ino, name)
+    }
+
+    /// Removes the queue `name` of the IPC namespace `ns`.
+    pub(super) fn unlink_queue(&mut self, ns: u64, name: &[u8]) -> SysResult {
         let cred = self.fs_cred();
-        let named = (self.me().ipc.ino, name.to_vec());
+        let named = (ns, name.to_vec());
         let queue = self.vfs.mqueues.get(&named).ok_or(Errno::ENOENT)?;
         if !cred.owns(queue.borrow().uid) {
             return Err(Errno::EACCES);
