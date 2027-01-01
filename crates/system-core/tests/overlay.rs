@@ -956,6 +956,28 @@ fn who_watches_a_lower_file_hears_of_it_after_it_was_copied_up() {
 }
 
 #[test]
+fn who_watches_a_layer_hears_of_what_is_done_through_the_overlay() {
+    const OPEN: u32 = 0x20;
+    const MODIFY: u32 = 0x2;
+    const CLOSE_WRITE: u32 = 0x8;
+    let mut m = Machine::new();
+    m.put("/o/u/f", "f");
+    assert_eq!(m.overlay(USUAL), 0);
+    let watcher = m.raw(nr::INOTIFY_INIT1, &[0o4000]);
+    let mut add = FrameBuilder::new(nr::INOTIFY_ADD_WATCH, 1);
+    let asked = i64::from(OPEN | MODIFY | CLOSE_WRITE);
+    add.arg(0, watcher).input(1, &cstr("/o/u/f")).arg(2, asked);
+    assert_eq!(call(&mut m.kernel, m.root, &add).0, 1);
+    assert_eq!(m.append("/o/m/f", "+"), 1);
+    let mut frame = FrameBuilder::new(nr::READ, 1);
+    frame.arg(0, watcher).output(1, 256).arg(2, 256);
+    let (ret, out) = call(&mut m.kernel, m.root, &frame);
+    assert_eq!(ret, 3 * 16);
+    let masks = [4, 20, 36].map(|at| u32::from(out[at]));
+    assert_eq!(masks, [OPEN, MODIFY, CLOSE_WRITE]);
+}
+
+#[test]
 fn it_goes_with_all_it_held() {
     let mut m = Machine::new();
     let root = m.root;

@@ -287,7 +287,7 @@ impl Vfs {
     pub(super) fn notify_inode(&mut self, node: Vnode, mask: u32) {
         let node = self.canon_node(node);
         if !self.watches.fan.is_empty() {
-            self.fan_object(node, None, mask | self.node_isdir(node), false);
+            self.fan_object(node, None, None, mask | self.node_isdir(node), false);
         }
         self.deliver(node, mask, 0, None, false);
     }
@@ -302,24 +302,33 @@ impl Vfs {
 
     /// The same of a file the kernel opened itself, by the name `node` it opened.
     pub(crate) fn notify_opened(&mut self, node: Vnode, mask: u32) {
-        self.notify(node, Some(node), mask);
+        self.notify(node, Some(node), Some(self.mount_of(node)), mask);
     }
 
     /// An event about a node reached through a path, such as `IN_ATTRIB`.
     pub(crate) fn notify_path(&mut self, node: Vnode, mask: u32) {
-        self.notify(node, None, mask);
+        self.notify(node, None, None, mask);
     }
 
     /// The marks of each directory naming the node see the event with the name, then its own
-    /// marks.
-    fn notify(&mut self, node: Vnode, opened: Option<Vnode>, mask: u32) {
+    /// marks. What is done to a file of an overlay is done to that of the layer it is in, whose
+    /// watchers hear of it first, as on Linux since 6.5. Those of a mount do not: an overlay
+    /// has mounts of its own for its layers.
+    fn notify(&mut self, node: Vnode, opened: Option<Vnode>, reached: Option<MountId>, mask: u32) {
         // Nobody watches: the usual case, and this is on the way of every read and write.
         if self.watches.marks.is_empty() && self.watches.fan.is_empty() {
             return;
         }
         let node = self.canon_node(node);
+        if let Vnode::Inode(id) = node
+            && let Some(overlay) = self.overlay(id.mount)
+            && let Some(real) = Self::overlay_real(&overlay, id)
+        {
+            let real = Vnode::Inode(real);
+            self.notify(real, opened.map(|_| real), None, mask);
+        }
         let mask = mask | self.node_isdir(node);
-        self.fan_object(node, opened, mask, true);
+        self.fan_object(node, opened, reached, mask, true);
         // inotify has no such event.
         let mask = mask & !OPEN_EXEC;
         if self.watches.marks.is_empty() {
@@ -388,7 +397,7 @@ impl Vfs {
             } else {
                 0
             };
-            self.fan_object(node, None, inotify::IN_DELETE_SELF | isdir, false);
+            self.fan_object(node, None, None, inotify::IN_DELETE_SELF | isdir, false);
             self.fan_gone(id);
             if !self.watches.marks.contains_key(&node) {
                 continue;
