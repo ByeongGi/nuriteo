@@ -67,6 +67,8 @@ enum FixedFile {
     CorePattern,
     /// The id given last, which can be set for the next to follow.
     NsLastPid,
+    /// What is written asks to forget what can be read again.
+    DropCaches,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
     Overflow,
     Tainted,
@@ -95,6 +97,7 @@ pub(crate) enum Change {
     /// `coredump_filter` of a process.
     CoreFilter(Pid),
     LastPid,
+    DropCaches,
     /// A map of the user namespace of a process, and whether `setgroups` is allowed there.
     IdMap(Pid, IdKind),
     Setgroups(Pid),
@@ -337,6 +340,7 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::MaxUtsNs])),
     ),
     ("/proc/sys/vm", None),
+    ("/proc/sys/vm/drop_caches", Some(FixedFile::DropCaches)),
     (
         "/proc/sys/vm/unprivileged_userfaultfd",
         Some(FixedFile::Settings(&[Setting::UnprivilegedUserfaultfd])),
@@ -821,6 +825,7 @@ impl ProcNode {
             FixedFile::UtsName(which) => Some(Change::UtsName(which)),
             FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
+            FixedFile::DropCaches => Some(Change::DropCaches),
             _ => None,
         }
     }
@@ -1134,6 +1139,7 @@ impl Walker<'_> {
                 0o555
             }
             ProcNode::Fixed(fixed) if fixed.file().is_none() => 0o555,
+            ProcNode::Fixed(_) if node.changes() == Some(Change::DropCaches) => 0o200,
             ProcNode::Fixed(_) if node.changes().is_some() => 0o644,
             ProcNode::Fixed(_) => 0o444,
             ProcNode::Cgroup(_, file) => file.perm(),
@@ -1705,13 +1711,17 @@ impl Walker<'_> {
         match fixed.file() {
             None
             | Some(
-                FixedFile::Uuid | FixedFile::SysvIpc(_) | FixedFile::Keys | FixedFile::KeyUsers,
+                FixedFile::Uuid
+                | FixedFile::SysvIpc(_)
+                | FixedFile::DropCaches
+                | FixedFile::Keys
+                | FixedFile::KeyUsers,
             ) => Vec::new(),
             // The types there are to mount; none is on a block device.
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()
                 .chain([Fs::Cgroup2, Fs::Devtmpfs, Fs::Sockfs])
-                .chain([Fs::Bpf, Fs::Pipefs, Fs::Mqueue])
+                .chain([Fs::Bpf, Fs::Pipefs, Fs::Mqueue, Fs::Overlay])
                 .map(|fs| format!("nodev\t{}\n", fs.name()))
                 // The types that are on a block device.
                 .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
@@ -2300,7 +2310,7 @@ impl Walker<'_> {
         parts.flat_map(|name| [b"/", &name[..]].concat()).collect()
     }
 
-    /// The options of a `/proc`, each after a comma.
+    /// The options of a `/proc` or an overlay, each after a comma.
     pub(crate) fn proc_options(&self, id: MountId) -> String {
         let view = self.vfs.view(id);
         let mut out = String::new();
@@ -2316,6 +2326,9 @@ impl Walker<'_> {
         out.push_str(hide);
         if view.pids_only {
             out.push_str(",subset=pid");
+        }
+        if let Some(overlay) = self.vfs.overlay(id) {
+            out.push_str(&overlay.shown);
         }
         out
     }

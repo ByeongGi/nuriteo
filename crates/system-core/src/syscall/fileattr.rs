@@ -68,6 +68,7 @@ impl Cx<'_> {
         if changed & (flag::IMMUTABLE | flag::APPEND) != 0 && !cred.can(cap::LINUX_IMMUTABLE) {
             return Err(Errno::EPERM);
         }
+        self.copy_up(Vnode::Inode(id))?;
         self.vfs.set_flags(id, flags);
         let now = self.now();
         self.vfs.set_attr(id, SetAttr::default(), now);

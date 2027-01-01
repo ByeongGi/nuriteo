@@ -118,6 +118,12 @@ impl Cx<'_> {
                 process.core_filter = filter;
             }
             Change::CorePattern => self.tasks.core_pattern.set(data),
+            // Files are in memory and nowhere else, so that there is nothing to forget.
+            Change::DropCaches => {
+                if !(1..=4).contains(&numbers(data, 1)?[0]) {
+                    return Err(Errno::EINVAL);
+                }
+            }
             Change::LastPid => {
                 let last = numbers(data, 1)?[0];
                 let last = u32::try_from(last).map_err(|_| Errno::EINVAL)?;

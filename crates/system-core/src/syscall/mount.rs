@@ -51,7 +51,7 @@ const UMOUNT_NOFOLLOW: i32 = 8;
 const MOST_IMAGE: u64 = 1 << 30;
 
 /// The types of filesystem there are to be mounted.
-pub(super) const TYPES: [&[u8]; 13] = [
+pub(super) const TYPES: [&[u8]; 14] = [
     b"tmpfs",
     b"ramfs",
     b"ext2",
@@ -65,6 +65,7 @@ pub(super) const TYPES: [&[u8]; 13] = [
     b"bpf",
     b"devtmpfs",
     b"devpts",
+    b"overlay",
 ];
 
 /// The mode of the root of a `bpf` filesystem.
@@ -95,7 +96,14 @@ fn mount_flags(flags: i64) -> i64 {
 
 /// Adds the options of `data`, `name=value` or `name` with commas between.
 fn add_options(asked: &mut Asked, data: &[u8]) {
-    let options = data.split(|byte| *byte == b',');
+    // A comma after a backslash is one of the name of a layer of an overlay.
+    let escapes = asked.fstype == b"overlay";
+    let mut kept = false;
+    let options = data.split(|byte| {
+        let apart = *byte == b',' && !kept;
+        kept = escapes && *byte == b'\\' && !kept;
+        apart
+    });
     for option in options.filter(|option| !option.is_empty()) {
         let mut parts = option.splitn(2, |byte| *byte == b'=');
         let name = parts.next().unwrap_or_default().to_vec();
@@ -308,7 +316,8 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         // An image is read and not written, whatever is asked.
-        if entry.fs.is_image() && !asked.read_only {
+        let unwritten = entry.fs.is_image() || self.vfs.is_lower_only(id);
+        if unwritten && !asked.read_only {
             return Err(Errno::EROFS);
         }
         let sealed = self.vfs.is_sealed(id);
@@ -331,6 +340,7 @@ impl Cx<'_> {
             b"tmpfs" | b"ramfs" => options(asked).map(|_| ()),
             b"bpf" => bpf_options(asked).map(|_| ()),
             b"proc" => self.proc_view(ProcView::default(), asked).map(|_| ()),
+            b"overlay" => super::overlay::check(asked),
             _ => Ok(()),
         }
     }
@@ -367,6 +377,7 @@ impl Cx<'_> {
                 let view = self.proc_view(view, asked)?;
                 self.vfs.proc(view)
             }
+            b"overlay" => self.overlay(asked)?,
             b"sysfs" => self.vfs.synthesized(Fs::Sysfs, ProcNode::sys_root()),
             b"cgroup2" => {
                 let root = ProcNode::Cgroup(self.me().ns.cgroup.root, CgFile::Dir);

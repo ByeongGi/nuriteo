@@ -426,7 +426,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다. 스레드 모드, 위임(일반 사용자의 그룹), v1 계층은 없다.
   - `cgroup.freeze`에 1을 쓰면 그 그룹과 아래 그룹의 프로세스가 멈춘다(`Process.frozen`). 멈춘 신호(`SIGSTOP`)를 받은 프로세스와 같은 자리에서 기다리되 부모에게 알리지 않고 `SIGCONT`로 풀리지 않는다. 얼어 있는 그룹으로 옮겨 온 프로세스도 멈추고, `SIGKILL`은 듣는다. `cgroup.kill`에 1을 쓰면 그 아래가 모두 `SIGKILL`로 끝난다.
   - 그룹이 쓸 수 있는 장치와 소켓이 갈 수 있는 주소는 `bpf`로 붙인 프로그램이 정한다([eBPF](#617-ebpf)). 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때, 소켓을 만들거나 `bind`, `connect`, UDP `sendmsg`를 할 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`가 있다.
-- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만들고, 일반 사용자로는 사용자 네임스페이스 안에서 제어 그룹 없이 돈다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. crun은 컨테이너마다 세션 키링을 만든다. podman과 dockerd가 쓰는 overlayfs와 네트워크 브리지, netfilter는 없고, 그 둘은 돌려 보지 않았다.
+- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만들고, 일반 사용자로는 사용자 네임스페이스 안에서 제어 그룹 없이 돈다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. crun은 컨테이너마다 세션 키링을 만든다. podman과 dockerd가 쓰는 네트워크 브리지와 netfilter는 없고, 그 둘은 돌려 보지 않았다.
 - 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `system-storage/src/squash.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 읽기 전용으로 붙인다. ext를 읽는 범위는 다음과 같다.
   - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호다. 체크섬은 검증하지 않는다.
   - squashfs는 4.0 판만 읽는다: 슈퍼블록, inode 표, 디렉터리, 조각(fragment), 저장하지 않은 0 블록, id 표, 확장 속성, 장치와 파이프와 소켓. 압축은 gzip(`flate2`의 순수 Rust 구현인 `zlib-rs`), zstd(`ruzstd`), lz4(직접 쓴 블록 해독기)다. xz, lzma, lzo로 압축한 이미지는 `EINVAL`이다: 관리되는 작은 순수 Rust 해독기가 없다. 이미지는 아무나 만든 것일 수 있으므로 길이와 위치를 모두 확인하고, 잘못된 곳은 `EIO`나 없는 파일로 보인다.
@@ -434,6 +434,18 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 쓰기는 전부 `EROFS`다. 쓰기용으로 붙이려 하면 `EACCES`라서 `mount`가 읽기 전용으로 다시 시도한다. `remount,rw`는 `EROFS`다.
   - 이미지 바이트는 붙일 때 한 번 읽어 메모리에 둔다. 붙인 뒤 원본 파일을 고쳐도 보이지 않고, 이미지 크기만큼 메모리를 쓴다.
   - 확장 속성, ACL, 한 파일의 다른 하드 링크 이름(`name_to_handle_at`가 쓰는 경로 복원은 찾아 들어간 이름 하나만 안다)은 읽지 않는다. squashfs, FAT, ISO 9660은 없다.
+- overlayfs(`vfs/overlay.rs`, `syscall/overlay.rs`): `mount -t overlay`가 여러 디렉터리(층)를 하나로 보인다. 옛 `mount`와 새 마운트 API(`fsconfig`의 `lowerdir+`)를 모두 받는다. 기대하는 답은 Linux 7.2에서 같은 시험 프로그램을 돌려 얻었다.
+  - 오버레이는 파일을 갖지 않는다. 찾아본 파일마다 어느 층의 어느 파일인지를 적은 노드만 두고, 읽고 쓰는 일은 그 층의 파일 시스템에 시킨다. 층마다 아무에게도 보이지 않는 마운트를 하나씩 쥐므로, 층이 있던 마운트를 떼어도 오버레이는 남는다. 아래층은 tmpfs, 저장되는 루트, ext와 squashfs 이미지, 다른 오버레이(두 겹까지)가 된다. `/proc` 같은 것은 층이 되지 못하고, 오버레이는 위층이 되지 못한다(`EINVAL`).
+  - 아래층의 것을 바꾸기 전에 위층으로 옮겨 적는다(copy-up). 쓰기로 열 때, 모드·소유자·시각·확장 속성을 바꿀 때, 링크하거나 이름을 바꿀 때다. `workdir` 안의 `work`에서 만들고 `rename`으로 옮기므로 반만 적힌 파일은 보이지 않는다. 파일의 번호와 이미 열어 둔 디스크립터는 그대로이고, 그 디스크립터는 새 내용을 읽는다. 아래층의 하드 링크는 이름마다 따로 옮겨진다.
+  - 오버레이에서 연 파일을 읽고 쓰고 닫으면 그 층의 파일을 보고 있는 inotify와 fanotify도 안다(Linux 6.5부터 그렇다). 층은 오버레이가 따로 쥔 마운트로 열리므로 `FAN_MARK_MOUNT`로는 보이지 않는다. 권한을 묻는 fanotify 이벤트는 층의 것을 보는 쪽에 묻지 않는다.
+  - 지운 이름은 위층에 문자 장치 0:0(whiteout)으로, 아래를 가리는 디렉터리는 `trusted.overlay.opaque=y`로 남는다. Linux가 적는 것과 같아서 다른 도구가 만든 층을 그대로 읽는다. Linux처럼 whiteout은 일반 사용자도 `mknod`로 만들 수 있다. 오버레이 안에서는 만들 수 없다(`EPERM`).
+  - 아래층에 있는 디렉터리의 이름을 바꾸면 `EXDEV`이고 `mv`가 복사로 넘어간다. `redirect_dir=on`이면 `trusted.overlay.redirect`를 적고 옮긴다.
+  - 층이 모두 한 파일 시스템이면 `st_dev`는 오버레이의 것, `st_ino`는 층의 것이다. 여럿이면 디렉터리는 오버레이의 장치와 번호를, 파일은 층마다 다른 장치 번호와 층의 번호를 가진다. `xino=on`이면 번호의 윗자리에 파일 시스템을 적어 모두 오버레이의 장치로 보인다.
+  - 받아서 따르는 옵션: `lowerdir`(`:`로 나누고 `\`로 가린다), `lowerdir+`, `upperdir`, `workdir`, `redirect_dir=on|off|follow|nofollow`, `xino=on|off|auto`, `userxattr`, `volatile`(과 `fsync=volatile`). `volatile`로 붙였던 `workdir`은 `work/incompat/volatile`이 남아 다시 붙지 않는다.
+  - 받되 달라지는 것이 없는 옵션: `index=off`, `nfs_export=off`, `metacopy=off`, `verity=off`, `uuid=…`, `default_permissions`, `override_creds`. `datadir+`와 `::` 뒤의 데이터 전용 층은 받지만 보이지 않는다.
+  - 거절하는 옵션(`EINVAL`): `index=on`, `nfs_export=on`, `metacopy=on`, `verity=on`, 모르는 것. 층에 `metacopy`로 적힌 파일이 있으면 빈 내용을 보이지 않고 여는 것을 `EPERM`으로 막는다. 핸들(`name_to_handle_at`)은 `EOPNOTSUPP`다.
+  - 일반 사용자는 자기 사용자·마운트 네임스페이스에서 붙인다. `userxattr`이면 속성이 `user.overlay.*`이고 `redirect`는 따르지 않는다. `userxattr` 없이 붙이면 속성을 적지 못하므로, 가려야 하는 디렉터리를 만드는 것이 `EIO`다. 네임스페이스에 없는 소유자의 파일은 옮겨 적지 못한다(`EOVERFLOW`).
+  - 확장 속성은 커널 메모리에만 있다. 저장되는 루트에 위층을 두면 whiteout은 다시 부팅해도 남지만 `opaque`와 `redirect`는 사라져, 지우고 다시 만든 디렉터리에 아래층의 것이 다시 보인다.
 - loop 장치(`vfs/loopdev.rs`, `syscall/loopdev.rs`): `/dev/loop0`~`/dev/loop7`은 블록 장치(7, N)이고 `/dev/loop-control`(10, 237)이 빈 장치 번호를 알려 준다. 둘 다 root만 연다.
   - `LOOP_CTL_GET_FREE`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`와 `BLKGETSIZE64`, `BLKGETSIZE`, `BLKSSZGET`, `BLKROGET`을 받는다. busybox `mount`와 `losetup`이 이것으로 파일을 붙인다.
   - 장치는 파일의 `lo_offset`부터 `lo_sizelimit`까지를 읽기 전용으로 보여 준다. 장치에 쓰면 `EPERM`이다(`mke2fs /dev/loop0`은 안 된다. 이미지는 파일에 직접 만든다).

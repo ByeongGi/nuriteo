@@ -78,6 +78,8 @@ pub(crate) struct Mount {
     pub(super) device: Option<u32>,
     /// Of the owner of a `/proc`.
     view: ProcView,
+    /// Of the owner of an overlay, in place of a store: the layers it shows.
+    pub(super) overlay: Option<Rc<super::overlay::Overlay>>,
 }
 
 /// A tree of mounts: that of a mount namespace, or one on its own.
@@ -159,6 +161,7 @@ impl Vfs {
             sealed: false,
             device: None,
             view: ProcView::default(),
+            overlay: None,
         });
         // Every mount holds its root; a pseudo filesystem has none to hold.
         if !matches!(root, Vnode::Anon(_)) {
@@ -279,7 +282,13 @@ impl Vfs {
                 let root = ProcNode::Cgroup(crate::task::cgroup::ROOT, CgFile::Dir);
                 self.synthesized(fs, root)
             }
-            Fs::Ext(_) | Fs::Squashfs | Fs::Mqueue | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
+            Fs::Ext(_)
+            | Fs::Squashfs
+            | Fs::Overlay
+            | Fs::Mqueue
+            | Fs::Pipefs
+            | Fs::AnonInodefs
+            | Fs::Sockfs => {
                 unreachable!("not there from boot")
             }
         };
@@ -340,6 +349,17 @@ impl Vfs {
     pub(crate) fn accessed(&mut self, id: InodeId, now: Timespec) {
         const DAY: i64 = 24 * 60 * 60;
         let mount = self.mount_ref(id.mount);
+        if let Some(overlay) = self.overlay(id.mount) {
+            // Only the upper layer keeps them.
+            let real = Self::overlay_real(&overlay, id);
+            if let Some(real) = real.filter(|_| mount.flags & statfs::ST_NOATIME == 0)
+                && !self.read_only(Vnode::Inode(real))
+                && overlay.is_upper(real)
+            {
+                self.accessed(real, now);
+            }
+            return;
+        }
         if mount.fs != Fs::Memfs(Backing::Memory)
             || mount.flags & statfs::ST_NOATIME != 0
             || self.read_only(Vnode::Inode(id))
@@ -1117,11 +1137,15 @@ impl Vfs {
         if !mount.added || used(mount) || bound {
             return;
         }
-        if mount.store.is_some() {
+        if let Some(overlay) = self.mount_mut(owner).overlay.take() {
+            self.drop_overlay(&overlay);
+            return;
+        }
+        if self.mount_ref(owner).store.is_some() {
             let empty = MemStore::with_root(0o755, stored_time(self.boot));
             self.mount_mut(owner).store = Some(Store(Box::new(empty)));
             self.loop_unmounted(owner);
-        } else if let Vnode::Proc(_, ProcNode::Queues(ns)) = mount.root
+        } else if let Vnode::Proc(_, ProcNode::Queues(ns)) = self.mount_ref(owner).root
             && self.ended_queues.contains(&ns)
         {
             self.end_queues(ns);

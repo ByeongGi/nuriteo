@@ -9,6 +9,7 @@ mod inode;
 pub(crate) mod locks;
 pub(crate) mod loopdev;
 mod mounts;
+pub(crate) mod overlay;
 mod procfs;
 mod seed;
 pub(crate) mod watch;
@@ -74,6 +75,7 @@ const EXT_SUPER_MAGIC: i64 = 0xef53;
 const MQUEUE_MAGIC: i64 = 0x1980_0202;
 const CGROUP2_SUPER_MAGIC: i64 = 0x6367_7270;
 const BPF_FS_MAGIC: i64 = 0xcafe_4a11;
+const OVERLAYFS_SUPER_MAGIC: i64 = 0x794c_7630;
 
 /// The filesystem a mount shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +99,8 @@ pub(crate) enum Fs {
     Mqueue,
     /// The names programs and maps of `bpf` are kept by.
     Bpf,
+    /// Directories of other filesystems shown as one ([`overlay`]).
+    Overlay,
     /// pipefs: the inodes of pipes; never mounted on a path.
     Pipefs,
     /// anon_inodefs: the inode epoll and eventfd files share; never mounted on a path.
@@ -137,6 +141,7 @@ impl Fs {
             ),
             Self::Ext(_) => (EXT_SUPER_MAGIC, statfs::ST_RDONLY | statfs::ST_RELATIME),
             Self::Squashfs => (SQUASHFS_MAGIC, statfs::ST_RDONLY | statfs::ST_RELATIME),
+            Self::Overlay => (OVERLAYFS_SUPER_MAGIC, statfs::ST_RELATIME),
             Self::Pipefs => (magic::PIPEFS_MAGIC, 0),
             Self::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
             Self::Sockfs => (magic::SOCKFS_MAGIC, 0),
@@ -157,6 +162,7 @@ impl Fs {
             Self::Cgroup2 => "cgroup2",
             Self::Mqueue => "mqueue",
             Self::Bpf => "bpf",
+            Self::Overlay => "overlay",
             Self::Pipefs => "pipefs",
             Self::AnonInodefs => "anon_inodefs",
             Self::Sockfs => "sockfs",
@@ -301,6 +307,27 @@ pub(crate) struct Attr {
 }
 
 impl Attr {
+    /// The attributes of a file that is not there any more.
+    fn gone(id: InodeId) -> Self {
+        Self {
+            kind: FileType::Regular,
+            perm: 0,
+            uid: 0,
+            gid: 0,
+            nlink: 0,
+            size: 0,
+            blocks: 0,
+            blksize: 4096,
+            rdev: DevNumber::NONE,
+            ino: id.as_u64(),
+            mount: id.mount,
+            atime: Timespec::default(),
+            mtime: Timespec::default(),
+            ctime: Timespec::default(),
+            btime: Timespec::default(),
+        }
+    }
+
     pub(crate) fn is_dir(&self) -> bool {
         self.kind == FileType::Directory
     }
@@ -708,16 +735,25 @@ impl Vfs {
 
     /// Whether the inode still exists: named by an entry or held.
     pub(crate) fn exists(&self, id: InodeId) -> bool {
+        if let Some(overlay) = self.overlay(id.mount) {
+            return Self::overlay_has(&overlay, id);
+        }
         self.store(id.mount).attr(id.ino).is_ok()
     }
 
     pub(crate) fn inode_attr(&self, id: InodeId) -> Attr {
-        let stored = self
-            .store(id.mount)
-            .attr(id.ino)
-            .unwrap_or_else(|_| panic!("inode {id:?} is referenced but missing"));
+        self.attr_of(id)
+            .unwrap_or_else(|| panic!("inode {id:?} is referenced but missing"))
+    }
+
+    /// The attributes of an inode there may not be.
+    fn attr_of(&self, id: InodeId) -> Option<Attr> {
+        if let Some(overlay) = self.overlay(id.mount) {
+            return Some(self.overlay_attr(&overlay, id));
+        }
+        let stored = self.store(id.mount).attr(id.ino).ok()?;
         let kind = FileType::stored(stored.kind);
-        Attr {
+        Some(Attr {
             kind,
             perm: stored.perm,
             uid: stored.uid,
@@ -733,7 +769,7 @@ impl Vfs {
             mtime: kernel_time(stored.mtime),
             ctime: kernel_time(stored.ctime),
             btime: kernel_time(stored.btime),
-        }
+        })
     }
 
     pub(crate) fn is_dir(&self, id: InodeId) -> bool {
@@ -744,9 +780,13 @@ impl Vfs {
     pub(crate) fn acquire(&mut self, node: Vnode) {
         match node {
             Vnode::Inode(id) => {
-                self.store_mut(id.mount)
-                    .retain(id.ino)
-                    .expect("a held inode exists");
+                if let Some(overlay) = self.overlay(id.mount) {
+                    self.overlay_acquire(&overlay, id);
+                } else {
+                    self.store_mut(id.mount)
+                        .retain(id.ino)
+                        .expect("a held inode exists");
+                }
                 self.mounts[index(id.mount)].held += 1;
             }
             Vnode::Anon(anon) => self.acquire_anon(anon),
@@ -758,6 +798,11 @@ impl Vfs {
     pub(crate) fn release(&mut self, node: Vnode) {
         match node {
             Vnode::Inode(id) => {
+                if let Some(overlay) = self.overlay(id.mount) {
+                    self.overlay_release(&overlay, id);
+                    self.let_go(id.mount);
+                    return;
+                }
                 let freed = self
                     .store_mut(id.mount)
                     .release(id.ino)
@@ -788,6 +833,9 @@ impl Vfs {
     /// The directory above `node`: `..` of a directory, and for a file, which another may be
     /// mounted on, the first one that has a name for it.
     pub(crate) fn mem_parent(&self, node: InodeId) -> InodeId {
+        if let Some(overlay) = self.overlay(node.mount) {
+            return Self::overlay_parent(&overlay, node);
+        }
         if let Ok(ino) = self.store(node.mount).parent(node.ino) {
             let mount = node.mount;
             return InodeId { mount, ino };
@@ -803,6 +851,9 @@ impl Vfs {
     }
 
     pub(crate) fn entry(&self, dir: InodeId, name: &[u8]) -> Option<InodeId> {
+        if let Some(overlay) = self.overlay(dir.mount) {
+            return self.overlay_entry(&overlay, dir, name);
+        }
         let ino = self.store(dir.mount).lookup(dir.ino, name).ok()?;
         Some(InodeId {
             mount: dir.mount,
@@ -812,6 +863,9 @@ impl Vfs {
 
     /// Whether the directory `dir` has no entries.
     pub(crate) fn dir_is_empty(&self, dir: InodeId) -> bool {
+        if let Some(overlay) = self.overlay(dir.mount) {
+            return self.overlay_is_empty(&overlay, dir);
+        }
         self.store(dir.mount)
             .read_dir(dir.ino, None, 1)
             .is_ok_and(|entries| entries.is_empty())
@@ -819,11 +873,17 @@ impl Vfs {
 
     /// A symlink's target, or `None` for any other inode.
     pub(crate) fn symlink_target(&self, id: InodeId) -> Option<Vec<u8>> {
+        if let Some(overlay) = self.overlay(id.mount) {
+            return self.symlink_target(Self::overlay_real(&overlay, id)?);
+        }
         self.store(id.mount).readlink(id.ino).ok()
     }
 
     /// Every entry naming `id`, as `(directory, name)`.
     pub(crate) fn links(&self, id: InodeId) -> Vec<(InodeId, Vec<u8>)> {
+        if let Some(overlay) = self.overlay(id.mount) {
+            return Self::overlay_links(&overlay, id);
+        }
         self.store(id.mount)
             .links(id.ino)
             .unwrap_or_default()
@@ -922,6 +982,9 @@ impl Vfs {
         cred: &Cred,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
+        if let Some(overlay) = self.overlay(parent.mount) {
+            return self.overlay_create(&overlay, (parent, name), (kind, perm), cred, now);
+        }
         let isdir = if kind == Kind::Dir {
             inotify::IN_ISDIR
         } else {
@@ -958,6 +1021,9 @@ impl Vfs {
         linkable: bool,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
+        if let Some(overlay) = self.overlay(dir.mount) {
+            return self.overlay_tmpfile(&overlay, dir, perm, cred, linkable, now);
+        }
         let (gid, perm) = self.group_of_new(dir, false, perm, cred);
         let node = NewInode {
             kind: NodeKind::Regular,
@@ -988,6 +1054,9 @@ impl Vfs {
         target: InodeId,
         now: Timespec,
     ) -> Result<(), Errno> {
+        if let Some(overlay) = self.overlay(parent.mount) {
+            return self.overlay_link(&overlay, parent, name, target, now);
+        }
         self.store_mut(parent.mount)
             .link(parent.ino, &name, target.ino, stored_time(now))
             .map_err(store_errno)?;
@@ -1017,6 +1086,9 @@ impl Vfs {
         name: &[u8],
         now: Timespec,
     ) -> Result<(), Errno> {
+        if let Some(overlay) = self.overlay(parent.mount) {
+            return self.overlay_remove(&overlay, parent, name, now);
+        }
         let id = self.entry(parent, name).ok_or(Errno::ENOENT)?;
         let isdir = self.isdir(id);
         let store = self.store_mut(parent.mount);
@@ -1051,6 +1123,10 @@ impl Vfs {
         new_name: Vec<u8>,
         now: Timespec,
     ) -> Result<(), Errno> {
+        if let Some(overlay) = self.overlay(old_parent.mount) {
+            let (old, new) = ((old_parent, old_name), (new_parent, &new_name[..]));
+            return self.overlay_rename(&overlay, old, new, now);
+        }
         let id = self.entry(old_parent, old_name).ok_or(Errno::ENOENT)?;
         let target = self
             .entry(new_parent, &new_name)
@@ -1093,6 +1169,10 @@ impl Vfs {
         new_name: &[u8],
         now: Timespec,
     ) -> Result<(), Errno> {
+        if let Some(overlay) = self.overlay(old_parent.mount) {
+            let (old, new) = ((old_parent, old_name), (new_parent, new_name));
+            return self.overlay_exchange(&overlay, old, new, now);
+        }
         let old = self.entry(old_parent, old_name).ok_or(Errno::ENOENT)?;
         let new = self.entry(new_parent, new_name).ok_or(Errno::ENOENT)?;
         self.store_mut(old_parent.mount)
@@ -1117,6 +1197,10 @@ impl Vfs {
     /// # Errors
     /// `EIO` when the device fails.
     pub(crate) fn read(&mut self, id: InodeId, off: u64, buf: &mut [u8]) -> Result<usize, Errno> {
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = Self::overlay_real(&overlay, id).ok_or(Errno::ESTALE)?;
+            return self.read(real, off, buf);
+        }
         self.store_mut(id.mount)
             .read(id.ino, off, buf)
             .map_err(store_errno)
@@ -1142,6 +1226,10 @@ impl Vfs {
             {
                 return Err(Errno::EPERM);
             }
+        }
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = self.raise(&overlay, id.ino, now)?;
+            return self.write(real, off, data, now);
         }
         self.store_mut(id.mount)
             .write(id.ino, off, data, stored_time(now))
@@ -1195,6 +1283,9 @@ impl Vfs {
 
     /// The 512-byte blocks that are stored of a file or a symlink; nothing else has any.
     fn blocks(&self, id: InodeId, attr: &Attr) -> u64 {
+        if let Some(overlay) = self.overlay(id.mount) {
+            return Self::overlay_real(&overlay, id).map_or(0, |real| self.blocks(real, attr));
+        }
         match attr.kind {
             FileType::Regular => self.store(id.mount).stored(id.ino).unwrap_or(0) / 512,
             FileType::Symlink if attr.size >= INLINE_SYMLINK => attr.size.div_ceil(4096) * 8,
@@ -1207,6 +1298,10 @@ impl Vfs {
     /// # Errors
     /// `ENXIO` when `off` is not inside the file, or no data follows it.
     pub(crate) fn seek(&self, id: InodeId, off: u64, what: Seek) -> Result<u64, Errno> {
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = Self::overlay_real(&overlay, id).ok_or(Errno::ESTALE)?;
+            return self.seek(real, off, what);
+        }
         self.store(id.mount)
             .seek(id.ino, off, what)
             .map_err(store_errno)?
@@ -1230,6 +1325,10 @@ impl Vfs {
         if seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE) != 0 {
             return Err(Errno::EPERM);
         }
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = self.raise(&overlay, id.ino, now)?;
+            return self.punch(real, off, len, now);
+        }
         self.store_mut(id.mount)
             .punch(id.ino, off, len, stored_time(now))
             .map_err(store_errno)
@@ -1246,12 +1345,17 @@ impl Vfs {
         off: u64,
         len: u64,
         keep_size: bool,
+        now: Timespec,
     ) -> Result<(), Errno> {
         self.require_writable_mount(Vnode::Inode(id))?;
         let seals = self.seals.get(&self.canon(id)).copied().unwrap_or(0);
         let grows = !keep_size && off.saturating_add(len) > self.inode_attr(id).size;
         if grows && seals & crate::abi::fcntl::F_SEAL_GROW != 0 {
             return Err(Errno::EPERM);
+        }
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = self.raise(&overlay, id.ino, now)?;
+            return self.reserve(real, off, len, keep_size, now);
         }
         self.store_mut(id.mount)
             .reserve(id.ino, off, len)
@@ -1272,6 +1376,10 @@ impl Vfs {
                 return Err(Errno::EPERM);
             }
         }
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = self.raise(&overlay, id.ino, now)?;
+            return self.truncate(real, len, now);
+        }
         self.store_mut(id.mount)
             .truncate(id.ino, len, stored_time(now))
             .map_err(store_errno)
@@ -1279,10 +1387,24 @@ impl Vfs {
 
     /// The [`flag`]s of `id`.
     pub(crate) fn flags(&self, id: InodeId) -> u32 {
+        // This is on the way of every change: with no flags anywhere there is nothing to ask.
+        if self.flags.is_empty() {
+            return 0;
+        }
+        if let Some(overlay) = self.overlay(id.mount) {
+            return Self::overlay_real(&overlay, id).map_or(0, |real| self.flags(real));
+        }
         self.flags.get(&self.canon(id)).copied().unwrap_or(0)
     }
 
+    /// Sets the [`flag`]s of `id`, which is in the upper layer where it is of an overlay.
     pub(crate) fn set_flags(&mut self, id: InodeId, flags: u32) {
+        if let Some(overlay) = self.overlay(id.mount) {
+            if let Some(real) = Self::overlay_real(&overlay, id) {
+                self.set_flags(real, flags);
+            }
+            return;
+        }
         let id = self.canon(id);
         if flags == 0 {
             self.flags.remove(&id);
@@ -1299,8 +1421,15 @@ impl Vfs {
         }
     }
 
-    /// Changes the attributes `set` names and stamps `ctime`.
+    /// Changes the attributes `set` names and stamps `ctime`. A file of an overlay was copied
+    /// up before ([`Vfs::copy_up`]), which may fail.
     pub(crate) fn set_attr(&mut self, id: InodeId, set: SetAttr, now: Timespec) {
+        if let Some(overlay) = self.overlay(id.mount) {
+            if let Ok(real) = self.raise(&overlay, id.ino, now) {
+                self.set_attr(real, set, now);
+            }
+            return;
+        }
         self.store_mut(id.mount)
             .set_attr(id.ino, set, stored_time(now))
             .expect("setting attributes of a live inode is in memory");
@@ -1313,7 +1442,10 @@ impl Vfs {
 
     /// The extended attributes of the file `id`.
     pub(crate) fn xattrs_of(&self, id: InodeId) -> BTreeMap<Vec<u8>, Vec<u8>> {
-        if let Some(all) = self.xattrs.get(&id) {
+        if let Some(overlay) = self.overlay(id.mount) {
+            return self.overlay_xattrs(&overlay, id);
+        }
+        if let Some(all) = self.xattrs.get(&self.canon(id)) {
             return all.clone();
         }
         let image = self.store(id.mount).xattrs(id.ino);
@@ -1542,6 +1674,7 @@ impl Walker<'_> {
         if !self.attr(dir).is_dir() {
             return Err(Errno::ENOTDIR);
         }
+        self.vfs.require_followed(dir)?;
         // A process another user's `hidepid` closes, or one that closes itself.
         if let Vnode::Proc(mount, node) = dir
             && let Some(pid) = node.process()
@@ -1671,6 +1804,9 @@ impl Walker<'_> {
         };
         let mut entries = vec![dot(b".", dir), dot(b"..", parent)];
         match dir {
+            Vnode::Inode(id) if let Some(overlay) = self.vfs.overlay(id.mount) => {
+                entries.extend(self.vfs.overlay_list(&overlay, id));
+            }
             Vnode::Inode(id) => {
                 let stored = self
                     .vfs

@@ -307,6 +307,20 @@ const ROOT_PACKAGES = {
     file: "e2fsprogs-1.47.0-r5.apk",
     sha256: "7ddf6aa6fda168eacc26b4d3f40ced8ce834298e26700448f0fb42e6c980fdcb"
   },
+  libattr: {
+    file: "libattr-2.5.2-r0.apk",
+    sha256: "1515c0c49429ae02ba53cf33ef408ff7929b64450fecbb599acc415c38bbe1fd"
+  },
+  attr: { file: "attr-2.5.2-r0.apk", sha256: "11cae15cc9e2f7835165a34ecf44362d0e118ef7f1658acee57b2cb3d9635fe5" },
+  libacl: {
+    file: "libacl-2.3.2-r0.apk",
+    sha256: "8aa7187f5b1b726792e69555c106d3049bf046cd21489c5bff590095216d391a"
+  },
+  coreutils: {
+    file: "coreutils-9.5-r2.apk",
+    sha256: "11c46c96c6ac58e4f8cc79d8674e1c58044407307f79a611a65fd351fa8c5bcc"
+  },
+  tar: { file: "tar-1.35-r2.apk", sha256: "4ef0d89178147014da4273e9f2e2bb12b513217e31dc051331b2fb6ccbbef5e9" },
   "squashfs-tools": {
     file: "squashfs-tools-4.6.1-r1.apk",
     sha256: "00dd1432a651d89f5729f5de21d948bba02fdd943a3bb7ed43f84e0648b38f5c"
@@ -725,18 +739,6 @@ const ROOT_PACKAGES = {
     file: "entr-5.5-r0.apk",
     sha256: "727be17a8be30dad86f7f5a088fef85b87e810e623beb5e3309f24d6095990e6",
     community: true
-  },
-  libacl: {
-    file: "libacl-2.3.2-r0.apk",
-    sha256: "8aa7187f5b1b726792e69555c106d3049bf046cd21489c5bff590095216d391a"
-  },
-  libattr: {
-    file: "libattr-2.5.2-r0.apk",
-    sha256: "1515c0c49429ae02ba53cf33ef408ff7929b64450fecbb599acc415c38bbe1fd"
-  },
-  coreutils: {
-    file: "coreutils-9.5-r2.apk",
-    sha256: "11c46c96c6ac58e4f8cc79d8674e1c58044407307f79a611a65fd351fa8c5bcc"
   }
 } as const;
 
@@ -782,6 +784,18 @@ export const E2FS_PACKAGES: readonly RootPackage[] = [
 /** mksquashfs and unsquashfs, which also need `xz-libs` of `TRACE_PACKAGES`. */
 export const SQUASHFS_PACKAGES: readonly RootPackage[] = ["lz4-libs", "lzo", "squashfs-tools"];
 
+/** GNU's coreutils and tar, and the tools of extended attributes. */
+export const GNU_PACKAGES: readonly RootPackage[] = [
+  "libattr",
+  "libacl",
+  "attr",
+  "libcrypto3",
+  "skalibs",
+  "utmps-libs",
+  "coreutils",
+  "tar"
+];
+
 /** crun, which runs a container as an OCI bundle describes it. It also needs `libcap2` of `OPENRC_PACKAGES`. */
 export const CONTAINER_PACKAGES: readonly RootPackage[] = ["libseccomp", "yajl", "crun"];
 
@@ -793,16 +807,6 @@ export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburin
 
 /** What watches files: `inotifywait` and `fsnotifywait` of inotify-tools, and entr, which runs a command when one changes. */
 export const WATCH_PACKAGES: readonly RootPackage[] = ["inotify-tools-libs", "inotify-tools", "entr"];
-
-/** GNU coreutils and what it loads, `libcrypto3` among it. */
-export const COREUTILS_PACKAGES: readonly RootPackage[] = [
-  "libattr",
-  "libacl",
-  "libcrypto3",
-  "skalibs",
-  "utmps-libs",
-  "coreutils"
-];
 
 /**
  * perf and bpftool. They also need `libcrypto3` of `COREUTILS_PACKAGES`, libelf and libdw of

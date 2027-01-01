@@ -121,7 +121,7 @@ impl Cx<'_> {
             self.vfs.punch(id, start, len, now)?;
         }
         if mode & PUNCH_HOLE == 0 {
-            self.vfs.reserve(id, start, len, keeps_size)?;
+            self.vfs.reserve(id, start, len, keeps_size, now)?;
         }
         if !keeps_size && end > size {
             self.vfs.truncate(id, end, now)?;

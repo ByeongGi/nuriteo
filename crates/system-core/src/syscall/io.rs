@@ -640,8 +640,8 @@ impl Cx<'_> {
         let attr = self.walker().attr(file.kind.vnode());
         let pages = match file.kind {
             FileKind::Regular(_) => attr.size.div_ceil(PAGE),
-            FileKind::Directory(_) => 0,
-            _ => return Err(Errno::EOPNOTSUPP),
+            // What is no file has no pages.
+            _ => 0,
         };
         let (off, len) = (a.off.cast_unsigned(), a.len.cast_unsigned());
         // No length is up to the end.
@@ -714,6 +714,12 @@ impl Cx<'_> {
     /// Commits the filesystem holding `node` when the host stores it.
     pub(super) fn syncfs_node(&mut self, node: Vnode) -> SysResult {
         let mount = self.vfs.mount_of(node);
+        if let Some(overlay) = self.vfs.overlay(mount) {
+            return match self.vfs.overlay_base(mount) {
+                Some(base) if !overlay.volatile => self.syncfs_node(Vnode::Inode(base)),
+                _ => Ok(0),
+            };
+        }
         if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {
             self.vfs.commit()?;
         }
