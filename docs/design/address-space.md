@@ -357,7 +357,7 @@ node packages/process-runtime/test/shared-memory-bench.ts <다른 체크아웃>
 
 - **건드렸는지 모른다.** 0만 든 페이지를 빠진 것으로 본다. 0을 써 둔 페이지도 그렇고, 공유 메모리에서 다른 프로세스가 0을 써 둔 페이지도 그렇다(`UFFDIO_CONTINUE`는 `EFAULT`). 알려면 스토어마다 표시해야 한다. 건드린 적 없는 페이지도 `WRITEPROTECT`가 막는다(`WP_UNPOPULATED`를 청한 것과 같다).
 - **다른 프로세스가 페이지를 없애는 것.** 공유 메모리의 한 페이지를 다른 프로세스가 `MADV_REMOVE`로 비워도, 이미 쓰고 있던 프로세스는 기다리지 않고 0을 읽는다. 가드는 제 프로세스의 것만 바꿀 수 있다.
-- **한 프로세스가 같은 파일을 두 번 매핑한 것.** 두 번째 매핑은 사본이라(6절) 한쪽에 쓴 것이 다른 쪽에서 `UFFDIO_CONTINUE`할 페이지가 되지 않는다. 다른 프로세스가 쓰면 된다.
+- **한 프로세스가 같은 파일을 두 번 매핑한 것.** 두 번째 매핑은 사본이라([공유 메모리](shared-memory.md) 6절) 한쪽에 쓴 것이 다른 쪽에서 `UFFDIO_CONTINUE`할 페이지가 되지 않는다. 다른 프로세스가 쓰면 된다.
 - **남의 `pagemap`의 `PAGEMAP_SCAN`은 `EIO`다.** 그 파일을 읽는 것과 같다. `PAGE_IS_SWAPPED`, `PAGE_IS_HUGE`, `PAGE_IS_PFNZERO`, `PAGE_IS_SOFT_DIRTY`는 늘 없다.
 - **쓰기 보호가 있다.** 6.12의 riscv64에는 `PAGEFAULT_FLAG_WP`가 없다. 여기서는 다른 아키텍처와 같이 있다.
 

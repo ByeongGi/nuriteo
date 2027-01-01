@@ -198,8 +198,12 @@ impl Cx<'_> {
             }
             REMOVE => {
                 for file in files {
-                    let met = file.borrow().meets(start, end);
-                    if met && file.borrow().has(feature::EVENT_REMOVE) {
+                    if !file.borrow().has(feature::EVENT_REMOVE) {
+                        continue;
+                    }
+                    // Each mapping is told of for itself, unlike for `munmap`.
+                    let parts = file.borrow().parts(start, end);
+                    for (start, end) in parts {
                         tell(&file, Event::Remove { start, end }, self.woken);
                     }
                 }

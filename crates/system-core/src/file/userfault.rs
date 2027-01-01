@@ -206,6 +206,18 @@ impl UserFault {
         }
     }
 
+    /// What is registered between `start` and `end`, by address.
+    pub(crate) fn parts(&self, start: u64, end: u64) -> Vec<(u64, u64)> {
+        let mut parts: Vec<(u64, u64)> = self
+            .ranges
+            .iter()
+            .filter(|range| range.start < end && start < range.end)
+            .map(|range| (range.start.max(start), range.end.min(end)))
+            .collect();
+        parts.sort_unstable();
+        parts
+    }
+
     /// The modes the page at `addr` is registered in.
     pub(crate) fn modes_at(&self, addr: u64) -> u64 {
         let holds = |range: &&Range| (range.start..range.end).contains(&addr);

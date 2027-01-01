@@ -282,6 +282,9 @@ fn what_is_done_to_the_memory_is_told_and_waited_for() {
     assert_eq!(rig.message(fd), Ok([0x15, at(1), at(2), 0]));
     assert_eq!(rig.act(fd, CHECK, 0, 1, CHANGES), 0);
     assert_eq!(rig.act(EVERY, SETTLED, 0, 0, 0), 0);
+    // Only of what is registered.
+    assert_eq!(rig.act(EVERY, REMOVE, 3, 4, 0), 1);
+    assert_eq!(rig.message(fd), Ok([0x15, at(3), at(4), 0]));
     // Two pages go to 20, where they are three.
     let to = (AT / PAGE + 20) | 3 << 32;
     assert_eq!(rig.act(EVERY, REMAP, 2, 2, to), 1);

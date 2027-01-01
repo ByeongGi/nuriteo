@@ -556,6 +556,7 @@ the parent reads c, 0 and ccwc
 watched: ok
 fault 1 at 0; remove 0 to 2; fault 0 at 0; remap 0, 2 long; unmap 0 to 2; fault ; unmap 4 to 6; unmap 
 dropped, it holds f; moved, f and f
+of parts: remove 1 to 3; remove 5 to 6; unmap 0 to 8
 to follow children: EPERM
 watched: ok
 shared: fault 0 at 0, it holds f, and where the child wrote c

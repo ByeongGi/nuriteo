@@ -5783,6 +5783,23 @@ static void tell_of_events(void) {
   munmap(watched, PAGES * PAGE_BYTES);
 }
 
+/* Which pages a message is of, where only some of those it was done to are watched. */
+static void tell_of_parts(void) {
+  faults_fd = open_faults(UFFD_FEATURE_EVENT_REMOVE | UFFD_FEATURE_EVENT_UNMAP);
+  watched = mmap(NULL, PAGES * PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  watch(1, 2, UFFDIO_REGISTER_MODE_MISSING);
+  watch(5, 1, UFFDIO_REGISTER_MODE_MISSING);
+  int count = 3;
+  pthread_t follows;
+  seen = 0;
+  pthread_create(&follows, NULL, follow, &count);
+  madvise(watched, PAGES * PAGE_BYTES, MADV_DONTNEED);
+  munmap(watched, PAGES * PAGE_BYTES);
+  pthread_join(follows, NULL);
+  printf("of parts: %s; %s; %s\n", seen_events[0], seen_events[1], seen_events[2]);
+  close(faults_fd);
+}
+
 /* A child's memory has a file of its own, which who follows its parent reads of. */
 static void *serve_child(void *none) {
   struct uffd_msg message;
@@ -5965,8 +5982,8 @@ static void wait_in_a_call(void) {
 
 /* All of it, or with a number one part. */
 static int user_follows(const char *which) {
-  void (*const parts[])(void) = {see_from_outside, tell_of_events, follow_fork, watch_shared, find_writes, wait_in_a_call};
-  for (int part = 0; part < 6; part++) {
+  void (*const parts[])(void) = {see_from_outside, tell_of_events, tell_of_parts, follow_fork, watch_shared, find_writes, wait_in_a_call};
+  for (int part = 0; part < 7; part++) {
     if (which == NULL || atoi(which) == part) parts[part]();
     fflush(stdout);
   }
