@@ -4,7 +4,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
-use super::socket::relay_ip;
+use super::socket::{NETLINK_NETFILTER, NETLINK_ROUTE, relay_ip, wish};
 use super::{CallResult, Cx, Stop, count};
 use crate::abi::{
     Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
@@ -13,10 +13,13 @@ use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::socket::addr::{SockAddr, canonical, family_of, parse_v4, parse_v6};
 use crate::socket::conn::{self, v6};
 use crate::socket::net::{Proto, RELAY_BUFFER};
-use crate::socket::netif::{Named, NetNs, Route};
+use crate::inet::packet::{self, UDP};
+use crate::inet::{Sent, portless};
+use crate::socket::netif::{NetNs, Route};
+use crate::socket::rtnl::{self, Named, Picture};
 use crate::socket::queue::Record;
 use crate::socket::{
-    Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef,
+    Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef, Told,
 };
 use crate::task::Pid;
 use crate::task::caps::cap;
@@ -47,6 +50,8 @@ pub(super) struct Received {
     pub(super) from: Option<SockAddr>,
     pub(super) flags: u32,
     pub(super) fds: Vec<Rc<OpenFile>>,
+    /// The control messages besides the descriptors.
+    pub(super) told: Vec<Told>,
 }
 
 impl Cx<'_> {
@@ -79,7 +84,9 @@ impl Cx<'_> {
                 self.stream_send(&sock, &data, fds, flags, dest, nonblock, late)
             }
             Kind::Seqpacket => self.seqpacket_send(&sock, &data, fds, flags, nonblock),
-            Kind::Dgram => self.dgram_send(&sock, &data, fds, dest, nonblock, flags),
+            Kind::Dgram | Kind::Raw => {
+                self.dgram_send(&sock, &data, fds, dest, nonblock, flags)
+            }
         };
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
@@ -199,17 +206,17 @@ impl Cx<'_> {
                 }
             }
             Err(Some(conn)) => {
-                let Some(relay) = self.net.relays.get_mut(&conn) else {
+                let Some((out, _)) = self.net.outgoing(conn) else {
                     return Err(self.epipe(flags));
                 };
-                let was_empty = relay.out.is_empty();
+                let was_empty = out.is_empty();
                 let n = RELAY_BUFFER
-                    .saturating_sub(relay.out.len())
+                    .saturating_sub(out.len())
                     .min(data.len() - done);
-                relay.out.extend_from_slice(&data[done..done + n]);
+                out.extend_from_slice(&data[done..done + n]);
                 done += n;
-                if was_empty && n > 0 {
-                    self.host.net_send_ready(conn);
+                if (was_empty || conn.here()) && n > 0 {
+                    self.net.send_ready(self.host, conn);
                 }
             }
             Err(None) => {
@@ -285,6 +292,9 @@ impl Cx<'_> {
         if sock.borrow().domain == Domain::Netlink {
             return Ok(self.netlink_send(sock, data, dest)?);
         }
+        if portless(&sock.borrow()) {
+            return Ok(self.portless_send(sock, data, dest)?);
+        }
         let (domain, v6only) = {
             let s = sock.borrow();
             (s.domain, s.opts.v6only)
@@ -319,15 +329,19 @@ impl Cx<'_> {
         if data.len() > limit {
             return Err(Errno::EMSGSIZE.into());
         }
-        let from = Rc::clone(&sock.borrow().ns);
-        // `None` is the namespace of what is outside the kernel.
-        let (ns, route_source) = match from.route(canonical(dest).ip())? {
+        let to = canonical(dest);
+        let ns = Rc::clone(&sock.borrow().ns);
+        let all = ns.address_type(to.ip(), None) == crate::inet::fib::BROADCAST;
+        if all && !sock.borrow().opts.broadcast {
+            return Err(Errno::EACCES.into());
+        }
+        let route = ns.route(to.ip(), wish(&sock.borrow(), dest))?;
+        let route_source = match route {
             Route::Outside => {
                 self.outside(sock, dest)?;
-                (None, relay_ip(dest))
+                relay_ip(dest)
             }
-            Route::Here(source) => (Some(from.ino), source),
-            Route::There(ns, source) => (Some(ns.ino), source),
+            Route::Here(source) | Route::There(source) => source,
         };
         if flags & so::MSG_MORE != 0 {
             sock.borrow_mut().begun = Some((dest, data.to_vec()));
@@ -339,7 +353,7 @@ impl Cx<'_> {
                 Domain::Inet | Domain::Unix | Domain::Netlink => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             };
             let request = crate::socket::net::BindRequest {
-                ns: from.ino,
+                ns: ns.ino,
                 proto: Proto::Udp,
                 addr: SocketAddr::new(any, 0),
                 v6only,
@@ -367,29 +381,38 @@ impl Cx<'_> {
             };
             SocketAddr::new(ip, local.port())
         };
-        let Some(ns) = ns else {
-            self.host.net_datagram(from.port(), canonical(dest), data);
+        let here = matches!(route, Route::Here(_));
+        let mut of = Sent::of(&sock.borrow(), Some(canonical(from).ip()), to.ip(), UDP);
+        of.device = wish(&sock.borrow(), dest).device;
+        // What the rules let go as it is needs no packets.
+        let plain = !matches!(route, Route::There(_))
+            && self.stack().plain(&ns, &of, (canonical(from), to), here);
+        if !plain {
+            let body = packet::udp(from.port(), to.port(), data);
+            self.stack().send(&ns, &of, &body)?;
             return Ok(count(sent));
-        };
-        let receiver = self.net.find(ns, Proto::Udp, dest, |other| {
+        }
+        if !here {
+            self.host.net_datagram(from.port(), to, data);
+            return Ok(count(sent));
+        }
+        let receiver = self.net.find(ns.ino, Proto::Udp, dest, |other| {
             other
                 .remote
                 .as_ref()
                 .and_then(SockAddr::inet)
                 .is_none_or(|peer| canonical(peer) == canonical(from))
         });
+        let (ttl, tos) = (of.ttl, of.tos);
+        let now = self.host.now();
         match receiver {
             Some(receiver) => {
                 let same = Rc::ptr_eq(&receiver, sock);
                 let push = |r: &mut Socket, woken: &mut Vec<WaitKey>| {
-                    if r.rx.bytes() + data.len() <= r.opts.rcvbuf as usize {
-                        r.rx.push(Record::new(
-                            data.to_vec(),
-                            Some(SockAddr::Inet(from)),
-                            Vec::new(),
-                        ));
-                        r.queues.wake_readers(woken);
-                    }
+                    let from = Some(SockAddr::Inet(from));
+                    let mut record = Record::new(data.to_vec(), from, Vec::new());
+                    record.told = r.told_of(to.ip(), 1, ttl, tos, now);
+                    r.take_record(record, woken);
                 };
                 if same {
                     push(&mut sock.borrow_mut(), self.woken);
@@ -408,8 +431,87 @@ impl Cx<'_> {
         Ok(count(sent))
     }
 
-    /// A datagram of a routing socket: the kernel reads the requests in it, and what it
-    /// answers is there for the socket to read. Only the kernel, port 0, is there to hear.
+    /// Sends a message of ICMP, which can only ask for an echo, or a packet of a raw socket.
+    fn portless_send(
+        &mut self,
+        sock: &SocketRef,
+        data: &[u8],
+        dest: Option<&[u8]>,
+    ) -> super::SysResult {
+        let (domain, kind, protocol) = {
+            let s = sock.borrow();
+            (s.domain, s.kind, s.protocol)
+        };
+        let dest = match dest {
+            Some(bytes) if domain == Domain::Inet6 => {
+                if family_of(bytes) != Some(so::AF_INET6) {
+                    return Err(Errno::EAFNOSUPPORT);
+                }
+                SocketAddr::V6(parse_v6(bytes)?)
+            }
+            Some(bytes) => {
+                if family_of(bytes) != Some(so::AF_INET) {
+                    return Err(Errno::EAFNOSUPPORT);
+                }
+                SocketAddr::V4(parse_v4(bytes)?)
+            }
+            None => (sock.borrow().remote.as_ref().and_then(SockAddr::inet))
+                .ok_or(Errno::EDESTADDRREQ)?,
+        };
+        let proto = u8::try_from(protocol).map_err(|_| Errno::EINVAL)?;
+        let ns = Rc::clone(&sock.borrow().ns);
+        let to = match dest.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+            ip => ip,
+        };
+        let all = ns.address_type(to, None) == crate::inet::fib::BROADCAST;
+        if all && !sock.borrow().opts.broadcast {
+            return Err(Errno::EACCES);
+        }
+        if data.len() > UDP_MAX_V4 {
+            return Err(Errno::EMSGSIZE);
+        }
+        let mut body = data.to_vec();
+        if kind == Kind::Dgram {
+            if data.len() < 8 {
+                return Err(Errno::EINVAL);
+            }
+            if packet::echo(proto, data[0]) != Some(true) || data[1] != 0 {
+                return Err(Errno::EINVAL);
+            }
+            let number = self.message_number(sock)?;
+            body[4..6].copy_from_slice(&number.to_be_bytes());
+        }
+        let asked = wish(&sock.borrow(), dest);
+        let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
+        let from = local.map(|local| local.ip()).filter(|ip| !ip.is_unspecified());
+        let mut sent = Sent::of(&sock.borrow(), from, to, proto);
+        sent.device = asked.device;
+        if kind == Kind::Raw && sock.borrow().opts.whole && domain == Domain::Inet {
+            let length = u16::try_from(body.len()).map_err(|_| Errno::EMSGSIZE)?;
+            if body.len() < packet::V4 || body[0] >> 4 != 4 {
+                return Err(Errno::EINVAL);
+            }
+            // The kernel fills in what it knows better.
+            body[2..4].copy_from_slice(&length.to_be_bytes());
+            if body[12..16] == [0; 4] {
+                let source = match ns.route(to, asked)? {
+                    Route::Here(source) | Route::There(source) => source,
+                    Route::Outside => relay_ip(dest),
+                };
+                if let IpAddr::V4(source) = source {
+                    body[12..16].copy_from_slice(&source.octets());
+                }
+            }
+            packet::seal_header(&mut body);
+            self.stack().send_raw(&ns, &sent, body)?;
+        } else {
+            self.stack().send(&ns, &sent, &body)?;
+        }
+        Ok(count(data.len()))
+    }
+
     /// What the kernel itself says on a netlink socket.
     pub(super) fn netlink_tell(&mut self, sock: &SocketRef, data: Vec<u8>) {
         let mut s = sock.borrow_mut();
@@ -418,6 +520,41 @@ impl Cx<'_> {
         s.queues.wake_readers(self.woken);
     }
 
+    /// What could be told of every namespace somebody hears the news of.
+    pub(super) fn picture(&self) -> Vec<(Rc<NetNs>, Picture)> {
+        let mut all: Vec<(Rc<NetNs>, Picture)> = Vec::new();
+        for sock in self.net.listening_netlinks(NETLINK_ROUTE) {
+            let ns = Rc::clone(&sock.borrow().ns);
+            if all.iter().all(|(known, _)| known.ino != ns.ino) {
+                let picture = rtnl::picture(&ns);
+                all.push((ns, picture));
+            }
+        }
+        all
+    }
+
+    /// Tells the sockets that listen what changed since `before`.
+    pub(super) fn tell_news(&mut self, before: Vec<(Rc<NetNs>, Picture)>) {
+        for (ns, before) in before {
+            let news = rtnl::news(&before, &rtnl::picture(&ns));
+            for sock in self.net.listening_netlinks(NETLINK_ROUTE) {
+                let groups = match sock.borrow().local {
+                    Some(SockAddr::Netlink { groups, .. }) if sock.borrow().ns.ino == ns.ino => {
+                        groups
+                    }
+                    _ => continue,
+                };
+                for (group, message) in &news {
+                    if groups >> (group - 1) & 1 != 0 {
+                        self.netlink_tell(&sock, message.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// A datagram of a netlink socket: the kernel reads the requests in it, and what it
+    /// answers is there for the socket to read. Only the kernel, port 0, is there to hear.
     fn netlink_send(
         &mut self,
         sock: &SocketRef,
@@ -442,8 +579,24 @@ impl Cx<'_> {
             (Rc::clone(&s.ns), port)
         };
         let able = self.cred().can_in(&ns.owner, cap::NET_ADMIN);
-        let find = |named| self.net_ns(named);
-        let answers = crate::socket::netif::answer(&ns, data, port, able, &find);
+        let protocol = sock.borrow().protocol;
+        let answers = if protocol == NETLINK_NETFILTER {
+            crate::inet::nfnl::answer(&ns, data, port, able)
+        } else {
+            let before = self.picture();
+            let up = |ns: &NetNs| -> Vec<u32> {
+                let up = ns.interfaces().into_iter().filter(|device| device.up);
+                up.map(|device| device.index).collect()
+            };
+            let were = up(&ns);
+            let find = |named| self.net_ns(named);
+            let answers = rtnl::answer(&ns, data, port, able, &find);
+            for index in up(&ns).into_iter().filter(|index| !were.contains(index)) {
+                self.stack().announce(&ns, index);
+            }
+            self.tell_news(before);
+            answers
+        };
         let kernel = SockAddr::Netlink { port: 0, groups: 0 };
         let mut s = sock.borrow_mut();
         for answer in answers {
@@ -609,7 +762,9 @@ impl Cx<'_> {
         }
         let result = match kind {
             Kind::Stream => self.stream_recv(&sock, bufs, flags, nonblock),
-            Kind::Dgram | Kind::Seqpacket => self.message_recv(&sock, bufs, flags, nonblock),
+            Kind::Dgram | Kind::Seqpacket | Kind::Raw => {
+                self.message_recv(&sock, bufs, flags, nonblock)
+            }
         };
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
@@ -676,6 +831,7 @@ impl Cx<'_> {
                 from,
                 flags: 0,
                 fds: taken.fds,
+                told: Vec::new(),
             });
         }
         if done > 0 {
@@ -713,9 +869,9 @@ impl Cx<'_> {
                     p.queues.wake_writers(self.woken);
                 }
             }
-            Link::Remote(conn) if s.relay_blocked => {
+            Link::Remote(conn) if s.relay_blocked || conn.here() => {
                 s.relay_blocked = false;
-                self.host.net_recv_ready(*conn);
+                self.net.recv_ready(self.host, *conn);
             }
             Link::Remote(_) | Link::Closed | Link::Listen(_) | Link::Pending(_) => {}
         }
@@ -750,6 +906,7 @@ impl Cx<'_> {
                 from,
                 flags: if truncated { so::MSG_TRUNC } else { 0 },
                 fds: taken.fds,
+                told: taken.told,
             });
         }
         if let Some(errno) = s.take_error() {
@@ -796,8 +953,25 @@ impl Cx<'_> {
             (Some(_) | None, _) => 0,
         };
         let cloexec = flags & so::MSG_CMSG_CLOEXEC != 0;
-        let (controllen, truncated) =
+        let (mut controllen, mut truncated) =
             self.put_rights(msg.control.as_deref_mut(), received.fds, cloexec);
+        for (level, kind, value) in &received.told {
+            let rest = msg.control.as_deref_mut();
+            let rest = rest.and_then(|control| control.get_mut(controllen..));
+            let length = Cmsghdr::SIZE + value.len();
+            let Some(rest) = rest.filter(|rest| rest.len() >= length) else {
+                truncated = true;
+                break;
+            };
+            Cmsghdr {
+                cmsg_len: length as u64,
+                cmsg_level: level.cast_signed(),
+                cmsg_type: kind.cast_signed(),
+            }
+            .encode(rest);
+            rest[Cmsghdr::SIZE..length].copy_from_slice(value);
+            controllen += length.next_multiple_of(8).min(rest.len());
+        }
         let mut out_flags = received.flags | (flags & so::MSG_CMSG_CLOEXEC);
         if truncated {
             out_flags |= so::MSG_CTRUNC;

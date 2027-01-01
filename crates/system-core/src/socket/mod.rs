@@ -11,7 +11,9 @@ pub(crate) mod addr;
 pub(crate) mod conn;
 pub(crate) mod net;
 pub(crate) mod netif;
+pub(crate) mod netlink;
 pub(crate) mod queue;
+pub(crate) mod rtnl;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -66,6 +68,8 @@ pub(crate) enum Kind {
     Stream,
     Dgram,
     Seqpacket,
+    /// Packets of one protocol of IP.
+    Raw,
 }
 
 impl Kind {
@@ -74,12 +78,13 @@ impl Kind {
             Self::Stream => socket::SOCK_STREAM,
             Self::Dgram => socket::SOCK_DGRAM,
             Self::Seqpacket => socket::SOCK_SEQPACKET,
+            Self::Raw => socket::SOCK_RAW,
         }
     }
 
     /// Connection-oriented: stream and seqpacket.
     pub(crate) fn connected(self) -> bool {
-        self != Self::Dgram
+        matches!(self, Self::Stream | Self::Seqpacket)
     }
 }
 
@@ -164,6 +169,17 @@ pub(crate) struct Options {
     pub(crate) v6only: bool,
     pub(crate) tos: u32,
     pub(crate) ttl: u32,
+    /// `SO_MARK` and `SO_BINDTODEVICE`.
+    pub(crate) mark: u32,
+    pub(crate) device: Option<u32>,
+    /// What a message is to say of where it came from and how: `IP_PKTINFO`, `IP_RECVTTL`,
+    /// `IP_RECVTOS` and the same of IPv6, and `SO_TIMESTAMP`.
+    pub(crate) tell_place: bool,
+    pub(crate) tell_ttl: bool,
+    pub(crate) tell_tos: bool,
+    pub(crate) tell_time: bool,
+    /// `IP_HDRINCL`: a raw socket is given the header too.
+    pub(crate) whole: bool,
 }
 
 impl Options {
@@ -192,9 +208,28 @@ impl Options {
             v6only: false,
             tos: 0,
             ttl: 64,
+            mark: 0,
+            device: None,
+            tell_place: false,
+            tell_ttl: false,
+            tell_tos: false,
+            tell_time: false,
+            whole: false,
         }
     }
 }
+
+/// A control message: its level, its type and its value.
+pub(crate) type Told = (u32, u32, Vec<u8>);
+
+/// The types of control messages, and the options that ask for them where one is both.
+pub(crate) const SO_TIMESTAMP: u32 = 29;
+pub(crate) const IP_TOS: u32 = 1;
+pub(crate) const IP_TTL: u32 = 2;
+pub(crate) const IP_PKTINFO: u32 = 8;
+pub(crate) const IPV6_PKTINFO: u32 = 50;
+pub(crate) const IPV6_HOPLIMIT: u32 = 52;
+pub(crate) const IPV6_TCLASS: u32 = 67;
 
 #[derive(Debug)]
 pub(crate) struct Socket {
@@ -235,6 +270,8 @@ pub(crate) struct Socket {
     pub(crate) groups: Vec<(u32, std::net::IpAddr)>,
     /// A datagram begun with `MSG_MORE`: where it goes, and what is in it so far.
     pub(crate) begun: Option<(std::net::SocketAddr, Vec<u8>)>,
+    /// The types of ICMP messages a raw socket does not want, a bit for each.
+    pub(crate) filter: [u32; 8],
 }
 
 impl Socket {
@@ -271,6 +308,7 @@ impl Socket {
             port_locked: false,
             groups: Vec::new(),
             begun: None,
+            filter: [0; 8],
         }
     }
 
@@ -286,6 +324,61 @@ impl Socket {
         match &self.link {
             Link::Peer(peer) => peer.upgrade(),
             Link::Closed | Link::Listen(_) | Link::Pending(_) | Link::Remote(_) => None,
+        }
+    }
+
+    /// The control messages this socket asked for with what came to `to` by the interface
+    /// `index`.
+    pub(crate) fn told_of(
+        &self,
+        to: std::net::IpAddr,
+        index: u32,
+        ttl: u8,
+        tos: u8,
+        now: Timespec,
+    ) -> Vec<Told> {
+        let opts = &self.opts;
+        let (ip, ipv6) = (socket::IPPROTO_IP, socket::IPPROTO_IPV6);
+        let v4 = to.is_ipv4();
+        let word = |value: u8| i32::from(value).to_le_bytes().to_vec();
+        let mut all = Vec::new();
+        if opts.tell_time {
+            let micros = now.tv_nsec / 1000;
+            let time = [now.tv_sec.to_le_bytes(), micros.to_le_bytes()].concat();
+            all.push((socket::SOL_SOCKET, SO_TIMESTAMP, time));
+        }
+        if opts.tell_place {
+            all.push(match to {
+                std::net::IpAddr::V4(to) => {
+                    let to = to.octets();
+                    let place = [&index.to_le_bytes()[..], &to, &to].concat();
+                    (ip, IP_PKTINFO, place)
+                }
+                std::net::IpAddr::V6(to) => {
+                    let place = [&to.octets()[..], &index.to_le_bytes()].concat();
+                    (ipv6, IPV6_PKTINFO, place)
+                }
+            });
+        }
+        if opts.tell_ttl {
+            let (level, kind) = if v4 { (ip, IP_TTL) } else { (ipv6, IPV6_HOPLIMIT) };
+            all.push((level, kind, word(ttl)));
+        }
+        if opts.tell_tos {
+            all.push(if v4 {
+                (ip, IP_TOS, vec![tos])
+            } else {
+                (ipv6, IPV6_TCLASS, word(tos))
+            });
+        }
+        all
+    }
+
+    /// Takes a message if there is room for it; with none it is lost.
+    pub(crate) fn take_record(&mut self, record: queue::Record, woken: &mut Vec<crate::wait::WaitKey>) {
+        if self.rx.bytes() + record.data.len() <= self.opts.rcvbuf as usize {
+            self.rx.push(record);
+            self.queues.wake_readers(woken);
         }
     }
 
@@ -311,7 +404,7 @@ impl Socket {
             (Domain::Unix, Kind::Dgram) => self.unix_dgram_poll(),
             (Domain::Unix, _) => self.unix_poll(),
             (_, Kind::Stream) => self.tcp_poll(),
-            (_, Kind::Dgram | Kind::Seqpacket) => self.datagram_poll(),
+            (_, Kind::Dgram | Kind::Seqpacket | Kind::Raw) => self.datagram_poll(),
         }
     }
 

@@ -2,12 +2,15 @@
 //! Linux's sizes and limits.
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::rc::Rc;
 
 use super::{Cx, SysResult};
 use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
 use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
 use crate::socket::netif::{NetNs, RELAY_INDEX};
-use crate::socket::{Domain, Kind, Link, MAX_BUF, Phase, Socket};
+use crate::socket::{
+    Domain, IP_PKTINFO, IPV6_TCLASS, Kind, Link, MAX_BUF, Phase, SO_TIMESTAMP, Socket,
+};
 use crate::task::caps::cap;
 
 /// Linux `SOCK_MIN_RCVBUF` and `SOCK_MIN_SNDBUF` on arm64.
@@ -18,6 +21,24 @@ const MSS_UNCONNECTED: i32 = 536;
 const MSS_LOOPBACK: i32 = 65_483;
 /// The uid and gid `SO_PEERCRED` reports for a socket without a peer.
 const NO_ID: u32 = u32::MAX;
+
+const SO_BINDTODEVICE: u32 = 25;
+const SO_MARK: u32 = 36;
+const IP_HDRINCL: u32 = 3;
+const IP_RECVTTL: u32 = 12;
+const IP_RECVTOS: u32 = 13;
+const IPV6_UNICAST_HOPS: u32 = 16;
+const IPV6_RECVPKTINFO: u32 = 49;
+const IPV6_RECVHOPLIMIT: u32 = 51;
+const IPV6_RECVTCLASS: u32 = 66;
+/// The levels of a raw socket of ICMP and of ICMPv6, and the option both have.
+const SOL_RAW: i32 = 255;
+const SOL_ICMPV6: i32 = 58;
+const ICMP_FILTER: u32 = 1;
+const SOL_NETLINK: i32 = 270;
+const NETLINK_ADD_MEMBERSHIP: u32 = 1;
+const NETLINK_DROP_MEMBERSHIP: u32 = 2;
+const NETLINK_EXT_ACK: u32 = 11;
 
 /// Option levels as `setsockopt` and `getsockopt` route them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,11 +98,19 @@ impl Cx<'_> {
     ) -> SysResult {
         let (_, sock) = self.socket_of(fd)?;
         let able = self.cred().can_in(&sock.borrow().ns.owner, cap::NET_ADMIN);
+        let raw = self.cred().can_in(&sock.borrow().ns.owner, cap::NET_RAW);
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
+        if let Some(done) = of_messages(&mut s, level_raw, name, value) {
+            return done.map(|()| 0);
+        }
+        if s.domain == Domain::Netlink && level_raw == SOL_NETLINK {
+            return netlink_option(&mut s, name, value, able).map(|()| 0);
+        }
         match level(level_raw) {
             Level::Socket => {
                 let unix = s.domain == Domain::Unix;
+                let ns = Rc::clone(&s.ns);
                 let opts = &mut s.opts;
                 match name {
                     so::SO_LINGER => {
@@ -115,6 +144,22 @@ impl Cx<'_> {
                                 tv_sec: sec,
                                 tv_nsec: usec * 1000,
                             }),
+                        };
+                        return Ok(0);
+                    }
+                    SO_BINDTODEVICE => {
+                        // Who is bound to one may not leave it without the right to.
+                        if opts.device.is_some() && !raw {
+                            return Err(Errno::EPERM);
+                        }
+                        let end = value.iter().position(|byte| *byte == 0);
+                        let name = &value[..end.unwrap_or(value.len()).min(15)];
+                        opts.device = if name.is_empty() {
+                            None
+                        } else {
+                            let name = std::str::from_utf8(name).map_err(|_| Errno::ENODEV)?;
+                            let found = ns.device_named(name).ok_or(Errno::ENODEV)?;
+                            Some(found.index)
                         };
                         return Ok(0);
                     }
@@ -155,6 +200,9 @@ impl Cx<'_> {
                             .unwrap_or(i32::MAX.cast_unsigned())
                             .max(1);
                     }
+                    SO_MARK if !able && !raw => return Err(Errno::EPERM),
+                    SO_MARK => opts.mark = value.cast_unsigned(),
+                    SO_TIMESTAMP => opts.tell_time = on,
                     so::SO_PRIORITY if !(0..=6).contains(&value) => return Err(Errno::EPERM),
                     so::SO_PRIORITY => opts.priority = value.cast_unsigned(),
                     // Nothing here has a checksum to leave out.
@@ -180,7 +228,7 @@ impl Cx<'_> {
                     _ => {}
                 }
                 let value = int(value)?;
-                let bound = s.bound;
+                let (bound, kind) = (s.bound, s.kind);
                 let opts = &mut s.opts;
                 match (protocol, name) {
                     (Level::Tcp, so::TCP_NODELAY) => opts.nodelay = value != 0,
@@ -191,6 +239,16 @@ impl Cx<'_> {
                     (Level::Ip, so::IP_TOS) => opts.tos = value.cast_unsigned() & 0xff,
                     (Level::Ip, so::IP_TTL) if value == -1 => opts.ttl = 64,
                     (Level::Ip, so::IP_TTL) => opts.ttl = ranged(value, 255)?,
+                    (Level::Ip, IP_HDRINCL) if kind == Kind::Raw => opts.whole = value != 0,
+                    (Level::Ip, IP_PKTINFO) => opts.tell_place = value != 0,
+                    (Level::Ip, IP_RECVTTL) => opts.tell_ttl = value != 0,
+                    (Level::Ip, IP_RECVTOS) => opts.tell_tos = value != 0,
+                    (Level::Ipv6, IPV6_RECVPKTINFO) => opts.tell_place = value != 0,
+                    (Level::Ipv6, IPV6_RECVHOPLIMIT) => opts.tell_ttl = value != 0,
+                    (Level::Ipv6, IPV6_RECVTCLASS) => opts.tell_tos = value != 0,
+                    (Level::Ipv6, IPV6_UNICAST_HOPS) if value == -1 => opts.ttl = 64,
+                    (Level::Ipv6, IPV6_UNICAST_HOPS) => opts.ttl = ranged(value, 255)?,
+                    (Level::Ipv6, IPV6_TCLASS) => opts.tos = value.cast_unsigned() & 0xff,
                     (Level::Ipv6, so::IPV6_V6ONLY) if bound => return Err(Errno::EINVAL),
                     (Level::Ipv6, so::IPV6_V6ONLY) => opts.v6only = value != 0,
                     _ => return Err(Errno::ENOPROTOOPT),
@@ -256,8 +314,16 @@ impl Cx<'_> {
                     .encode(&mut bytes);
                     bytes
                 }
+                SO_BINDTODEVICE => {
+                    let device = s.opts.device.and_then(|index| s.ns.device(index));
+                    device.map_or_else(Vec::new, |device| {
+                        [device.name.as_bytes(), &[0]].concat()
+                    })
+                }
                 _ => {
                     let value: u32 = match name {
+                        SO_MARK => s.opts.mark,
+                        SO_TIMESTAMP => u32::from(s.opts.tell_time),
                         so::SO_TYPE => s.kind.raw(),
                         so::SO_ERROR => s
                             .take_error()
@@ -296,6 +362,18 @@ impl Cx<'_> {
                     (Level::Tcp, so::TCP_MAXSEG) => MSS_UNCONNECTED,
                     (Level::Ip, so::IP_TOS) => s.opts.tos.cast_signed(),
                     (Level::Ip, so::IP_TTL) => s.opts.ttl.cast_signed(),
+                    (Level::Ip, IP_HDRINCL) if s.kind == Kind::Raw => i32::from(s.opts.whole),
+                    (Level::Ip, IP_PKTINFO) | (Level::Ipv6, IPV6_RECVPKTINFO) => {
+                        i32::from(s.opts.tell_place)
+                    }
+                    (Level::Ip, IP_RECVTTL) | (Level::Ipv6, IPV6_RECVHOPLIMIT) => {
+                        i32::from(s.opts.tell_ttl)
+                    }
+                    (Level::Ip, IP_RECVTOS) | (Level::Ipv6, IPV6_RECVTCLASS) => {
+                        i32::from(s.opts.tell_tos)
+                    }
+                    (Level::Ipv6, IPV6_UNICAST_HOPS) => s.opts.ttl.cast_signed(),
+                    (Level::Ipv6, IPV6_TCLASS) => s.opts.tos.cast_signed(),
                     (Level::Ipv6, so::IPV6_V6ONLY) => i32::from(s.opts.v6only),
                     _ => return Err(Errno::ENOPROTOOPT),
                 };
@@ -306,6 +384,55 @@ impl Cx<'_> {
         let mut out = out.ok_or(Errno::EFAULT)?;
         out.put_min(&bytes);
         Ok(0)
+    }
+}
+
+/// Which ICMP messages a raw socket does not want; `None` for another option.
+fn of_messages(
+    s: &mut Socket,
+    level: i32,
+    name: u32,
+    value: &[u8],
+) -> Option<Result<(), Errno>> {
+    let words = match (level, s.domain, s.protocol) {
+        (SOL_RAW, Domain::Inet, 1) => 1,
+        (SOL_ICMPV6, Domain::Inet6, 58) => 8,
+        _ => return None,
+    };
+    if s.kind != Kind::Raw || name != ICMP_FILTER {
+        return Some(Err(Errno::ENOPROTOOPT));
+    }
+    for (slot, word) in (s.filter[..words].iter_mut()).zip(value.chunks_exact(4)) {
+        *slot = u32::from_le_bytes(word.try_into().expect("four"));
+    }
+    Some(Ok(()))
+}
+
+/// `SOL_NETLINK`: to hear the news of a group, or no more.
+fn netlink_option(s: &mut Socket, name: u32, value: &[u8], able: bool) -> Result<(), Errno> {
+    let value = int(value)?;
+    match name {
+        NETLINK_ADD_MEMBERSHIP | NETLINK_DROP_MEMBERSHIP => {
+            // No news has a group past these.
+            let bit = match value {
+                1..=32 => 1_u32 << (value - 1),
+                _ => return Err(Errno::EINVAL),
+            };
+            if s.protocol != 0 && !able {
+                return Err(Errno::EPERM);
+            }
+            if let Some(SockAddr::Netlink { groups, .. }) = &mut s.local {
+                *groups = if name == NETLINK_ADD_MEMBERSHIP {
+                    *groups | bit
+                } else {
+                    *groups & !bit
+                };
+            }
+            Ok(())
+        }
+        // That more may be said of an error than its number: nothing more is.
+        NETLINK_EXT_ACK => Ok(()),
+        _ => Err(Errno::ENOPROTOOPT),
     }
 }
 

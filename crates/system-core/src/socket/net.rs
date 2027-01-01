@@ -98,10 +98,17 @@ pub(crate) struct Net {
     unix_abstract: BTreeMap<(u64, Vec<u8>), Weak<std::cell::RefCell<Socket>>>,
     last_ephemeral: u16,
     last_autobind: u32,
+    last_number: u16,
     pub(crate) relays: BTreeMap<ConnId, Relay>,
     last_conn: u32,
     /// The sockets for which a peer holds bytes back, and when they get them all the same.
     held: Vec<(Weak<std::cell::RefCell<Socket>>, Timespec)>,
+    /// The sockets without ports: of ICMP messages, and raw ones.
+    portless: Vec<Weak<std::cell::RefCell<Socket>>>,
+    /// The netlink sockets, each of which has a port of its own in its namespace.
+    netlinks: Vec<Weak<std::cell::RefCell<Socket>>>,
+    /// The packets on their way, and the connections they are of.
+    pub(crate) wire: crate::inet::Wire,
 }
 
 /// Whether two bindings on one port answer for a common address.
@@ -269,6 +276,86 @@ impl Net {
         best.map(|(_, sock)| sock)
     }
 
+    /// Every socket of the network namespace `ns` bound for `dest` that `accept` passes, as what
+    /// is sent to everyone reaches.
+    pub(crate) fn all(
+        &self,
+        ns: u64,
+        proto: Proto,
+        dest: SocketAddr,
+        accept: impl Fn(&Socket) -> bool,
+    ) -> Vec<SocketRef> {
+        let dest = canonical(dest);
+        self.bindings
+            .iter()
+            .filter(|one| one.ns == ns && one.proto == proto && one.port == dest.port())
+            .filter(|one| one.cover.matches(dest.ip()).is_some())
+            .filter_map(|one| one.sock.upgrade())
+            .filter(|sock| accept(&sock.borrow()))
+            .collect()
+    }
+
+    /// Notes a socket of ICMP messages or a raw one.
+    pub(crate) fn add_portless(&mut self, sock: &SocketRef) {
+        self.portless.retain(|known| known.strong_count() > 0);
+        self.portless.push(Rc::downgrade(sock));
+    }
+
+    /// The sockets without ports of the network namespace `ns`.
+    pub(crate) fn messages(&self, ns: u64) -> Vec<SocketRef> {
+        let live = self.portless.iter().filter_map(Weak::upgrade);
+        live.filter(|sock| sock.borrow().ns.ino == ns).collect()
+    }
+
+    /// The number of a socket of ICMP messages: `wanted`, or with 0 one that is free.
+    pub(crate) fn number(&mut self, ns: u64, protocol: u32, wanted: u16) -> Result<u16, Errno> {
+        let taken: Vec<u16> = (self.messages(ns).iter())
+            .filter(|sock| sock.borrow().protocol == protocol)
+            .filter_map(|sock| sock.borrow().local.as_ref().and_then(SockAddr::inet))
+            .map(|local| local.port())
+            .collect();
+        if wanted != 0 {
+            let free = !taken.contains(&wanted);
+            return if free { Ok(wanted) } else { Err(Errno::EADDRINUSE) };
+        }
+        for _ in 0..u16::MAX {
+            self.last_number = self.last_number.wrapping_add(1).max(1);
+            if !taken.contains(&self.last_number) {
+                return Ok(self.last_number);
+            }
+        }
+        Err(Errno::EADDRINUSE)
+    }
+
+    /// Notes a netlink socket, and gives the port it has: the process's number for its first,
+    /// and for others one that no process has.
+    pub(crate) fn add_netlink(&mut self, sock: &SocketRef, pid: u32) -> u32 {
+        self.netlinks.retain(|known| known.strong_count() > 0);
+        let (ns, protocol) = (sock.borrow().ns.ino, sock.borrow().protocol);
+        let taken: Vec<u32> = (self.netlinks.iter().filter_map(Weak::upgrade))
+            .filter(|known| known.borrow().ns.ino == ns && known.borrow().protocol == protocol)
+            .filter_map(|known| match known.borrow().local {
+                Some(SockAddr::Netlink { port, .. }) => Some(port),
+                _ => None,
+            })
+            .collect();
+        self.netlinks.push(Rc::downgrade(sock));
+        let others = (0..).map(|step: u32| (-4097_i32).cast_unsigned() - step);
+        let mut all = std::iter::once(pid).chain(others);
+        all.find(|port| !taken.contains(port)).expect("one is free")
+    }
+
+    /// The netlink sockets of `protocol` that listen to any group.
+    pub(crate) fn listening_netlinks(&self, protocol: u32) -> Vec<SocketRef> {
+        let live = self.netlinks.iter().filter_map(Weak::upgrade);
+        let listens = |sock: &SocketRef| {
+            let s = sock.borrow();
+            let groups = matches!(s.local, Some(SockAddr::Netlink { groups, .. }) if groups != 0);
+            s.protocol == protocol && groups
+        };
+        live.filter(listens).collect()
+    }
+
     /// Every listening IP socket of the network namespace `ns` with its bound address.
     pub(crate) fn listeners(&self, ns: u64) -> Vec<(SocketAddr, SocketRef)> {
         self.bindings
@@ -337,12 +424,16 @@ impl Net {
     }
 
     pub(crate) fn new_relay(&mut self, sock: &SocketRef) -> ConnId {
+        self.relay_of(Rc::downgrade(sock))
+    }
+
+    pub(crate) fn relay_of(&mut self, sock: Weak<std::cell::RefCell<Socket>>) -> ConnId {
         self.last_conn += 1;
         let conn = ConnId(self.last_conn);
         self.relays.insert(
             conn,
             Relay {
-                sock: Rc::downgrade(sock),
+                sock,
                 out: Vec::new(),
                 fin: false,
             },

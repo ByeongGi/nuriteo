@@ -17,6 +17,8 @@ pub mod host;
 #[cfg(feature = "kernel")]
 mod identity;
 #[cfg(feature = "kernel")]
+mod inet;
+#[cfg(feature = "kernel")]
 mod kernel;
 #[cfg(feature = "kernel")]
 mod socket;

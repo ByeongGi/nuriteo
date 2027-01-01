@@ -14,11 +14,12 @@ use crate::abi::{
 use crate::file::uring::{Done, Entry, Op, Ring, Work};
 use crate::file::{FdTable, OpenFile};
 use crate::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
+use crate::inet::{Stack, packet};
 use crate::socket::addr::{SockAddr, canonical};
 use crate::socket::net::{Net, Proto};
 use crate::socket::netif::{RELAY_V4, RELAY_V6};
 use crate::socket::queue::Record;
-use crate::socket::{Link, Pending, Phase, SHUTDOWN_MASK, Socket, conn};
+use crate::socket::{Link, Pending, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
@@ -228,6 +229,7 @@ impl Kernel {
         for key in woken {
             self.sys().wake(key);
         }
+        self.with_stack(|stack| stack.tick());
         let mut woken = Vec::new();
         self.net.release_held(now, &mut woken);
         for key in woken {
@@ -258,6 +260,19 @@ impl Kernel {
     /// Handles a completion the host reports after asynchronous work.
     pub fn host_event(&mut self, event: HostEvent) {
         match event {
+            // What another namespace sent out of the machine has no socket here.
+            HostEvent::NetConnected(conn) if self.net.wire.carries(conn) => {
+                self.with_stack(|stack| stack.host_connected(conn, Ok(())));
+            }
+            HostEvent::NetFailed(conn, errno) if self.net.wire.carries(conn) => {
+                self.with_stack(|stack| stack.host_connected(conn, Err(errno)));
+            }
+            HostEvent::NetClosed(conn) if self.net.wire.carries(conn) => {
+                self.with_stack(|stack| stack.host_ended(conn, false));
+            }
+            HostEvent::NetReset(conn) if self.net.wire.carries(conn) => {
+                self.with_stack(|stack| stack.host_ended(conn, true));
+            }
             HostEvent::StartFailed(pid) => {
                 self.sys()
                     .exit_with(pid, ExitStatus::Exited(START_FAILED), Started::No);
@@ -297,6 +312,27 @@ impl Kernel {
         self.settle();
     }
 
+    fn stack<'a>(&'a mut self, woken: &'a mut Vec<WaitKey>) -> Stack<'a> {
+        Stack {
+            now: self.host.monotonic(),
+            net: &mut self.net,
+            vfs: &mut self.vfs,
+            host: self.host.as_mut(),
+            next_id: &mut self.next_id,
+            woken,
+        }
+    }
+
+    /// Does something to the packets on their way, and wakes who waited for it.
+    fn with_stack<T>(&mut self, act: impl FnOnce(&mut Stack<'_>) -> T) -> T {
+        let mut woken = Vec::new();
+        let done = act(&mut self.stack(&mut woken));
+        for key in woken {
+            self.sys().wake(key);
+        }
+        done
+    }
+
     /// Applies a host answer to the socket of a relayed connection and wakes its waiters.
     fn relay_event(&mut self, conn: ConnId, apply: impl FnOnce(&mut Socket, &mut Vec<WaitKey>)) {
         let Some(sock) = self
@@ -326,6 +362,13 @@ impl Kernel {
         let data: Vec<u8> = relay.out.drain(..n).collect();
         let fin = relay.fin && relay.out.is_empty();
         let sock = relay.sock.upgrade();
+        if self.net.wire.carries(conn) {
+            if n > 0 {
+                self.with_stack(|stack| stack.host_took(conn));
+                self.settle();
+            }
+            return Some(Outbound { data, fin });
+        }
         if fin && sock.is_none() {
             self.net.relays.remove(&conn);
         }
@@ -346,6 +389,11 @@ impl Kernel {
     /// receive buffer took. Fewer than offered means the host waits for
     /// [`Host::net_recv_ready`] before offering the rest.
     pub fn net_give(&mut self, conn: ConnId, data: &[u8]) -> usize {
+        if self.net.wire.carries(conn) {
+            let taken = self.with_stack(|stack| stack.host_gave(conn, data));
+            self.settle();
+            return taken;
+        }
         let Some(sock) = self
             .net
             .relays
@@ -380,6 +428,15 @@ impl Kernel {
             SocketAddr::V4(_) => IpAddr::V4(RELAY_V4),
             SocketAddr::V6(_) => IpAddr::V6(RELAY_V6),
         };
+        // It may be the answer to what another namespace sent, which the rules know.
+        let boot = Rc::clone(&self.tasks.boot_net());
+        if !boot.rules.borrow().idle() {
+            let body = packet::udp(from.port(), port, data);
+            let bytes = packet::packet(from.ip(), local, packet::UDP, 64, 0, &body);
+            self.with_stack(|stack| stack.from_outside(&boot, bytes));
+            self.settle();
+            return;
+        }
         let receiver = self.net.find(
             NsKind::Net.boot_ino(),
             Proto::Udp,
@@ -425,38 +482,11 @@ impl Kernel {
         if matches!(&listener.borrow().link, Link::Listen(queue) if queue.full()) {
             return Err(Errno::EAGAIN);
         }
-        let id = crate::wait::FileId(self.next_id);
-        self.next_id += 1;
-        let server = {
-            let l = listener.borrow();
-            let cred = Cred::of(l.cred.uid, l.cred.gid);
-            let now = self.vfs.clock.at(self.host.now());
-            let ino = self.vfs.new_socket_inode(&cred, now);
-            let mut server = Socket::new(
-                id,
-                ino,
-                l.domain,
-                l.kind,
-                l.protocol,
-                l.cred,
-                Rc::clone(&l.ns),
-            );
-            server.opts = l.opts;
-            server.local = Some(SockAddr::Inet(dest));
-            server.remote = Some(SockAddr::Inet(peer));
-            server.phase = Phase::Connected;
-            Rc::new(RefCell::new(server))
-        };
+        let mut woken = Vec::new();
+        let server = self.stack(&mut woken).child(&listener, dest, peer);
         let conn = self.net.new_relay(&server);
         server.borrow_mut().link = Link::Remote(conn);
-        let mut woken = Vec::new();
-        {
-            let mut l = listener.borrow_mut();
-            if let Link::Listen(queue) = &mut l.link {
-                queue.ready.push_back(server);
-            }
-            l.queues.wake_readers(&mut woken);
-        }
+        self.stack(&mut woken).queue(&listener, server);
         for key in woken {
             self.sys().wake(key);
         }
@@ -1177,9 +1207,15 @@ impl Kernel {
             for key in std::mem::take(&mut self.vfs.watches.wakes) {
                 self.sys().wake(key);
             }
+            if !self.net.wire.idle() {
+                self.with_stack(|stack| stack.run());
+            }
             self.ring_work();
             let Some((task, slot)) = self.waits.next_runnable() else {
-                break;
+                if self.net.wire.idle() {
+                    break;
+                }
+                continue;
             };
             let parked = self.unpark(task, slot).expect("runnable calls are parked");
             match self.run(task, slot, parked.frame, parked.state) {
@@ -1212,6 +1248,7 @@ impl Kernel {
             timers,
             timerfds,
             self.net.held_until(),
+            self.net.wire.next(),
         ]
         .into_iter()
         .flatten()

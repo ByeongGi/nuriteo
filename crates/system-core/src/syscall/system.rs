@@ -8,6 +8,7 @@ use crate::abi::signal as sig;
 use crate::abi::{ClockId, Errno, Gid, Sysinfo, Timespec, Timeval, Timezone, Tms, Utsname};
 use crate::file::bell::BellKey;
 use crate::identity;
+use crate::socket::netif::Conf;
 use crate::task::caps::cap;
 use crate::task::control::Target;
 use crate::task::settings::{Setting, numbers};
@@ -141,6 +142,15 @@ impl Cx<'_> {
                 let (first, last) = range.ok_or(Errno::EINVAL)?;
                 // One that ends before it begins has no group in it, and is always the same.
                 groups.set(if last < first { (1, 0) } else { (first, last) });
+            }
+            Change::Conf(v4, of, file) => {
+                let value = numbers(data, 1)?[0];
+                Conf::default().set(v4, file, value)?;
+                let everyone = Conf::for_everyone(v4, file);
+                let change = |conf: &mut Conf| {
+                    conf.set(v4, file, value).expect("it was accepted");
+                };
+                (self.me().ns.net).configure(of, change, everyone)?;
             }
             Change::LastPid => {
                 let last = numbers(data, 1)?[0];
