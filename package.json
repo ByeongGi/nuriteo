@@ -130,6 +130,7 @@
     "test:elf-root": "node packages/process-runtime/test/elf-root.test.ts",
     "test:elf-runtimes": "node packages/process-runtime/test/elf-runtimes.test.ts",
     "test:elf-servers": "node packages/process-runtime/test/elf-servers.test.ts",
+    "test:elf-apk": "node packages/process-runtime/test/elf-apk.test.ts",
     "test:elf-network": "node packages/process-runtime/test/elf-network.test.ts",
     "test:elf-go": "node packages/process-runtime/test/elf-go.test.ts",
     "test:elf-glibc": "node packages/process-runtime/test/elf-glibc.test.ts",

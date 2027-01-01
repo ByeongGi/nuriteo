@@ -182,9 +182,10 @@ Compose에서는 `compose.network-gateway.yaml`을 덧붙인다. `compose.yaml`�
 | `postgres-project-realtime/run.sh`(`NURITEO_PROJECT_REALTIME_TEST_NAME=network_gateway_needs_a_writer_and_keeps_to_its_policy`) | 실제 PostgreSQL로 404, 401, 403, 429, 권한 회수, 감사 기록 |
 | `packages/browser-host/test/net/gateway.test.ts` | TypeScript의 같은 정책과 프레임, DNS 메시지, Node 게이트웨이 |
 | `pnpm test:elf-network` | Alpine의 `curl`, `wget`, `nc`, `git`, `pip`. HTTPS와 시험용 인증 기관, TCP로 다시 묻는 DNS, 8 MB 전송, 닫힌 주소 |
+| `pnpm test:elf-apk` | Alpine의 `apk`. 서명 확인을 켠 채로 `update`, `add`, `del`. 모르는 열쇠의 색인과 바뀐 패키지를 거절하고, 설치한 패키지가 다시 부팅한 뒤에도 남는다 |
 | `pnpm --filter @nuriteo/web test:kernel-network-browser` | Chrome의 Studio에서 터미널부터 WebSocket까지 |
 
-시험의 서버는 모두 시험 프로세스 안에 있고 인터넷을 쓰지 않는다. `NURITEO_TEST_INTERNET=1 pnpm test:elf-network`는 진짜 `https://example.com`도 받는다.
+시험의 서버는 모두 시험 프로세스 안에 있고 인터넷을 쓰지 않는다. `apk` 시험의 저장소는 Alpine이 서명한 진짜 패키지를 고정한 것이고, 색인은 시험이 만들어 자기 열쇠로 서명한다. Alpine의 색인은 패키지가 바뀔 때마다 달라져 고정할 수 없기 때문이다. `NURITEO_TEST_INTERNET=1`을 주면 `test:elf-network`는 진짜 `https://example.com`을, `test:elf-apk`는 Alpine의 진짜 저장소를 Alpine의 열쇠로 쓴다.
 
 ## 11. 없는 것
 

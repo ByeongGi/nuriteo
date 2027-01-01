@@ -598,6 +598,22 @@ const ROOT_PACKAGES = {
     file: "py3-pip-24.0-r2.apk",
     sha256: "711cde030665b3ab84c462d8ea4a3c16915062bdba39dd9ab61fe9d36b4c6431",
     community: true
+  },
+  "alpine-keys": {
+    file: "alpine-keys-2.4-r1.apk",
+    sha256: "d174c84afe8e073d66708f255356582944c8f9f52817e872e16187f2ff75052c"
+  },
+  "apk-tools": {
+    file: "apk-tools-2.14.15-r0.apk",
+    sha256: "619244b6ae6265a41a348fef4e4080de41a723a06040121fa882c82c9af50f26"
+  },
+  less: {
+    file: "less-643-r2.apk",
+    sha256: "76b694230ab55226cc7107e8b1db19f362283ac57b6f217354eab92a53699673"
+  },
+  tree: {
+    file: "tree-2.1.1-r0.apk",
+    sha256: "c3db04c8f4d375594c49eaafd8300d4f945f0319890210d6bd474a103c330031"
   }
 } as const;
 
@@ -792,6 +808,19 @@ export const NETWORK_ROOT: readonly RootPackage[] = [
   "py3-packaging",
   "py3-setuptools",
   "py3-pip"
+];
+
+/** Alpine's package manager with the keys it trusts, and the shell. */
+export const APK_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  "zlib",
+  "libcrypto3",
+  "libssl3",
+  "ca-certificates-bundle",
+  "alpine-keys",
+  "apk-tools"
 ];
 
 /** The Go toolchain on the shell and the C library; it needs no C compiler to build Go alone. */
