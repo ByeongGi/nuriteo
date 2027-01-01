@@ -630,8 +630,14 @@ pub mod nr {
     pub const CACHESTAT: u32 = 451;
     /// `fchmodat2`.
     pub const FCHMODAT2: u32 = 452;
+    /// `statmount`.
+    pub const STATMOUNT: u32 = 457;
+    /// `listmount`.
+    pub const LISTMOUNT: u32 = 458;
     /// `mseal`.
     pub const MSEAL: u32 = 462;
+    /// `open_tree_attr`.
+    pub const OPEN_TREE_ATTR: u32 = 467;
     /// `file_getattr`.
     pub const FILE_GETATTR: u32 = 468;
     /// `file_setattr`.
@@ -1000,12 +1006,12 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::IO_URING_SETUP => ("io_uring_setup", Status::Implemented, false),
         nr::IO_URING_ENTER => ("io_uring_enter", Status::Implemented, false),
         nr::IO_URING_REGISTER => ("io_uring_register", Status::Implemented, false),
-        nr::OPEN_TREE => ("open_tree", Status::Enosys, false),
-        nr::MOVE_MOUNT => ("move_mount", Status::Enosys, false),
-        nr::FSOPEN => ("fsopen", Status::Enosys, false),
-        nr::FSCONFIG => ("fsconfig", Status::Enosys, false),
-        nr::FSMOUNT => ("fsmount", Status::Enosys, false),
-        nr::FSPICK => ("fspick", Status::Enosys, false),
+        nr::OPEN_TREE => ("open_tree", Status::Implemented, false),
+        nr::MOVE_MOUNT => ("move_mount", Status::Implemented, false),
+        nr::FSOPEN => ("fsopen", Status::Implemented, false),
+        nr::FSCONFIG => ("fsconfig", Status::Implemented, false),
+        nr::FSMOUNT => ("fsmount", Status::Implemented, false),
+        nr::FSPICK => ("fspick", Status::Implemented, false),
         nr::PIDFD_OPEN => ("pidfd_open", Status::Implemented, false),
         nr::CLONE3 => ("clone3", Status::Enosys, false),
         nr::CLOSE_RANGE => ("close_range", Status::Implemented, false),
@@ -1014,7 +1020,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::FACCESSAT2 => ("faccessat2", Status::Implemented, false),
         nr::PROCESS_MADVISE => ("process_madvise", Status::Enosys, false),
         nr::EPOLL_PWAIT2 => ("epoll_pwait2", Status::Implemented, false),
-        nr::MOUNT_SETATTR => ("mount_setattr", Status::Enosys, false),
+        nr::MOUNT_SETATTR => ("mount_setattr", Status::Implemented, false),
         nr::QUOTACTL_FD => ("quotactl_fd", Status::Enosys, false),
         nr::LANDLOCK_CREATE_RULESET => ("landlock_create_ruleset", Status::Implemented, false),
         nr::LANDLOCK_ADD_RULE => ("landlock_add_rule", Status::Implemented, false),
@@ -1025,7 +1031,10 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SET_MEMPOLICY_HOME_NODE => ("set_mempolicy_home_node", Status::Enosys, false),
         nr::CACHESTAT => ("cachestat", Status::Implemented, false),
         nr::FCHMODAT2 => ("fchmodat2", Status::Implemented, false),
+        nr::STATMOUNT => ("statmount", Status::Implemented, false),
+        nr::LISTMOUNT => ("listmount", Status::Implemented, false),
         nr::MSEAL => ("mseal", Status::Enosys, false),
+        nr::OPEN_TREE_ATTR => ("open_tree_attr", Status::Implemented, false),
         nr::FILE_GETATTR => ("file_getattr", Status::Implemented, false),
         nr::FILE_SETATTR => ("file_setattr", Status::Implemented, false),
         nr::NURITEO_READFILE => ("nuriteo_readfile", Status::Implemented, true),
@@ -1904,6 +1913,8 @@ pub mod statx {
     pub const STATX_ATTR_NODUMP: u32 = 64;
     /// `STATX_ATTR_MOUNT_ROOT`.
     pub const STATX_ATTR_MOUNT_ROOT: u32 = 8192;
+    /// `STATX_MNT_ID_UNIQUE`.
+    pub const STATX_MNT_ID_UNIQUE: u32 = 16384;
 }
 
 /// `clock` constants.
@@ -2086,6 +2097,8 @@ pub mod ioctl {
     pub const NS_GET_NSTYPE: u32 = 46851;
     /// `NS_GET_OWNER_UID`.
     pub const NS_GET_OWNER_UID: u32 = 46852;
+    /// `NS_GET_MNTNS_ID`.
+    pub const NS_GET_MNTNS_ID: u32 = 2148054789;
 }
 
 /// `magic` constants.
@@ -7197,6 +7210,78 @@ pub struct IoUringRegisterArgs {
     pub value: i64,
 }
 
+/// Arguments of `open_tree`.
+#[derive(Debug)]
+pub struct OpenTreeArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `move_mount`.
+#[derive(Debug)]
+pub struct MoveMountArgs<'f> {
+    /// `from_dirfd` argument.
+    pub from_dirfd: DirFd,
+    /// `from_path` argument.
+    pub from_path: PathArg<'f>,
+    /// `to_dirfd` argument.
+    pub to_dirfd: DirFd,
+    /// `to_path` argument.
+    pub to_path: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `fsopen`.
+#[derive(Debug)]
+pub struct FsopenArgs<'f> {
+    /// `fsname` argument.
+    pub fsname: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `fsconfig`.
+#[derive(Debug)]
+pub struct FsconfigArgs<'f> {
+    /// `fd` argument.
+    pub fd: i32,
+    /// `cmd` argument.
+    pub cmd: u32,
+    /// `key` argument.
+    pub key: Option<PathArg<'f>>,
+    /// `value` argument.
+    pub value: Option<PathArg<'f>>,
+    /// `aux` argument.
+    pub aux: i32,
+}
+
+/// Arguments of `fsmount`.
+#[derive(Debug)]
+pub struct FsmountArgs {
+    /// `fs_fd` argument.
+    pub fs_fd: Fd,
+    /// `flags` argument.
+    pub flags: u32,
+    /// `attr_flags` argument.
+    pub attr_flags: u32,
+}
+
+/// Arguments of `fspick`.
+#[derive(Debug)]
+pub struct FspickArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `pidfd_open`.
 #[derive(Debug)]
 pub struct PidfdOpenArgs {
@@ -7256,6 +7341,19 @@ pub struct EpollPwait2Args<'f> {
     pub sigmask: Option<u64>,
 }
 
+/// Arguments of `mount_setattr`.
+#[derive(Debug)]
+pub struct MountSetattrArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: u32,
+    /// `attr` argument.
+    pub attr: &'f [u8],
+}
+
 /// Arguments of `landlock_create_ruleset`.
 #[derive(Debug)]
 pub struct LandlockCreateRulesetArgs<'f> {
@@ -7313,6 +7411,49 @@ pub struct Fchmodat2Args<'f> {
     pub mode: Mode,
     /// `flags` argument.
     pub flags: AtFlags,
+}
+
+/// Arguments of `statmount`.
+#[derive(Debug)]
+pub struct StatmountArgs<'f> {
+    /// `mnt_id` argument.
+    pub mnt_id: i64,
+    /// `param` argument.
+    pub param: i64,
+    /// `mnt_ns_id` argument.
+    pub mnt_ns_id: i64,
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `listmount`.
+#[derive(Debug)]
+pub struct ListmountArgs<'f> {
+    /// `mnt_id` argument.
+    pub mnt_id: i64,
+    /// `param` argument.
+    pub param: i64,
+    /// `mnt_ns_id` argument.
+    pub mnt_ns_id: i64,
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `open_tree_attr`.
+#[derive(Debug)]
+pub struct OpenTreeAttrArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: u32,
+    /// `attr` argument.
+    pub attr: &'f [u8],
 }
 
 /// Arguments of `file_getattr`.
@@ -7706,6 +7847,8 @@ pub enum IoctlRequest<'f> {
     NsGetNstype,
     /// `NS_GET_OWNER_UID` with its output bytes.
     NsGetOwnerUid(&'f mut [u8]),
+    /// `NS_GET_MNTNS_ID` with its output bytes.
+    NsGetMntnsId(&'f mut [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -8164,6 +8307,18 @@ pub enum Syscall<'f> {
     IoUringEnter(IoUringEnterArgs<'f>),
     /// `io_uring_register` (427).
     IoUringRegister(IoUringRegisterArgs),
+    /// `open_tree` (428).
+    OpenTree(OpenTreeArgs<'f>),
+    /// `move_mount` (429).
+    MoveMount(MoveMountArgs<'f>),
+    /// `fsopen` (430).
+    Fsopen(FsopenArgs<'f>),
+    /// `fsconfig` (431).
+    Fsconfig(FsconfigArgs<'f>),
+    /// `fsmount` (432).
+    Fsmount(FsmountArgs),
+    /// `fspick` (433).
+    Fspick(FspickArgs<'f>),
     /// `pidfd_open` (434).
     PidfdOpen(PidfdOpenArgs),
     /// `close_range` (436).
@@ -8174,6 +8329,8 @@ pub enum Syscall<'f> {
     Faccessat2(Faccessat2Args<'f>),
     /// `epoll_pwait2` (441).
     EpollPwait2(EpollPwait2Args<'f>),
+    /// `mount_setattr` (442).
+    MountSetattr(MountSetattrArgs<'f>),
     /// `landlock_create_ruleset` (444).
     LandlockCreateRuleset(LandlockCreateRulesetArgs<'f>),
     /// `landlock_add_rule` (445).
@@ -8184,6 +8341,12 @@ pub enum Syscall<'f> {
     Cachestat(CachestatArgs<'f>),
     /// `fchmodat2` (452).
     Fchmodat2(Fchmodat2Args<'f>),
+    /// `statmount` (457).
+    Statmount(StatmountArgs<'f>),
+    /// `listmount` (458).
+    Listmount(ListmountArgs<'f>),
+    /// `open_tree_attr` (467).
+    OpenTreeAttr(OpenTreeAttrArgs<'f>),
     /// `file_getattr` (468).
     FileGetattr(FileGetattrArgs<'f>),
     /// `file_setattr` (469).
@@ -8474,16 +8637,26 @@ impl Syscall<'_> {
             Self::IoUringSetup(_) => nr::IO_URING_SETUP,
             Self::IoUringEnter(_) => nr::IO_URING_ENTER,
             Self::IoUringRegister(_) => nr::IO_URING_REGISTER,
+            Self::OpenTree(_) => nr::OPEN_TREE,
+            Self::MoveMount(_) => nr::MOVE_MOUNT,
+            Self::Fsopen(_) => nr::FSOPEN,
+            Self::Fsconfig(_) => nr::FSCONFIG,
+            Self::Fsmount(_) => nr::FSMOUNT,
+            Self::Fspick(_) => nr::FSPICK,
             Self::PidfdOpen(_) => nr::PIDFD_OPEN,
             Self::CloseRange(_) => nr::CLOSE_RANGE,
             Self::PidfdGetfd(_) => nr::PIDFD_GETFD,
             Self::Faccessat2(_) => nr::FACCESSAT2,
             Self::EpollPwait2(_) => nr::EPOLL_PWAIT2,
+            Self::MountSetattr(_) => nr::MOUNT_SETATTR,
             Self::LandlockCreateRuleset(_) => nr::LANDLOCK_CREATE_RULESET,
             Self::LandlockAddRule(_) => nr::LANDLOCK_ADD_RULE,
             Self::LandlockRestrictSelf(_) => nr::LANDLOCK_RESTRICT_SELF,
             Self::Cachestat(_) => nr::CACHESTAT,
             Self::Fchmodat2(_) => nr::FCHMODAT2,
+            Self::Statmount(_) => nr::STATMOUNT,
+            Self::Listmount(_) => nr::LISTMOUNT,
+            Self::OpenTreeAttr(_) => nr::OPEN_TREE_ATTR,
             Self::FileGetattr(_) => nr::FILE_GETATTR,
             Self::FileSetattr(_) => nr::FILE_SETATTR,
             Self::NuriteoReadfile(_) => nr::NURITEO_READFILE,
@@ -8697,6 +8870,7 @@ pub(super) fn decode_args<'f>(
                 ioctl::NS_GET_PARENT => IoctlRequest::NsGetParent,
                 ioctl::NS_GET_NSTYPE => IoctlRequest::NsGetNstype,
                 ioctl::NS_GET_OWNER_UID => IoctlRequest::NsGetOwnerUid(r.output(a[2], 4)?),
+                ioctl::NS_GET_MNTNS_ID => IoctlRequest::NsGetMntnsId(r.output(a[2], 8)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),
@@ -9565,6 +9739,39 @@ pub(super) fn decode_args<'f>(
             opcode: uint(a[1]),
             value: a[2],
         }),
+        nr::OPEN_TREE => Syscall::OpenTree(OpenTreeArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            flags: uint(a[2]),
+        }),
+        nr::MOVE_MOUNT => Syscall::MoveMount(MoveMountArgs {
+            from_dirfd: DirFd::from_raw(a[0]),
+            from_path: r.path(a[1])?,
+            to_dirfd: DirFd::from_raw(a[2]),
+            to_path: r.path(a[3])?,
+            flags: uint(a[4]),
+        }),
+        nr::FSOPEN => Syscall::Fsopen(FsopenArgs {
+            fsname: r.path(a[0])?,
+            flags: uint(a[1]),
+        }),
+        nr::FSCONFIG => Syscall::Fsconfig(FsconfigArgs {
+            fd: sint(a[0]),
+            cmd: uint(a[1]),
+            key: r.path_or_null(a[2])?,
+            value: r.path_or_null(a[3])?,
+            aux: sint(a[4]),
+        }),
+        nr::FSMOUNT => Syscall::Fsmount(FsmountArgs {
+            fs_fd: Fd::from_raw(a[0]),
+            flags: uint(a[1]),
+            attr_flags: uint(a[2]),
+        }),
+        nr::FSPICK => Syscall::Fspick(FspickArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            flags: uint(a[2]),
+        }),
         nr::PIDFD_OPEN => Syscall::PidfdOpen(PidfdOpenArgs {
             pid: sint(a[0]),
             flags: uint(a[1]),
@@ -9592,6 +9799,12 @@ pub(super) fn decode_args<'f>(
             timeout: if a[3] == 0 { None } else { Some(Timespec::decode(r.input(a[3], Timespec::SIZE as u64)?)) },
             sigmask: r.sigset(a[4], a[5])?,
         }),
+        nr::MOUNT_SETATTR => Syscall::MountSetattr(MountSetattrArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            flags: uint(a[2]),
+            attr: r.input(a[3], len(a[4]))?,
+        }),
         nr::LANDLOCK_CREATE_RULESET => Syscall::LandlockCreateRuleset(LandlockCreateRulesetArgs {
             attr: r.input(a[0], len(a[1]))?,
             flags: uint(a[2]),
@@ -9618,6 +9831,26 @@ pub(super) fn decode_args<'f>(
             path: r.path(a[1])?,
             mode: Mode::from_raw(a[2]),
             flags: AtFlags::decode(a[3], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
+        }),
+        nr::STATMOUNT => Syscall::Statmount(StatmountArgs {
+            mnt_id: a[0],
+            param: a[1],
+            mnt_ns_id: a[2],
+            buf: r.output(a[3], len(a[4]))?,
+            flags: uint(a[5]),
+        }),
+        nr::LISTMOUNT => Syscall::Listmount(ListmountArgs {
+            mnt_id: a[0],
+            param: a[1],
+            mnt_ns_id: a[2],
+            buf: r.output(a[3], len(a[4]))?,
+            flags: uint(a[5]),
+        }),
+        nr::OPEN_TREE_ATTR => Syscall::OpenTreeAttr(OpenTreeAttrArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            flags: uint(a[2]),
+            attr: r.input(a[3], len(a[4]))?,
         }),
         nr::FILE_GETATTR => Syscall::FileGetattr(FileGetattrArgs {
             dirfd: DirFd::from_raw(a[0]),

@@ -571,15 +571,15 @@ pub(crate) fn timespec_pair(bytes: &[u8]) -> [Timespec; 2] {
 
 /// What `close_range` does to the descriptors in its range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CloseRangeFlags {
-    /// Close them.
-    Close,
+pub struct CloseRangeFlags {
     /// `CLOSE_RANGE_CLOEXEC`: mark them close-on-exec and keep them open.
-    SetCloexec,
+    pub mark: bool,
+    /// `CLOSE_RANGE_UNSHARE`: take a table of the caller's own first.
+    pub unshare: bool,
 }
 
 impl CloseRangeFlags {
-    /// Parses `close_range` flags; `CLOSE_RANGE_UNSHARE` has no effect on single-task processes.
+    /// Parses `close_range` flags.
     ///
     /// # Errors
     ///
@@ -589,10 +589,9 @@ impl CloseRangeFlags {
         if bits & !(close_range::CLOSE_RANGE_UNSHARE | close_range::CLOSE_RANGE_CLOEXEC) != 0 {
             return Err(Errno::EINVAL);
         }
-        Ok(if bits & close_range::CLOSE_RANGE_CLOEXEC != 0 {
-            Self::SetCloexec
-        } else {
-            Self::Close
+        Ok(Self {
+            mark: bits & close_range::CLOSE_RANGE_CLOEXEC != 0,
+            unshare: bits & close_range::CLOSE_RANGE_UNSHARE != 0,
         })
     }
 }

@@ -3,6 +3,7 @@
 pub(crate) mod epoll;
 pub(crate) mod eventfd;
 pub(crate) mod fanotify;
+pub(crate) mod fscontext;
 pub(crate) mod inotify;
 pub(crate) mod mqueue;
 pub(crate) mod perf;
@@ -99,6 +100,8 @@ pub(crate) enum FileKind {
     Ring(Rc<RefCell<uring::Ring>>),
     /// A Landlock ruleset being filled.
     Landlock(Rc<RefCell<crate::task::landlock::Ruleset>>),
+    /// A filesystem that `fsopen` makes or `fspick` changes.
+    FsContext(Rc<RefCell<fscontext::FsContext>>),
     /// A namespace, opened through `/proc/<pid>/ns`.
     Ns(crate::task::ns::NsFile),
     Socket(SocketRef),
@@ -129,6 +132,7 @@ impl FileKind {
             Self::PidFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Pidfd)),
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
             Self::Fanotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fanotify)),
+            Self::FsContext(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fscontext)),
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
             Self::Ns(ns) => Vnode::Anon(AnonNode::Ns(ns.kind(), ns.ino())),
             Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
@@ -164,6 +168,7 @@ impl FileKind {
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
+            | Self::FsContext(_)
             | Self::Ns(_)
             | Self::Perf(_)
             | Self::Path(_) => ALWAYS_READY,
@@ -231,6 +236,7 @@ impl FileKind {
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
+            | Self::FsContext(_)
             | Self::Ns(_)
             | Self::Perf(_)
             | Self::Path(_) => None,
@@ -254,6 +260,7 @@ impl FileKind {
                 | Self::Inotify(_)
                 | Self::Fanotify(_)
                 | Self::Landlock(_)
+                | Self::FsContext(_)
                 | Self::Ns(_)
                 | Self::Perf(_)
                 | Self::Ring(_)
@@ -276,6 +283,9 @@ pub(crate) struct OpenFile {
     pub(crate) no_truncate: Cell<bool>,
     /// Whether the `open` that made the description made the file too.
     pub(crate) created: Cell<bool>,
+    /// For a descriptor of a tree of mounts of its own, the number of that: unless it was
+    /// mounted somewhere, it goes with the description.
+    pub(crate) tree: Cell<Option<u64>>,
     /// For a file about a process in `/proc`, which of the processes of that id it was.
     pub(crate) generation: u32,
     pub(crate) kind: FileKind,
@@ -371,6 +381,11 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         // What it still runs is given up, once the call that closed it returned.
         FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),
+        FileKind::FsContext(context) => match context.borrow().phase {
+            fscontext::Phase::Made(mount) => vfs.discard(mount),
+            fscontext::Phase::Picked(root) => vfs.release(root),
+            fscontext::Phase::Asking | fscontext::Phase::Done => {}
+        },
         FileKind::Regular(_)
         | FileKind::Directory(_)
         | FileKind::Device(..)
@@ -387,6 +402,9 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::PidFd(_) => {}
     }
     vfs.release(file.kind.vnode());
+    if let Some(tree) = file.tree.get() {
+        vfs.end_namespace(tree);
+    }
     closed
 }
 
@@ -396,67 +414,79 @@ pub(crate) struct FdEntry {
     pub(crate) cloexec: Cloexec,
 }
 
-/// Descriptor slots; allocation always takes the lowest free number.
-#[derive(Debug, Clone, Default)]
+/// Descriptor slots; allocation always takes the lowest free number. Processes that `clone`
+/// made with `CLONE_FILES` have one table: a copy and a share are asked for by name.
+#[derive(Debug, Default)]
 pub(crate) struct FdTable {
-    slots: Vec<Option<FdEntry>>,
+    slots: Rc<RefCell<Vec<Option<FdEntry>>>>,
 }
 
 impl FdTable {
-    pub(crate) fn get(&self, fd: Fd) -> Result<&FdEntry, Errno> {
-        self.slots
-            .get(index(fd))
-            .and_then(Option::as_ref)
-            .ok_or(Errno::EBADF)
+    /// A table of its own with the same descriptors.
+    pub(crate) fn copy(&self) -> Self {
+        Self {
+            slots: Rc::new(RefCell::new(self.slots.borrow().clone())),
+        }
     }
 
-    pub(crate) fn get_mut(&mut self, fd: Fd) -> Result<&mut FdEntry, Errno> {
-        self.slots
-            .get_mut(index(fd))
-            .and_then(Option::as_mut)
-            .ok_or(Errno::EBADF)
+    /// The same table, for another process.
+    pub(crate) fn share(&self) -> Self {
+        Self {
+            slots: Rc::clone(&self.slots),
+        }
+    }
+
+    pub(crate) fn is_shared(&self) -> bool {
+        Rc::strong_count(&self.slots) > 1
+    }
+
+    /// What tells the table from others.
+    pub(crate) fn id(&self) -> usize {
+        Rc::as_ptr(&self.slots).addr()
+    }
+
+    pub(crate) fn get(&self, fd: Fd) -> Result<FdEntry, Errno> {
+        let slots = self.slots.borrow();
+        let entry = slots.get(index(fd)).and_then(Option::as_ref);
+        entry.cloned().ok_or(Errno::EBADF)
+    }
+
+    pub(crate) fn set_cloexec(&self, fd: Fd, cloexec: Cloexec) -> Result<(), Errno> {
+        let mut slots = self.slots.borrow_mut();
+        let entry = slots.get_mut(index(fd)).and_then(Option::as_mut);
+        entry.ok_or(Errno::EBADF)?.cloexec = cloexec;
+        Ok(())
     }
 
     /// Open descriptors in ascending order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (Fd, &FdEntry)> {
-        self.slots.iter().enumerate().filter_map(|(slot, entry)| {
-            let fd = Fd::new(u32::try_from(slot).expect("slots stay below RLIMIT_NOFILE"));
-            entry.as_ref().map(|entry| (fd, entry))
-        })
+    pub(crate) fn entries(&self) -> Vec<(Fd, FdEntry)> {
+        numbered(self.slots.borrow().iter().cloned())
     }
 
     /// One past the highest open descriptor.
     pub(crate) fn end(&self) -> u64 {
-        let last = self.slots.iter().rposition(Option::is_some);
+        let last = self.slots.borrow().iter().rposition(Option::is_some);
         last.map_or(0, |last| last as u64 + 1)
     }
 
-    /// Every open descriptor with its entry, in ascending order, emptying the table.
+    /// What closes when a process lets go of the table: every open descriptor with its entry,
+    /// in ascending order, or nothing while another process has the table.
     pub(crate) fn into_entries(self) -> Vec<(Fd, FdEntry)> {
-        self.slots
-            .into_iter()
-            .enumerate()
-            .filter_map(|(slot, entry)| {
-                let fd = Fd::new(u32::try_from(slot).expect("slots stay below RLIMIT_NOFILE"));
-                entry.map(|entry| (fd, entry))
-            })
-            .collect()
+        Rc::try_unwrap(self.slots).map_or_else(|_| Vec::new(), |slots| numbered(slots.into_inner()))
     }
 
     /// Places `entry` at the lowest free descriptor not below `min` and below `limit`.
-    pub(crate) fn insert_lowest(
-        &mut self,
-        entry: FdEntry,
-        min: u32,
-        limit: u64,
-    ) -> Result<Fd, Errno> {
+    pub(crate) fn insert_lowest(&self, entry: FdEntry, min: u32, limit: u64) -> Result<Fd, Errno> {
         if u64::from(min) >= limit {
             return Err(Errno::EINVAL);
         }
         let start = usize::try_from(min).expect("u32 fits in usize");
-        let free = (start..)
-            .find(|slot| self.slots.get(*slot).is_none_or(Option::is_none))
-            .expect("unbounded range has a free slot");
+        let free = {
+            let slots = self.slots.borrow();
+            (start..)
+                .find(|slot| slots.get(*slot).is_none_or(Option::is_none))
+                .expect("unbounded range has a free slot")
+        };
         if free as u64 >= limit {
             return Err(Errno::EMFILE);
         }
@@ -467,7 +497,7 @@ impl FdTable {
 
     /// Places `entry` at `fd`, returning the entry it replaced.
     pub(crate) fn insert_at(
-        &mut self,
+        &self,
         fd: Fd,
         entry: FdEntry,
         limit: u64,
@@ -478,44 +508,57 @@ impl FdTable {
         Ok(self.put(fd, entry))
     }
 
-    pub(crate) fn remove(&mut self, fd: Fd) -> Result<FdEntry, Errno> {
-        self.slots
-            .get_mut(index(fd))
-            .and_then(Option::take)
-            .ok_or(Errno::EBADF)
+    pub(crate) fn remove(&self, fd: Fd) -> Result<FdEntry, Errno> {
+        let mut slots = self.slots.borrow_mut();
+        let entry = slots.get_mut(index(fd)).and_then(Option::take);
+        entry.ok_or(Errno::EBADF)
     }
 
     /// Removes every open descriptor from `first` to `last`, inclusive.
-    pub(crate) fn remove_range(&mut self, first: u32, last: u32) -> Vec<FdEntry> {
-        self.range_mut(first, last)
-            .filter_map(Option::take)
-            .collect()
+    pub(crate) fn remove_range(&self, first: u32, last: u32) -> Vec<FdEntry> {
+        let mut slots = self.slots.borrow_mut();
+        let removed = range_mut(&mut slots, first, last).filter_map(Option::take);
+        removed.collect()
     }
 
     /// Marks every open descriptor from `first` to `last`, inclusive, close-on-exec.
-    pub(crate) fn set_cloexec_range(&mut self, first: u32, last: u32) {
-        for entry in self.range_mut(first, last).flatten() {
+    pub(crate) fn set_cloexec_range(&self, first: u32, last: u32) {
+        let mut slots = self.slots.borrow_mut();
+        for entry in range_mut(&mut slots, first, last).flatten() {
             entry.cloexec = Cloexec::Close;
         }
     }
 
-    fn range_mut(&mut self, first: u32, last: u32) -> impl Iterator<Item = &mut Option<FdEntry>> {
-        let first = usize::try_from(first).expect("u32 fits in usize");
-        let last = usize::try_from(last).expect("u32 fits in usize");
-        self.slots
-            .iter_mut()
-            .enumerate()
-            .filter(move |(slot, _)| (first..=last).contains(slot))
-            .map(|(_, entry)| entry)
-    }
-
-    fn put(&mut self, fd: Fd, entry: FdEntry) -> Option<FdEntry> {
+    fn put(&self, fd: Fd, entry: FdEntry) -> Option<FdEntry> {
         let slot = index(fd);
-        if self.slots.len() <= slot {
-            self.slots.resize(slot + 1, None);
+        let mut slots = self.slots.borrow_mut();
+        if slots.len() <= slot {
+            slots.resize(slot + 1, None);
         }
-        self.slots[slot].replace(entry)
+        slots[slot].replace(entry)
     }
+}
+
+fn numbered(slots: impl IntoIterator<Item = Option<FdEntry>>) -> Vec<(Fd, FdEntry)> {
+    let slots = slots.into_iter().enumerate();
+    let open = slots.filter_map(|(slot, entry)| {
+        let fd = Fd::new(u32::try_from(slot).expect("slots stay below RLIMIT_NOFILE"));
+        entry.map(|entry| (fd, entry))
+    });
+    open.collect()
+}
+
+fn range_mut(
+    slots: &mut [Option<FdEntry>],
+    first: u32,
+    last: u32,
+) -> impl Iterator<Item = &mut Option<FdEntry>> {
+    let first = usize::try_from(first).expect("u32 fits in usize");
+    let last = usize::try_from(last).expect("u32 fits in usize");
+    let slots = slots.iter_mut().enumerate();
+    slots
+        .filter(move |(slot, _)| (first..=last).contains(slot))
+        .map(|(_, entry)| entry)
 }
 
 fn index(fd: Fd) -> usize {

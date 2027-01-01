@@ -92,6 +92,13 @@ impl Cx<'_> {
             FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) => {
                 return Err(Errno::EINVAL.into());
             }
+            FileKind::FsContext(context) => {
+                let message = context.borrow_mut().messages.pop_front();
+                let message = message.ok_or(Errno::ENODATA)?;
+                let room: usize = bufs.iter().map(|buf| buf.len()).sum();
+                scatter(message.as_bytes(), bufs);
+                return Ok(count(message.len().min(room)));
+            }
             FileKind::Perf(counter) => return Ok(self.perf_read(counter, bufs)?),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
@@ -159,6 +166,7 @@ impl Cx<'_> {
             | FileKind::Perf(_)
             | FileKind::Ring(_)
             | FileKind::Landlock(_)
+            | FileKind::FsContext(_)
             | FileKind::Ns(_) => {
                 return Err(Errno::EINVAL.into());
             }

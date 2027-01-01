@@ -416,6 +416,7 @@ impl Cx<'_> {
             | IoctlRequest::NsGetParent
             | IoctlRequest::NsGetNstype
             | IoctlRequest::NsGetOwnerUid(_)
+            | IoctlRequest::NsGetMntnsId(_)
             | IoctlRequest::Blkgetsize(_)
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)
