@@ -51,7 +51,8 @@
     "statfs.ST_NOSYMFOLLOW": "the libc crate has MS_NOSYMFOLLOW only",
     "syscall.statmount": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
     "syscall.listmount": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
-    "syscall.open_tree_attr": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h"
+    "syscall.open_tree_attr": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
+    "ioctl.USERFAULTFD_IOC_NEW": "libc does not define it; the value is linux/userfaultfd.h's"
   },
   "frame": {
     "magic": "CCON",
@@ -442,7 +443,8 @@
       "NS_GET_PARENT": 46850,
       "NS_GET_NSTYPE": 46851,
       "NS_GET_OWNER_UID": 46852,
-      "NS_GET_MNTNS_ID": 2148054789
+      "NS_GET_MNTNS_ID": 2148054789,
+      "USERFAULTFD_IOC_NEW": 43520
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3217,6 +3219,9 @@
                 "fixed": 8
               },
               "written": "all"
+            },
+            "USERFAULTFD_IOC_NEW": {
+              "dir": "value"
             }
           }
         },
@@ -8407,12 +8412,40 @@
     {
       "name": "userfaultfd",
       "nr": 282,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a file that tells of the faults in ranges of the caller's memory: O_CLOEXEC, O_NONBLOCK and UFFD_USER_MODE_ONLY, without which it takes CAP_SYS_PTRACE or vm.unprivileged_userfaultfd. What its ioctl requests do is the runner's work, with nuriteo_userfault",
+      "args": [
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "membarrier",
       "nr": 283,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "every other thread that runs program code, of the process or of all that run riscv64 programs, passes a full memory barrier before the call returns: each is made to come out of its code and call the kernel, which a thread that waits in a call has done. ENOSYS for a process of another kind, whose threads do not look between instructions. No restartable sequences: those commands are EINVAL",
+      "args": [
+        {
+          "name": "cmd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "cpu_id",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "mlock2",
@@ -10356,6 +10389,80 @@
       ],
       "ret": "count",
       "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_barrier",
+      "nr": 32801,
+      "extension": true,
+      "status": "implemented",
+      "doc": "returns when every other thread of the process that ran program code has come out of it once: what one of them was in the middle of when the call was made is done by then",
+      "args": [],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_userfault",
+      "nr": 32802,
+      "extension": true,
+      "status": "implemented",
+      "doc": "what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. With an fd of -1 op 2 is for every userfaultfd of the process, as the memory is unmapped. ESRCH when the memory the file is for is not the caller's",
+      "args": [
+        {
+          "name": "fd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "op",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "start",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "arg",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_userfault_wait",
+      "nr": 32803,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, and 2 when it is to fail with SIGBUS",
+      "args": [
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "seen",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "inside",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     }
   ]
 }

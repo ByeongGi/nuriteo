@@ -173,13 +173,14 @@ wasm32는 주소가 32비트라 엔진이 닿을 수 있는 범위를 모두 예
 
 wasm 메모리에는 페이지 보호가 없다. 그래서 모든 로드와 스토어와 명령 읽기가 접근하기 전에 그 페이지의 권한을 본다(`elf/rights.ts`).
 
-- **표.** 페이지마다 1바이트인 표가 게스트 주소 0의 바로 앞, 프로그램이 닿지 못하는 곳에 있다. 프로세스 자신의 4 GiB와 공유 창 1 GiB에 여섯 개씩이고 모두 7.5 MiB다. 건드린 곳만 물리 메모리를 쓴다. 매핑되지 않은 페이지는 0이므로 권한을 보는 것이 매핑을 보는 것이기도 하다.
+- **표.** 페이지마다 1바이트인 표가 게스트 주소 0의 바로 앞, 프로그램이 닿지 못하는 곳에 있다. 프로세스 자신의 4 GiB와 공유 창 1 GiB에 일곱 개씩이고 모두 8.75 MiB다. 건드린 곳만 물리 메모리를 쓴다. 매핑되지 않은 페이지는 0이므로 권한을 보는 것이 매핑을 보는 것이기도 하다.
 - **번역된 코드.** 바이트 하나를 읽어 한 번 비교한다. 전에 있던 범위 검사를 대신하고 분기는 하나 그대로다. 읽기와 쓰기에 표가 따로 있고, 값은 그 페이지부터 이어서 허락된 페이지의 수(0, 1, 2)다. 접근의 마지막 바이트가 첫 페이지에서 몇 번째 페이지에 있는지가 그 값보다 작아야 한다. 주소의 위 32비트를 그 계산에 남겨 두므로 주소 공간 밖의 주소도 같은 비교에서 걸린다.
 - **묶음.** 한 블록 안에서 같은 레지스터를 기준으로 하는 접근은 첫 접근 앞에서 한 번만 본다(`groupsOf`). 구조체의 필드나 스택의 슬롯을 잇달아 읽고 쓰는 코드가 그렇다. 묶음의 길이는 한 페이지까지다. 허락되지 않으면 아무것도 하지 않은 채 인터프리터에 넘긴다. 인터프리터가 앞의 접근을 하나씩 하고 폴트가 나는 명령에서 멈추므로 pc가 정확하다.
 - **인터프리터(`crates/rv64-emu`).** 권한을 비트로 모은 표를 같은 방법으로 본다. 접근의 모든 바이트를 보고 나서 접근한다. 두 페이지에 걸친 스토어는 둘째 페이지가 막혀 있으면 한 바이트도 쓰지 않는다. `amo*`와 `sc`도 같다.
 - **명령.** 번역기는 실행할 수 없는 페이지의 코드를 번역하지 않는다. `mprotect`가 실행 권한을 거두면 그 페이지에서 만든 번역을 버린다.
 - **시스템 콜.** 호스트가 프로그램의 메모리를 읽고 쓸 때 같은 표를 보고, 권한이 없으면 `EFAULT`다(`ElfHost.span`). `ptrace`와 `/proc/<pid>/mem`은 매핑만 되어 있으면 된다. `process_vm_readv`와 `process_vm_writev`는 상대 프로그램이 스스로 할 수 있는 것만 한다.
 - **종류.** 여섯째 표에 프로그램이 청한 `PROT_*`와 표시가 있다. 아래로 자라는 매핑, 파일의 끝을 지난 페이지, 읽기로만 연 파일의 공유 매핑, `MAP_SHARED`, `MADV_WIPEONFORK`다. `/proc/<pid>/maps`가 이것을 보이고 `fork`가 자식에게 전한다.
+- **가드.** 일곱째 표에는 종류가 허락해도 접근을 막는 것이 있다(10절). 접근은 이 표를 보지 않는다. 가드를 걸 때 앞의 표들에서 권한을 거둔다.
 
 폴트가 나면 실행기가 먼저 Linux의 페이지 폴트 처리기가 할 일을 한다(`ElfHost.mend`). 아래로 자라는 매핑을 늘리고, 매핑한 뒤에 길어진 파일을 마저 읽는다. 그래도 안 되면 `SEGV_MAPERR`, `SEGV_ACCERR`, `SIGBUS`(`BUS_ADRERR`, 정렬이 틀린 원자 명령은 `BUS_ADRALN`) 가운데 하나를 보낸다. 핸들러가 `mprotect`로 고치고 돌아오면 명령을 처음부터 다시 한다.
 
@@ -305,6 +306,61 @@ node packages/process-runtime/test/shared-memory-bench.ts <다른 체크아웃>
 ### 9.6 시험
 
 `threads mapped`가 한 프로그램 안에서 모두 본다. 출력은 arm64 Linux(7.2, glibc와 musl)와 같고 CI가 x86-64와 견준다. 커널 쪽은 `tests/mapping.rs`와 `tests/arena.rs`, `ETXTBSY`는 커널 시험과 LTP의 `creat07`, `execve04`다.
+
+## 10. 막는 것과 기다리는 것
+
+`mseal`, `membarrier`, `userfaultfd`다. 접근마다 보는 것은 8절 그대로이고 번역된 코드도 그대로다. 그래서 쓰지 않는 프로그램은 느려지지 않는다.
+
+### 10.1 mseal
+
+봉한 페이지에는 가드가 있고, 매핑을 바꾸는 것은 모두 실행기이므로 실행기가 지킨다. Linux 6.12와 같다.
+
+- `munmap`, `mremap`(옮기는 쪽과 덮는 쪽), `mmap(MAP_FIXED)`, `shmat(SHM_REMAP)`, `remap_file_pages`는 범위에 봉한 페이지가 하나라도 있으면 아무것도 바꾸지 않고 `EPERM`이다. `brk`는 힙을 줄이지 않는다.
+- `mprotect`는 봉한 매핑의 앞까지 바꾸고 `EPERM`이다.
+- `madvise`는 잃게 하는 것(`MADV_DONTNEED`, `MADV_FREE`, `MADV_REMOVE`, `MADV_DONTFORK`, `MADV_WIPEONFORK`, `MADV_DONTNEED_LOCKED`)만, 쓸 수 없는 이름 없는 사적 메모리에서만 `EPERM`이다. 쓸 수 있는 메모리는 프로그램이 스스로 지울 수 있기 때문이다.
+- 자식은 봉한 채로 물려받고 `execve`는 새 주소 공간을 만든다.
+
+### 10.2 membarrier
+
+호출한 스레드가 돌아오기 전에 다른 스레드가 모두 메모리 장벽을 한 번 지난다. 커널이 번호표를 하나 뽑고 돌고 있는 스레드마다 시그널 워드를 올린다. 스레드는 커널을 부를 때 번호표를 낸다. 커널과 주고받는 것이 원자 연산이므로 그것이 장벽이다. 커널 안에서 기다리는 스레드는 이미 지났고, futex에서 자는 스레드는 깰 때 지난다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `QUERY` | 아래 명령의 비트를 준다 |
+| `GLOBAL` | riscv64 프로그램의 모든 스레드를 기다린다 |
+| `GLOBAL_EXPEDITED` | `REGISTER_GLOBAL_EXPEDITED`를 부른 프로세스의 스레드를 기다린다 |
+| `PRIVATE_EXPEDITED` | 제 프로세스의 스레드를 기다린다. 등록하지 않았으면 `EPERM`이다 |
+| `PRIVATE_EXPEDITED_SYNC_CORE` | 같고, 번역해 둔 코드도 모두 버린다 |
+| `GET_REGISTRATIONS` | 등록한 것을 준다 |
+| `PRIVATE_EXPEDITED_RSEQ` | `EINVAL`. `rseq`가 없다 |
+
+등록은 자식이 물려받고 `execve`가 지운다. 번역된 코드는 명령 백만 개마다 시그널 워드를 보므로 값이 싸지 않다. 다른 스레드가 없으면 16 µs, 모두 자면 9 µs, 하나가 계산하고 있으면 3.1 ms, 셋이면 5.0 ms다(Apple Silicon, 200번의 평균). Linux에서는 수 µs다. WASI와 WALI 프로그램은 명령 사이에 커널을 보지 않으므로 `ENOSYS`다.
+
+### 10.3 userfaultfd
+
+등록한 범위의 빠진 페이지를 건드린 스레드는 커널에서 기다리고, 디스크립터를 읽는 스레드가 그 소식을 받아 페이지를 놓는다(`elf/userfault.ts`, `syscall/userfault.rs`).
+
+- **폴트.** 빠진 페이지와 쓰기를 막은 페이지는 가드가 권한을 거둔 페이지다. 접근은 8절의 길로 `ElfHost.mend`에 오고, 거기서 `nuriteo_userfault_wait`로 기다린다. 시스템 콜이 건드려도 같다. `UFFD_USER_MODE_ONLY`로 만들었으면 그 콜은 `EFAULT`다.
+- **놓기.** `UFFDIO_COPY`, `ZEROPAGE`, `MOVE`, `POISON`, `WRITEPROTECT`, `WAKE`는 실행기가 제 메모리에 한다. 페이지를 놓을 때마다 세는 수를 기다리는 쪽이 먼저 읽으므로, 보고 나서 기다리기 전에 놓인 페이지를 놓치지 않는다. `WRITEPROTECT`와 `MOVE`는 권한을 거둔 뒤 10.2의 장벽으로 다른 스레드의 스토어가 끝나기를 기다린다.
+- **권한.** Linux와 같다. `CAP_SYS_PTRACE`나 `vm.unprivileged_userfaultfd`(처음에 0)나 `UFFD_USER_MODE_ONLY`가 있어야 하고, `/dev/userfaultfd`는 여는 권한이 곧 허락이다.
+
+`UFFDIO_API`가 알리는 기능은 `PAGEFAULT_FLAG_WP`, `SIGBUS`, `THREAD_ID`, `EXACT_ADDRESS`, `WP_UNPOPULATED`, `POISON`, `MOVE`다. 다른 비트를 청하면 기능이 없는 Linux처럼 `EINVAL`이다.
+
+Linux와 다른 것은 이렇다.
+
+- **이름 없는 사적 메모리만 등록한다.** 공유 메모리와 파일은 `EINVAL`이다(`MISSING_SHMEM`, `MINOR_SHMEM`, `UFFDIO_CONTINUE`가 없다).
+- **사건이 없다.** `fork`, `mremap`, `munmap`, `madvise`를 알리는 `EVENT_*` 기능이 없다. 자식의 메모리는 기능 없이 연 Linux처럼 등록되지 않은 채다.
+- **다른 프로세스의 메모리에는 놓지 못한다.** 디스크립터를 `SCM_RIGHTS`나 `fork`로 받은 프로세스는 소식을 읽을 수 있지만 요청은 `ESRCH`다. 프로세스의 메모리는 그 프로세스의 실행기만 만진다.
+- **건드렸는지 모른다.** 등록할 때 0만 든 페이지를 빠진 것으로 본다. 0을 써 둔 페이지도 그렇다. 건드린 적 없는 페이지도 `WRITEPROTECT`가 막는다(`WP_UNPOPULATED`를 청한 것과 같다).
+- **쓰기 보호가 있다.** 6.12의 riscv64에는 `PAGEFAULT_FLAG_WP`가 없다. 여기서는 다른 아키텍처와 같이 있다.
+
+### 10.4 보호 키
+
+`pkey_alloc`, `pkey_free`, `pkey_mprotect`는 `ENOSYS`다. riscv64에는 보호 키가 없고, `CONFIG_ARCH_HAS_PKEYS` 없이 빌드한 Linux는 이 세 호출을 두지 않는다. 키를 흉내 내면 접근마다 스레드의 키 레지스터를 보아야 한다.
+
+### 10.5 시험
+
+`threads seal`, `threads barrier`, `threads userfault`의 출력은 arm64 Linux(7.2, glibc와 musl)와 같고 CI가 x86-64와 견준다. `threads barrier`는 한쪽에만 장벽이 있는 두 스레드가 서로를 모두 놓치는 일이 300번 안에 없는지 본다. 커널 쪽은 `tests/userfault.rs`, 나머지는 LTP의 `membarrier01`, `mseal01`, `mseal02`, `userfaultfd01`부터 `06`까지다.
 
 [txtbsy]: https://git.kernel.org/torvalds/c/3b832035387f
 [v8-bs]: https://github.com/v8/v8/blob/14.6.202.34/src/objects/backing-store.cc

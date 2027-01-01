@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 279 |
-| enosys | 61 |
+| implemented | 284 |
+| enosys | 59 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -47,6 +47,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x801e | `nuriteo_map_write` | implemented | writes what the caller's program stored at addr to the file it has mapped shared there; what is past the end of the file is not written |
 | 0x801f | `nuriteo_map_path` | implemented | the name of the file the caller has mapped at addr, as /proc/<pid>/maps shows it |
 | 0x8020 | `nuriteo_map_cuts` | implemented | the mappings of the caller whose files were made shorter since it last asked, each as three 64-bit addresses: from where to clear the last page the file has, where the pages past its end begin, and where the mapping ends. nuriteo_sigtake says with a 2 in the handler of no signal that there are any. Returns the bytes written |
+| 0x8021 | `nuriteo_barrier` | implemented | returns when every other thread of the process that ran program code has come out of it once: what one of them was in the middle of when the call was made is done by then |
+| 0x8022 | `nuriteo_userfault` | implemented | what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. With an fd of -1 op 2 is for every userfaultfd of the process, as the memory is unmapped. ESRCH when the memory the file is for is not the caller's |
+| 0x8023 | `nuriteo_userfault_wait` | implemented | the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, and 2 when it is to fail with SIGBUS |
 
 ## Linux calls
 
@@ -318,8 +321,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 279 | `memfd_create` | implemented |
 | 280 | `bpf` | implemented |
 | 281 | `execveat` | enosys |
-| 282 | `userfaultfd` | enosys |
-| 283 | `membarrier` | enosys |
+| 282 | `userfaultfd` | implemented |
+| 283 | `membarrier` | implemented |
 | 284 | `mlock2` | enosys |
 | 285 | `copy_file_range` | enosys |
 | 286 | `preadv2` | enosys |

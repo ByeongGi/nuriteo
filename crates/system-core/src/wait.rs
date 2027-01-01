@@ -75,6 +75,13 @@ pub enum Resume {
     /// The call asked the runner of another thread for something, or is the one that waits
     /// while its thread is stopped.
     Asked,
+    /// A barrier waits for the threads that have not passed it.
+    Fenced {
+        /// Which barrier.
+        ticket: u64,
+    },
+    /// A userfaultfd was told of the fault the call waits for.
+    Faulted,
     /// `io_uring_enter` took the entries it was given, and waits for completions.
     Submitted {
         /// Entries taken.
@@ -112,6 +119,10 @@ pub enum WaitKey {
     Lock(InodeId),
     /// A process opened the named pipe, or began to wait in its open.
     Fifo(InodeId),
+    /// A thread passed a barrier, or is gone.
+    Fence,
+    /// The page the task reached for may be there.
+    Fault(TaskId),
     /// The System V queue or semaphore set with this id changed or was removed.
     Ipc(i32),
 }
