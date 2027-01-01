@@ -245,6 +245,7 @@ impl Cx<'_> {
     pub(super) fn asleep(&mut self, asleep: bool) -> SysResult {
         let now = self.host.monotonic();
         self.tasks.count_load(now);
+        self.me_mut().asleep = asleep;
         let clock = &mut self.me_mut().cpu;
         if asleep {
             clock.park(now);

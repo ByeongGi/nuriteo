@@ -228,7 +228,11 @@ impl Cx<'_> {
         let mut done = match self.state.resume {
             Resume::Fresh => 0,
             Resume::Written { done } => done,
-            Resume::Connecting | Resume::Asked | Resume::Submitted { .. } => {
+            Resume::Connecting
+            | Resume::Asked
+            | Resume::Fenced { .. }
+            | Resume::Faulted
+            | Resume::Submitted { .. } => {
                 unreachable!("ptys never connect")
             }
         };
@@ -421,6 +425,7 @@ impl Cx<'_> {
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)
             | IoctlRequest::Rndgetentcnt(_)
+            | IoctlRequest::UserfaultfdIocNew(_)
             | IoctlRequest::FsIocGetflags(_)
             | IoctlRequest::FsIocSetflags(_)
             | IoctlRequest::FsIocFsgetxattr(_)

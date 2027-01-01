@@ -87,6 +87,7 @@ impl Cx<'_> {
             FileKind::PipeRead(pipe, _) | FileKind::PipeBoth(pipe) => pipe,
             FileKind::EventFd(_) if bufs.is_empty() => return Ok(self.readv(fd, bufs, None)?),
             FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
+            FileKind::UserFault(faults) => return self.userfault_read(fd, &file, faults, bufs),
             FileKind::TimerFd(timer) => return self.timerfd_read(fd, &file, timer, bufs),
             FileKind::SignalFd(signals) => return self.signalfd_read(fd, &file, signals, bufs),
             FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) | FileKind::Program(_) => {
@@ -163,6 +164,7 @@ impl Cx<'_> {
             FileKind::EventFd(eventfd) => return self.eventfd_write(fd, &file, eventfd, bufs),
             FileKind::Fanotify(group) => return Ok(self.fanotify_write(group, bufs)?),
             FileKind::TimerFd(_)
+            | FileKind::UserFault(_)
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Perf(_)
@@ -196,7 +198,11 @@ impl Cx<'_> {
         let mut done = match self.state.resume {
             Resume::Fresh => 0,
             Resume::Written { done } => done,
-            Resume::Connecting | Resume::Asked | Resume::Submitted { .. } => {
+            Resume::Connecting
+            | Resume::Asked
+            | Resume::Fenced { .. }
+            | Resume::Faulted
+            | Resume::Submitted { .. } => {
                 unreachable!("pipes never connect")
             }
         };

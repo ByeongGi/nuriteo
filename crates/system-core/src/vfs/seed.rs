@@ -75,6 +75,7 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/tty", 5, 0),
     Seed::Device("/dev/ptmx", 5, 2),
     Seed::Device("/dev/loop-control", 10, 237),
+    Seed::Device("/dev/userfaultfd", 10, 126),
     Seed::Block("/dev/loop0", 7, 0),
     Seed::Block("/dev/loop1", 7, 1),
     Seed::Block("/dev/loop2", 7, 2),
@@ -176,10 +177,12 @@ fn place(
             let kind = Kind::Symlink(target.as_bytes().to_vec());
             vfs.create(dir, name, kind, 0o777, &Cred::ROOT, now)?;
         }
-        // What says which loop device is free is root's to ask, as the devices are.
+        // What says which loop device is free is root's to ask, as the devices are, and so is
+        // what gives a userfaultfd for system calls too.
         (Seed::Device(_, major @ 10, minor), None) => {
             let kind = Kind::CharDev(DevNumber { major, minor });
-            vfs.create(dir, name, kind, 0o660, &Cred::ROOT, now)?;
+            let perm = if minor == 126 { 0o600 } else { 0o660 };
+            vfs.create(dir, name, kind, perm, &Cred::ROOT, now)?;
         }
         (Seed::Device(_, major, minor), None) => {
             let kind = Kind::CharDev(DevNumber { major, minor });

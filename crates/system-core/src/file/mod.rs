@@ -12,6 +12,7 @@ pub(crate) mod pty;
 pub(crate) mod signalfd;
 pub(crate) mod timerfd;
 pub(crate) mod uring;
+pub(crate) mod userfault;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -42,6 +43,8 @@ pub(crate) enum Device {
     Urandom,
     /// `/dev/loop-control`, which says which loop device is free.
     LoopControl,
+    /// `/dev/userfaultfd`, which makes userfaultfds.
+    Userfaultfd,
     /// The block device `/dev/loopN`.
     Loop(u32),
 }
@@ -56,6 +59,7 @@ impl Device {
             (1, 8) => Self::Random,
             (1, 9) => Self::Urandom,
             (10, 237) => Self::LoopControl,
+            (10, 126) => Self::Userfaultfd,
             _ => return Err(Errno::ENXIO),
         })
     }
@@ -92,6 +96,7 @@ pub(crate) enum FileKind {
     /// A POSIX message queue.
     Mqueue(Rc<RefCell<mqueue::Mqueue>>),
     TimerFd(Rc<RefCell<TimerFd>>),
+    UserFault(Rc<RefCell<userfault::UserFault>>),
     SignalFd(Rc<RefCell<SignalFd>>),
     PidFd(Rc<RefCell<PidFd>>),
     Inotify(Rc<RefCell<inotify::Inotify>>),
@@ -132,6 +137,7 @@ impl FileKind {
             Self::Epoll(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventpoll)),
             Self::EventFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventfd)),
             Self::Mqueue(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Mqueue)),
+            Self::UserFault(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Userfaultfd)),
             Self::TimerFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Timerfd)),
             Self::SignalFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Signalfd)),
             Self::PidFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Pidfd)),
@@ -168,6 +174,7 @@ impl FileKind {
             Self::EventFd(eventfd) => eventfd.borrow().poll(),
             Self::Mqueue(queue) => queue.borrow().poll(),
             Self::TimerFd(timer) => timer.borrow().poll(),
+            Self::UserFault(file) => file.borrow().poll(),
             Self::SignalFd(signals) => signals.borrow().poll(),
             Self::PidFd(process) => process.borrow().poll(),
             Self::Inotify(inotify) => inotify.borrow().poll(),
@@ -238,6 +245,7 @@ impl FileKind {
             Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
             Self::Mqueue(queue) => Some(queue.borrow().queues),
             Self::TimerFd(timer) => Some(timer.borrow().queues),
+            Self::UserFault(file) => Some(file.borrow().queues),
             Self::SignalFd(signals) => Some(signals.borrow().queues),
             Self::PidFd(process) => Some(process.borrow().queues),
             Self::Inotify(inotify) => Some(inotify.borrow().queues),
@@ -272,6 +280,7 @@ impl FileKind {
                 | Self::EventFd(_)
                 | Self::Mqueue(_)
                 | Self::TimerFd(_)
+                | Self::UserFault(_)
                 | Self::SignalFd(_)
                 | Self::PidFd(_)
                 | Self::Inotify(_)
@@ -315,6 +324,14 @@ pub(crate) struct OpenFile {
 }
 
 impl OpenFile {
+    /// Its status flags were set: a userfaultfd goes by one where only the file is at hand.
+    pub(crate) fn told_flags(&self) {
+        if let FileKind::UserFault(file) = &self.kind {
+            let nonblocking = self.flags.get().has(open::O_NONBLOCK);
+            file.borrow().nonblocking.set(nonblocking);
+        }
+    }
+
     /// How the description may be accessed; an `O_PATH` descriptor allows neither.
     pub(crate) fn access(&self) -> Access {
         if self.flags.get().has(open::O_PATH) {
@@ -333,6 +350,8 @@ pub(crate) enum Closed {
     Pty(Rc<RefCell<Pty>>),
     /// A socket whose last file closed: its connection and names must go.
     Socket(SocketRef),
+    /// A userfaultfd: the threads that wait for it must go on.
+    UserFault(Rc<RefCell<userfault::UserFault>>),
 }
 
 /// Drops one reference to an open file description, closing it when it was the last.
@@ -406,6 +425,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
                 vfs.release(node);
             }
         }
+        FileKind::UserFault(file) => closed = Closed::UserFault(Rc::clone(file)),
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         // What it still runs is given up, once the call that closed it returned.
         FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),
