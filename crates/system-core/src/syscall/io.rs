@@ -145,7 +145,9 @@ impl Cx<'_> {
             | FileKind::Perf(_)
             | FileKind::Ring(_)
             | FileKind::Socket(_) => {
-                unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
+                // What can be read of these went through `read_blocking`; of the others, an
+                // io_uring for one, nothing can.
+                return Err(Errno::EINVAL);
             }
         };
         Ok(copy_from(data, buf, offset))
@@ -255,7 +257,8 @@ impl Cx<'_> {
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => {
-                unreachable!("only regular files, devices, and epoll reach write_at")
+                // What can be written to of these went another way.
+                return Err(Errno::EINVAL);
             }
         };
         let now = self.now();
@@ -416,6 +419,19 @@ impl Cx<'_> {
                 } else {
                     s.rx.bytes()
                 };
+                out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
+            }
+            // What a connection of this kernel sends is there at once; only a Unix socket counts
+            // what its peer did not read yet.
+            IoctlRequest::Tiocoutq(out) if let FileKind::Socket(sock) = &file.kind => {
+                let peer = {
+                    let s = sock.borrow();
+                    if s.tcp() && s.listening() {
+                        return Err(Errno::EINVAL);
+                    }
+                    s.peer().filter(|_| s.domain == crate::socket::Domain::Unix)
+                };
+                let unread = peer.map_or(0, |peer| peer.borrow().rx.bytes());
                 out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
             }
             IoctlRequest::NsGetUserns if let FileKind::Ns(ns) = &file.kind => {

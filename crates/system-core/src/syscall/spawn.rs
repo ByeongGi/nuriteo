@@ -476,11 +476,8 @@ impl Cx<'_> {
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
         for task in self.proc().tasks.clone() {
-            for parked in self.waits.cancel_task(task) {
-                for (_, pinned) in parked.state.pins {
-                    self.sys().release(pinned);
-                }
-            }
+            self.sys().drop_calls(task);
+            self.sys().forget_rings(task);
             if task != main {
                 if task != self.task {
                     self.sys().trace_ended(task, pid, ExitStatus::Exited(0));

@@ -296,6 +296,18 @@ impl Cx<'_> {
         self.sys().settle(pid);
     }
 
+    /// `nuriteo_next_mask`: keeps `mask` for the wait the caller makes next.
+    pub(super) fn next_mask(&mut self, mask: u64) {
+        self.me_mut().next_mask = Some(mask);
+    }
+
+    /// Replaces the caller's mask until the call returns by what it kept for this.
+    pub(super) fn swap_kept_mask(&mut self) {
+        if let Some(mask) = self.me_mut().next_mask.take() {
+            self.swap_mask(mask);
+        }
+    }
+
     /// `rt_sigtimedwait`: takes a pending signal of `set` without running its handler.
     pub(super) fn sigtimedwait(
         &mut self,

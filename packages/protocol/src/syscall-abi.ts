@@ -358,6 +358,7 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_barrier": 0x8024,
   "nuriteo_userfault": 0x8025,
   "nuriteo_userfault_wait": 0x8026,
+  "nuriteo_next_mask": 0x802a,
   "nuriteo_keyctl_get": 0x801b,
   "nuriteo_key_data": 0x801c,
   "nuriteo_writefile": 0x8023
@@ -992,6 +993,7 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SO_RCVTIMEO": 20,
     "SO_SNDTIMEO": 21,
     "SO_ACCEPTCONN": 30,
+    "SO_PEERNAME": 28,
     "SO_SNDBUFFORCE": 32,
     "SO_RCVBUFFORCE": 33,
     "SO_PROTOCOL": 38,
@@ -1002,6 +1004,7 @@ export const SYSCALL_FLAGS = Object.freeze({
     "TCP_KEEPIDLE": 4,
     "TCP_KEEPINTVL": 5,
     "TCP_KEEPCNT": 6,
+    "TCP_USER_TIMEOUT": 18,
     "IP_TOS": 1,
     "IP_TTL": 2,
     "IPV6_V6ONLY": 26,
