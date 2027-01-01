@@ -20,8 +20,9 @@ const READ_CHUNK = 1 << 20;
 
 const encoder = new TextEncoder();
 
-function readProgram(sys: Sys, path: string): Uint8Array {
-  const fd = sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
+/** The bytes of the program the process was started with. */
+function readProgram(sys: Sys): Uint8Array {
+  const fd = sys.nuriteo_program();
   try {
     const chunks: Uint8Array[] = [];
     let length = 0;
@@ -266,7 +267,7 @@ export const wasmProgram: Program = async (context: ProgramContext): Promise<num
   };
   // A thread runs the module its process compiled.
   const threadOf = waliThread(context.thread)?.module;
-  const bytes = threadOf === undefined ? readProgram(sys, image.path) : undefined;
+  const bytes = threadOf === undefined ? readProgram(sys) : undefined;
   let module: WebAssembly.Module;
   try {
     module = threadOf ?? (await WebAssembly.compile(bytes as Uint8Array<ArrayBuffer>));

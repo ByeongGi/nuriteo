@@ -23,9 +23,6 @@ const ST_VALID: i64 = 0x20;
 /// Page size `statfs` reports block counts in.
 const PAGE: u64 = 4096;
 
-/// `f_type` of the cgroup v2 filesystem.
-const CGROUP2_SUPER_MAGIC: i64 = 0x6367_7270;
-
 impl Cx<'_> {
     pub(super) fn stat_node(&self, node: Vnode) -> Stat {
         let attr = self.walker().attr(node);
@@ -138,16 +135,15 @@ impl Cx<'_> {
             i32::try_from(mount.dev.encode()).expect("small device numbers"),
             0,
         ];
-        let (f_type, f_flags) = (mount.fs.statfs_kind().0, mount.flags);
-        // The tree of control groups is a filesystem of its own to who asks which.
-        let f_type = match node {
-            Vnode::Proc(crate::vfs::ProcNode::Cgroup(..)) => CGROUP2_SUPER_MAGIC,
-            _ => f_type,
+        let f_type = mount.fs.statfs_kind().0;
+        let sealed = if self.vfs.is_sealed(id) {
+            crate::abi::statfs::ST_RDONLY
+        } else {
+            0
         };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
-            Fs::Proc | Fs::Sysfs | Fs::Mqueue | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
-                (0, 0, 0, 0)
-            }
+            Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue => (0, 0, 0, 0),
+            Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {
                 let blocks = self.host.memory_bytes() / 2 / PAGE;
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
@@ -171,7 +167,7 @@ impl Cx<'_> {
             f_fsid: fsid,
             f_namelen: 255,
             f_frsize: PAGE.cast_signed(),
-            f_flags: f_flags | ST_VALID,
+            f_flags: mount.flags | sealed | ST_VALID,
         }
     }
 
@@ -264,7 +260,7 @@ impl Cx<'_> {
             Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root) => {
                 return Err(Errno::EOPNOTSUPP);
             }
-            Vnode::Proc(_) => return Err(Errno::EPERM),
+            Vnode::Proc(..) => return Err(Errno::EPERM),
         };
         Ok(Meta {
             uid,
@@ -327,7 +323,7 @@ impl Cx<'_> {
                 inode.ctime = now;
             }
             Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root)
-            | Vnode::Proc(_) => {
+            | Vnode::Proc(..) => {
                 unreachable!("meta refuses these nodes")
             }
         }

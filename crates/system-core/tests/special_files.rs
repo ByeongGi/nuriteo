@@ -298,8 +298,8 @@ fn proc_pid_files_describe_the_process() {
     );
     assert_eq!(
         session.readlink("/proc/1/exe"),
-        Err(errno(Errno::ENOENT)),
-        "init has no executable"
+        Err(errno(Errno::EACCES)),
+        "of another user"
     );
     let stat = String::from_utf8(
         session

@@ -82,7 +82,11 @@ const encoder = new TextEncoder();
 
 /** The bytes of the file at `path`; `found` is told which file that is. */
 function readFile(sys: Sys, path: string | Uint8Array, found: (file: Uint8Array | undefined) => void): Uint8Array {
-  const fd = sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
+  return readAll(sys, sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0), found);
+}
+
+/** The bytes of the file `fd`, which is closed then; `found` is told which file that is. */
+function readAll(sys: Sys, fd: number, found: (file: Uint8Array | undefined) => void): Uint8Array {
   try {
     const chunks: Uint8Array[] = [];
     let length = 0;
@@ -280,7 +284,8 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   const note = (file: Uint8Array | undefined): number => files.push(file);
   try {
     loaded = load(
-      readFile(sys, image.path, note),
+      // The file itself: its name may be gone, or be of another file by now.
+      readAll(sys, sys.nuriteo_program(), note),
       () => machine.bytes,
       space,
       (path) => readFile(sys, path, note),

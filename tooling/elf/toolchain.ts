@@ -344,6 +344,26 @@ const ROOT_PACKAGES = {
     file: "util-linux-misc-2.40.1-r1.apk",
     sha256: "5fee069ee8f7c4235a5984a1590b5a333fe97a2701b8527a287c5721c5d0dee8"
   },
+  mount: {
+    file: "mount-2.40.1-r1.apk",
+    sha256: "61e7ecad6e3f7deb39cda3a2f9948e02f7202c6d48c2df4785de0bfd5d29206d"
+  },
+  umount: {
+    file: "umount-2.40.1-r1.apk",
+    sha256: "101281083b9c115b6cef44822831fd8c5bd3d5fcb58b6941995f9ebacf1696fe"
+  },
+  findmnt: {
+    file: "findmnt-2.40.1-r1.apk",
+    sha256: "67651b3b47142fc33dabef1151f2e42cf41f75cd7fb946ff91e411fbeec57e67"
+  },
+  libmount: {
+    file: "libmount-2.40.1-r1.apk",
+    sha256: "a445248738d4c4f8fa9a8cca00bea8e4c37eb18ff7b5bc4605f094b8c6539cc6"
+  },
+  libsmartcols: {
+    file: "libsmartcols-2.40.1-r1.apk",
+    sha256: "7ea606fd60cccc7f4333aeda6edba27b3fb7e99af9e50974ce460cdec8d053c8"
+  },
   bubblewrap: {
     file: "bubblewrap-0.10.0-r0.apk",
     sha256: "b3b5efceb4db560ecf334478dab59183026f12ab034a4725a069a03a30fae16a"
@@ -686,13 +706,18 @@ export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburin
 export const TRACE_PACKAGES: readonly RootPackage[] = ["libbz2", "xz-libs", "libelf", "musl-fts", "libdw", "strace"];
 
 /**
- * What makes and enters namespaces: `unshare` and `nsenter` of util-linux, `ip` of iproute2, and
- * bubblewrap. They also need `libcap2` of `OPENRC_PACKAGES` and `libelf` of `TRACE_PACKAGES`.
+ * What makes and enters namespaces: `unshare` and `nsenter` of util-linux with its `mount`,
+ * `umount` and `findmnt`, `ip` of iproute2, and bubblewrap. They also need `libcap2` of `OPENRC_PACKAGES` and `libelf` of `TRACE_PACKAGES`.
  */
 export const NAMESPACE_PACKAGES: readonly RootPackage[] = [
   "libmnl",
   "iproute2-minimal",
   "util-linux-misc",
+  "libmount",
+  "libsmartcols",
+  "mount",
+  "umount",
+  "findmnt",
   "bubblewrap"
 ];
 

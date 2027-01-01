@@ -451,7 +451,10 @@
       "ST_NOSUID": 2,
       "ST_NODEV": 4,
       "ST_NOEXEC": 8,
-      "ST_RELATIME": 4096
+      "ST_NOATIME": 1024,
+      "ST_NODIRATIME": 2048,
+      "ST_RELATIME": 4096,
+      "ST_NOSYMFOLLOW": 8192
     },
     "poll": {
       "POLLIN": 1,
@@ -8329,7 +8332,7 @@
       "name": "memfd_create",
       "nr": 279,
       "status": "implemented",
-      "doc": "an unnamed file in memory, open for reading and writing; the name is not kept. With MFD_ALLOW_SEALING or MFD_NOEXEC_SEAL fcntl F_ADD_SEALS seals it against shrinking, growing, writing and a change of its execute bits; without, it starts sealed against seals",
+      "doc": "an unnamed file in memory, open for reading and writing; the name is shown by /proc/<pid>/fd as /memfd:name (deleted). With MFD_ALLOW_SEALING or MFD_NOEXEC_SEAL fcntl F_ADD_SEALS seals it against shrinking, growing, writing and a change of its execute bits; without, it starts sealed against seals",
       "args": [
         {
           "name": "name",
@@ -9821,6 +9824,15 @@
         }
       ],
       "ret": "count"
+    },
+    {
+      "name": "nuriteo_program",
+      "nr": 32794,
+      "extension": true,
+      "status": "implemented",
+      "doc": "opens the program the calling process was started with, or executed last, for reading and with O_CLOEXEC: the file itself, whatever became of its name and whether or not its user may read it, which is how the runner of a new image loads it. ENOENT for a process whose program is no file",
+      "args": [],
+      "ret": "fd"
     }
   ]
 }

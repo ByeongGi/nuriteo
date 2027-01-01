@@ -317,6 +317,9 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         self.vfs.notify_path(dir, inotify::IN_ACCESS);
+        if let Vnode::Inode(id) = dir {
+            self.accessed(&file, id);
+        }
         file.offset.set(position as u64);
         Ok(count(written))
     }

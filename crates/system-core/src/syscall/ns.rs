@@ -11,7 +11,7 @@ use crate::task::caps::cap;
 use crate::task::ns::NsFile;
 use crate::task::settings::Setting;
 use crate::task::{Cred, Pid};
-use crate::vfs::{Follow, InodeId, MountId, NsKind, Vfs, Vnode};
+use crate::vfs::{Follow, NsKind, Vfs, Vnode};
 
 const CLONE_VM: u32 = 0x100;
 const CLONE_FS: u32 = 0x200;
@@ -298,19 +298,23 @@ impl Cx<'_> {
     }
 
     /// A mount namespace of the caller's own: a copy of every mount of the one it is in.
-    /// What is mounted or taken away in one is not in the other from then on.
+    /// What is mounted or taken away in one is in the other from then on only where the mount
+    /// it is in is shared.
     fn unshare_mounts(&mut self, cred: &Cred) -> Result<(), Errno> {
-        let old = self.proc().mnt.root.get();
-        let from = Vfs::stored(old).map_err(|_| Errno::EINVAL)?;
-        let lock = self.proc().mnt.owner != cred.user_ns;
+        let from = Rc::clone(&self.proc().mnt);
+        let old = from.root.get();
         let made = self.tasks.new_mnt(cred, old)?;
-        let copies = self.vfs.copy_namespace(from, made.ino, lock);
-        let copy_of = |node: Vnode| match node {
-            Vnode::Inode(id) => Vnode::Inode(copied(&copies, id)),
-            Vnode::Proc(_) | Vnode::Anon(_) => node,
+        let copies = self
+            .vfs
+            .copy_namespace(from.ino, made.ino, cred.user_ns.clone());
+        let copy_of = |vfs: &Vfs, node: Vnode| {
+            let mount = vfs.mount_of(node);
+            let copy = copies.iter().find(|(from, _)| *from == mount);
+            copy.map_or(node, |(_, copy)| node.in_mount(*copy))
         };
-        made.root.set(copy_of(old));
-        let (root, cwd) = (copy_of(self.proc().root), copy_of(self.proc().cwd));
+        made.root.set(copy_of(self.vfs, old));
+        let (root, cwd) = (self.proc().root, self.proc().cwd);
+        let (root, cwd) = (copy_of(self.vfs, root), copy_of(self.vfs, cwd));
         self.set_root(root);
         self.set_cwd(cwd);
         self.proc_mut().mnt = made;
@@ -333,17 +337,21 @@ impl Cx<'_> {
             return Err(Errno::ENOTDIR);
         }
         let mnt = Rc::clone(&self.proc().mnt);
-        let old = mnt.root.get();
-        // The caller's root is the root of the namespace, the new root is another mount, and
-        // the old root goes to a place that is reached from the new one.
-        if self.proc().root != old || mnt.ino == NsKind::Mnt.boot_ino() {
+        let old = self.proc().root;
+        if !self.vfs.is_in(new, mnt.ino) || !self.vfs.is_in(old, mnt.ino) {
             return Err(Errno::EINVAL);
         }
-        if self.vfs.mount_of(new) == self.vfs.mount_of(old) {
+        let old_mount = self.vfs.mount_of(old);
+        if self.vfs.mount_of(new) == old_mount || self.vfs.mount_of(put) == old_mount {
             return Err(Errno::EBUSY);
         }
-        // Where the two are one directory, as `pivot_root(".", ".")` names them, the old root
-        // is stacked on the new one: whoever is in it takes it away with `umount2(".")`.
+        // The namespace there is from boot keeps its root.
+        if old == self.vfs.root() {
+            return Err(Errno::EINVAL);
+        }
+        // The old root goes to a place that is reached from the new one. Where the two are one
+        // directory, as `pivot_root(".", ".")` names them, it is stacked on the new one:
+        // whoever is in it takes it away with `umount2(".")`.
         let mut at = put;
         while at != new {
             let up = walker.parent_of(at);
@@ -352,9 +360,10 @@ impl Cx<'_> {
             }
             at = up;
         }
-        let put = Vfs::stored(put).map_err(|_| Errno::EINVAL)?;
-        self.vfs.pivot(mnt.ino, old, new, put)?;
-        mnt.root.set(new);
+        self.vfs.pivot(old, new, put)?;
+        if mnt.root.get() == old {
+            mnt.root.set(new);
+        }
         let inside: Vec<_> = self
             .tasks
             .processes()
@@ -378,13 +387,4 @@ impl Cx<'_> {
         }
         Ok(0)
     }
-}
-
-/// The inode `id` in the copy of its mount, or itself when its mount has none.
-fn copied(copies: &[(MountId, MountId)], id: InodeId) -> InodeId {
-    let mount = copies
-        .iter()
-        .find(|(from, _)| *from == id.mount)
-        .map_or(id.mount, |(_, copy)| *copy);
-    InodeId { mount, ino: id.ino }
 }

@@ -596,7 +596,7 @@ fn root_mounts_a_filesystem_in_memory_on_a_directory_and_takes_it_away() {
     );
     assert_eq!(write(&mut kernel, user, "/mnt/file", 0o644), 0);
     assert!(
-        read_all(&mut kernel, user, "/proc/mounts").contains("tmpfs /mnt tmpfs rw"),
+        read_all(&mut kernel, user, "/proc/mounts").contains("none /mnt tmpfs rw"),
         "{}",
         read_all(&mut kernel, user, "/proc/mounts")
     );
@@ -1096,9 +1096,11 @@ fn a_bind_mount_shows_a_directory_in_a_second_place() {
     );
     assert_eq!(
         mount_from(kernel, root, "/proc/self", "/tmp/dst", MS_BIND),
-        errno(Errno::EINVAL),
-        "of /proc, only all of it"
+        0,
+        "a part of /proc as of any filesystem"
     );
+    assert_eq!(exists(kernel, user, "/tmp/dst/status"), 0);
+    assert_eq!(umount(kernel, root, "/tmp/dst", 0), 0);
 
     // A directory below the root of its filesystem, in a second place: one file, two names.
     assert_eq!(
@@ -1255,7 +1257,7 @@ fn proc_sys_and_the_devices_are_mounted_in_a_second_place_for_a_new_root() {
     assert_eq!(
         mount(kernel, root, "/proc", "proc", 0, None),
         0,
-        "on itself it is what is there, as `unshare --mount-proc` asks"
+        "on itself, as `unshare --mount-proc` asks"
     );
 
     // The same files, by the new names.
@@ -1276,8 +1278,8 @@ fn proc_sys_and_the_devices_are_mounted_in_a_second_place_for_a_new_root() {
     let mounts = read_all(kernel, user, "/proc/mounts");
     for line in [
         "proc /proc proc",
-        "proc /tmp/new/proc proc",
-        "sysfs /tmp/new/sys sysfs",
+        "none /tmp/new/proc proc",
+        "none /tmp/new/sys sysfs",
     ] {
         assert!(mounts.contains(line), "{line} in {mounts}");
     }
@@ -1297,7 +1299,7 @@ fn proc_sys_and_the_devices_are_mounted_in_a_second_place_for_a_new_root() {
     assert_eq!(chdir(kernel, inside, "../.."), 0);
     assert_eq!(getcwd(kernel, inside), "/");
     let seen = read_all(kernel, inside, "/proc/mounts");
-    assert!(seen.contains("proc /proc proc") && seen.contains("devtmpfs /dev devtmpfs"));
+    assert!(seen.contains("none /proc proc") && seen.contains("none /dev devtmpfs"));
     assert_eq!(seen.matches(" /proc ").count(), 1, "{seen}");
     assert!(!seen.contains("/tmp"), "{seen}");
     assert_eq!(exists(kernel, inside, "tmp"), errno(Errno::ENOENT));
@@ -1319,6 +1321,8 @@ fn proc_sys_and_the_devices_are_mounted_in_a_second_place_for_a_new_root() {
     );
     assert_eq!(exists(kernel, user, "/proc/version"), 0);
     assert_eq!(exists(kernel, user, "/dev/null"), 0);
+    assert_eq!(umount(kernel, root, "/proc", 0), 0);
+    assert_eq!(exists(kernel, user, "/proc/version"), 0);
     assert_eq!(umount(kernel, root, "/proc", 0), errno(Errno::EBUSY));
 }
 
@@ -1595,7 +1599,11 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
         errno(Errno::ENOENT)
     );
     assert!(read_all(kernel, user, "/proc/mounts").contains("cgroup2 /sys/fs/cgroup cgroup2 "));
-    assert_eq!(mount(kernel, root, CG, "cgroup2", 0, None), 0);
+    assert_eq!(
+        mount(kernel, root, CG, "cgroup2", 0, None),
+        errno(Errno::EBUSY),
+        "it is there"
+    );
     let mut statfs = FrameBuilder::new(nr::STATFS, 1);
     statfs.input(0, &cstr(CG)).output(1, 120);
     let (ret, out) = call(kernel, user, &statfs);

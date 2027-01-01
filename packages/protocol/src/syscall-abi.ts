@@ -344,7 +344,8 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_locked": 0x8016,
   "nuriteo_set_deadline": 0x8017,
   "nuriteo_get_deadline": 0x8018,
-  "nuriteo_core": 0x8019
+  "nuriteo_core": 0x8019,
+  "nuriteo_program": 0x801a
 });
 
 export const ERRNO = Object.freeze({
@@ -732,7 +733,10 @@ export const SYSCALL_FLAGS = Object.freeze({
     "ST_NOSUID": 2,
     "ST_NODEV": 4,
     "ST_NOEXEC": 8,
-    "ST_RELATIME": 4096
+    "ST_NOATIME": 1024,
+    "ST_NODIRATIME": 2048,
+    "ST_RELATIME": 4096,
+    "ST_NOSYMFOLLOW": 8192
   }),
   "poll": Object.freeze({
     "POLLIN": 1,

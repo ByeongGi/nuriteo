@@ -29,15 +29,6 @@ pub(crate) struct Loop {
     pub(crate) name: [u8; LO_NAME_SIZE],
 }
 
-/// What a mount of a filesystem in a file was made from.
-#[derive(Debug, Clone)]
-pub(crate) struct Image {
-    /// The name `/proc/mounts` shows the mount by: the path `mount` was given.
-    pub(crate) source: Vec<u8>,
-    /// The loop device, when it was mounted from one.
-    pub(crate) device: Option<u32>,
-}
-
 impl Vfs {
     /// The loop device `number`, when it has a file.
     pub(crate) fn loop_device(&self, number: u32) -> Option<&Loop> {
@@ -116,16 +107,14 @@ impl Vfs {
     fn loop_mounted(&self, number: u32) -> bool {
         self.mounts.iter().enumerate().any(|(at, mount)| {
             let owner = self.owner(MountId(u32::try_from(at).expect("few mounts")));
-            let image = self.mounts[index(owner)].image.as_ref();
-            mount.held > 0 && image.is_some_and(|image| image.device == Some(number))
+            mount.held > 0 && self.mounts[index(owner)].device == Some(number)
         })
     }
 
     /// Lets the file of a loop device go when the filesystem of `owner`, the last that was
     /// mounted from it, is unmounted, and the device was set up to be cleared so.
     pub(super) fn loop_unmounted(&mut self, owner: MountId) {
-        let image = self.mounts[index(owner)].image.take();
-        let Some(number) = image.and_then(|image| image.device) else {
+        let Some(number) = self.mounts[index(owner)].device.take() else {
             return;
         };
         let clear = self
@@ -136,18 +125,8 @@ impl Vfs {
         }
     }
 
-    /// Says what the mount `mount` was made from.
-    pub(crate) fn set_image(&mut self, mount: MountId, image: Image) {
-        self.mounts[index(mount)].image = Some(image);
-    }
-
-    /// The source `/proc/mounts` shows for a mount: the file or device of an image, and for
-    /// the others the name of the filesystem.
-    pub(crate) fn source_of(&self, mount: MountId) -> Vec<u8> {
-        let owner = &self.mounts[index(self.owner(mount))];
-        match &owner.image {
-            Some(image) => image.source.clone(),
-            None => owner.fs.name().as_bytes().to_vec(),
-        }
+    /// Says which loop device the filesystem of the mount `mount`, made just now, is in.
+    pub(crate) fn set_loop(&mut self, mount: MountId, device: Option<u32>) {
+        self.mounts[index(mount)].device = device;
     }
 }

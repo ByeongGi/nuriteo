@@ -86,7 +86,6 @@ impl Walker<'_> {
     }
 
     /// The group that is the root of the tree for the reader: that of its cgroup namespace.
-    /// Linux shows the one of whoever mounted the tree; here there is one mount for all.
     pub(super) fn cg_root(&self) -> u32 {
         self.tasks.spaces_of(self.pid).cgroup.root
     }
@@ -126,7 +125,7 @@ impl Walker<'_> {
     /// The name of a group's directory in the one above it.
     pub(super) fn cg_name(&self, group: u32) -> Vec<u8> {
         match self.tasks.cgroups.get(group) {
-            Some(found) if group != self.cg_root() => found.name.clone(),
+            Some(found) if group != ROOT => found.name.clone(),
             _ => b"cgroup".to_vec(),
         }
     }
@@ -134,8 +133,7 @@ impl Walker<'_> {
     /// The directory above the directory of `group`; `None` for the root of the tree.
     pub(super) fn cg_parent(&self, group: u32) -> Option<ProcNode> {
         let found = self.tasks.cgroups.get(group)?;
-        (group != ROOT && group != self.cg_root())
-            .then_some(ProcNode::Cgroup(found.parent, CgFile::Dir))
+        (group != ROOT).then_some(ProcNode::Cgroup(found.parent, CgFile::Dir))
     }
 
     pub(super) fn cg_content(
@@ -166,8 +164,8 @@ impl Walker<'_> {
                 let populated = u8::from(self.tasks.cgroup_tasks(group) > 0);
                 format!("populated {populated}\nfrozen 0\n")
             }
-            CgFile::Procs => self.tasks.cgroup_ids(group, false, &self.viewer()),
-            CgFile::Threads => self.tasks.cgroup_ids(group, true, &self.viewer()),
+            CgFile::Procs => self.tasks.cgroup_ids(group, false, &self.reader()),
+            CgFile::Threads => self.tasks.cgroup_ids(group, true, &self.reader()),
             CgFile::Type => "domain\n".to_string(),
             CgFile::CpuMax => format!("{} {}\n", max(found.cpu_max.0), found.cpu_max.1),
             CgFile::CpuStat => {
