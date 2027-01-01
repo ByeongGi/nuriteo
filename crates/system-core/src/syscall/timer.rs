@@ -37,8 +37,7 @@ fn interval_timer(which: i32) -> Result<(TimerId, Timer), Errno> {
     let signal = |raw: u32| Signal::new(raw.cast_signed()).expect("a standard signal");
     let (id, clock, signal) = match u32::try_from(which).map_err(|_| Errno::EINVAL)? {
         flags::ITIMER_REAL => (TimerId::Real, Clock::Monotonic, signal(sig::SIGALRM)),
-        // The kernel does not tell user time from system time: both count the CPU time.
-        flags::ITIMER_VIRTUAL => (TimerId::Virtual, Clock::Process, signal(sig::SIGVTALRM)),
+        flags::ITIMER_VIRTUAL => (TimerId::Virtual, Clock::User, signal(sig::SIGVTALRM)),
         flags::ITIMER_PROF => (TimerId::Prof, Clock::Process, signal(sig::SIGPROF)),
         _ => return Err(Errno::EINVAL),
     };

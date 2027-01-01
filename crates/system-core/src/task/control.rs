@@ -9,9 +9,11 @@ use crate::file::{self, OpenFile};
 use crate::host::Host;
 use crate::socket::{self, net::Net};
 use crate::syscall::ipc::Ipc;
+use crate::time::ticks;
 use crate::vfs::{Owner, Vfs, Vnode};
 use crate::wait::{WaitKey, WaitQueues};
 
+use super::cpu::CpuTime;
 use super::signal::{Action, DefaultAction, Handler, SigSet, Signal, info};
 use super::{ExitStatus, ImageKind, JobReport, Life, Pid, TaskId, Tasks};
 
@@ -476,6 +478,18 @@ impl Sys<'_> {
         self.settle(pid);
     }
 
+    /// `info` with the ticks the child `pid` used: a signal says them, `waitid` does not.
+    fn with_times(&self, pid: Pid, info: Siginfo) -> Siginfo {
+        let used = self.tasks.get(pid).map_or_else(CpuTime::default, |child| {
+            self.tasks.cpu_time(child, self.host.monotonic())
+        });
+        Siginfo {
+            si_utime: ticks(used.user()),
+            si_stime: ticks(used.system),
+            ..info
+        }
+    }
+
     /// Sends the parent `SIGCHLD` for a stop or continue unless it asked not to.
     fn notify_job(&mut self, pid: Pid, report: JobReport) {
         let process = self.tasks.get(pid).expect("reporting a known process");
@@ -486,11 +500,8 @@ impl Sys<'_> {
         let action = parent_process.actions.get(Signal::CHLD);
         if action.handler != Handler::Ignore && !action.has(sig::SA_NOCLDSTOP) {
             let (code, status) = report.child_code();
-            self.send(
-                Target::Process(parent),
-                Signal::CHLD,
-                child_info(pid, uid, code, status),
-            );
+            let sent = self.with_times(pid, child_info(pid, uid, code, status));
+            self.send(Target::Process(parent), Signal::CHLD, sent);
         }
         self.waits.fire(WaitKey::ChildOf(parent));
     }
@@ -963,7 +974,7 @@ impl Sys<'_> {
             && (signal != Signal::CHLD || action.handler != Handler::Ignore)
         {
             let (code, status) = status.child_code();
-            let mut sent = child_info(pid, uid, code, status);
+            let mut sent = self.with_times(pid, child_info(pid, uid, code, status));
             sent.si_signo = signal.number().cast_signed();
             self.send(Target::Process(parent), signal, sent);
         }

@@ -225,7 +225,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 시스템 전체의 값은 프로그램만 센다. 호스트가 직접 만들어 스스로 부리는 프로세스(이미지가 없다)는 클라이언트가 쉬는 동안에도 커널에 걸린 호출이 없어서 커널이 보기에는 늘 도는 것처럼 보인다. 그래서 다음 값에서는 뺀다.
 
-- `/proc/stat`의 `cpu` 줄: 사용자 시간은 프로그램들이 쓴 CPU 시간의 합이고(거둔 프로세스의 것도 남는다), 나머지가 idle이다. 어느 CPU가 돌렸는지는 모르므로 CPU마다 똑같이 나눈다. `procs_running`은 지금 도는 프로그램 스레드 수다. `/proc/uptime`의 idle도 같은 계산이다.
+- `/proc/stat`의 `cpu` 줄: 사용자 시간과 시스템 시간은 프로그램들이 쓴 것의 합이고(거둔 프로세스의 것도 남는다), 나머지가 idle이다. 어느 CPU가 돌렸는지는 모르므로 CPU마다 똑같이 나눈다. `procs_running`은 지금 도는 프로그램 스레드 수다. `/proc/uptime`의 idle도 같은 계산이다.
 - load average(`/proc/loadavg`, `sysinfo`의 `loads`): 도는 프로그램 스레드 수를 1분, 5분, 15분으로 감쇠한 평균이다. Linux는 5초마다 세는데 커널에는 주기적으로 부르는 시계가 없다. 그래서 스레드의 상태가 바뀔 때와 값을 읽을 때, 지난 5초 구간들을 한꺼번에 접는다. 두 변화 사이에는 수가 같으므로 늦게 접어도 값은 같다. 다만 호출 없이 계산만 하는 스레드가 생기거나 끝난 시점은 다음 변화 때 반영된다.
 - `/proc/loadavg`의 넷째 항목은 예외다. 걸린 호출이 없는 스레드 수와 전체 스레드 수이고, 호스트가 부리는 것도 센다.
 - `/proc/meminfo`와 `sysinfo`의 남은 메모리: 전체에서 메모리 파일시스템의 파일과, 실행기들이 알린 상주 바이트의 합(`AnonPages`)을 뺀 값이다.
@@ -381,7 +381,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 - `setfsuid`, `setfsgid`: 파일 접근을 검사하는 사용자와 그룹이다. 실효 id가 바뀔 때마다 그것을 따르고, 따로 정하면 경로 탐색, 파일 생성과 소유, 확장 속성이 그 id로 검사된다(`Cred::for_files`). 호출은 바꾸지 못해도 오류 없이 이전 값을 돌려준다. root가 파일에 대해 다른 사용자가 되면 파일에 대한 권능(`CAP_DAC_OVERRIDE` 등)을 잃는다.
 - `personality`: 값을 간직하고 자식이 물려받는다. 프로그램의 실행에는 영향이 없다.
 - `syslog`: 커널 로그는 부팅 때 쓴 한 줄이다. 전부 읽기와 버퍼 크기는 누구나, 나머지는 `CAP_SYSLOG`가 있어야 한다. 메시지를 기다리는 읽기는 0을 돌려준다.
-- `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 CPU 시간을 사용자 시간으로 준다. 프로세스와 스레드에는 호출 안에서 기다린 횟수(`ru_nvcsw`)도 준다. `/proc/<pid>/status`의 `voluntary_ctxt_switches`와 같은 수다. 나머지 항목은 0이다. 메모리와 페이지 폴트는 실행기의 것이어서 커널이 모른다.
+- `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 사용자 시간과 시스템 시간을 준다. 프로세스와 스레드에는 호출 안에서 기다린 횟수(`ru_nvcsw`)도 준다. `/proc/<pid>/status`의 `voluntary_ctxt_switches`와 같은 수다. 나머지 항목은 0이다. 메모리와 페이지 폴트는 실행기의 것이어서 커널이 모른다.
 - `swapon`, `swapoff`: 스왑이 없다. 권한이 없으면 `EPERM`, 있으면 `EINVAL`이다.
 - `clock_settime`, `settimeofday`, `adjtimex`, `clock_adjtime`: 벽시계는 이 커널의 것이다. 호스트 시계보다 얼마나 앞서는지를 기억하고(`time::WallClock`), `CAP_SYS_TIME`이 있는 프로세스가 정한다. 호스트의 시계는 건드리지 않는다. `CLOCK_REALTIME`만 정할 수 있고 다른 시계는 `EINVAL`이다. Linux처럼 시각이 유효한지를 먼저 보고 권한을 본다. 시계가 정해지면 벽시계의 절대 시각에 맞춘 timerfd와 POSIX 타이머가 함께 움직이고, `TFD_TIMER_CANCEL_ON_SET`을 건 timerfd의 다음 `read`는 `ECANCELED`다. 이미 자고 있는 절대 시각 `clock_nanosleep`과 시한이 있는 futex, 메시지 큐 대기는 움직이지 않는다. `adjtimex`는 누구나 읽고, 바꾸는 것은 관리자다. 바꾼 값(주파수, 상태, 틱)은 기억해 돌려줄 뿐이고 `ADJ_SETOFFSET`만 시계를 옮긴다. 시계를 서서히 맞추는 일(slew)은 없다. 시간대(`tz`)는 기억해 `gettimeofday`가 돌려준다.
 - `reboot`: `CAP_SYS_BOOT`이 있는 프로세스가 Linux의 매직 넘버와 함께 부른다. 권한을 먼저 보고(`EPERM`) 매직 넘버와 명령을 본다(`EINVAL`). 재시작, 정지, 전원 끄기는 Linux가 컨테이너 안에서 하듯 모든 프로세스를 `SIGKILL`로 끝낸다. 부른 프로세스도 끝난다. 커널의 init(pid 1)은 남고, 다시 시작하는 일은 호스트의 몫이다. Ctrl-Alt-Del 설정(`CAD_ON`, `CAD_OFF`)은 받고 아무 일도 하지 않는다. `KEXEC`과 `SW_SUSPEND`는 `EINVAL`이다.
@@ -422,11 +422,11 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - `mkdir`이 그룹을 만들고 `rmdir`이 지운다(프로세스나 하위 그룹이 있으면 `EBUSY`). `cgroup.procs`에 pid를 쓰면(0은 자기 자신) 그 프로세스가 옮겨 간다. `/proc/<pid>/cgroup`은 `0::/경로`다.
   - 파일은 `cgroup.controllers`, `cgroup.subtree_control`, `cgroup.procs`, `cgroup.threads`, `cgroup.events`, `cgroup.type`, `cgroup.freeze`, `cgroup.kill`, `pids.max`, `pids.current`, `memory.max`, `memory.current`, `cpu.max`, `cpu.stat`이다. 루트 그룹에는 Linux처럼 제한 파일이 없다.
   - 지키는 제한은 `pids.max` 하나다. 그 그룹이나 위 그룹이 가득 차면 프로세스를 새로 만드는 호출이 root에게도 `EAGAIN`이고, 가득 찬 그룹으로 옮겨 가는 것도 `EAGAIN`이다. 호스트가 만드는 스레드는 세기만 하고 막지 않는다.
-  - `memory.max`와 `cpu.max`는 쓴 값을 그대로 돌려줄 뿐 아무것도 막지 않는다. 프로그램의 메모리는 러너의 것이고, 그룹에 시간을 덜 주는 스케줄러가 없다. `memory.current`는 러너가 알린 상주 메모리의 합이고 `cpu.stat`은 지금 그 그룹에 있는 프로세스의 CPU 시간이다.
+  - `memory.max`와 `cpu.max`는 쓴 값을 그대로 돌려줄 뿐 아무것도 막지 않는다. 프로그램의 메모리는 러너의 것이고, 그룹에 시간을 덜 주는 스케줄러가 없다. `memory.current`는 러너가 알린 상주 메모리의 합이고 `cpu.stat`은 지금 그 그룹에 있는 프로세스의 CPU 시간이며, 사용자 시간과 시스템 시간을 나눠 준다.
   - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다. 스레드 모드, 위임(일반 사용자의 그룹), v1 계층은 없다.
   - `cgroup.freeze`에 1을 쓰면 그 그룹과 아래 그룹의 프로세스가 멈춘다(`Process.frozen`). 멈춘 신호(`SIGSTOP`)를 받은 프로세스와 같은 자리에서 기다리되 부모에게 알리지 않고 `SIGCONT`로 풀리지 않는다. 얼어 있는 그룹으로 옮겨 온 프로세스도 멈추고, `SIGKILL`은 듣는다. `cgroup.kill`에 1을 쓰면 그 아래가 모두 `SIGKILL`로 끝난다.
   - 그룹이 쓸 수 있는 장치는 `bpf`로 붙인 프로그램이 정한다(`task/device.rs`, `syscall/bpf.rs`). `BPF_PROG_TYPE_CGROUP_DEVICE` 프로그램을 읽어 들여(`BPF_PROG_LOAD`) 검사하고 실제로 돌린다. 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`, `BPF_PROG_GET_FD_BY_ID`가 있다. 명령은 산술, 비교, 앞으로 가는 점프, 문맥 읽기뿐이다. 맵, 헬퍼 호출, 스택, 뒤로 가는 점프를 쓰는 프로그램은 거절하고, `bpf`의 나머지 명령은 `ENOSYS`다.
-- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만들고, 일반 사용자로는 사용자 네임스페이스 안에서 제어 그룹 없이 돈다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. 세션 키링(`keyctl`)은 없어서 crun이 그 말을 남기고 넘어간다. podman과 dockerd가 쓰는 overlayfs와 네트워크 브리지, netfilter는 없고, 그 둘은 돌려 보지 않았다.
+- 컨테이너 런타임: 고치지 않은 Alpine의 crun 1.17이 OCI 번들을 돌린다(`elf-root.test.ts`). root로는 위의 제어 그룹과 장치 프로그램까지 만들고, 일반 사용자로는 사용자 네임스페이스 안에서 제어 그룹 없이 돈다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. crun은 컨테이너마다 세션 키링을 만든다. podman과 dockerd가 쓰는 overlayfs와 네트워크 브리지, netfilter는 없고, 그 둘은 돌려 보지 않았다.
 - 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `system-storage/src/squash.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 읽기 전용으로 붙인다. ext를 읽는 범위는 다음과 같다.
   - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호다. 체크섬은 검증하지 않는다.
   - squashfs는 4.0 판만 읽는다: 슈퍼블록, inode 표, 디렉터리, 조각(fragment), 저장하지 않은 0 블록, id 표, 확장 속성, 장치와 파이프와 소켓. 압축은 gzip(`flate2`의 순수 Rust 구현인 `zlib-rs`), zstd(`ruzstd`), lz4(직접 쓴 블록 해독기)다. xz, lzma, lzo로 압축한 이미지는 `EINVAL`이다: 관리되는 작은 순수 Rust 해독기가 없다. 이미지는 아무나 만든 것일 수 있으므로 길이와 위치를 모두 확인하고, 잘못된 곳은 `EIO`나 없는 파일로 보인다.
@@ -1307,7 +1307,8 @@ Linux Test Project의 시스템 콜 테스트 1350개도 돌린다(`pnpm test:lt
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
 - 커널에 없는 호출은 `ENOSYS`다. 커널의 목록은 `packages/protocol/syscall-status.md`에 있다. `sendfile`, `splice`, `copy_file_range`, `pselect6`처럼 ELF 실행기가 커널 호출로 만들어 주는 것은 그 표에서 `ENOSYS`이고 riscv64 프로그램에만 있다(6.3절).
 - wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`, 스레드가 있다. 번역기와 페이지 보호가 있다([G4 계획](virtual-kernel-g4.md) 6절, [주소 공간](address-space.md) 8절).
-- POSIX 타이머(`timer_create` 계열)와 간격 타이머(`setitimer`, `getitimer`)가 있다. 타이머는 단조 시계나 CPU 시간으로 간다. 벽시계로 만든 타이머의 절대 시각은 설정할 때 단조 시각으로 바꿔 둔다. 넘침(`timer_getoverrun`, `si_overrun`)은 시그널이 대기 중인 동안 다시 만료된 횟수까지 센다. 리눅스와 다른 점은 하나다. 커널이 사용자 시간과 시스템 시간을 가르지 않아 `ITIMER_VIRTUAL`과 `ITIMER_PROF`가 같은 CPU 시간으로 간다.
+- POSIX 타이머(`timer_create` 계열)와 간격 타이머(`setitimer`, `getitimer`)가 있다. 타이머는 단조 시계나 CPU 시간으로 간다. 벽시계로 만든 타이머의 절대 시각은 설정할 때 단조 시각으로 바꿔 둔다. 넘침(`timer_getoverrun`, `si_overrun`)은 시그널이 대기 중인 동안 다시 만료된 횟수까지 센다. `ITIMER_VIRTUAL`은 사용자 시간으로, `ITIMER_PROF`는 둘을 합한 시간으로 간다.
+- 시스템 시간은 커널이 그 스레드의 호출을 처리한 시간이다. 호출을 받은 때부터 처리와 뒷정리를 마친 때까지 재고, 호출이 깨운 다른 호출을 이어서 처리한 시간도 깨운 쪽에 붙는다. 호출 안에서 기다리는 동안은 어느 시간도 가지 않는다. 스레드의 CPU 시간은 그 실행기가 처음 호출할 때부터 잰다(`execve`로 실행기가 바뀌면 새 실행기의 첫 호출부터). 그전은 호스트가 워커를 띄우는 시간이고 프로그램이 한 일이 아니다. 나머지 실행 시간이 사용자 시간이므로 둘의 합은 늘 CPU 시계와 같다. 호출을 커널 워커로 옮기는 시간과 실행기가 커널에 묻지 않고 답하는 호출(퓨텍스 등)의 시간은 사용자 시간으로 남는다. 깨어난 호출을 마저 처리하는 시간은 기다리던 스레드에는 사용자 시간으로 잡힌다. `times`, `getrusage`, `wait4`, `SIGCHLD`의 `si_utime`과 `si_stime`, `/proc/<pid>/stat`, `/proc/stat`, `cpu.stat`이 모두 이 값에서 나온다.
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.
 - 메모리에 있는 파일 시스템에는 정해진 크기가 없다. 커널의 메모리 4 GiB를 파일로 다 채우면 `ENOSPC`가 아니라 커널이 멈춘다.
 - 한 프로젝트는 한 탭에서만 열린다. 두 번째 탭은 `held-elsewhere`를 받는다.

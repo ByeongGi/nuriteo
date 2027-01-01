@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1089 |
+| 통과 | 1090 |
 | 해당 없음 | 243 |
-| 실패 | 64 |
+| 실패 | 63 |
 | 견주지 않음 | 17 |
 
-해당 없는 것을 빼면 1170개 가운데 1089개(93%)가 통과한다.
+해당 없는 것을 빼면 1170개 가운데 1090개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -51,7 +51,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
 | 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
 | 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
-| 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
 | 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
 | 1 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)가 없다 |
 | 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |

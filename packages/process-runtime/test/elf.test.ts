@@ -1219,6 +1219,24 @@ again: Invalid argument
 events of no context: Invalid argument
 `;
 
+/** `threads cputimes`: the time in the kernel apart from the rest, wherever it is told. */
+const CPU_TIMES = `the kernel worked: yes
+times has both: 1 1
+and they are getrusage's: 1 1
+the sum is the CPU clock: 1
+the one thread has all of it: 1 1
+/proc/self/stat too: 1 1
+/proc/stat has them among the rest: 1 1
+another thread's is the process's: 1, not this one's: 1
+no child yet: 0 0
+the child: 0, and its times: 1 1
+its SIGCHLD says them: 1 1
+times of children: 1 1
+getrusage of children: 1 1
+the virtual timer counts user time: 1, the profiling one both: 1
+both run out: 1 1
+`;
+
 /** `threads clock`: the wall clock is root's to set; `elf-root.test.ts` sets it. */
 const CLOCK = `clock_settime: Operation not permitted
 to no time at all: Invalid argument
@@ -1421,6 +1439,12 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["clock"], { encoding: "utf8" }).stdout, CLOCK, "clock on the host");
   }
+  assert.equal(await run("cputimes", []), CPU_TIMES);
+  if (process.platform === "linux") {
+    const host = spawnSync(fixtures.threadsNative, ["cputimes"], { encoding: "utf8" });
+    assert.equal(host.stdout, CPU_TIMES, "cputimes on the host");
+  }
+  console.log("  ok time in the kernel is system time, and the virtual timer leaves it out");
   assert.equal(await run("admin", []), ADMIN);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");

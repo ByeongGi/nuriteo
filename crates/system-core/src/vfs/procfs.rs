@@ -11,6 +11,7 @@ use super::{
 };
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::identity;
+use crate::task::cpu::CpuTime;
 use crate::task::ns::PidNs;
 use crate::task::settings::Setting;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
@@ -593,7 +594,7 @@ pub(crate) struct SystemInfo {
     /// Bytes the runners of programs hold for them.
     pub(crate) resident: u64,
     /// CPU time programs have used since boot.
-    pub(crate) busy: Timespec,
+    pub(crate) busy: CpuTime,
     /// The load averages over one, five and fifteen minutes.
     pub(crate) load: [f64; 3],
     /// Threads that run a program now.
@@ -613,11 +614,13 @@ impl SystemInfo {
             .saturating_sub(self.resident)
     }
 
-    /// `(user, idle)` in ticks, of all CPUs: what programs used and the rest of the time.
-    fn cpu_ticks(&self) -> (i64, i64) {
+    /// `(user, system, idle)` in ticks, of all CPUs: what programs used and the rest of the
+    /// time.
+    fn cpu_ticks(&self) -> (i64, i64, i64) {
         let all = ticks(self.uptime) * i64::from(self.cpus);
-        let user = ticks(self.busy).min(all);
-        (user, all - user)
+        let user = ticks(self.busy.user()).min(all);
+        let system = ticks(self.busy.system).min(all - user);
+        (user, system, all - user - system)
     }
 }
 
@@ -1692,6 +1695,7 @@ impl Walker<'_> {
             state: RunState::of(process, Some(task), halted),
             leader: Some(task),
             tracer: tracee.map(|tracee| tracee.tracer),
+            cpu: task.cpu.used(info.uptime),
             ..self.facts(mount, process, info)
         })
     }
@@ -1803,7 +1807,7 @@ struct Facts<'a> {
     leader: Option<&'a Task>,
     state: RunState,
     tracer: Option<Pid>,
-    cpu: Timespec,
+    cpu: CpuTime,
     tty_nr: u64,
     /// Foreground process group of the controlling terminal; -1 without one.
     tpgid: i64,
@@ -1942,10 +1946,10 @@ impl Facts<'_> {
             "0".to_string(),
             "0".to_string(),
             "0".to_string(),
-            ticks(self.cpu).to_string(),
-            "0".to_string(),
-            ticks(process.children_cpu).to_string(),
-            "0".to_string(),
+            ticks(self.cpu.user()).to_string(),
+            ticks(self.cpu.system).to_string(),
+            ticks(process.children_cpu.user()).to_string(),
+            ticks(process.children_cpu.system).to_string(),
             "20".to_string(),
             "0".to_string(),
             self.threads().to_string(),
@@ -2401,14 +2405,15 @@ fn ticks(time: Timespec) -> i64 {
 
 fn stat(boot: Timespec, info: &SystemInfo) -> Vec<u8> {
     // The kernel does not know which CPU ran what: each has an even share.
-    let (user, idle) = info.cpu_ticks();
+    let (user, system, idle) = info.cpu_ticks();
     let cpus = i64::from(info.cpus.max(1));
-    let mut out = format!("cpu  {user} 0 0 {idle} 0 0 0 0 0 0\n");
+    let mut out = format!("cpu  {user} 0 {system} {idle} 0 0 0 0 0 0\n");
     for cpu in 0..info.cpus {
         writeln!(
             out,
-            "cpu{cpu} {} 0 0 {} 0 0 0 0 0 0",
+            "cpu{cpu} {} 0 {} {} 0 0 0 0 0 0",
             user / cpus,
+            system / cpus,
             idle / cpus
         )
         .expect("write to string");
@@ -2425,7 +2430,7 @@ fn stat(boot: Timespec, info: &SystemInfo) -> Vec<u8> {
 fn uptime(info: &SystemInfo, ahead: Timespec) -> Vec<u8> {
     let hundredths = |time: Timespec| (time.tv_sec, time.tv_nsec / 10_000_000);
     let (secs, frac) = hundredths(add(info.uptime, ahead));
-    let (_, idle) = info.cpu_ticks();
+    let (_, _, idle) = info.cpu_ticks();
     format!(
         "{secs}.{frac:02} {}.{:02}\n",
         idle / USER_HZ,

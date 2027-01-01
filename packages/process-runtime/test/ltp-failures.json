@@ -8,7 +8,6 @@
     "fanotify": "the parts of fanotify there are: no unlimited queues, no events of a mount or of entries in a mounted image",
     "epoll-perf": "what epoll watches and how it wakes: not a counter of `perf_event_open`, nor by turns with `EPOLLEXCLUSIVE`",
     "ports": "any user may listen on a port below 1024: there is nobody else on the machine to keep it from",
-    "cpu-time": "CPU time is one number: a process has no system time",
     "fill": "the test fills a filesystem and has no end here: the filesystem has no size of its own",
     "many-processes": "the test makes a thousand processes, or some for each of a thousand cases, and a fork here copies the memory: it does not end in 30 seconds. A thousand children, or threads, at one time are more than the runner's descriptors and workers",
     "ioctls": "an `ioctl` request that is not there: `PROCMAP_QUERY`, which tells the protection and the file of a mapping",
@@ -94,7 +93,6 @@
     "sigtimedwait/sigtimedwait01": "c-library",
     "sigwaitinfo/sigwaitinfo01": "c-library",
     "syslog/syslog11": "settings",
-    "times/times03": "cpu-time",
     "umount2/umount2_01": "loop-devices",
     "shmctl/shmctl05": "long-race"
   },
