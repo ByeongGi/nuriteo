@@ -1,7 +1,19 @@
 use std::process::{Command, Output};
 
+/// The server without the `NURITEO_*` variables of whoever runs the tests: it refuses one it does
+/// not know, and the build tools of this repository have some of their own (`NURITEO_ZIG`).
+fn server() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("NURITEO_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    server()
         .args(args)
         .output()
         .expect("nuriteo-server binary should start")
@@ -50,7 +62,7 @@ fn invalid_invocations_are_usage_errors() {
 
 #[test]
 fn bootstrap_admin_fails_closed_without_global_configuration() {
-    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    let output = server()
         .arg("bootstrap-admin")
         .env_clear()
         .output()
@@ -66,7 +78,7 @@ fn bootstrap_admin_fails_closed_without_global_configuration() {
 
 #[test]
 fn bootstrap_admin_fails_closed_without_command_input() {
-    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    let output = server()
         .arg("bootstrap-admin")
         .env_clear()
         .env("NURITEO_EXTERNAL_URL", "http://127.0.0.1:3000")
@@ -84,7 +96,7 @@ fn bootstrap_admin_fails_closed_without_command_input() {
 #[test]
 fn bootstrap_admin_strict_configuration_rejects_unknown_names_without_values() {
     let secret = "never-print-this";
-    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    let output = server()
         .arg("bootstrap-admin")
         .env_clear()
         .env("NURITEO_EXTERNAL_URL", "http://127.0.0.1:3000")
@@ -115,11 +127,8 @@ fn bootstrap_admin_rejects_cli_secret_arguments_without_echoing_the_value() {
 
 #[test]
 fn serve_fails_closed_before_binding_without_configuration() {
-    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    let output = server()
         .arg("serve")
-        .env_remove("NURITEO_EXTERNAL_URL")
-        .env_remove("NURITEO_DATABASE_URL")
-        .env_remove("NURITEO_DATABASE_URL_FILE")
         .output()
         .expect("nuriteo-server binary should start");
 
@@ -133,7 +142,7 @@ fn serve_fails_closed_before_binding_without_configuration() {
 
 #[test]
 fn serve_says_which_network_rule_it_refuses_and_why() {
-    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    let output = server()
         .arg("serve")
         .env("NURITEO_EXTERNAL_URL", "http://127.0.0.1:3000")
         .env("NURITEO_NETWORK_GATEWAY_ALLOW", "public:443 169.0.0.0/8:80")
@@ -155,7 +164,7 @@ fn serve_says_which_network_rule_it_refuses_and_why() {
 
 #[test]
 fn healthcheck_fails_closed_when_the_endpoint_is_unavailable() {
-    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    let output = server()
         .arg("healthcheck")
         .env("NURITEO_HEALTHCHECK_URL", "http://127.0.0.1:9/health/ready")
         .env("NURITEO_HEALTHCHECK_TIMEOUT_MS", "100")
@@ -169,11 +178,8 @@ fn healthcheck_fails_closed_when_the_endpoint_is_unavailable() {
 
 #[test]
 fn migrate_fails_closed_without_configuration() {
-    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    let output = server()
         .arg("migrate")
-        .env_remove("NURITEO_EXTERNAL_URL")
-        .env_remove("NURITEO_DATABASE_URL")
-        .env_remove("NURITEO_DATABASE_URL_FILE")
         .output()
         .expect("nuriteo-server binary should start");
 
@@ -187,11 +193,8 @@ fn migrate_fails_closed_without_configuration() {
 
 #[test]
 fn upgrade_preflight_fails_closed_without_configuration() {
-    let output = Command::new(env!("CARGO_BIN_EXE_nuriteo-server"))
+    let output = server()
         .arg("upgrade-preflight")
-        .env_remove("NURITEO_EXTERNAL_URL")
-        .env_remove("NURITEO_DATABASE_URL")
-        .env_remove("NURITEO_DATABASE_URL_FILE")
         .output()
         .expect("nuriteo-server binary should start");
 
