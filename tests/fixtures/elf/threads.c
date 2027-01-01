@@ -4124,7 +4124,8 @@ static int mapped_files(void) {
   printf("past the cut: shared %s", ends_by(reads_of, all + 2 * 4096));
   printf(", private %s", ends_by(reads_of, seen + 2 * 4096));
   printf(", private and written %s\n", ends_by(reads_of, own + 3 * 4096));
-  long result = write(file, all + 2 * 4096, 16);
+  /* To a pipe: a file that is written from itself may grow before the bytes are looked for. */
+  long result = write(go[1], all + 2 * 4096, 16);
   printf("a call given what is past it: %s\n", errno_of(result));
 
   /* Longer again: what was there is not. */
