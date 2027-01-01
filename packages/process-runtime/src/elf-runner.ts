@@ -22,6 +22,7 @@ const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
 
 /** The status a shell reports for a file it found but could not run. */
 const CANNOT_RUN = 126;
+const PR_GET_DUMPABLE = 3;
 const PR_GET_SECCOMP = 21;
 const READ_CHUNK = 1 << 20;
 /**
@@ -142,6 +143,8 @@ function startStack(
   const args = argv.map((arg) => push(encoder.encode(arg)));
   const vars = envp.map((entry) => push(encoder.encode(entry)));
   const [uid, euid, gid, egid] = [sys.getuid(), sys.geteuid(), sys.getgid(), sys.getegid()];
+  // A file that gave a user capabilities is as little the user's to steer as a set-user-ID one.
+  const gained = uid !== 0 && sys.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) === 0;
   const aux: readonly (readonly [number, number])[] = [
     [AUX.phdr, loaded.phdr],
     [AUX.phent, loaded.phent],
@@ -158,7 +161,7 @@ function startStack(
     [AUX.hwcap, HWCAP],
     [AUX.clktck, 100],
     // A set-user-ID or set-group-ID program: its C library then trusts no environment variable.
-    [AUX.secure, uid !== euid || gid !== egid ? 1 : 0],
+    [AUX.secure, uid !== euid || gid !== egid || gained ? 1 : 0],
     [AUX.random, random],
     [AUX.execfn, execfn],
     [AUX.null, 0]

@@ -4697,10 +4697,8 @@ const O_TMPFILE = 0o20000000;
 const RESOLVE = { known: 0x3f, cached: 0x20 };
 
 /**
- * `openat2`: `openat` that refuses what it does not know. A path can be opened with no
- * restriction on how it is resolved. `RESOLVE_CACHED` answers that it would have to wait; the
- * other restrictions answer `ENOSYS`, so that a program takes the way it has for kernels
- * without `openat2` and nothing is opened with a restriction that was not applied.
+ * `openat2`: `openat` that refuses what it does not know, and that the kernel has go only where
+ * the program lets it. `RESOLVE_CACHED` answers that it would have to wait.
  */
 function openat2(host: ElfHost): number {
   const how = versioned(host, host.ptr(2), host.count(3), OPEN_HOW, OPEN_HOW);
@@ -4710,8 +4708,7 @@ function openat2(host: ElfHost): number {
   if (mode !== 0n && (wanted & (O_CREAT | O_TMPFILE)) === 0) return -ERRNO.EINVAL;
   const path = input(host.cstring(host.ptr(1)));
   if ((Number(resolve) & RESOLVE.cached) !== 0) return -ERRNO.EAGAIN;
-  if (resolve !== 0n) return -ERRNO.ENOSYS;
-  return host.invoke(NR.openat, [host.int(0), path, openFlagsIn(wanted), Number(mode)]);
+  return host.invoke(NR.openat2, [host.int(0), path, openFlagsIn(wanted), Number(mode), Number(resolve)]);
 }
 
 /** Where the name of a mapping starts in a line of `/proc/<pid>/maps`. */

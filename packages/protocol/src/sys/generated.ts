@@ -1196,7 +1196,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 297 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 298 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1437,6 +1437,7 @@ export type Sys = {
   fspick(dirfd: number, path: Path, flags: number): number;
   pidfd_open(pid: number, flags: number): number;
   close_range(first: number, last: number, flags: number): void;
+  openat2(dirfd: number, path: Path, flags: number, mode: number, resolve: number): number;
   pidfd_getfd(pidfd: number, targetfd: number, flags: number): number;
   faccessat2(dirfd: number, path: Path, mode: number, flags: number): void;
   epoll_pwait2(epfd: number, maxevents: number, timeout: Timespec | null, sigmask: bigint | null): EpollEvent[];
@@ -3220,6 +3221,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     436,
     (_room, [first, last, flags]) => [first, last, flags],
     () => undefined
+  ),
+  openat2: spec<Sys["openat2"]>(
+    437,
+    (_room, [dirfd, path, flags, mode, resolve]) => {
+      const path_ = cstring(path);
+      return [dirfd, input(path_), flags, mode, resolve];
+    },
+    (result) => result.value
   ),
   pidfd_getfd: spec<Sys["pidfd_getfd"]>(
     438,

@@ -92,6 +92,9 @@ pub(crate) enum Kind {
     Sock,
     Device,
     SockAddr(u32),
+    /// Packets that come in, or with the hook 1 go out. It is loaded and goes nowhere, as no
+    /// packet is here: libraries load one to learn whether groups can have programs at all.
+    Packets(u32),
 }
 
 impl Kind {
@@ -102,6 +105,7 @@ impl Kind {
             (1, _) => Self::SocketFilter,
             // Programs from before there were others say none.
             (9, 0 | hook::SOCK_CREATE) => Self::Sock,
+            (8, 0 | 1) => Self::Packets(hook),
             (15, _) => Self::Device,
             (
                 18,
@@ -119,6 +123,7 @@ impl Kind {
     pub(crate) fn raw(self) -> u32 {
         match self {
             Self::SocketFilter => 1,
+            Self::Packets(_) => 8,
             Self::Sock => 9,
             Self::Device => 15,
             Self::SockAddr(_) => 18,
@@ -128,7 +133,7 @@ impl Kind {
     /// Where a control group has it.
     pub(crate) fn hook(self) -> Option<u32> {
         match self {
-            Self::SocketFilter => None,
+            Self::SocketFilter | Self::Packets(_) => None,
             Self::Sock => Some(hook::SOCK_CREATE),
             Self::Device => Some(hook::DEVICE),
             Self::SockAddr(hook) => Some(hook),
@@ -148,6 +153,8 @@ impl Kind {
             // `cb` has eight bytes at a time too.
             Self::SocketFilter if size == 8 || write => off >= skb::CB.start && end <= skb::CB.end,
             Self::SocketFilter => fields(0, skb::END),
+            // It would say what there is not.
+            Self::Packets(_) => false,
             Self::Sock => !write && size < 8 && fields(0, sock::SIZE as i64),
             // The first word in parts, and the numbers of the device whole.
             Self::Device => !write && end <= 12 && (size == 4 || size < 4 && end <= 4),
@@ -185,8 +192,8 @@ impl Kind {
         match self {
             Self::SocketFilter => None,
             // The second bit lets a process have a port that is for the privileged.
-            Self::SockAddr(hook::BIND4 | hook::BIND6) => Some(3),
-            Self::Sock | Self::Device | Self::SockAddr(_) => Some(1),
+            Self::SockAddr(hook::BIND4 | hook::BIND6) | Self::Packets(1) => Some(3),
+            Self::Sock | Self::Device | Self::SockAddr(_) | Self::Packets(_) => Some(1),
         }
     }
 }

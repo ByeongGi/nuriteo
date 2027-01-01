@@ -226,6 +226,9 @@ impl Cx<'_> {
             cmd::PROG_ATTACH | cmd::PROG_DETACH => {
                 let [group, program, hook, flags, old] = [0, 4, 8, 12, 16].map(|at| attr.word(at));
                 attr.ends(20)?;
+                if cmd == cmd::PROG_ATTACH && INET.contains(&hook) {
+                    return self.attach_to_packets(group, program, flags);
+                }
                 if !known(hook) {
                     return Err(Errno::EINVAL);
                 }
@@ -506,7 +509,7 @@ impl Cx<'_> {
         };
         self.landlock(parent.dir, None, crate::task::landlock::access::MAKE_REG)?;
         self.walker().require_dir_writable(parent.dir)?;
-        let perm = 0o600 & !self.proc().place.umask.get().bits();
+        let perm = 0o600 & !self.place().umask.get().bits();
         let (cred, now) = (self.fs_cred(), self.now());
         let made = self.vfs.create_pinned(dir, name, perm, &cred, now)?;
         self.tasks.bpf.pinned.insert(self.vfs.canon(made), object);
@@ -538,6 +541,18 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         self.install_object(object, flags)
+    }
+
+    /// What an attachment for packets is told: that it was asked for as it should be.
+    fn attach_to_packets(&self, group: u32, program: u32, flags: u32) -> SysResult {
+        if flags & !(ALLOW_OVERRIDE | ALLOW_MULTI | REPLACE) != 0
+            || !matches!(self.program_of(program)?.about.kind, Kind::Packets(_))
+        {
+            return Err(Errno::EINVAL);
+        }
+        self.group_of(group)?;
+        // No packet is shown to a program, so none is attached as if it were.
+        Err(Errno::EOPNOTSUPP)
     }
 
     fn attach_program(
@@ -707,6 +722,9 @@ impl Cx<'_> {
         self.ask_group(hook::DEVICE, &mut context).map(|_| ())
     }
 }
+
+/// `BPF_CGROUP_INET_INGRESS` and `EGRESS`: packets that come in and go out.
+const INET: [u32; 2] = [0, 1];
 
 /// Whether a control group has programs for `hook`.
 fn known(hook: u32) -> bool {

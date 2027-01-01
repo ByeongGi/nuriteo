@@ -679,6 +679,7 @@ impl Cx<'_> {
             start: self.host.monotonic(),
             joins: None,
             shares_place: false,
+            apart: None,
             cred: Some(Cred::ROOT),
             seccomp: crate::task::seccomp::Seccomp::default(),
             landlock: crate::task::landlock::Domain::default(),
