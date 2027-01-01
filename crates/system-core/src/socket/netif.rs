@@ -1086,7 +1086,7 @@ fn change_address(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<(), 
         return Err(Errno::EINVAL);
     }
     let mut made = Address::new(ip, prefix);
-    if let IpAddr::V4(_) = ip {
+    if ip.is_ipv4() {
         // Linux keeps what it is told, and `ip` tells no broadcast address unless asked to.
         made.broadcast = value_of(&found, IFA_BROADCAST)
             .and_then(|raw| <[u8; 4]>::try_from(raw).ok())

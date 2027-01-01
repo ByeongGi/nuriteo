@@ -576,6 +576,10 @@ impl Cx<'_> {
         if let Vnode::Proc(crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) = victim {
             return self.cgroup_rmdir(parent.dir, group, removedir);
         }
+        if matches!(victim, Vnode::Proc(crate::vfs::ProcNode::Queue(_))) && !removedir {
+            let name = parent.name().unwrap_or_default().to_vec();
+            return self.mq_unlink(&name);
+        }
         parent.dir.require_stored_dir()?;
         let removed = if is_dir {
             access::REMOVE_DIR

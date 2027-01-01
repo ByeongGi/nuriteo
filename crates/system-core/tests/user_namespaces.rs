@@ -732,3 +732,52 @@ fn a_network_namespace_has_a_loopback_ports_and_names_of_its_own() {
         .inout(2, &16_u32.to_le_bytes());
     assert_eq!(call(kernel, me, &ask).0, 0);
 }
+
+#[test]
+fn message_queues_are_files_where_they_are_mounted() {
+    const CLONE_NEWIPC: i64 = 0x0800_0000;
+    let mut session = Session::new();
+    let admin = root(&mut session);
+    let kernel = &mut session.kernel;
+    let open_queue = |kernel: &mut Kernel, task: TaskId, name: &str| {
+        let mut frame = FrameBuilder::new(nr::MQ_OPEN, 1);
+        frame
+            .input(0, &cstr(name))
+            .arg(1, i64::from(open::O_RDWR | open::O_CREAT))
+            .arg(2, 0o640);
+        call(kernel, task, &frame).0
+    };
+    let queue = open_queue(kernel, admin, "jobs");
+    assert!(queue >= 0, "{queue}");
+    let mut send = FrameBuilder::new(nr::MQ_TIMEDSEND, 1);
+    send.arg(0, queue).input(1, b"hello").arg(2, 5).arg(3, 1);
+    assert_eq!(call(kernel, admin, &send).0, 0);
+    assert_eq!(
+        on_path(kernel, admin, nr::MKDIRAT, "/dev/mqueue", &[0o755]),
+        0
+    );
+    let at = ("mqueue", "/dev/mqueue");
+    assert_eq!(mount(kernel, admin, at, "mqueue", 0), 0);
+    let told = read(kernel, admin, "/dev/mqueue/jobs");
+    assert!(told.starts_with("QSIZE:5 "), "{told}");
+    // Each reader has those of its own IPC namespace.
+    let inside = fork(kernel, admin, CLONE_NEWIPC);
+    assert_eq!(
+        on_path(kernel, inside, nr::FACCESSAT, "/dev/mqueue/jobs", &[0]),
+        errno(Errno::ENOENT)
+    );
+    assert!(open_queue(kernel, inside, "own") >= 0);
+    assert_eq!(
+        on_path(kernel, inside, nr::UNLINKAT, "/dev/mqueue/own", &[0]),
+        0
+    );
+    assert_eq!(
+        on_path(kernel, admin, nr::UNLINKAT, "/dev/mqueue/jobs", &[0]),
+        0
+    );
+    assert_eq!(
+        on_path(kernel, admin, nr::FACCESSAT, "/dev/mqueue/jobs", &[0]),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(umount(kernel, admin, "/dev/mqueue", 0), 0);
+}

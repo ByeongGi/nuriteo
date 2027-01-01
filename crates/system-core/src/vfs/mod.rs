@@ -65,6 +65,7 @@ pub(crate) enum Backing {
 
 /// `f_type` of ext2, ext3 and ext4.
 const EXT_SUPER_MAGIC: i64 = 0xef53;
+const MQUEUE_MAGIC: i64 = 0x1980_0202;
 
 /// The filesystem a mount shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +81,8 @@ pub(crate) enum Fs {
     Proc,
     /// `/sys`: the files that say how many CPUs there are.
     Sysfs,
+    /// The POSIX message queues of the reader's IPC namespace, where `mount` puts them.
+    Mqueue,
     /// pipefs: the inodes of pipes; never mounted on a path.
     Pipefs,
     /// anon_inodefs: the inode epoll and eventfd files share; never mounted on a path.
@@ -100,6 +103,7 @@ impl Fs {
                 magic::SYSFS_MAGIC,
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
             ),
+            Self::Mqueue => (MQUEUE_MAGIC, statfs::ST_RELATIME),
             Self::Memfs(Backing::Storage) => (magic::TMPFS_MAGIC, statfs::ST_RELATIME),
             // The devices are there to be opened.
             Self::Devtmpfs => (magic::TMPFS_MAGIC, statfs::ST_NOSUID | statfs::ST_RELATIME),
@@ -124,6 +128,7 @@ impl Fs {
             Self::Ext(name) => name,
             Self::Proc => "proc",
             Self::Sysfs => "sysfs",
+            Self::Mqueue => "mqueue",
             Self::Pipefs => "pipefs",
             Self::AnonInodefs => "anon_inodefs",
             Self::Sockfs => "sockfs",
@@ -595,6 +600,7 @@ impl Vfs {
         let root = vfs.push_stored(Fs::Memfs(Backing::Storage), root);
         vfs.acquire(Vnode::Inode(root));
         seed::populate(&mut vfs, now, tmp)?;
+        vfs.push_mount(Fs::Mqueue, Vnode::Proc(ProcNode::Queues), None);
         vfs.pipefs = vfs.push_mount(Fs::Pipefs, Vnode::Anon(AnonNode::Root), None);
         vfs.anonfs = vfs.push_mount(Fs::AnonInodefs, Vnode::Anon(AnonNode::Root), None);
         vfs.sockfs = vfs.push_mount(Fs::Sockfs, Vnode::Anon(AnonNode::Root), None);
@@ -761,8 +767,8 @@ impl Vfs {
                 let root = ProcNode::Fixed(procfs::Fixed::sys_root());
                 self.push_mount(fs, Vnode::Proc(root), None)
             }
-            Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
-                unreachable!("pseudo filesystems have no mountpoint")
+            Fs::Mqueue | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
+                unreachable!("there is one from boot, on no directory")
             }
         };
         self.acquire(Vnode::Inode(at));
@@ -841,13 +847,13 @@ impl Vfs {
         &self.mounts[index(id)]
     }
 
-    /// The mount of `/proc`, or of `/sys`: both are there from boot.
+    /// The mount of `/proc`, of `/sys`, or of the message queues: each is there from boot.
     fn synthesized_mount(&self, fs: Fs) -> MountId {
         let index = self
             .mounts
             .iter()
             .position(|mount| mount.fs == fs)
-            .expect("/proc and /sys are mounted at boot");
+            .expect("each is made at boot");
         MountId(u32::try_from(index).expect("few mounts"))
     }
 
@@ -859,6 +865,9 @@ impl Vfs {
             }
             Vnode::Proc(ProcNode::Cgroup(..) | ProcNode::Interface(..)) => {
                 self.synthesized_mount(Fs::Sysfs)
+            }
+            Vnode::Proc(ProcNode::Queues | ProcNode::Queue(_)) => {
+                self.synthesized_mount(Fs::Mqueue)
             }
             Vnode::Proc(_) => self.synthesized_mount(Fs::Proc),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
@@ -1040,7 +1049,7 @@ impl Vfs {
         self.mounts[index(top)].top_of = Some(ns);
         let copies = self.bind_below(root, top);
         // `/proc` and `/sys` are where they were.
-        for fs in [Fs::Proc, Fs::Sysfs] {
+        for fs in [Fs::Proc, Fs::Sysfs, Fs::Mqueue] {
             let id = self.synthesized_mount(fs);
             let mount = &self.mounts[index(id)];
             let points: Vec<InodeId> = mount
@@ -1116,7 +1125,7 @@ impl Vfs {
     /// Takes the mounts of `tree` away from the directories they are on, and `/proc` and
     /// `/sys` from the directories of those mounts. `tree` is as [`Vfs::tree`] gives it.
     fn detach(&mut self, tree: Vec<MountId>, now: Timespec) {
-        for fs in [Fs::Proc, Fs::Sysfs] {
+        for fs in [Fs::Proc, Fs::Sysfs, Fs::Mqueue] {
             let id = self.synthesized_mount(fs);
             let points = self.mounts[index(id)].also.clone();
             for point in points
@@ -1873,7 +1882,7 @@ impl Walker<'_> {
     }
 
     /// Whether `node` is at or below the root of this walk.
-    pub(super) fn is_inside(&self, node: Vnode) -> bool {
+    pub(crate) fn is_inside(&self, node: Vnode) -> bool {
         let mut at = node;
         loop {
             if at == self.root {

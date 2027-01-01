@@ -13,7 +13,7 @@ use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::userns::UserNsRef;
 use crate::vfs::loopdev::Image;
-use crate::vfs::{FileType, Follow, Fs, Vfs, Vnode};
+use crate::vfs::{FileType, Follow, Fs, NsKind, Vfs, Vnode};
 
 const MS_RDONLY: i64 = 1;
 /// `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV` and `MS_NOEXEC`, which have the values of their `ST_*`.
@@ -142,7 +142,7 @@ impl Cx<'_> {
             }
             // There is one of each, and it is mounted here too: what Linux does for these,
             // but for a devpts, which is a new one there.
-            b"proc" | b"sysfs" | b"devtmpfs" | b"devpts" => {
+            b"proc" | b"sysfs" | b"mqueue" | b"devtmpfs" | b"devpts" => {
                 // On the `/proc` or `/sys` there is, a second is what is there already: it
                 // shows each reader the processes of its own PID namespace as it is, which is
                 // what `unshare --mount-proc` mounts one for.
@@ -150,6 +150,7 @@ impl Cx<'_> {
                 let same = match fstype {
                     b"proc" => there.fs == Fs::Proc,
                     b"sysfs" => there.fs == Fs::Sysfs,
+                    b"mqueue" => there.fs == Fs::Mqueue,
                     _ => false,
                 };
                 if same && there.root == target {
@@ -160,6 +161,7 @@ impl Cx<'_> {
                 match fstype {
                     b"proc" => self.vfs.mount_also(Fs::Proc, at),
                     b"sysfs" => self.vfs.mount_also(Fs::Sysfs, at),
+                    b"mqueue" => self.vfs.mount_also(Fs::Mqueue, at),
                     b"devtmpfs" => drop(self.vfs.bind(dev, at)),
                     _ => drop(self.vfs.bind(pts.ok_or(Errno::ENODEV)?, at)),
                 }
@@ -186,6 +188,7 @@ impl Cx<'_> {
             b"proc" => self.proc().pid_ns.owner.clone(),
             b"sysfs" => spaces.net.owner.clone(),
             b"cgroup2" => spaces.cgroup.owner.clone(),
+            b"mqueue" => spaces.ipc.owner.clone(),
             b"ext2" | b"ext3" | b"ext4" | b"devtmpfs" => UserNsRef::BOOT,
             _ => return Ok(()),
         };

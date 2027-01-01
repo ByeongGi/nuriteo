@@ -567,8 +567,17 @@ impl Cx<'_> {
                     gid: (attr.perm & group == group).then_some(attr.gid),
                 }
             };
+            // The runner opens the program by a name. One that was reached through a mount that
+            // is taken away again, as a container runtime reaches itself, has the name it has
+            // in the mount of its filesystem.
+            let walker = self.walker();
+            let named = if walker.is_inside(node) {
+                node
+            } else {
+                self.vfs.canon_node(node)
+            };
             let image = ProcessImage {
-                path: self.walker().path_of(node)?,
+                path: walker.path_of(named)?,
                 argv,
                 envp,
                 kind,

@@ -2,7 +2,8 @@
 //! `mq_notify`, `mq_getsetattr`.
 //!
 //! A queue lives under its name until it is unlinked and the last descriptor of it closes.
-//! The names are not files: there is no `/dev/mqueue`.
+//! The names are files where `mqueue` is mounted, which is nowhere until someone does; those
+//! files are read and removed, and not opened as queues.
 
 use std::cell::RefCell;
 use std::rc::Rc;
