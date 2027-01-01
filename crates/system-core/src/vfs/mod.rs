@@ -544,6 +544,8 @@ pub(crate) struct Vfs {
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// The seals (`F_SEAL_*`) of the files `memfd_create` made; no other file has an entry.
     pub(crate) seals: BTreeMap<InodeId, u32>,
+    /// How many open file descriptions write to each file.
+    writers: BTreeMap<InodeId, u32>,
     /// The open timerfds, which the tick expires.
     pub(crate) timerfds: crate::file::timerfd::TimerFds,
     /// The open pidfds, which are told when their process ends.
@@ -610,6 +612,7 @@ impl Vfs {
             flags: BTreeMap::new(),
             xattrs: BTreeMap::new(),
             seals: BTreeMap::new(),
+            writers: BTreeMap::new(),
             timerfds: crate::file::timerfd::TimerFds::default(),
             pidfds: crate::file::signalfd::PidFds::default(),
             pending_now: Rc::new(Cell::new(0)),
@@ -1114,6 +1117,51 @@ impl Vfs {
         self.store_mut(id.mount)
             .write(id.ino, off, data, stored_time(now))
             .map_err(store_errno)
+    }
+
+    /// A file was opened for writing.
+    pub(crate) fn write_began(&mut self, id: InodeId) {
+        *self.writers.entry(self.canon(id)).or_default() += 1;
+    }
+
+    /// What `write_began` noted is closed.
+    pub(crate) fn write_ended(&mut self, node: Vnode) {
+        let Some(id) = self.canon_node(node).inode() else {
+            return;
+        };
+        if let Some(count) = self.writers.get_mut(&id) {
+            *count -= 1;
+            if *count == 0 {
+                self.writers.remove(&id);
+            }
+        }
+    }
+
+    /// Whether a file is open for writing.
+    pub(crate) fn is_written(&self, id: InodeId) -> bool {
+        self.writers.contains_key(&self.canon(id))
+    }
+
+    /// Writes what a program stored to its mapping of a file, which neither grows by it nor is
+    /// kept from it by a seal that came after the mapping.
+    ///
+    /// # Errors
+    /// `ENOSPC` when memory or the device is full, `EIO` when the device fails.
+    pub(crate) fn write_back(
+        &mut self,
+        id: InodeId,
+        off: u64,
+        data: &[u8],
+        now: Timespec,
+    ) -> Result<usize, Errno> {
+        let left = self.inode_attr(id).size.saturating_sub(off);
+        let length = usize::try_from(left).unwrap_or(usize::MAX).min(data.len());
+        if length > 0 {
+            self.store_mut(id.mount)
+                .write(id.ino, off, &data[..length], stored_time(now))
+                .map_err(store_errno)?;
+        }
+        Ok(length)
     }
 
     /// Cuts or zero-extends a file to `len` bytes and stamps `mtime` and `ctime`.

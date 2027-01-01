@@ -299,6 +299,9 @@ pub(crate) struct OpenFile {
     /// Set where the Landlock domain of the opener denied truncating the file: `ftruncate`
     /// through this description is refused, whoever holds it.
     pub(crate) no_truncate: Cell<bool>,
+    /// It is one of those that keep its file from being executed: a file opened for writing,
+    /// and not the first description of one in memory, which no `open` made.
+    pub(crate) writes: Cell<bool>,
     /// Whether the `open` that made the description made the file too.
     pub(crate) created: Cell<bool>,
     /// For a descriptor of a tree of mounts of its own, the number of that: unless it was
@@ -426,6 +429,9 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::Ns(_)
         | FileKind::Perf(_)
         | FileKind::PidFd(_) => {}
+    }
+    if file.writes.get() {
+        vfs.write_ended(file.kind.vnode());
     }
     vfs.release(file.kind.vnode());
     if let Some(tree) = file.tree.get() {

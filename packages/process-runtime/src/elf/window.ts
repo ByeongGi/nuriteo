@@ -36,6 +36,20 @@ const WASM_PAGE = 65_536;
 /** The arena's first page is the runners': who waits on the futexes of the window. */
 const WAITERS_SIZE = PAGE / 4;
 
+/** What `nuriteo_shared_map` returns has the first page of the copy from this bit on. */
+const COPY_UNIT = 2 ** 20;
+/** The descriptor that means the file mapped at an address. */
+export const FILE_BEHIND = -2;
+/** How long to wait, in all a little over the time pages rest, for those a process that ended had. */
+const RESTING_MS = 50;
+const RESTING_TRIES = 60;
+const NOBODY = new Int32Array(new SharedArrayBuffer(4));
+
+/** Where a mapping is to be, and the address of the one it takes the place of. */
+export type Placed = { readonly at?: number; readonly behind?: number };
+/** Pages the process was given: where they are, and for a file where what it held is kept. */
+export type Taken = { readonly addr: number; readonly copy: number; readonly fill: boolean };
+
 /** Whether `addr` is in the window. */
 export const inWindow = (addr: number): boolean => addr >= WINDOW && addr < WINDOW + WINDOW_SIZE;
 
@@ -94,6 +108,17 @@ export class Window {
     return this.#host.machine.windowRights.runs(...pages).every(([, , kind]) => (kind & KIND.held) !== 0);
   }
 
+  /** Whether the process holds none of the pages of the `length` bytes at `addr`, which are all in the window. */
+  vacant(addr: number, length: number): boolean {
+    const pages = this.#pages(addr, length);
+    return pages !== undefined && this.#host.machine.windowRights.runs(...pages).every(([, , kind]) => kind === 0);
+  }
+
+  /** The kind (elf/rights.ts) of the page at `addr`. */
+  kindAt(addr: number): number {
+    return this.#host.machine.windowRights.kind((addr - WINDOW) / PAGE);
+  }
+
   /** The `length` bytes at `addr`, when the process holds them all; the program need not have any right to them. */
   held(addr: number, length: number): Uint8Array | undefined {
     if (!this.holds(addr, length)) return undefined;
@@ -109,11 +134,16 @@ export class Window {
     this.#host.space.exclusive(() => this.#host.machine.windowRights.protect(...pages, prot));
   }
 
-  /** Puts `mark` of `KIND` on pages the process holds, or with `on` false takes it off. */
+  /** Puts `mark` of `KIND` on those of the pages that the process holds, or with `on` false takes it off. */
   mark(addr: number, length: number, mark: number, on: boolean): void {
     const pages = this.#pages(addr, length);
     if (pages === undefined || length <= 0) return;
-    this.#host.space.exclusive(() => this.#host.machine.windowRights.mark(...pages, mark, on));
+    const { windowRights } = this.#host.machine;
+    this.#host.space.exclusive(() => {
+      for (const [from, to, kind] of windowRights.runs(...pages)) {
+        if ((kind & KIND.held) !== 0) windowRights.mark(from, to, mark, on);
+      }
+    });
   }
 
   /** The pages the process holds, in runs of one kind (elf/rights.ts), by their offsets in the window. */
@@ -143,23 +173,30 @@ export class Window {
   }
 
   /**
-   * Asks the kernel for `pages` pages, of the file `fd` from `offset` or with `fd` -1 of no
-   * file, and makes them the program's. Returns their address and whether the caller must fill
-   * them from the file, or a negative errno.
+   * Asks the kernel for `length` bytes, of the file `fd` from `offset` or with `fd` -1 of no
+   * file, and makes them the program's; or a negative errno.
    */
-  #take(fd: number, offset: number, pages: number): { readonly addr: number; readonly fill: boolean } | number {
+  #take(fd: number, offset: number, length: number, { at = 0, behind = 0 }: Placed): Taken | number {
     const arena = this.#arena;
+    const pages = pageUp(length) / PAGE;
     if (arena === undefined || pages > WINDOW_SIZE / PAGE) return -ERRNO.ENOMEM;
-    let got: number;
-    try {
-      got = this.#host.invoke(NR.nuriteo_shared_map, [fd, offset, pages]);
-    } catch (error) {
-      if (error instanceof SyscallError && error.constructor === SyscallError) return -error.errno;
-      throw error;
+    if (at !== 0 && !inWindow(at)) return -ERRNO.ENOMEM;
+    const chosen = at === 0 ? 0 : (at - WINDOW) / PAGE;
+    let got = 0;
+    for (let tries = RESTING_TRIES; ; tries -= 1) {
+      try {
+        got = this.#host.invoke(NR.nuriteo_shared_map, [fd, offset, pages, chosen, behind]);
+        break;
+      } catch (error) {
+        if (!(error instanceof SyscallError) || error.constructor !== SyscallError) throw error;
+        // The runner of a process that ended may still store there, for a moment.
+        if (error.errno !== ERRNO.EAGAIN || tries === 0) return -error.errno;
+        Atomics.wait(NOBODY, 0, 0, RESTING_MS);
+      }
     }
-    const [page, clear, fill] = [Math.floor(got / 4), (got & 1) !== 0, (got & 2) !== 0];
-    // A file's pages are followed by as many for what the file held (elf/shared.ts).
-    const end = (page + (fd < 0 ? pages : pages * 2)) * PAGE;
+    const [clear, fill] = [(got & 1) !== 0, (got & 2) !== 0];
+    const [page, copy] = [Math.floor((got % COPY_UNIT) / 4), Math.floor(got / COPY_UNIT)];
+    const end = (Math.max(page, copy) + pages) * PAGE;
     try {
       // Another process may grow it at the same time: each asks for what is still missing.
       for (let size = arena.buffer.byteLength; size < end; size = arena.buffer.byteLength) {
@@ -170,27 +207,46 @@ export class Window {
       this.#host.invoke(NR.nuriteo_shared_unmap, [page, pages]);
       return -ERRNO.ENOMEM;
     }
-    if (clear) this.bytes.fill(0, page * PAGE, end);
+    if (clear) {
+      for (const first of copy === 0 ? [page] : [page, copy]) this.bytes.fill(0, first * PAGE, (first + pages) * PAGE);
+    }
     this.#give(page, pages, true);
-    return { addr: WINDOW + page * PAGE, fill };
+    return { addr: WINDOW + page * PAGE, copy: copy === 0 ? 0 : WINDOW + copy * PAGE, fill };
   }
 
-  /** `mmap` of `length` shared bytes with no file: their address, or a negative errno. */
-  map(length: number): number {
-    const got = this.#take(-1, 0, pageUp(length) / PAGE);
+  /**
+   * `mmap` of `length` shared bytes with no file: their address, or a negative errno. With
+   * `at` they are to be there, and with `behind` they take the place of those at that address,
+   * which no other process may have.
+   */
+  map(length: number, placed: Placed = {}): number {
+    const got = this.#take(-1, 0, length, placed);
     return typeof got === "number" ? got : got.addr;
   }
 
   /**
-   * The pages every process that maps `length` bytes of the file `fd` from `offset` shares:
-   * their address, and whether the caller must fill them from the file and then call `ready`;
-   * or a negative errno, `EBUSY` when the file's pages cannot be this process's too.
+   * The pages every process that maps `length` bytes of the file `fd` from `offset` shares;
+   * the caller fills them from the file when it is told to, and then calls `ready`. Or a
+   * negative errno, `EBUSY` when the file's pages cannot be this process's too. With `behind`
+   * the file is the one mapped at that address, which the caller is about to unmap.
    */
-  mapFile(fd: number, offset: number, length: number): { readonly addr: number; readonly fill: boolean } | number {
-    return this.#take(fd, offset, pageUp(length) / PAGE);
+  mapFile(fd: number, offset: number, length: number, placed: Placed = {}): Taken | number {
+    return this.#take(placed.behind === undefined ? fd : FILE_BEHIND, offset, length, placed);
   }
 
-  /** The pages at `addr`, which `mapFile` said to fill, hold the file: others may map them. */
+  /**
+   * The program reached for the page at `addr`, which was past the end of the file it maps. Up
+   * to where the file has pages now, and from which one on the caller must fill them and then
+   * call `ready` with it; undefined when the page is still past the end.
+   */
+  refill(addr: number): { readonly end: number; readonly from: number | undefined } | undefined {
+    const got = this.#host.invoke(NR.nuriteo_shared_refill, [(addr - WINDOW) / PAGE]);
+    if (got === 0) return undefined;
+    const [end, from] = [got % COPY_UNIT, Math.floor(got / COPY_UNIT)];
+    return { end: WINDOW + end * PAGE, from: from === 0 ? undefined : WINDOW + from * PAGE };
+  }
+
+  /** The pages at `addr`, which `mapFile` or `refill` said to fill, hold the file: others may map them. */
   ready(addr: number): void {
     this.#host.invoke(NR.nuriteo_shared_ready, [(addr - WINDOW) / PAGE]);
   }

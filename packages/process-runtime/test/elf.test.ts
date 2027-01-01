@@ -470,6 +470,27 @@ a child that blocks it: ended by SIGSEGV
 and the program goes on
 `;
 
+/** `threads mapped`: files that change while they are mapped, and shared mappings that grow and move. */
+const MAPPED = `another process after the cut: b00, and past it SIGBUS
+the last byte there is b, the next 0 and 0
+past the cut: shared SIGBUS, private SIGBUS, private and written SIGBUS
+a call given what is past it: EFAULT
+made longer: 0 0 0 0
+written through it: 2 z 0
+emptied by another: SIGBUS
+its descriptor closed: 5 kept
+around a hole: 2 13
+written to the file: ok new
+longer: moves, its end in the file: more
+moved: 1 moves more, still the file's: m, where it was: SIGSEGV
+mapped over shared memory: 1 more
+turned around: 3210
+remap_file_pages with a protection: EINVAL, of memory that is no file's: EINVAL
+shared memory with no file: nobody's, past its end SIGBUS
+sealed while it is mapped: EBUSY, only to be read by now: EBUSY, no more: 0, mapped again: EPERM
+attached where it was: 1 segment, at no page's start: EINVAL, where it is: EINVAL, over it: 1 segment
+`;
+
 /** `threads protect`: what a program may do with each of its pages, and how it learns what it may not. */
 const PROTECT = `a store to a page that is only read: SEGV_ACCERR at byte 12, and once it is allowed the page holds 7
 of 1, 2 and 8 bytes, a float and a double: 5 faults, 1 2 3 4 5
@@ -1339,6 +1360,12 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok a page is read, written and run only as it may be, and a refused instruction is made again once it may"
   );
+  assert.equal(await run("mapped", []), MAPPED);
+  if (process.platform === "linux") {
+    const host = spawnSync(fixtures.threadsNative, ["mapped"], { encoding: "utf8" }).stdout;
+    assert.equal(host, MAPPED, "mapped on the host");
+  }
+  console.log("  ok who has a file mapped loses what it loses, and shared mappings grow, move and turn around");
   assert.equal(await run("machine", []), MACHINE);
   if (process.platform === "linux") {
     const host = spawnSync(fixtures.threadsNative, ["machine"], { encoding: "utf8" }).stdout;

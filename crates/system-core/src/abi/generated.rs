@@ -696,10 +696,24 @@ pub mod nr {
     pub const NURITEO_CORE: u32 = 0x8019;
     /// `nuriteo_program` (extension).
     pub const NURITEO_PROGRAM: u32 = 0x801a;
+    /// `nuriteo_shared_refill` (extension).
+    pub const NURITEO_SHARED_REFILL: u32 = 0x801d;
+    /// `nuriteo_mapped` (extension).
+    pub const NURITEO_MAPPED: u32 = 0x801e;
+    /// `nuriteo_map_read` (extension).
+    pub const NURITEO_MAP_READ: u32 = 0x801f;
+    /// `nuriteo_map_write` (extension).
+    pub const NURITEO_MAP_WRITE: u32 = 0x8020;
+    /// `nuriteo_map_path` (extension).
+    pub const NURITEO_MAP_PATH: u32 = 0x8021;
+    /// `nuriteo_map_cuts` (extension).
+    pub const NURITEO_MAP_CUTS: u32 = 0x8022;
     /// `nuriteo_keyctl_get` (extension).
     pub const NURITEO_KEYCTL_GET: u32 = 0x801b;
     /// `nuriteo_key_data` (extension).
     pub const NURITEO_KEY_DATA: u32 = 0x801c;
+    /// `nuriteo_writefile` (extension).
+    pub const NURITEO_WRITEFILE: u32 = 0x8023;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1068,8 +1082,15 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_GET_DEADLINE => ("nuriteo_get_deadline", Status::Implemented, true),
         nr::NURITEO_CORE => ("nuriteo_core", Status::Implemented, true),
         nr::NURITEO_PROGRAM => ("nuriteo_program", Status::Implemented, true),
+        nr::NURITEO_SHARED_REFILL => ("nuriteo_shared_refill", Status::Implemented, true),
+        nr::NURITEO_MAPPED => ("nuriteo_mapped", Status::Implemented, true),
+        nr::NURITEO_MAP_READ => ("nuriteo_map_read", Status::Implemented, true),
+        nr::NURITEO_MAP_WRITE => ("nuriteo_map_write", Status::Implemented, true),
+        nr::NURITEO_MAP_PATH => ("nuriteo_map_path", Status::Implemented, true),
+        nr::NURITEO_MAP_CUTS => ("nuriteo_map_cuts", Status::Implemented, true),
         nr::NURITEO_KEYCTL_GET => ("nuriteo_keyctl_get", Status::Implemented, true),
         nr::NURITEO_KEY_DATA => ("nuriteo_key_data", Status::Implemented, true),
+        nr::NURITEO_WRITEFILE => ("nuriteo_writefile", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7632,6 +7653,10 @@ pub struct NuriteoSharedMapArgs {
     pub offset: i64,
     /// `pages` argument.
     pub pages: u32,
+    /// `at` argument.
+    pub at: u32,
+    /// `behind` argument.
+    pub behind: i64,
 }
 
 /// Arguments of `nuriteo_shared_unmap`.
@@ -7817,6 +7842,64 @@ pub struct NuriteoCoreArgs<'f> {
     pub buf: &'f mut [u8],
 }
 
+/// Arguments of `nuriteo_shared_refill`.
+#[derive(Debug)]
+pub struct NuriteoSharedRefillArgs {
+    /// `page` argument.
+    pub page: u32,
+}
+
+/// Arguments of `nuriteo_mapped`.
+#[derive(Debug)]
+pub struct NuriteoMappedArgs {
+    /// `fd` argument.
+    pub fd: i32,
+    /// `addr` argument.
+    pub addr: i64,
+    /// `length` argument.
+    pub length: i64,
+    /// `offset` argument.
+    pub offset: i64,
+    /// `kind` argument.
+    pub kind: u32,
+    /// `behind` argument.
+    pub behind: i64,
+}
+
+/// Arguments of `nuriteo_map_read`.
+#[derive(Debug)]
+pub struct NuriteoMapReadArgs<'f> {
+    /// `addr` argument.
+    pub addr: i64,
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_map_write`.
+#[derive(Debug)]
+pub struct NuriteoMapWriteArgs<'f> {
+    /// `addr` argument.
+    pub addr: i64,
+    /// `data` argument.
+    pub data: &'f [u8],
+}
+
+/// Arguments of `nuriteo_map_path`.
+#[derive(Debug)]
+pub struct NuriteoMapPathArgs<'f> {
+    /// `addr` argument.
+    pub addr: i64,
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_map_cuts`.
+#[derive(Debug)]
+pub struct NuriteoMapCutsArgs<'f> {
+    /// `cuts` argument.
+    pub cuts: &'f mut [u8],
+}
+
 /// Arguments of `nuriteo_keyctl_get`.
 #[derive(Debug)]
 pub struct NuriteoKeyctlGetArgs<'f> {
@@ -7833,6 +7916,21 @@ pub struct NuriteoKeyctlGetArgs<'f> {
 pub struct NuriteoKeyDataArgs<'f> {
     /// `data` argument.
     pub data: &'f [u8],
+}
+
+/// Arguments of `nuriteo_writefile`.
+#[derive(Debug)]
+pub struct NuriteoWritefileArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `mode` argument.
+    pub mode: Mode,
+    /// `buf` argument.
+    pub buf: &'f [u8],
+    /// `offset` argument.
+    pub offset: i64,
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -8502,10 +8600,24 @@ pub enum Syscall<'f> {
     NuriteoCore(NuriteoCoreArgs<'f>),
     /// `nuriteo_program` (0x801a).
     NuriteoProgram,
+    /// `nuriteo_shared_refill` (0x801d).
+    NuriteoSharedRefill(NuriteoSharedRefillArgs),
+    /// `nuriteo_mapped` (0x801e).
+    NuriteoMapped(NuriteoMappedArgs),
+    /// `nuriteo_map_read` (0x801f).
+    NuriteoMapRead(NuriteoMapReadArgs<'f>),
+    /// `nuriteo_map_write` (0x8020).
+    NuriteoMapWrite(NuriteoMapWriteArgs<'f>),
+    /// `nuriteo_map_path` (0x8021).
+    NuriteoMapPath(NuriteoMapPathArgs<'f>),
+    /// `nuriteo_map_cuts` (0x8022).
+    NuriteoMapCuts(NuriteoMapCutsArgs<'f>),
     /// `nuriteo_keyctl_get` (0x801b).
     NuriteoKeyctlGet(NuriteoKeyctlGetArgs<'f>),
     /// `nuriteo_key_data` (0x801c).
     NuriteoKeyData(NuriteoKeyDataArgs<'f>),
+    /// `nuriteo_writefile` (0x8023).
+    NuriteoWritefile(NuriteoWritefileArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8792,8 +8904,15 @@ impl Syscall<'_> {
             Self::NuriteoGetDeadline(_) => nr::NURITEO_GET_DEADLINE,
             Self::NuriteoCore(_) => nr::NURITEO_CORE,
             Self::NuriteoProgram => nr::NURITEO_PROGRAM,
+            Self::NuriteoSharedRefill(_) => nr::NURITEO_SHARED_REFILL,
+            Self::NuriteoMapped(_) => nr::NURITEO_MAPPED,
+            Self::NuriteoMapRead(_) => nr::NURITEO_MAP_READ,
+            Self::NuriteoMapWrite(_) => nr::NURITEO_MAP_WRITE,
+            Self::NuriteoMapPath(_) => nr::NURITEO_MAP_PATH,
+            Self::NuriteoMapCuts(_) => nr::NURITEO_MAP_CUTS,
             Self::NuriteoKeyctlGet(_) => nr::NURITEO_KEYCTL_GET,
             Self::NuriteoKeyData(_) => nr::NURITEO_KEY_DATA,
+            Self::NuriteoWritefile(_) => nr::NURITEO_WRITEFILE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -10038,6 +10157,8 @@ pub(super) fn decode_args<'f>(
             fd: sint(a[0]),
             offset: a[1],
             pages: uint(a[2]),
+            at: uint(a[3]),
+            behind: a[4],
         }),
         nr::NURITEO_SHARED_UNMAP => Syscall::NuriteoSharedUnmap(NuriteoSharedUnmapArgs {
             page: uint(a[0]),
@@ -10122,6 +10243,32 @@ pub(super) fn decode_args<'f>(
             buf: r.output(a[0], len(a[1]))?,
         }),
         nr::NURITEO_PROGRAM => Syscall::NuriteoProgram,
+        nr::NURITEO_SHARED_REFILL => Syscall::NuriteoSharedRefill(NuriteoSharedRefillArgs {
+            page: uint(a[0]),
+        }),
+        nr::NURITEO_MAPPED => Syscall::NuriteoMapped(NuriteoMappedArgs {
+            fd: sint(a[0]),
+            addr: a[1],
+            length: a[2],
+            offset: a[3],
+            kind: uint(a[4]),
+            behind: a[5],
+        }),
+        nr::NURITEO_MAP_READ => Syscall::NuriteoMapRead(NuriteoMapReadArgs {
+            addr: a[0],
+            buf: r.output(a[1], len(a[2]))?,
+        }),
+        nr::NURITEO_MAP_WRITE => Syscall::NuriteoMapWrite(NuriteoMapWriteArgs {
+            addr: a[0],
+            data: r.input(a[1], len(a[2]))?,
+        }),
+        nr::NURITEO_MAP_PATH => Syscall::NuriteoMapPath(NuriteoMapPathArgs {
+            addr: a[0],
+            buf: r.output(a[1], len(a[2]))?,
+        }),
+        nr::NURITEO_MAP_CUTS => Syscall::NuriteoMapCuts(NuriteoMapCutsArgs {
+            cuts: r.output(a[0], len(a[1]))?,
+        }),
         nr::NURITEO_KEYCTL_GET => Syscall::NuriteoKeyctlGet(NuriteoKeyctlGetArgs {
             option: sint(a[0]),
             key: sint(a[1]),
@@ -10129,6 +10276,13 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_KEY_DATA => Syscall::NuriteoKeyData(NuriteoKeyDataArgs {
             data: r.input(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_WRITEFILE => Syscall::NuriteoWritefile(NuriteoWritefileArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            mode: Mode::from_raw(a[2]),
+            buf: r.input(a[3], len(a[4]))?,
+            offset: a[5],
         }),
         other => Syscall::Unimplemented(other),
     })

@@ -351,8 +351,7 @@ impl Cx<'_> {
         if length > super::io::MAX_FILE_BYTES {
             return Err(Errno::EFBIG);
         }
-        let now = self.now();
-        self.vfs.truncate(id, length, now)?;
+        self.resize(id, length)?;
         self.drop_file_privilege(id);
         self.vfs
             .notify_path(Vnode::Inode(id), crate::abi::inotify::IN_MODIFY);
@@ -551,16 +550,30 @@ impl Cx<'_> {
                     .canon_node(raw.kind.vnode())
                     .inode()
                     .ok_or(Errno::EINVAL)?;
-                let Some(seals) = self.vfs.seals.get_mut(&file) else {
+                let Some(held) = self.vfs.seals.get(&file).copied() else {
                     return Err(Errno::EINVAL);
                 };
                 if add & !KNOWN != 0 {
                     return Err(Errno::EINVAL);
                 }
-                if !raw.access().writable() || *seals & fcntl::F_SEAL_SEAL != 0 {
+                if !raw.access().writable() || held & fcntl::F_SEAL_SEAL != 0 {
                     return Err(Errno::EPERM);
                 }
-                *seals |= add;
+                // One that cannot be executed any more is not to be written either.
+                let executable = self.vfs.inode_attr(file).perm & 0o111 != 0;
+                let implied = if add & fcntl::F_SEAL_EXEC != 0 && executable {
+                    fcntl::F_SEAL_SHRINK
+                        | fcntl::F_SEAL_GROW
+                        | fcntl::F_SEAL_WRITE
+                        | fcntl::F_SEAL_FUTURE_WRITE
+                } else {
+                    0
+                };
+                let add = add | implied;
+                if add & !held & fcntl::F_SEAL_WRITE != 0 && self.is_mapped_to_write(file) {
+                    return Err(Errno::EBUSY);
+                }
+                self.vfs.seals.insert(file, held | add);
                 Ok(0)
             }
             FcntlCmd::SetFl(requested) => {

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::control::Target;
-use super::signal::{Signal, info};
+use super::signal::{Signal, info, is_of_timer};
 use super::{Pid, TaskId, Tasks};
 use crate::abi::{RLIM_INFINITY, Siginfo, Timespec, rlimit, signal as sig};
 use crate::time::{add, remaining};
@@ -17,7 +17,7 @@ const NANOS: i128 = 1_000_000_000;
 
 /// The soft and the hard `RLIMIT_CPU` of a live process in nanoseconds of CPU time; `None`
 /// without a soft limit. A soft limit of no seconds is one second, as on Linux.
-fn cpu_limit(process: &super::Process) -> Option<(i128, Option<i128>)> {
+pub(super) fn cpu_limit(process: &super::Process) -> Option<(i128, Option<i128>)> {
     let limit = process.limits.get(rlimit::RLIMIT_CPU)?;
     if limit.rlim_cur == RLIM_INFINITY || process.is_zombie() {
         return None;
@@ -152,10 +152,6 @@ pub(crate) struct Timers {
 }
 
 impl Timers {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.timers.is_empty()
-    }
-
     pub(crate) fn get(&self, id: TimerId) -> Option<&Timer> {
         self.timers.get(&id)
     }
@@ -213,6 +209,32 @@ impl Timers {
 }
 
 impl Tasks {
+    /// Process `pid` was given a timer, or a limit on its CPU time.
+    pub(crate) fn note_timed(&mut self, pid: Pid) {
+        self.timed.insert(pid);
+    }
+
+    /// POSIX timer `timer` of process `pid` was deleted or set anew: a signal it sent before and
+    /// that was not delivered is dropped, as Linux does since 6.13. It would pass for one of
+    /// what the timer is set to now, or of the next timer with its id.
+    pub(crate) fn forget_timer_signal(&mut self, pid: Pid, timer: i32) {
+        let Some(process) = self.get_mut(pid) else {
+            return;
+        };
+        process.shared.forget_timer(timer);
+        for task in process.tasks.clone() {
+            let task = self.task_mut(task).expect("live tasks exist");
+            task.pending.forget_timer(timer);
+            if task.committed.is_some_and(|info| is_of_timer(&info, timer)) {
+                task.committed = None;
+            }
+        }
+    }
+
+    fn timed(&self) -> impl Iterator<Item = &super::Process> {
+        self.timed.iter().filter_map(|pid| self.get(*pid))
+    }
+
     /// What `clock` of process `pid` reads at monotonic `now`; `None` for a thread that ended.
     pub(crate) fn timer_clock(&self, pid: Pid, clock: Clock, now: Timespec) -> Option<Timespec> {
         match clock {
@@ -231,8 +253,7 @@ impl Tasks {
     /// again when the threads it counts could have run for what it has left, and not at all
     /// while none of them runs.
     pub(crate) fn timer_wake(&self, now: Timespec) -> Option<Timespec> {
-        self.processes()
-            .filter(|process| !process.timers.is_empty())
+        self.timed()
             .flat_map(|process| {
                 process.timers.timers.values().filter_map(|timer| {
                     let at = timer.expiry?;
@@ -258,7 +279,7 @@ impl Tasks {
 
     /// The monotonic time at which a process may next reach its `RLIMIT_CPU`.
     pub(crate) fn cpu_limit_wake(&self, now: Timespec) -> Option<Timespec> {
-        self.processes()
+        self.timed()
             .filter_map(|process| {
                 let (soft, _) = cpu_limit(process)?;
                 let left = soft - nanos(self.cpu_time(process, now).total);
@@ -281,7 +302,7 @@ impl Tasks {
     /// every second; one that has used its hard limit is killed.
     pub(crate) fn expire_cpu_limits(&mut self, now: Timespec) -> Vec<(Target, Signal, Siginfo)> {
         let due: Vec<(Pid, bool)> = self
-            .processes()
+            .timed()
             .filter_map(|process| {
                 let (soft, hard) = cpu_limit(process)?;
                 let used = nanos(self.cpu_time(process, now).total);
@@ -311,7 +332,7 @@ impl Tasks {
     /// Expires every timer that is due at monotonic `now` and returns the signals to send.
     pub(crate) fn expire_timers(&mut self, now: Timespec) -> Vec<(Target, Signal, Siginfo)> {
         let due: Vec<(Pid, TimerId, Timespec)> = self
-            .processes()
+            .timed()
             .flat_map(|process| {
                 process.timers.timers.iter().filter_map(|(id, timer)| {
                     let read = self.timer_clock(process.pid, timer.clock, now)?;

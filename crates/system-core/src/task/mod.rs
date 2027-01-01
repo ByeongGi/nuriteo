@@ -8,6 +8,7 @@ pub(crate) mod cpu;
 pub(crate) mod device;
 pub(crate) mod keys;
 pub(crate) mod landlock;
+pub(crate) mod mappings;
 pub(crate) mod ns;
 pub(crate) mod ptrace;
 pub(crate) mod seccomp;
@@ -19,7 +20,7 @@ pub(crate) mod userns;
 
 use self::settings::{Setting, Settings};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use self::caps::{Caps, cap};
@@ -487,6 +488,8 @@ pub(crate) struct Process {
     /// AIO contexts by id. A fork's child has none and `execve` drops them, as Linux.
     pub(crate) aio: std::collections::BTreeMap<i64, crate::syscall::aio::AioContext>,
     pub(crate) fds: FdTable,
+    /// The files its program has mapped.
+    pub(crate) maps: mappings::Mappings,
     pub(crate) cred: Cred,
     pub(crate) limits: Limits,
     pub(crate) image: ProcessImage,
@@ -603,8 +606,10 @@ pub(crate) struct Task {
     /// Where its list of robust futexes is, for `get_robust_list`.
     pub(crate) robust_list: i64,
     pub(crate) altstack: StackT,
-    /// Whether the host was told the task has a signal for its runner.
+    /// Whether a call of the task was cut short for the signal it has for its runner.
     pub(crate) flagged: bool,
+    /// Whether the host was told that the kernel has something for the runner.
+    pub(crate) raised: bool,
     pub(crate) cpu: CpuClock,
     /// The policy, priority and CPUs the task asked for.
     pub(crate) sched: crate::syscall::sched::Sched,
@@ -637,6 +642,7 @@ impl Task {
                 ..StackT::default()
             },
             flagged: false,
+            raised: false,
             cpu: CpuClock::new(),
             sched: crate::syscall::sched::Sched::default(),
             slack: Slack::default(),
@@ -681,6 +687,10 @@ impl Slack {
 pub(crate) struct Tasks {
     processes: BTreeMap<Pid, Process>,
     tasks: BTreeMap<TaskId, Task>,
+    /// The processes that had a timer or a limit on their CPU time since they were made. The
+    /// kernel looks for the next of them to be due after every call, which has to cost nothing
+    /// for the many that never had one.
+    timed: BTreeSet<Pid>,
     next: u32,
     /// The ids given since `wrapped`, each of which something may have had before.
     reuses: u32,
@@ -725,6 +735,7 @@ impl Tasks {
         let mut tasks = Self {
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            timed: BTreeSet::new(),
             next: 1,
             reuses: 0,
             settings: Settings::default(),
@@ -780,6 +791,7 @@ impl Tasks {
                 joins: None,
                 aio: std::collections::BTreeMap::new(),
                 fds: FdTable::default(),
+                maps: mappings::Mappings::default(),
                 cred: Cred::ROOT,
                 limits: Limits::boot(),
                 image: ProcessImage::default(),
@@ -935,6 +947,7 @@ impl Tasks {
             joins: child.joins,
             aio: std::collections::BTreeMap::new(),
             fds: child.fds,
+            maps: child.maps,
             cred: match child.cred {
                 Some(cred) => cred,
                 None if from.pid == Pid::INIT => Cred::USER,
@@ -964,6 +977,9 @@ impl Tasks {
             children_cpu: CpuTime::default(),
             timers: timer::Timers::default(),
         };
+        if timer::cpu_limit(&process).is_some() {
+            self.timed.insert(pid);
+        }
         self.processes.insert(pid, process);
         let mut first = Task::new(pid, child.mask, child.ns);
         first.seccomp = child.seccomp;
@@ -1053,6 +1069,7 @@ impl Tasks {
     /// Drops a reaped zombie from the table and from its parent's children.
     pub(crate) fn remove(&mut self, pid: Pid) -> Option<Process> {
         let process = self.processes.remove(&pid)?;
+        self.timed.remove(&pid);
         if process.runs_a_program() {
             self.gone_cpu = self.gone_cpu.plus(process.ended_cpu);
         }
@@ -1501,6 +1518,8 @@ pub(crate) struct Child {
     /// The namespaces it starts in, from those of the thread that starts it.
     pub(crate) ns: ns::Spaces,
     pub(crate) fds: FdTable,
+    /// The files its program has mapped, as its parent's has.
+    pub(crate) maps: mappings::Mappings,
     /// The table it is to share once it runs, in place of `fds`.
     pub(crate) joins: Option<FdTable>,
     /// Whether it has the root, the working directory and the umask of its parent, and not
