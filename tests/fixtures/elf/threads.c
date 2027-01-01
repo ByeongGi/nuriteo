@@ -63,6 +63,7 @@
 #include <linux/aio_abi.h>
 #include <linux/futex.h>
 #include <linux/io_uring.h>
+#include <linux/keyctl.h>
 #include <sys/un.h>
 #include <semaphore.h>
 #include <setjmp.h>
@@ -2606,6 +2607,286 @@ static int use_fanotify(void) {
   return 0;
 }
 
+/* The calls on keys, which libkeyutils wraps and libc does not. */
+static long key_call(int operation, long second, long third, long fourth, long fifth) {
+  return syscall(SYS_keyctl, operation, second, third, fourth, fifth);
+}
+
+static long add_a_key(const char *type, const char *name, const void *payload, size_t length, long ring) {
+  return syscall(SYS_add_key, type, name, payload, length, ring);
+}
+
+/** Says what a call came to: its number when that is the same everywhere, and else only that there was one. */
+static void key_said(const char *what, long result, int plain) {
+  int failed = errno;
+  if (result < 0) {
+    printf("%s: errno %d\n", what, failed);
+  } else if (plain) {
+    printf("%s: %ld\n", what, result);
+  } else {
+    printf("%s: a key\n", what);
+  }
+}
+
+/** What `/proc/key-users` says of the keys the user is charged for, and their bytes. */
+static void key_charge(long *keys, long *bytes) {
+  char line[256];
+  FILE *users = fopen("/proc/key-users", "r");
+  *keys = *bytes = -1;
+  while (users != NULL && fgets(line, sizeof line, users) != NULL) {
+    unsigned id;
+    long count, most, used;
+    if (sscanf(line, "%u: %*d %*d/%*d %ld/%ld %ld/", &id, &count, &most, &used) == 4 && id == getuid()) {
+      *keys = count;
+      *bytes = used;
+    }
+  }
+  if (users != NULL) fclose(users);
+}
+
+/** The line `/proc/keys` has of a key, less its number and the count of who holds it. */
+static void key_line(const char *what, long key) {
+  char line[512], wanted[16];
+  FILE *all = fopen("/proc/keys", "r");
+  snprintf(wanted, sizeof wanted, "%08lx ", key);
+  while (all != NULL && fgets(line, sizeof line, all) != NULL) {
+    char flags[16], left[16], perm[16];
+    int at = 0;
+    if (strncmp(line, wanted, 9) != 0) continue;
+    if (sscanf(line + 9, "%15s %*d %15s %15s %*d %*d %n", flags, left, perm, &at) < 3) continue;
+    printf("%s: %s %s %s %s", what, flags, left, perm, line + 9 + at);
+    fclose(all);
+    return;
+  }
+  printf("%s: not listed\n", what);
+  if (all != NULL) fclose(all);
+}
+
+static void key_described(const char *what, long key) {
+  char text[128] = "";
+  long length = key_call(KEYCTL_DESCRIBE, key, (long)text, sizeof text, 0);
+  if (length < 0) {
+    printf("%s: errno %d\n", what, errno);
+    return;
+  }
+  char type[32], name[64];
+  unsigned uid, gid, perm;
+  sscanf(text, "%31[^;];%u;%u;%x;%63[^\n]", type, &uid, &gid, &perm, name);
+  printf("%s: %s %s %08x, mine %d, whole %d\n", what, type, name, perm, uid == getuid() && gid == getgid(),
+         length == (long)strlen(text) + 1);
+}
+
+static void *key_ring_of_a_thread(void *own) {
+  long *ids = own;
+  ids[0] = key_call(KEYCTL_GET_KEYRING_ID, KEY_SPEC_THREAD_KEYRING, 0, 0, 0);
+  ids[1] = key_call(KEYCTL_GET_KEYRING_ID, KEY_SPEC_PROCESS_KEYRING, 0, 0, 0);
+  ids[2] = key_call(KEYCTL_GET_KEYRING_ID, KEY_SPEC_SESSION_KEYRING, 0, 0, 0);
+  return NULL;
+}
+
+/** Keys and keyrings: types, permissions, searches, ends, and what a fork, a thread and an exec have of them. */
+static int keyrings(const char *given) {
+  const long session = KEY_SPEC_SESSION_KEYRING, process = KEY_SPEC_PROCESS_KEYRING, own = KEY_SPEC_THREAD_KEYRING;
+  char text[64];
+  if (given != NULL) {
+    /* After an exec: the session goes on, the process is a new one. */
+    long key = key_call(KEYCTL_SEARCH, session, (long)"user", (long)"kept", 0);
+    printf("after exec, in the session: %d\n", key == atol(given));
+    key_said("after exec, the process", key_call(KEYCTL_GET_KEYRING_ID, process, 0, 0, 0), 0);
+    return 0;
+  }
+  setvbuf(stdout, NULL, _IONBF, 0);
+  key_said("a session of its own", key_call(KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0), 0);
+
+  long ring = add_a_key("keyring", "ring", NULL, 0, session);
+  long key = add_a_key("user", "one", "payload", 7, ring);
+  long logon = add_a_key("logon", "svc:one", "secret", 6, ring);
+  long big = add_a_key("big_key", "large", "0123456789", 10, ring);
+  key_described("a ring", ring);
+  key_described("a user key", key);
+  key_described("a logon key", logon);
+  key_described("a big key", big);
+  key_line("listed ring", ring);
+  key_line("listed user key", key);
+  key_line("listed logon key", logon);
+  key_line("listed big key", big);
+
+  key_said("no such type", add_a_key("nonesuch", "a", "b", 1, session), 0);
+  key_said("a type of the kernel", add_a_key(".user", "a", "b", 1, session), 0);
+  key_said("a ring of the kernel", add_a_key("keyring", ".a", NULL, 0, session), 0);
+  key_said("no name", add_a_key("user", "", "b", 1, session), 0);
+  key_said("no payload", add_a_key("user", "a", NULL, 0, session), 0);
+  key_said("a payload nowhere", add_a_key("user", "a", NULL, 4, session), 0);
+  key_said("a ring with a payload", add_a_key("keyring", "a", "b", 1, session), 0);
+  key_said("a logon key of no service", add_a_key("logon", "plain", "b", 1, session), 0);
+  key_said("a key in a key", add_a_key("user", "a", "b", 1, key), 0);
+  key_said("a key in no ring", add_a_key("user", "a", "b", 1, 0x7fffffff), 0);
+  key_said("a key in ring 0", add_a_key("user", "a", "b", 1, 0), 0);
+
+  memset(text, 0, sizeof text);
+  long got = key_call(KEYCTL_READ, key, (long)text, sizeof text, 0);
+  printf("read: %ld %s\n", got, text);
+  memset(text, '.', sizeof text);
+  got = key_call(KEYCTL_READ, key, (long)text, 3, 0);
+  printf("read into 3: %ld %.4s\n", got, text);
+  key_said("read a logon key", key_call(KEYCTL_READ, logon, (long)text, sizeof text, 0), 1);
+  key_said("read a big key", key_call(KEYCTL_READ, big, (long)text, sizeof text, 0), 1);
+  key_said("read a ring", key_call(KEYCTL_READ, ring, 0, 0, 0), 1);
+  key_said("update", key_call(KEYCTL_UPDATE, key, (long)"new", 3, 0), 1);
+  key_said("update a ring", key_call(KEYCTL_UPDATE, ring, (long)"new", 3, 0), 1);
+  long again = add_a_key("user", "one", "renewed", 7, ring);
+  printf("adding it again updates it: %d\n", again == key);
+  long other = add_a_key("keyring", "ring", NULL, 0, session);
+  printf("a ring is replaced: %d\n", other != ring);
+
+  /* Another under the same name, and links. */
+  ring = add_a_key("keyring", "a", NULL, 0, session);
+  long second = add_a_key("keyring", "b", NULL, 0, session);
+  key = add_a_key("user", "one", "payload", 7, ring);
+  key_said("link", key_call(KEYCTL_LINK, key, second, 0, 0), 1);
+  key_said("link into a key", key_call(KEYCTL_LINK, key, key, 0, 0), 1);
+  key_said("a ring in itself", key_call(KEYCTL_LINK, ring, ring, 0, 0), 1);
+  key_said("a ring in the other", key_call(KEYCTL_LINK, second, ring, 0, 0), 1);
+  key_said("and the other in it", key_call(KEYCTL_LINK, ring, second, 0, 0), 1);
+  key_said("unlink", key_call(KEYCTL_UNLINK, key, second, 0, 0), 1);
+  key_said("unlink again", key_call(KEYCTL_UNLINK, key, second, 0, 0), 1);
+  key_said("move", key_call(KEYCTL_MOVE, key, ring, second, 0), 1);
+  key_said("move with a flag nobody knows", key_call(KEYCTL_MOVE, key, ring, second, 2), 1);
+  printf("found below: %d\n", key_call(KEYCTL_SEARCH, ring, (long)"user", (long)"one", 0) == key);
+  key_said("not found", key_call(KEYCTL_SEARCH, ring, (long)"user", (long)"two", 0), 0);
+  key_said("search for no type", key_call(KEYCTL_SEARCH, ring, (long)"nonesuch", (long)"two", 0), 0);
+  long asked = syscall(SYS_request_key, "user", "one", NULL, 0);
+  printf("requested: %d\n", asked == key);
+  key_said("requested in vain", syscall(SYS_request_key, "user", "two", NULL, 0), 0);
+  key_said("requested of no type", syscall(SYS_request_key, "nonesuch", "two", NULL, 0), 0);
+  long made = syscall(SYS_request_key, "user", "made up", "how", ring);
+  printf("requested with nobody to make it: %d\n", made < 0 && (errno == ENOENT || errno == ENOKEY));
+  key_said("and again", syscall(SYS_request_key, "user", "made up", "how", ring), 0);
+  key_said("the ring has it", key_call(KEYCTL_READ, ring, 0, 0, 0), 1);
+
+  /* Who may. */
+  key_said("bits there are not", key_call(KEYCTL_SETPERM, key, 0x40, 0, 0), 1);
+  key_said("no bits of reading", key_call(KEYCTL_SETPERM, key, 0x28000000, 0, 0), 1);
+  key_said("read by who has it", key_call(KEYCTL_READ, key, (long)text, sizeof text, 0), 1);
+  key_said("describe it", key_call(KEYCTL_DESCRIBE, key, 0, 0, 0), 1);
+  key_said("its label", key_call(KEYCTL_GET_SECURITY, key, 0, 0, 0), 1);
+  key_said("update it", key_call(KEYCTL_UPDATE, key, (long)"new", 3, 0), 1);
+  key_said("link it", key_call(KEYCTL_LINK, key, session, 0, 0), 1);
+  key_said("no bits of finding", key_call(KEYCTL_SETPERM, key, 0x200000, 0, 0), 1);
+  key_said("read by its owner", key_call(KEYCTL_READ, key, (long)text, sizeof text, 0), 1);
+  key_said("search for it", key_call(KEYCTL_SEARCH, second, (long)"user", (long)"one", 0), 0);
+  key_said("request it", syscall(SYS_request_key, "user", "one", NULL, 0), 0);
+  key_said("all bits", key_call(KEYCTL_SETPERM, key, 0x3f3f0000, 0, 0), 1);
+  key_said("to another user", key_call(KEYCTL_CHOWN, key, getuid() + 1, -1, 0), 1);
+  key_said("to itself", key_call(KEYCTL_CHOWN, key, getuid(), getgid(), 0), 1);
+
+  /* How a key ends. */
+  key_said("a time", key_call(KEYCTL_SET_TIMEOUT, key, 1000, 0, 0), 1);
+  key_line("listed with a time", key);
+  key_said("no time", key_call(KEYCTL_SET_TIMEOUT, key, 0, 0, 0), 1);
+  key_said("a second", key_call(KEYCTL_SET_TIMEOUT, key, 1, 0, 0), 1);
+  usleep(1100 * 1000);
+  key_said("read what expired", key_call(KEYCTL_READ, key, 0, 0, 0), 1);
+  key_said("search for it", key_call(KEYCTL_SEARCH, second, (long)"user", (long)"one", 0), 0);
+  key_said("request it", syscall(SYS_request_key, "user", "one", NULL, 0), 0);
+  key_line("listed after its time", key);
+  again = add_a_key("user", "one", "renewed", 7, second);
+  printf("added again it is the same: %d\n", again == key);
+  key_said("and can be read", key_call(KEYCTL_READ, key, 0, 0, 0), 1);
+  key_said("revoke", key_call(KEYCTL_REVOKE, key, 0, 0, 0), 1);
+  key_said("revoke again", key_call(KEYCTL_REVOKE, key, 0, 0, 0), 1);
+  key_said("read what was revoked", key_call(KEYCTL_READ, key, 0, 0, 0), 1);
+  key_said("search for it", key_call(KEYCTL_SEARCH, second, (long)"user", (long)"one", 0), 0);
+  again = add_a_key("user", "one", "renewed", 7, second);
+  printf("added again it is another: %d\n", again > 0 && again != key);
+  key_said("invalidate", key_call(KEYCTL_INVALIDATE, again, 0, 0, 0), 1);
+  /* Linux takes it from the rings a little later. */
+  printf("it is not found: %d\n", key_call(KEYCTL_SEARCH, second, (long)"user", (long)"one", 0) < 0);
+  key_said("clear", key_call(KEYCTL_CLEAR, ring, 0, 0, 0), 1);
+  key_said("clear a key", key_call(KEYCTL_CLEAR, add_a_key("user", "plain", "a", 1, second), 0, 0, 0), 1);
+  key_said("the ring is empty", key_call(KEYCTL_READ, ring, 0, 0, 0), 1);
+
+  /* What a ring may be kept from. */
+  key_said("restrict by a rule alone", key_call(KEYCTL_RESTRICT_KEYRING, ring, 0, (long)"x", 0), 1);
+  key_said("restrict by a type of no rules", key_call(KEYCTL_RESTRICT_KEYRING, ring, (long)"user", (long)"x", 0), 1);
+  key_said("restrict", key_call(KEYCTL_RESTRICT_KEYRING, ring, 0, 0, 0), 1);
+  key_said("restrict again", key_call(KEYCTL_RESTRICT_KEYRING, ring, 0, 0, 0), 1);
+  key_said("add to it", add_a_key("user", "one", "payload", 7, ring), 0);
+
+  /* What is charged. */
+  long keys[2], bytes[2];
+  key_charge(&keys[0], &bytes[0]);
+  key = add_a_key("user", "charged", "0123456789", 10, second);
+  key_charge(&keys[1], &bytes[1]);
+  printf("charged: %ld key, %ld bytes\n", keys[1] - keys[0], bytes[1] - bytes[0]);
+
+  /* The rings a process has. */
+  key_said("no thread ring yet", key_call(KEYCTL_GET_KEYRING_ID, own, 0, 0, 0), 0);
+  long mine[3] = {key_call(KEYCTL_GET_KEYRING_ID, own, 1, 0, 0), key_call(KEYCTL_GET_KEYRING_ID, process, 1, 0, 0),
+                  key_call(KEYCTL_GET_KEYRING_ID, session, 0, 0, 0)};
+  key_described("the thread's", mine[0]);
+  key_described("the process's", mine[1]);
+  key_described("the session's", mine[2]);
+  key_said("the user's", key_call(KEYCTL_GET_KEYRING_ID, KEY_SPEC_USER_KEYRING, 0, 0, 0), 0);
+  key_said("a group's", key_call(KEYCTL_GET_KEYRING_ID, KEY_SPEC_GROUP_KEYRING, 0, 0, 0), 0);
+  key_said("where requests go", key_call(KEYCTL_SET_REQKEY_KEYRING, KEY_REQKEY_DEFL_PROCESS_KEYRING, 0, 0, 0), 1);
+  key_said("where they went", key_call(KEYCTL_SET_REQKEY_KEYRING, KEY_REQKEY_DEFL_NO_CHANGE, 0, 0, 0), 1);
+  key_said("nowhere", key_call(KEYCTL_SET_REQKEY_KEYRING, 77, 0, 0, 0), 1);
+  long theirs[3];
+  pthread_t thread;
+  pthread_create(&thread, NULL, key_ring_of_a_thread, theirs);
+  pthread_join(thread, NULL);
+  printf("a thread has its own ring: %d, and shares: %d %d\n", theirs[0] > 0 && theirs[0] != mine[0],
+         theirs[1] == mine[1], theirs[2] == mine[2]);
+  long kept = add_a_key("user", "kept", "payload", 7, session);
+  int status = 0;
+  pid_t child = fork();
+  if (child == 0) {
+    key_said("a child, the thread's", key_call(KEYCTL_GET_KEYRING_ID, own, 0, 0, 0), 0);
+    key_said("a child, the process's", key_call(KEYCTL_GET_KEYRING_ID, process, 0, 0, 0), 0);
+    printf("a child, the session's: %d\n", key_call(KEYCTL_GET_KEYRING_ID, session, 0, 0, 0) == mine[2]);
+    key_said("a child's own session", key_call(KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0), 0);
+    key_said("what it had is out of reach", key_call(KEYCTL_READ, kept, 0, 0, 0), 1);
+    _exit(0);
+  }
+  waitpid(child, &status, 0);
+  printf("the parent's is as it was: %d\n", key_call(KEYCTL_GET_KEYRING_ID, session, 0, 0, 0) == mine[2]);
+  long named = key_call(KEYCTL_JOIN_SESSION_KEYRING, (long)"a name of this test", 0, 0, 0);
+  key_described("a named session", named);
+  key_said("a name of the kernel", key_call(KEYCTL_JOIN_SESSION_KEYRING, (long)".a", 0, 0, 0), 0);
+
+  child = fork();
+  if (child == 0) {
+    long taken = key_call(KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0);
+    long result = key_call(KEYCTL_SESSION_TO_PARENT, 0, 0, 0, 0);
+    printf("given to the parent: %ld\n", result);
+    add_a_key("user", "a present", "payload", 7, taken);
+    _exit(0);
+  }
+  waitpid(child, &status, 0);
+  key_said("the parent has it", key_call(KEYCTL_SEARCH, session, (long)"user", (long)"a present", 0), 0);
+  key_said("a ring that outlives sessions", key_call(KEYCTL_GET_PERSISTENT, -1, session, 0, 0), 0);
+  key_said("another user's", key_call(KEYCTL_GET_PERSISTENT, 0, session, 0, 0), 0);
+  unsigned char able[4] = {9, 9, 9, 9};
+  long known = key_call(KEYCTL_CAPABILITIES, (long)able, sizeof able, 0, 0);
+  /* Less the operations on public keys and Diffie-Hellman, and notifications. */
+  printf("able to: %ld %02x %02x %02x\n", known, able[0] & 0xf3, able[1] & 3, able[2]);
+
+  /* What is not a key's to do. */
+  key_said("instantiate without authority", key_call(KEYCTL_INSTANTIATE, kept, (long)"a", 1, 0), 1);
+  key_said("negate without authority", key_call(KEYCTL_NEGATE, kept, 1, 0, 0), 1);
+  key_said("reject with no error", key_call(KEYCTL_REJECT, kept, 1, 0, 0), 1);
+  key_said("assume authority", key_call(KEYCTL_ASSUME_AUTHORITY, kept, 0, 0, 0), 1);
+  key_said("give up authority", key_call(KEYCTL_ASSUME_AUTHORITY, 0, 0, 0, 0), 1);
+  key_said("no such operation", key_call(9999, 0, 0, 0, 0), 1);
+
+  key_said("a session again", key_call(KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0), 0);
+  kept = add_a_key("user", "kept", "payload", 7, session);
+  snprintf(text, sizeof text, "%ld", kept);
+  execl("/proc/self/exe", "threads", "keys", text, (char *)NULL);
+  return 1;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -4162,6 +4443,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "maps") == 0) return own_maps();
   if (strcmp(mode, "memory") == 0) return own_memory();
   if (strcmp(mode, "fanotify") == 0) return use_fanotify();
+  if (strcmp(mode, "keys") == 0) return keyrings(argc > 2 ? argv[2] : NULL);
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
   if (strcmp(mode, "uts") == 0) return uts_namespace(geteuid() == 0);
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);

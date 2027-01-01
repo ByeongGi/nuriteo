@@ -341,6 +341,9 @@ impl Cx<'_> {
             (FileType::Regular, Vnode::Proc(at, proc)) if let Some(of) = proc.sysvipc() => {
                 FileKind::Proc(at, proc, self.sysvipc(of).into())
             }
+            (FileType::Regular, Vnode::Proc(at, proc)) if let Some(keys) = proc.lists_keys() => {
+                FileKind::Proc(at, proc, self.list_keys(keys).into())
+            }
             (FileType::Regular, Vnode::Proc(at, proc))
                 if let Some(pid) = proc.maps().filter(|_| self.opening) =>
             {
