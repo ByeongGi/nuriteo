@@ -9,9 +9,17 @@ import fs from "node:fs";
 import net from "node:net";
 import { MessageChannel } from "node:worker_threads";
 
+import { ERRNO } from "../../../protocol/src/syscall-abi.ts";
 import { answer, parseQuery } from "../../src/net/dns.ts";
+import { GatewayRelay } from "../../src/net/gateway-relay.ts";
 import { isPublicIp, mayResolve, mayReveal, parseGatewayPolicy, refuses } from "../../src/net/gateway-policy.ts";
-import { decodeFrame, encodeFrame, GATEWAY_WINDOW } from "../../src/net/gateway-wire.ts";
+import {
+  decodeFrame,
+  encodeFrame,
+  GATEWAY_DOWN,
+  GATEWAY_WINDOW,
+  RESOLVER_ADDRESS
+} from "../../src/net/gateway-wire.ts";
 import type { GatewayFrame } from "../../src/net/gateway-wire.ts";
 import { formatIp, parseIp } from "../../src/net/ip.ts";
 import type { Ip } from "../../src/net/ip.ts";
@@ -123,6 +131,62 @@ for (const broken of [
 ])
   assert.equal(parseQuery(unhex(broken)), undefined, broken);
 console.log("  ok names: answers, one too long, no such name, a failure, what is no query");
+
+// The guest's side: what it asks of the name server, and what becomes of its connections when the way is gone.
+{
+  const { port1, port2 } = new MessageChannel();
+  const frames: GatewayFrame[] = [];
+  port2.on("message", (message: ArrayBuffer) => frames.push(decodeFrame(new Uint8Array(message))));
+  const answers: Uint8Array[] = [];
+  const ends: string[] = [];
+  const relay = new GatewayRelay(
+    {
+      take: () => ({ data: new Uint8Array(0), fin: false }),
+      give: () => 0,
+      connected: (conn: number) => ends.push(`connected ${conn}`),
+      failed: (conn: number, errno: number) => ends.push(`failed ${conn} ${errno}`),
+      closed: (conn: number) => ends.push(`closed ${conn}`),
+      reset: (conn: number) => ends.push(`reset ${conn}`),
+      datagram: (_port: number, _from: unknown, data: Uint8Array) => answers.push(data)
+    } as never,
+    port1 as never
+  );
+  const resolver = { family: "inet", address: RESOLVER_ADDRESS, port: 53 } as const;
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+  // Names of bytes that are no host name would grow past a frame as text; the guest hears there is none.
+  const wild = Buffer.concat([
+    unhex("abcd01000001000000000000"),
+    ...Array.from({ length: 3 }, () => Buffer.concat([Buffer.from([63]), Buffer.alloc(63, 0xff)])),
+    unhex("0000010001")
+  ]);
+  relay.datagram(4000, resolver, wild);
+  relay.datagram(4000, resolver, query("Example.COM", 1));
+  relay.datagram(4000, resolver, query("example.com", 28));
+  relay.connect(7, { family: "inet", address: "1.2.3.4", port: 80 });
+  await settle();
+  assert.deepEqual(
+    frames.map((frame) => [frame.kind, frame.id]),
+    [
+      ["resolve", 1],
+      ["open", 7]
+    ],
+    "both families of a name are one lookup"
+  );
+  assert.equal(answers.length, 1);
+  assert.equal((answers[0]?.[3] ?? 0) & 15, 3);
+  port2.postMessage(GATEWAY_DOWN);
+  await settle();
+  assert.equal(answers.length, 3);
+  assert.ok(
+    answers.slice(1).every((reply) => ((reply[3] ?? 0) & 15) === 2),
+    "a lookup cut short is a failure, not no name"
+  );
+  assert.deepEqual(ends, [`failed 7 ${ERRNO.ENETUNREACH}`, "reset 7"]);
+  assert.equal(relay.open, 0);
+  port1.close();
+  port2.close();
+  console.log("  ok relay: one lookup for both families, no frame for a name of any bytes, a lost way");
+}
 
 /** A gateway and the relay's end of its port, with what it said of itself. */
 function gateway(options: NodeGatewayOptions) {

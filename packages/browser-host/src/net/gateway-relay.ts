@@ -9,6 +9,7 @@ import type { SockAddr } from "../../../protocol/src/sys/socket.ts";
 import type { KernelNet, NetRelay } from "../kernel/kernel-host.ts";
 import { answer, asksForAddress, parseQuery } from "./dns.ts";
 import type { Query } from "./dns.ts";
+import { hostName } from "./gateway-policy.ts";
 import {
   decodeFrame,
   encodeFrame,
@@ -72,6 +73,7 @@ type DnsStream = {
 };
 
 type Lookup = Extract<GatewayFrame, { kind: "resolved" }>;
+const NO_SUCH_NAME = { result: "none", addresses: [] } as const;
 
 const join = (left: Uint8Array, right: Uint8Array): Uint8Array => {
   const out = new Uint8Array(left.byteLength + right.byteLength);
@@ -308,23 +310,23 @@ export class GatewayRelay implements NetRelay {
   }
 
   #lookup(name: string): Promise<Lookup> {
-    const key = name.toLowerCase();
-    const asked = this.#asked.get(key);
+    const asked = this.#asked.get(name);
     if (asked !== undefined) return asked;
     this.#lastLookup = (this.#lastLookup + 1) >>> 0;
     const id = this.#lastLookup;
     const lookup = new Promise<Lookup>((done) => {
-      this.#lookups.set(id, { name: key, done });
-      this.#send({ kind: "resolve", id, name: key });
-    }).finally(() => this.#asked.delete(key));
-    this.#asked.set(key, lookup);
+      this.#lookups.set(id, { name, done });
+      this.#send({ kind: "resolve", id, name });
+    }).finally(() => this.#asked.delete(name));
+    this.#asked.set(name, lookup);
     return lookup;
   }
 
   async #answer(query: Query, limit: number): Promise<Uint8Array> {
-    // The names at the root and its only label have no address; nothing is asked for them.
-    const lookup = asksForAddress(query) && query.name !== "" ? await this.#lookup(query.name) : undefined;
-    return answer(query, lookup, limit);
+    if (!asksForAddress(query)) return answer(query, undefined, limit);
+    // A name of DNS may hold any byte; one that is no host name has no address, and is not asked for.
+    const name = hostName(query.name);
+    return answer(query, name === undefined ? NO_SUCH_NAME : await this.#lookup(name), limit);
   }
 
   /** Queries over TCP: each has its length before it, and so has each answer. */

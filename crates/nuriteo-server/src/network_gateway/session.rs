@@ -155,10 +155,10 @@ impl Session {
         match Request::decode(frame)? {
             Request::Open { id, to } => self.connect(id, canonical(to)).await,
             Request::Data { id, bytes } => {
-                if let Some(tunnel) = self.tunnels.get(&id) {
-                    if !self.shared.usage.count(bytes.len()) || !tunnel.take(&bytes) {
-                        tunnel.stop(Stop::Gateway);
-                    }
+                if let Some(tunnel) = self.tunnels.get(&id)
+                    && (!self.shared.usage.count(bytes.len()) || !tunnel.take(&bytes))
+                {
+                    tunnel.stop(Stop::Gateway);
                 }
             }
             Request::End { id } => {
