@@ -31,11 +31,11 @@ pub(crate) enum ProcNode {
     /// The directory of a network interface of the reader's namespace under
     /// `/sys/class/net`, by its index, for 0; and the files in it from 1.
     Interface(u32, u8),
-    /// The directory of the POSIX message queues of the reader's IPC namespace, as `mount -t
-    /// mqueue` shows it, which is no part of `/proc`.
-    Queues,
-    /// A message queue, by the number of the kernel's object.
-    Queue(u64),
+    /// The directory of the POSIX message queues of an IPC namespace, as `mount -t mqueue`
+    /// shows it, which is no part of `/proc`.
+    Queues(u64),
+    /// A message queue in it, by the number of the kernel's object.
+    Queue(u64, u64),
 }
 
 /// What a file that is always there says.
@@ -590,7 +590,7 @@ impl ProcNode {
             Self::Cgroup(group, _) => Self::Cgroup(group, CgFile::Dir),
             Self::Interface(_, 0) => Self::Fixed(Fixed::at(NET_AT).expect("it is listed")),
             Self::Interface(index, _) => Self::Interface(index, 0),
-            Self::Queues | Self::Queue(_) => Self::Queues,
+            Self::Queues(ns) | Self::Queue(ns, _) => Self::Queues(ns),
         }
     }
 
@@ -658,7 +658,7 @@ impl ProcNode {
             Self::Cgroup(_, file) => file.name().as_bytes().to_vec(),
             // The name of its directory is known to its namespace; see [`Walker::proc_name`].
             // A queue's name is known to the table of them; see [`Walker::proc_name`].
-            Self::Interface(_, 0) | Self::Queues | Self::Queue(_) => Vec::new(),
+            Self::Interface(_, 0) | Self::Queues(_) | Self::Queue(..) => Vec::new(),
             Self::Interface(_, file) => INTERFACE_FILES[usize::from(file) - 1].as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd)) => fd.to_string().into_bytes(),
@@ -691,8 +691,8 @@ impl ProcNode {
             Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
             Self::Fixed(_) => FileType::Regular,
             Self::Cgroup(_, file) => file.kind(),
-            Self::Interface(_, 0) | Self::Queues => FileType::Directory,
-            Self::Interface(..) | Self::Queue(_) => FileType::Regular,
+            Self::Interface(_, 0) | Self::Queues(_) => FileType::Directory,
+            Self::Interface(..) | Self::Queue(..) => FileType::Regular,
             Self::SelfLink
             | Self::MountsLink
             | Self::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::Fd(_) | PidNode::NsLink(_)) => {
@@ -739,8 +739,8 @@ impl ProcNode {
             Self::MountsLink => 3,
             Self::Info(info) => 4 + info as u64,
             Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
-            Self::Queues => 0x1800_0000,
-            Self::Queue(id) => 0x1800_0001 + id,
+            Self::Queues(_) => 0x1800_0000,
+            Self::Queue(_, id) => 0x1800_0001 + id,
             Self::Interface(index, file) => 0x1000_0000 + (u64::from(index) << 8) + u64::from(file),
             Self::Cgroup(group, file) => 0x2000_0000 + (u64::from(group) << 8) + file.ordinal(),
             Self::Pid(pid, node) => {
@@ -820,7 +820,7 @@ impl Walker<'_> {
                 .iter()
                 .find(|known| known.index == index)
                 .map_or_else(Vec::new, |known| known.name.clone().into_bytes()),
-            ProcNode::Queue(id) => self.queue(id).map_or_else(Vec::new, |(name, _)| name),
+            ProcNode::Queue(_, id) => self.queue(id).map_or_else(Vec::new, |(name, _)| name),
             // A process by the number the reader knows it by.
             ProcNode::Pid(pid, PidNode::Dir) => {
                 self.viewer().number(pid.as_u32()).to_string().into_bytes()
@@ -883,7 +883,7 @@ impl Walker<'_> {
             ProcNode::Pid(pid, _) => self
                 .process(pid)
                 .map_or(Cred::ROOT, |process| process.cred.clone()),
-            ProcNode::Queue(id) => self.queue(id).map_or(Cred::ROOT, |(_, queue)| {
+            ProcNode::Queue(_, id) => self.queue(id).map_or(Cred::ROOT, |(_, queue)| {
                 let queue = queue.borrow();
                 Cred {
                     uid: queue.uid,
@@ -897,7 +897,7 @@ impl Walker<'_> {
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
             | ProcNode::Interface(..)
-            | ProcNode::Queues
+            | ProcNode::Queues(_)
             | ProcNode::Cgroup(..) => Cred::ROOT,
         };
         let kind = node.kind();
@@ -911,8 +911,8 @@ impl Walker<'_> {
             ProcNode::Fixed(_) => 0o444,
             ProcNode::Cgroup(_, file) => file.perm(),
             ProcNode::Interface(_, 0) => 0o755,
-            ProcNode::Queues => 0o1777,
-            ProcNode::Queue(id) => self.queue(id).map_or(0, |(_, queue)| queue.borrow().mode),
+            ProcNode::Queues(_) => 0o1777,
+            ProcNode::Queue(_, id) => self.queue(id).map_or(0, |(_, queue)| queue.borrow().mode),
             ProcNode::Interface(..) => 0o444,
             ProcNode::Pid(
                 _,
@@ -1058,12 +1058,12 @@ impl Walker<'_> {
                     .find(|(_, known)| known.as_bytes() == name)?;
                 Some(ProcNode::Interface(index, file))
             }
-            ProcNode::Queues => {
-                let named = (self.own_ipc(), name.to_vec());
+            ProcNode::Queues(ns) => {
+                let named = (ns, name.to_vec());
                 let queue = self.vfs.mqueues.get(&named)?;
-                Some(ProcNode::Queue(queue.borrow().queues.id.0))
+                Some(ProcNode::Queue(ns, queue.borrow().queues.id.0))
             }
-            ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(_) => None,
+            ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(..) => None,
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
@@ -1158,17 +1158,16 @@ impl Walker<'_> {
                 .zip(INTERFACE_FILES)
                 .map(|(file, _)| entry(ProcNode::Interface(index, file)))
                 .collect(),
-            ProcNode::Queues => {
-                let own = self.own_ipc();
-                let queues = self.vfs.mqueues.iter().filter(|((ns, _), _)| *ns == own);
+            ProcNode::Queues(ns) => {
+                let queues = self.vfs.mqueues.iter().filter(|((of, _), _)| *of == ns);
                 queues
                     .map(|((_, name), queue)| DirEntry {
                         name: name.clone(),
-                        ..entry(ProcNode::Queue(queue.borrow().queues.id.0))
+                        ..entry(ProcNode::Queue(ns, queue.borrow().queues.id.0))
                     })
                     .collect()
             }
-            ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(_) => Vec::new(),
+            ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(..) => Vec::new(),
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
@@ -1190,8 +1189,8 @@ impl Walker<'_> {
                 | ProcNode::Pid(_, _)
                 | ProcNode::Fixed(_)
                 | ProcNode::Interface(..)
-                | ProcNode::Queues
-                | ProcNode::Queue(_)
+                | ProcNode::Queues(_)
+                | ProcNode::Queue(..)
                 | ProcNode::Cgroup(..) => None,
             };
         };
@@ -1380,18 +1379,13 @@ impl Walker<'_> {
                     .and_then(|(found, name)| found.attribute(name))
                     .map_or_else(Vec::new, |text| (text + "\n").into_bytes())
             }
-            ProcNode::Queue(id) => self
+            ProcNode::Queue(_, id) => self
                 .queue(id)
                 .map_or_else(Vec::new, |(_, queue)| queue.borrow().status(&self.viewer())),
-            ProcNode::Queues | ProcNode::Root | ProcNode::SelfLink | ProcNode::MountsLink => {
+            ProcNode::Queues(_) | ProcNode::Root | ProcNode::SelfLink | ProcNode::MountsLink => {
                 Vec::new()
             }
         }
-    }
-
-    /// The number of the IPC namespace of the reader.
-    fn own_ipc(&self) -> u64 {
-        self.tasks.spaces_of(self.pid).ipc.ino
     }
 
     /// The name and the message queue whose object is `id`, which is there until it is removed.

@@ -442,7 +442,7 @@ impl Cx<'_> {
         for file in self.ipc.reap() {
             self.vfs.release(Vnode::Inode(file));
         }
-        self.vfs.mqueues.retain(|(of, _), _| *of != ns);
+        self.vfs.end_queues(ns);
     }
 
     fn seconds(&self) -> i64 {

@@ -958,6 +958,7 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SO_RCVBUF": 8,
     "SO_KEEPALIVE": 9,
     "SO_OOBINLINE": 10,
+    "SO_NO_CHECK": 11,
     "SO_PRIORITY": 12,
     "SO_LINGER": 13,
     "SO_REUSEPORT": 15,

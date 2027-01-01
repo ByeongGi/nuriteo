@@ -2562,6 +2562,8 @@ pub mod socket {
     pub const SO_KEEPALIVE: u32 = 9;
     /// `SO_OOBINLINE`.
     pub const SO_OOBINLINE: u32 = 10;
+    /// `SO_NO_CHECK`.
+    pub const SO_NO_CHECK: u32 = 11;
     /// `SO_PRIORITY`.
     pub const SO_PRIORITY: u32 = 12;
     /// `SO_LINGER`.

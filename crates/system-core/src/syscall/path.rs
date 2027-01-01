@@ -89,6 +89,10 @@ impl Cx<'_> {
                     }
                 },
                 None => {
+                    if let Vnode::Proc(crate::vfs::ProcNode::Queues(ns)) = parent.dir {
+                        let name = name.to_vec();
+                        return self.create_queue(ns, &name, flags, a.mode.bits());
+                    }
                     parent.dir.require_creatable()?;
                     self.landlock(parent.dir, None, access::MAKE_REG)?;
                     walker.require_dir_writable(parent.dir)?;
@@ -576,9 +580,11 @@ impl Cx<'_> {
         if let Vnode::Proc(crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) = victim {
             return self.cgroup_rmdir(parent.dir, group, removedir);
         }
-        if matches!(victim, Vnode::Proc(crate::vfs::ProcNode::Queue(_))) && !removedir {
+        if let Vnode::Proc(crate::vfs::ProcNode::Queue(ns, _)) = victim
+            && !removedir
+        {
             let name = parent.name().unwrap_or_default().to_vec();
-            return self.mq_unlink(&name);
+            return self.unlink_queue(ns, &name);
         }
         parent.dir.require_stored_dir()?;
         let removed = if is_dir {

@@ -303,8 +303,8 @@ fn user_namespaces_nest_up_to_a_limit_and_answer_about_each_other() {
         errno(Errno::EINVAL)
     );
 
-    // Each is in the one before: thirty-two of them, and no more.
-    for depth in 2..=32 {
+    // Each is in the one before: thirty-three of them, and no more.
+    for depth in 2..=33 {
         rootless(kernel, me, 0);
         assert_eq!(ids(kernel, me), (0, 0), "{depth}");
     }
@@ -760,17 +760,36 @@ fn message_queues_are_files_where_they_are_mounted() {
     assert_eq!(mount(kernel, admin, at, "mqueue", 0), 0);
     let told = read(kernel, admin, "/dev/mqueue/jobs");
     assert!(told.starts_with("QSIZE:5 "), "{told}");
-    // Each reader has those of its own IPC namespace.
+    // A mount is of the IPC namespace it was made in, and outlives it, empty of new ones.
     let inside = fork(kernel, admin, CLONE_NEWIPC);
     assert_eq!(
         on_path(kernel, inside, nr::FACCESSAT, "/dev/mqueue/jobs", &[0]),
-        errno(Errno::ENOENT)
+        0
     );
     assert!(open_queue(kernel, inside, "own") >= 0);
     assert_eq!(
-        on_path(kernel, inside, nr::UNLINKAT, "/dev/mqueue/own", &[0]),
+        on_path(kernel, admin, nr::MKDIRAT, "/dev/queues", &[0o755]),
         0
     );
+    let other = ("mqueue", "/dev/queues");
+    assert_eq!(mount(kernel, inside, other, "mqueue", 0), 0);
+    assert_eq!(
+        on_path(kernel, admin, nr::FACCESSAT, "/dev/queues/jobs", &[0]),
+        errno(Errno::ENOENT)
+    );
+    assert!(create(kernel, admin, "/dev/queues/more") >= 0);
+    assert_eq!(
+        on_path(kernel, inside, nr::UNLINKAT, "/dev/queues/own", &[0]),
+        0
+    );
+    exit(kernel, inside);
+    wait(kernel, admin, 0);
+    assert!(read(kernel, admin, "/dev/queues/more").starts_with("QSIZE:0 "));
+    assert_eq!(
+        create(kernel, admin, "/dev/queues/late"),
+        errno(Errno::EACCES)
+    );
+    assert_eq!(umount(kernel, admin, "/dev/queues", 0), 0);
     assert_eq!(
         on_path(kernel, admin, nr::UNLINKAT, "/dev/mqueue/jobs", &[0]),
         0

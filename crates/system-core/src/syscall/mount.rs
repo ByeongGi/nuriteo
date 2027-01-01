@@ -150,7 +150,6 @@ impl Cx<'_> {
                 let same = match fstype {
                     b"proc" => there.fs == Fs::Proc,
                     b"sysfs" => there.fs == Fs::Sysfs,
-                    b"mqueue" => there.fs == Fs::Mqueue,
                     _ => false,
                 };
                 if same && there.root == target {
@@ -161,7 +160,10 @@ impl Cx<'_> {
                 match fstype {
                     b"proc" => self.vfs.mount_also(Fs::Proc, at),
                     b"sysfs" => self.vfs.mount_also(Fs::Sysfs, at),
-                    b"mqueue" => self.vfs.mount_also(Fs::Mqueue, at),
+                    b"mqueue" => {
+                        let ns = self.me().ns.ipc.ino;
+                        self.vfs.mount_queues(ns, at);
+                    }
                     b"devtmpfs" => drop(self.vfs.bind(dev, at)),
                     _ => drop(self.vfs.bind(pts.ok_or(Errno::ENODEV)?, at)),
                 }

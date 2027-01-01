@@ -81,7 +81,7 @@ pub(crate) enum Fs {
     Proc,
     /// `/sys`: the files that say how many CPUs there are.
     Sysfs,
-    /// The POSIX message queues of the reader's IPC namespace, where `mount` puts them.
+    /// The POSIX message queues of an IPC namespace, where `mount` puts them.
     Mqueue,
     /// pipefs: the inodes of pipes; never mounted on a path.
     Pipefs,
@@ -514,6 +514,8 @@ pub(crate) struct Vfs {
     pub(crate) owners: Vec<Owner>,
     /// The POSIX message queues by name.
     /// The POSIX message queues, by the IPC namespace they are in and their name.
+    /// The IPC namespaces that ended while their message queues are mounted.
+    pub(crate) ended_queues: BTreeSet<u64>,
     pub(crate) mqueues: BTreeMap<(u64, Vec<u8>), Rc<RefCell<crate::file::mqueue::Mqueue>>>,
     /// The wall clock as programs set it.
     pub(crate) clock: crate::time::WallClock,
@@ -580,6 +582,7 @@ impl Vfs {
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
             owners: Vec::new(),
+            ended_queues: BTreeSet::new(),
             mqueues: BTreeMap::new(),
             clock: crate::time::WallClock::default(),
             files: Rc::new(()),
@@ -600,7 +603,6 @@ impl Vfs {
         let root = vfs.push_stored(Fs::Memfs(Backing::Storage), root);
         vfs.acquire(Vnode::Inode(root));
         seed::populate(&mut vfs, now, tmp)?;
-        vfs.push_mount(Fs::Mqueue, Vnode::Proc(ProcNode::Queues), None);
         vfs.pipefs = vfs.push_mount(Fs::Pipefs, Vnode::Anon(AnonNode::Root), None);
         vfs.anonfs = vfs.push_mount(Fs::AnonInodefs, Vnode::Anon(AnonNode::Root), None);
         vfs.sockfs = vfs.push_mount(Fs::Sockfs, Vnode::Anon(AnonNode::Root), None);
@@ -768,7 +770,7 @@ impl Vfs {
                 self.push_mount(fs, Vnode::Proc(root), None)
             }
             Fs::Mqueue | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
-                unreachable!("there is one from boot, on no directory")
+                unreachable!("not mounted this way")
             }
         };
         self.acquire(Vnode::Inode(at));
@@ -847,7 +849,7 @@ impl Vfs {
         &self.mounts[index(id)]
     }
 
-    /// The mount of `/proc`, of `/sys`, or of the message queues: each is there from boot.
+    /// The mount of `/proc`, or of `/sys`: both are there from boot.
     fn synthesized_mount(&self, fs: Fs) -> MountId {
         let index = self
             .mounts
@@ -866,9 +868,9 @@ impl Vfs {
             Vnode::Proc(ProcNode::Cgroup(..) | ProcNode::Interface(..)) => {
                 self.synthesized_mount(Fs::Sysfs)
             }
-            Vnode::Proc(ProcNode::Queues | ProcNode::Queue(_)) => {
-                self.synthesized_mount(Fs::Mqueue)
-            }
+            Vnode::Proc(ProcNode::Queues(ns) | ProcNode::Queue(ns, _)) => self
+                .queues_mount(ns)
+                .expect("the directory is reached through its mount"),
             Vnode::Proc(_) => self.synthesized_mount(Fs::Proc),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
             Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
@@ -892,9 +894,52 @@ impl Vfs {
         at
     }
 
+    /// The mount of the message queues of the IPC namespace `ns`, made when they were first
+    /// mounted.
+    fn queues_mount(&self, ns: u64) -> Option<MountId> {
+        let root = Vnode::Proc(ProcNode::Queues(ns));
+        self.mounts()
+            .find(|(_, mount)| mount.root == root)
+            .map(|(id, _)| id)
+    }
+
+    /// Mounts the message queues of the IPC namespace `ns` on the directory `at`.
+    pub(crate) fn mount_queues(&mut self, ns: u64, at: InodeId) {
+        let id = self.queues_mount(ns).unwrap_or_else(|| {
+            self.push_mount(Fs::Mqueue, Vnode::Proc(ProcNode::Queues(ns)), None);
+            self.queues_mount(ns).expect("made just now")
+        });
+        self.mount_at_too(id, at);
+    }
+
+    /// The IPC namespace `ns` ended: its queues go, or where they are mounted stay to be seen
+    /// until they are not, and no more are made.
+    pub(crate) fn end_queues(&mut self, ns: u64) {
+        let mounted = self
+            .queues_mount(ns)
+            .is_some_and(|id| !self.mounts[index(id)].also.is_empty());
+        if mounted {
+            self.ended_queues.insert(ns);
+        } else {
+            self.ended_queues.remove(&ns);
+            self.mqueues.retain(|(of, _), _| *of != ns);
+        }
+    }
+
+    /// The mounts with no inodes of their own: `/proc`, `/sys` and those of message queues.
+    fn synthesized(&self) -> Vec<MountId> {
+        self.mounts()
+            .filter(|(_, mount)| matches!(mount.root, Vnode::Proc(_)))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// Mounts `/proc` or `/sys` (`fs`) on the directory `at` as well.
     pub(crate) fn mount_also(&mut self, fs: Fs, at: InodeId) {
-        let id = self.synthesized_mount(fs);
+        self.mount_at_too(self.synthesized_mount(fs), at);
+    }
+
+    fn mount_at_too(&mut self, id: MountId, at: InodeId) {
         self.acquire(Vnode::Inode(at));
         self.covered.insert(at, id);
         self.mounts[index(id)].also.push(at);
@@ -913,6 +958,11 @@ impl Vfs {
         also.remove(found);
         self.covered.remove(&at);
         self.release(Vnode::Inode(at));
+        if let Vnode::Proc(ProcNode::Queues(ns)) = self.mounts[index(id)].root
+            && self.ended_queues.contains(&ns)
+        {
+            self.end_queues(ns);
+        }
         true
     }
 
@@ -1049,8 +1099,7 @@ impl Vfs {
         self.mounts[index(top)].top_of = Some(ns);
         let copies = self.bind_below(root, top);
         // `/proc` and `/sys` are where they were.
-        for fs in [Fs::Proc, Fs::Sysfs, Fs::Mqueue] {
-            let id = self.synthesized_mount(fs);
+        for id in self.synthesized() {
             let mount = &self.mounts[index(id)];
             let points: Vec<InodeId> = mount
                 .mountpoint
@@ -1060,8 +1109,8 @@ impl Vfs {
                 .collect();
             for point in points {
                 if let Some((_, copy)) = copies.iter().find(|(copied, _)| *copied == point.mount) {
-                    self.mount_also(
-                        fs,
+                    self.mount_at_too(
+                        id,
                         InodeId {
                             mount: *copy,
                             ino: point.ino,
@@ -1125,8 +1174,7 @@ impl Vfs {
     /// Takes the mounts of `tree` away from the directories they are on, and `/proc` and
     /// `/sys` from the directories of those mounts. `tree` is as [`Vfs::tree`] gives it.
     fn detach(&mut self, tree: Vec<MountId>, now: Timespec) {
-        for fs in [Fs::Proc, Fs::Sysfs, Fs::Mqueue] {
-            let id = self.synthesized_mount(fs);
+        for id in self.synthesized() {
             let points = self.mounts[index(id)].also.clone();
             for point in points
                 .into_iter()

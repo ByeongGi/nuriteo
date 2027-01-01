@@ -119,7 +119,8 @@ impl UserNsRef {
     /// no name for who makes it.
     pub(crate) fn child(&self, ino: u64, owner: u32, group: u32) -> Result<Self, Errno> {
         let level = self.0.as_ref().map_or(0, |ns| ns.level) + 1;
-        if level > MAX_LEVEL {
+        // Linux looks at the level of the one above, so there are one more than its 32.
+        if level > MAX_LEVEL + 1 {
             return Err(Errno::ENOSPC);
         }
         if self.show(IdKind::User, owner).is_none() || self.show(IdKind::Group, group).is_none() {
@@ -406,9 +407,9 @@ mod tests {
     }
 
     #[test]
-    fn namespaces_nest_thirty_two_deep() {
+    fn namespaces_nest_thirty_three_deep() {
         let mut at = UserNsRef::BOOT;
-        for _ in 0..MAX_LEVEL {
+        for _ in 0..=MAX_LEVEL {
             at = at.child(9, 0, 0).expect("not deep yet");
             at.write_map(
                 IdKind::User,

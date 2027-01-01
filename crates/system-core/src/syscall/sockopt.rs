@@ -157,6 +157,8 @@ impl Cx<'_> {
                     }
                     so::SO_PRIORITY if !(0..=6).contains(&value) => return Err(Errno::EPERM),
                     so::SO_PRIORITY => opts.priority = value.cast_unsigned(),
+                    // Nothing here has a checksum to leave out.
+                    so::SO_NO_CHECK => opts.no_check = on,
                     _ => return Err(Errno::ENOPROTOOPT),
                 }
                 Ok(0)
@@ -275,6 +277,7 @@ impl Cx<'_> {
                         so::SO_RCVLOWAT => s.opts.rcvlowat,
                         so::SO_SNDLOWAT => 1,
                         so::SO_PRIORITY => s.opts.priority,
+                        so::SO_NO_CHECK => u32::from(s.opts.no_check),
                         _ => return Err(Errno::ENOPROTOOPT),
                     };
                     value.to_le_bytes().to_vec()

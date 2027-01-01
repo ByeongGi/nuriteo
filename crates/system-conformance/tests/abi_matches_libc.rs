@@ -846,6 +846,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::socket::SO_RCVBUF, libc::SO_RCVBUF as u32, "SO_RCVBUF");
     assert_eq!(abi::socket::SO_KEEPALIVE, libc::SO_KEEPALIVE as u32, "SO_KEEPALIVE");
     assert_eq!(abi::socket::SO_OOBINLINE, libc::SO_OOBINLINE as u32, "SO_OOBINLINE");
+    assert_eq!(abi::socket::SO_NO_CHECK, libc::SO_NO_CHECK as u32, "SO_NO_CHECK");
     assert_eq!(abi::socket::SO_PRIORITY, libc::SO_PRIORITY as u32, "SO_PRIORITY");
     assert_eq!(abi::socket::SO_LINGER, libc::SO_LINGER as u32, "SO_LINGER");
     assert_eq!(abi::socket::SO_REUSEPORT, libc::SO_REUSEPORT as u32, "SO_REUSEPORT");
