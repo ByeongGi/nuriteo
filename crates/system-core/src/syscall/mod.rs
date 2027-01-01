@@ -231,6 +231,10 @@ pub(crate) fn dispatch(
             let done = cx.open_by_handle_at(a.mount_fd, a.handle, a.flags);
             cx.or_asked(done.map_err(Stop::Fail))
         }
+        Syscall::AddKey(a) => cx.with_keys(|cx| cx.add_key(&a)),
+        Syscall::RequestKey(a) => cx.request_key(&a),
+        Syscall::Keyctl(a) => cx.with_keys(|cx| cx.keyctl(&a)),
+        Syscall::NuriteoKeyctlGet(a) => cx.with_keys(|cx| cx.keyctl_get(a.option, a.key, a.buf)),
         Syscall::Connect(a) => cx.connect(a.fd, a.addr),
         Syscall::Accept(a) => cx.accept4(a.fd, a.addr, 0),
         Syscall::Accept4(a) => cx.accept4(a.fd, a.addr, a.flags),
@@ -537,10 +541,6 @@ impl Cx<'_> {
             Syscall::Seccomp(a) => cx
                 .seccomp(a.operation, a.flags, a.args)
                 .map(|tid| cx.pid_ret(tid)),
-            Syscall::AddKey(a) => cx.add_key(&a),
-            Syscall::RequestKey(a) => cx.request_key(&a),
-            Syscall::Keyctl(a) => cx.keyctl(&a),
-            Syscall::NuriteoKeyctlGet(a) => cx.keyctl_get(a.option, a.key, a.buf),
             Syscall::NuriteoKeyData(a) => cx.key_data(a.data),
             Syscall::LandlockCreateRuleset(a) => cx.landlock_create_ruleset(a.attr, a.flags),
             Syscall::LandlockAddRule(a) => {
@@ -629,6 +629,10 @@ impl Cx<'_> {
             | Syscall::NuriteoWritefile(_)
             | Syscall::OpenByHandleAt(_)
             | Syscall::Truncate(_)
+            | Syscall::AddKey(_)
+            | Syscall::RequestKey(_)
+            | Syscall::Keyctl(_)
+            | Syscall::NuriteoKeyctlGet(_)
             | Syscall::Connect(_)
             | Syscall::Accept(_)
             | Syscall::Accept4(_)
@@ -1031,6 +1035,10 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::RECVMSG
             | nr::SENDTO
             | nr::SENDMSG
+            | nr::ADD_KEY
+            | nr::REQUEST_KEY
+            | nr::KEYCTL
+            | nr::NURITEO_KEYCTL_GET
     )
 }
 

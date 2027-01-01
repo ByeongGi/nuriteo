@@ -1,20 +1,24 @@
 //! `add_key`, `request_key` and `keyctl`, with the rules of Linux `security/keys`.
 //!
-//! No helper makes a key that is asked for: `/sbin/request-key` is run by the kernel on Linux,
-//! and here every request with something to call it with ends as it does where there is none.
-//! Nobody is ever given the authority to make such a key, either.
+//! A key that is asked for with something to tell, and is not there, is made by a helper as on
+//! Linux: the kernel starts `/sbin/request-key` as root with a session keyring that holds the
+//! authority to make the key, and the request waits until the helper ended.
 
 use std::rc::Rc;
 
-use super::{Cx, SysResult};
+use super::{CallResult, Cx, Stop, SysResult};
 use crate::abi::{AddKeyArgs, Errno, KeyctlArgs, RequestKeyArgs, limits};
+use crate::file::FdTable;
+use crate::modular::Field;
 use crate::task::caps::cap;
 use crate::task::keys::{
-    Key, KeyKind, Keys, Limits, MAX_PAYLOAD, NewKey, OfUser, Quota, Rings, Wanted, need,
+    Authority, Helps, Key, KeyKind, Keys, Limits, MAX_PAYLOAD, NEGATIVE_SECONDS, NewKey, OfUser,
+    Quota, Rings, State as KeyState, Wanted, need,
 };
 use crate::task::settings::Setting;
 use crate::task::userns::IdKind;
-use crate::task::{Pid, TaskId};
+use crate::task::{Birth, Child, Cred, Pid, ProcessImage, TaskId};
+use crate::wait::WaitKey;
 
 const KEYCTL_GET_KEYRING_ID: i32 = 0;
 const KEYCTL_JOIN_SESSION_KEYRING: i32 = 1;
@@ -39,6 +43,7 @@ const KEYCTL_REJECT: i32 = 19;
 const KEYCTL_INSTANTIATE_IOV: i32 = 20;
 const KEYCTL_INVALIDATE: i32 = 21;
 const KEYCTL_GET_PERSISTENT: i32 = 22;
+const KEYCTL_DH_COMPUTE: i32 = 23;
 const KEYCTL_RESTRICT_KEYRING: i32 = 29;
 const KEYCTL_MOVE: i32 = 30;
 const KEYCTL_CAPABILITIES: i32 = 31;
@@ -46,9 +51,13 @@ const KEYCTL_CAPABILITIES: i32 = 31;
 const KEYCTL_MOVE_EXCL: u32 = 1;
 
 /// What `KEYCTL_CAPABILITIES` says there is: capabilities, persistent keyrings, big keys,
-/// invalidation, restricted keyrings and moving, and keyring names and keys apart for each
-/// namespace. Not Diffie-Hellman, public keys and notifications.
-const CAPABILITIES: [u8; 2] = [0xf3, 0x03];
+/// invalidation, restricted keyrings and moving, Diffie-Hellman, and keyring names and keys
+/// apart for each namespace. Not public keys and notifications.
+const CAPABILITIES: [u8; 2] = [0xf7, 0x03];
+
+/// The program that makes the keys that are asked for, and its environment.
+const HELPER: &[u8] = b"/sbin/request-key";
+const HELPER_ENV: [&[u8]; 2] = [b"HOME=/", b"PATH=/sbin:/bin:/usr/sbin:/usr/bin"];
 
 const KEY_SPEC_THREAD_KEYRING: i32 = -1;
 const KEY_SPEC_PROCESS_KEYRING: i32 = -2;
@@ -70,13 +79,18 @@ const KEY_REQKEY_DEFL_REQUESTOR_KEYRING: i32 = 7;
 /// The longest name of a type with its NUL, and the longest payload `KEYCTL_UPDATE` takes.
 const TYPE_NAME: usize = 32;
 const PAGE: usize = 4096;
-/// The seconds a request that came to nothing is remembered.
-const NEGATIVE_SECONDS: i64 = 60;
 const MAX_ERRNO: i64 = 4095;
 
 /// The permissions of the keyrings of a user, and of a persistent one.
 const USER_RING: u32 = 0x1f3f_0000;
 const PERSISTENT_RING: u32 = 0x1f03_0000;
+/// Those of the authority to make a key, and of the session keyring of a helper.
+const AUTHORITY: u32 = 0x1b01_0000;
+const HELPER_RING: u32 = 0x3f03_0000;
+
+/// The longest key `KEYCTL_DH_COMPUTE` derives, and the most that goes into it besides.
+const DERIVED_MOST: usize = 1024;
+const OTHER_MOST: usize = 64;
 
 /// Whether a keyring that is not there is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,13 +275,32 @@ impl Cx<'_> {
             let keys = &self.tasks.keys;
             keys.of_user(&cred.user_ns, OfUser::Session, cred.ruid)
         });
+        // Who makes a key for another finds what the other does, too.
+        let wants_authority =
+            matches!(wanted, Wanted::Named { kind, .. } if kind == KeyKind::Authority);
+        let over = rings.assumed.as_ref().filter(|_| !wants_authority);
+        let over = over.and_then(|key| key.authority.borrow().clone());
+        let own = [rings.thread.clone(), rings.process.clone(), session];
+        let mut places: Vec<(&Cred, Rc<Key>)> = own
+            .into_iter()
+            .flatten()
+            .map(|ring| (&cred, ring))
+            .collect();
+        if let Some(over) = &over {
+            let theirs = &over.rings;
+            let session = theirs.session.clone().or_else(|| {
+                let keys = &self.tasks.keys;
+                keys.of_user(&over.cred.user_ns, OfUser::Session, over.cred.ruid)
+            });
+            let theirs = [theirs.thread.clone(), theirs.process.clone(), session];
+            places.extend(theirs.into_iter().flatten().map(|ring| (&over.cred, ring)));
+        }
         // That there is no such key, or that there cannot be, says more than that one may not
         // be used.
         let mut none = None;
         let mut why = Errno::EAGAIN;
-        for ring in [rings.thread.clone(), rings.process.clone(), session] {
-            let Some(ring) = ring else { continue };
-            match ring.search(&cred, true, wanted, now) {
+        for (cred, ring) in places {
+            match ring.search(cred, true, wanted, now) {
                 Ok(key) => return Ok(key),
                 Err(Errno::EAGAIN) => none = none.or(Some(Errno::EAGAIN)),
                 Err(Errno::ENOKEY) => none = Some(Errno::ENOKEY),
@@ -298,8 +331,15 @@ impl Cx<'_> {
             KEY_SPEC_SESSION_KEYRING => (self.session_ring(missing)?, true),
             KEY_SPEC_USER_KEYRING => (self.user_ring(OfUser::Own)?, true),
             KEY_SPEC_USER_SESSION_KEYRING => (self.user_ring(OfUser::Session)?, true),
-            // Nobody makes a key for another.
-            KEY_SPEC_REQKEY_AUTH_KEY | KEY_SPEC_REQUESTOR_KEYRING => return Err(Errno::ENOKEY),
+            KEY_SPEC_REQKEY_AUTH_KEY => {
+                let key = self.me().keys.assumed.clone().ok_or(Errno::ENOKEY)?;
+                (key, true)
+            }
+            KEY_SPEC_REQUESTOR_KEYRING => {
+                let key = self.me().keys.assumed.clone().ok_or(Errno::ENOKEY)?;
+                let over = key.authority.borrow().clone().ok_or(Errno::EKEYREVOKED)?;
+                (Rc::clone(&over.dest), true)
+            }
             ..=0 => return Err(Errno::EINVAL),
             _ => {
                 let key = self.tasks.keys.get(serial).ok_or(Errno::ENOKEY)?;
@@ -310,8 +350,16 @@ impl Cx<'_> {
         if state == State::Any {
             return Ok((key, possessed));
         }
-        if state == State::Usable && key.negative.get() {
-            return Err(Errno::ENOKEY);
+        if state == State::Usable {
+            match key.state.get() {
+                KeyState::Made => {}
+                KeyState::Refused(errno) => return Err(errno),
+                KeyState::Pending => {
+                    // [`Cx::with_keys`] waits for it, and the call begins again.
+                    self.state.key = Some(key);
+                    return Err(Errno::EAGAIN);
+                }
+            }
         }
         key.validate(self.key_time())?;
         if !key.allows(&self.cred(), possessed, needed) {
@@ -333,6 +381,21 @@ impl Cx<'_> {
             Err(Errno::EPERM)
         } else {
             Ok(())
+        }
+    }
+
+    /// Runs a call on keys. One that needs a key that is being made waits for it.
+    pub(super) fn with_keys(&mut self, call: impl FnOnce(&mut Self) -> SysResult) -> CallResult {
+        // What came ahead of the payload is for the run that goes through.
+        let staged = self.me().keys.staged.clone();
+        self.state.key = None;
+        let result = call(self);
+        match self.state.key.as_ref().map(|key| key.serial) {
+            Some(serial) if result.is_err() => {
+                self.me_mut().keys.staged = staged;
+                Err(Stop::Block(vec![WaitKey::Key(serial)]))
+            }
+            _ => result.map_err(Stop::Fail),
         }
     }
 
@@ -423,13 +486,40 @@ impl Cx<'_> {
         Ok(())
     }
 
-    pub(super) fn request_key(&mut self, a: &RequestKeyArgs<'_>) -> SysResult {
+    /// A request waits for a key that is being made, and the one that had the helper started
+    /// for the end of that too.
+    pub(super) fn request_key(&mut self, a: &RequestKeyArgs<'_>) -> CallResult {
+        let key = match self.state.key.clone() {
+            Some(key) => key,
+            None => self.requested_key(a)?,
+        };
+        if key.state.get() == KeyState::Pending || self.state.helped && key.helper.get() {
+            let serial = key.serial;
+            self.state.key = Some(key);
+            return Err(Stop::Block(vec![WaitKey::Key(serial)]));
+        }
+        if let KeyState::Refused(errno) = key.state.get() {
+            return Err(Stop::Fail(errno));
+        }
+        key.validate(self.key_time())?;
+        Ok(i64::from(key.serial))
+    }
+
+    /// The key that is asked for, or one that is being made.
+    fn requested_key(&mut self, a: &RequestKeyArgs<'_>) -> Result<Rc<Key>, Errno> {
         self.sweep_keys();
         let name = type_name(a.r#type.as_bytes())?;
         let description = a.description.as_bytes();
         let dest = match a.dest {
             0 => None,
-            dest => Some(self.ring_to_change(dest)?.0),
+            dest => match self.ring_to_change(dest) {
+                Ok((ring, _)) => Some(ring),
+                // A keyring is never being made.
+                Err(Errno::EAGAIN) if self.state.key.take().is_some() => {
+                    return Err(Errno::ENOTDIR);
+                }
+                Err(errno) => return Err(errno),
+            },
         };
         let kind = KeyKind::named(name).ok_or(Errno::ENOKEY)?;
         let found = self.search_own(Wanted::Named {
@@ -445,14 +535,12 @@ impl Cx<'_> {
                     }
                     self.link_into(&dest, &key)?;
                 }
-                return Ok(i64::from(key.serial));
+                return Ok(key);
             }
             Err(Errno::EAGAIN) => {}
             Err(errno) => return Err(errno),
         }
-        if a.callout.is_none() {
-            return Err(Errno::ENOKEY);
-        }
+        let callout = a.callout.ok_or(Errno::ENOKEY)?.as_bytes();
         // Nobody can be asked for a keyring.
         if kind == KeyKind::Keyring {
             return Err(Errno::EPERM);
@@ -472,12 +560,160 @@ impl Cx<'_> {
             return Err(Errno::ENOTDIR);
         }
         dest.link(&key, &self.key_limits())?;
-        // As where there is no helper to run: whoever asks again soon is told at once.
-        let ends = self.key_time() + NEGATIVE_SECONDS;
-        key.negative.set(true);
-        key.expiry.set(Some(ends));
-        self.tasks.keys.ends(ends, &self.tasks.settings);
-        Err(Errno::ENOENT)
+        key.state.set(KeyState::Pending);
+        if let Err(errno) = self.start_helper(&key, callout, &dest) {
+            // Whoever asks again soon is told at once.
+            let ends = self.key_time() + NEGATIVE_SECONDS;
+            key.refuse(Errno::ENOKEY, ends);
+            self.tasks.keys.ends(ends, &self.tasks.settings);
+            return Err(errno);
+        }
+        self.state.helped = true;
+        Ok(key)
+    }
+
+    /// Starts `/sbin/request-key` to make `target`, as Linux `call_sbin_request_key` does: as
+    /// root, in the namespaces the machine began with, with no descriptor, and with the numbers
+    /// of the key, of who asked, and of that one's keyrings as arguments.
+    fn start_helper(
+        &mut self,
+        target: &Rc<Key>,
+        callout: &[u8],
+        dest: &Rc<Key>,
+    ) -> Result<(), Errno> {
+        let cred = self.cred();
+        // A helper that asks for another key does so for whom it works.
+        let over = match &self.me().keys.assumed {
+            Some(key) => Some(key.authority.borrow().clone().ok_or(Errno::EKEYREVOKED)?),
+            None => None,
+        };
+        let rings = Rings {
+            thread: self.me().keys.thread.clone(),
+            process: self.me().keys.process.clone(),
+            session: self.me().keys.session.clone(),
+            ..Rings::default()
+        };
+        let numbers = [
+            rings.thread.as_ref().map_or(0, |ring| ring.serial),
+            rings.process.as_ref().map_or(0, |ring| ring.serial),
+            match &rings.session {
+                Some(ring) => ring.serial,
+                None => self.user_ring(OfUser::Session)?.serial,
+            },
+        ];
+        let authority = self.make_key(NewKey {
+            kind: KeyKind::Authority,
+            description: format!("{:x}", target.serial).into_bytes(),
+            uid: cred.fsuid,
+            gid: Some(cred.fsgid),
+            perm: AUTHORITY,
+            quota: Quota::Outside,
+        })?;
+        let limits = self.key_limits();
+        authority.set_payload(callout.to_vec(), &limits)?;
+        let (pid, cred_of, rings) = match over {
+            Some(over) => (over.pid, over.cred.clone(), over.rings.clone()),
+            None => (self.task.as_u32(), cred.clone(), rings),
+        };
+        *authority.authority.borrow_mut() = Some(Rc::new(Authority {
+            target: Rc::clone(target),
+            dest: Rc::clone(dest),
+            cred: cred_of,
+            rings,
+            pid,
+        }));
+        let session = self.make_key(NewKey {
+            kind: KeyKind::Keyring,
+            description: format!("_req.{}", target.serial).into_bytes(),
+            uid: cred.fsuid,
+            gid: Some(cred.fsgid),
+            perm: HELPER_RING,
+            quota: Quota::Over,
+        })?;
+        session.link(&authority, &limits)?;
+        let mut argv = vec![HELPER.to_vec(), b"create".to_vec()];
+        argv.extend(
+            [
+                target.serial.to_string(),
+                cred.fsuid.to_string(),
+                cred.fsgid.to_string(),
+            ]
+            .into_iter()
+            .chain(numbers.map(|number| number.to_string()))
+            .map(String::into_bytes),
+        );
+        let helps = Helps {
+            authority: Rc::clone(&authority),
+            target: Rc::clone(target),
+        };
+        let started = self.start_as_root(HELPER, argv, session, helps);
+        if started.is_err() {
+            authority.revoke(self.key_time(), &limits);
+        }
+        started
+    }
+
+    /// Starts a program for the kernel: a child of init, who waits for it.
+    fn start_as_root(
+        &mut self,
+        path: &[u8],
+        argv: Vec<Vec<u8>>,
+        session: Rc<Key>,
+        helps: Helps,
+    ) -> Result<(), Errno> {
+        if !self.tasks.has_room() {
+            return Err(Errno::EAGAIN);
+        }
+        let init = self.tasks.get(Pid::INIT).expect("init is there");
+        let (cwd, root) = (init.cwd(), init.root());
+        let child = Child {
+            image: ProcessImage::default(),
+            exe: None,
+            birth: Birth::default(),
+            ns: self.tasks.spaces_of(Pid::INIT).clone(),
+            fds: FdTable::default(),
+            maps: crate::task::mappings::Mappings::default(),
+            barriers: 0,
+            actions: crate::task::signal::Actions::default(),
+            mask: crate::task::signal::SigSet::default(),
+            start: self.host.monotonic(),
+            joins: None,
+            shares_place: false,
+            cred: Some(Cred::ROOT),
+            seccomp: crate::task::seccomp::Seccomp::default(),
+            landlock: crate::task::landlock::Domain::default(),
+            keys: Rings {
+                session: Some(session),
+                ..Rings::default()
+            },
+            sched: crate::syscall::sched::Sched::default(),
+            slack: crate::task::Slack::default(),
+            auxv: Rc::from([]),
+            memory: None,
+            name: None,
+        };
+        let task = self.tasks.spawn(Pid::INIT, child);
+        self.vfs.acquire(cwd);
+        self.vfs.acquire(root);
+        let pid = Pid::new(task.as_u32());
+        let envp = HELPER_ENV.map(<[u8]>::to_vec).to_vec();
+        let caller = (self.pid, self.task);
+        (self.pid, self.task) = (pid, task);
+        let image = self.kernel_image(path, argv, envp);
+        (self.pid, self.task) = caller;
+        let started = image.and_then(|image| self.host.start_process(pid, image));
+        match started {
+            Ok(()) => {
+                helps.target.helper.set(true);
+                let process = self.tasks.get_mut(pid).expect("it was just made");
+                process.helps = Some(helps);
+                Ok(())
+            }
+            Err(errno) => {
+                self.discard_child(task, pid);
+                Err(errno)
+            }
+        }
     }
 
     /// Where a requested key goes that was not asked for anywhere: the first there is of the
@@ -548,19 +784,42 @@ impl Cx<'_> {
             KEYCTL_INSTANTIATE | KEYCTL_INSTANTIATE_IOV if a.data.len() > MAX_PAYLOAD => {
                 Err(Errno::EINVAL)
             }
-            KEYCTL_REJECT if !(1..MAX_ERRNO).contains(&i64::from(third)) => Err(Errno::EINVAL),
-            // These are for who was given the authority to make a key.
-            KEYCTL_INSTANTIATE | KEYCTL_INSTANTIATE_IOV | KEYCTL_NEGATE | KEYCTL_REJECT => {
-                Err(Errno::EPERM)
+            KEYCTL_INSTANTIATE | KEYCTL_INSTANTIATE_IOV => {
+                let payload = self.whole_payload(a.data);
+                self.instantiate(first, Ok(payload), third)
+            }
+            KEYCTL_NEGATE => {
+                let seconds = i64::from(second.cast_unsigned());
+                self.instantiate(first, Err((Errno::ENOKEY, seconds)), third)
+            }
+            KEYCTL_REJECT => {
+                // Nor one of those that begin a call again.
+                if !(1..MAX_ERRNO).contains(&i64::from(third)) || (512..=516).contains(&third) {
+                    return Err(Errno::EINVAL);
+                }
+                let errno = Errno::from_raw(third).unwrap_or(Errno::EKEYREJECTED);
+                let ring = a.data.try_into().map_or(0, i32::from_le_bytes);
+                let seconds = i64::from(second.cast_unsigned());
+                self.instantiate(first, Err((errno, seconds)), ring)
             }
             KEYCTL_ASSUME_AUTHORITY => match first {
-                0 => Ok(0),
+                0 => {
+                    self.me_mut().keys.assumed = None;
+                    Ok(0)
+                }
                 ..0 => Err(Errno::EINVAL),
-                _ => Err(Errno::ENOKEY),
+                _ => {
+                    let key = self.authority_over(first)?;
+                    let serial = i64::from(key.serial);
+                    self.me_mut().keys.assumed = Some(key);
+                    Ok(serial)
+                }
             },
+            KEYCTL_DH_COMPUTE => self.diffie_hellman(a.data),
             KEYCTL_SET_REQKEY_KEYRING => self.set_ring_for_requests(first),
             KEYCTL_SET_TIMEOUT => {
-                let (key, _) = self.key(first, Missing::Make, State::Partial, need::SETATTR)?;
+                let found = self.key(first, Missing::Make, State::Partial, need::SETATTR);
+                let (key, _) = self.or_over(first, found)?;
                 self.end_in(&key, i64::from(second.cast_unsigned()));
                 Ok(0)
             }
@@ -576,6 +835,128 @@ impl Cx<'_> {
             KEYCTL_RESTRICT_KEYRING => self.restrict_ring(first, second, a.data),
             _ => Err(Errno::EOPNOTSUPP),
         }
+    }
+
+    /// The authority to make the key `serial`, which the caller was given.
+    fn authority_over(&self, serial: i32) -> Result<Rc<Key>, Errno> {
+        let description = format!("{serial:x}").into_bytes();
+        let found = self.search_own(Wanted::Named {
+            kind: KeyKind::Authority,
+            description: &description,
+            skip_expired: false,
+        });
+        found.map_err(|errno| match errno {
+            Errno::EAGAIN => Errno::ENOKEY,
+            errno => errno,
+        })
+    }
+
+    /// `found`, or the key all the same for who has the authority to make it.
+    fn or_over(&self, serial: i32, found: Result<Held, Errno>) -> Result<Held, Errno> {
+        match found {
+            Err(Errno::EACCES) if self.authority_over(serial).is_ok() => {
+                let key = self.tasks.keys.get(serial).ok_or(Errno::ENOKEY)?;
+                Ok((key, false))
+            }
+            found => found,
+        }
+    }
+
+    /// Makes the key that was asked for, with its payload or as one that cannot be had for some
+    /// seconds, and links it where the caller says. That is the end of the authority to.
+    fn instantiate(
+        &mut self,
+        serial: i32,
+        made: Result<Vec<u8>, (Errno, i64)>,
+        ring: i32,
+    ) -> SysResult {
+        let authority = self.me().keys.assumed.clone().ok_or(Errno::EPERM)?;
+        let over = authority.authority.borrow().clone().ok_or(Errno::EPERM)?;
+        if over.target.serial != serial {
+            return Err(Errno::EPERM);
+        }
+        let dest = match ring {
+            0 => None,
+            1.. => Some(self.ring_to_change(ring)?.0),
+            KEY_SPEC_REQKEY_AUTH_KEY => return Err(Errno::EINVAL),
+            ..=-9 => return Err(Errno::ENOKEY),
+            // Every other keyring without a number is the one that was asked into.
+            _ => Some(Rc::clone(&over.dest)),
+        };
+        let key = &over.target;
+        if let Ok(payload) = &made
+            && !key.kind.takes_payload(payload.len())
+        {
+            return Err(Errno::EINVAL);
+        }
+        if let Some(dest) = &dest {
+            Self::takes_links(dest)?;
+        }
+        if key.state.get() != KeyState::Pending {
+            return Err(Errno::EBUSY);
+        }
+        let limits = self.key_limits();
+        match made {
+            Ok(payload) => key.set_payload(payload, &limits)?,
+            Err((errno, seconds)) => {
+                let ends = self.key_time() + seconds;
+                key.refuse(errno, ends);
+                self.tasks.keys.ends(ends, &self.tasks.settings);
+            }
+        }
+        let linked = dest.map_or(Ok(()), |dest| dest.link(key, &limits));
+        let now = self.key_time();
+        authority.revoke(now, &limits);
+        self.tasks.keys.ends(now, &self.tasks.settings);
+        self.me_mut().keys.assumed = None;
+        self.woken.push(WaitKey::Key(serial));
+        linked.map(|()| 0)
+    }
+
+    /// `KEYCTL_DH_COMPUTE`. `data` is the numbers of the keys with the private number, the prime
+    /// and the base, the room there is, and with a hash to derive a key with, its name with a
+    /// NUL and what else goes into it. What comes out waits for `nuriteo_keyctl_get`.
+    fn diffie_hellman(&mut self, data: &[u8]) -> SysResult {
+        let (head, derive) = data.split_at_checked(16).ok_or(Errno::EINVAL)?;
+        let word = |at: usize| u32::from_le_bytes(head[at..][..4].try_into().expect("four bytes"));
+        let room = word(12) as usize;
+        let derive = (!derive.is_empty()).then(|| strings(derive));
+        if let Some((hash, other)) = derive {
+            if room > DERIVED_MOST || other.is_some_and(|other| other.len() > OTHER_MOST) {
+                return Err(Errno::EMSGSIZE);
+            }
+            if hash != b"sha256" {
+                return Err(Errno::ENOENT);
+            }
+        }
+        let mut number = |at: usize| {
+            let (key, _) = self.key(
+                word(at).cast_signed(),
+                Missing::Refuse,
+                State::Usable,
+                need::READ,
+            )?;
+            if key.kind != KeyKind::User {
+                return Err(Errno::EOPNOTSUPP);
+            }
+            Ok(key.payload())
+        };
+        let (prime, base, private) = (number(4)?, number(8)?, number(0)?);
+        let field = Field::new(&prime)?;
+        if derive.is_none() && room == 0 {
+            return Ok(super::count(field.bytes()));
+        }
+        if derive.is_none() && room < field.bytes() {
+            return Err(Errno::EOVERFLOW);
+        }
+        let secret = field.power(&base, &private)?;
+        let result = match derive {
+            None => secret,
+            Some((_, other)) => crate::hash::derive(&secret, other.unwrap_or_default(), room),
+        };
+        let length = super::count(result.len());
+        self.me_mut().keys.staged = result;
+        Ok(length)
     }
 
     /// Lets `key` end in `seconds`, or never for 0.
@@ -753,8 +1134,10 @@ impl Cx<'_> {
     fn told_of_key(&mut self, option: i32, serial: i32) -> Result<Vec<u8>, Errno> {
         match option {
             KEYCTL_CAPABILITIES => Ok(CAPABILITIES.to_vec()),
+            KEYCTL_DH_COMPUTE => Ok(std::mem::take(&mut self.me_mut().keys.staged)),
             KEYCTL_DESCRIBE => {
-                let (key, _) = self.key(serial, Missing::Refuse, State::Partial, need::VIEW)?;
+                let found = self.key(serial, Missing::Refuse, State::Partial, need::VIEW);
+                let (key, _) = self.or_over(serial, found)?;
                 let gid = key.gid.get().unwrap_or(u32::MAX);
                 let mut text = format!(
                     "{};{};{};{:08x};",
@@ -771,11 +1154,10 @@ impl Cx<'_> {
             // No security module labels keys here: an empty string.
             KEYCTL_GET_SECURITY => {
                 let found = self.key(serial, Missing::Refuse, State::Partial, need::VIEW);
-                found.map(|_| vec![0]).map_err(|errno| match errno {
-                    // Linux then looks for the authority to make it, and there is none.
-                    Errno::EACCES => Errno::ENOKEY,
-                    errno => errno,
-                })
+                match found {
+                    Err(Errno::EACCES) => self.authority_over(serial).map(|_| vec![0]),
+                    found => found.map(|_| vec![0]),
+                }
             }
             KEYCTL_READ => {
                 let (key, possessed) = self.key(serial, Missing::Refuse, State::Usable, 0)?;

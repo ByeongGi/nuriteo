@@ -127,6 +127,8 @@ pub enum WaitKey {
     Fault(TaskId),
     /// The System V queue or semaphore set with this id changed or was removed.
     Ipc(i32),
+    /// The key with this number was made, or the helper that was to make it ended.
+    Key(i32),
 }
 
 /// The two wait queues of a pollable object, with the count of wakeups each has seen.
@@ -194,6 +196,11 @@ pub(crate) struct CallState {
     /// What fanotify groups were asked for the call. It is made when one is asked: this state is
     /// part of every call, and hardly any has it.
     pub(crate) permits: Option<Box<crate::vfs::fanwatch::Permits>>,
+    /// The key a call waits for.
+    pub(crate) key: Option<Rc<crate::task::keys::Key>>,
+    /// The helper that makes it was started for this call, which waits for the end of it too.
+    /// Linux lets nothing interrupt that.
+    pub(crate) helped: bool,
 }
 
 impl CallState {
@@ -210,13 +217,15 @@ impl CallState {
             futex: None,
             op: None,
             permits: None,
+            key: None,
+            helped: false,
         }
     }
 
-    /// Whether the call waits for the answer of a fanotify group. Linux lets only a kill end
-    /// that.
+    /// Whether the call waits for the answer of a fanotify group, or for a helper of the
+    /// kernel. Linux lets only a kill end that.
     pub(crate) fn awaits_permit(&self) -> bool {
-        (self.permits.as_ref()).is_some_and(|permits| permits.is_waiting())
+        self.helped || (self.permits.as_ref()).is_some_and(|permits| permits.is_waiting())
     }
 }
 

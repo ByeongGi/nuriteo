@@ -3884,6 +3884,9 @@ const KEYCTL = {
   READ: 11,
   INSTANTIATE: 12,
   GET_SECURITY: 17,
+  REJECT: 19,
+  INSTANTIATE_IOV: 20,
+  DH_COMPUTE: 23,
   RESTRICT_KEYRING: 29,
   MOVE: 30,
   CAPABILITIES: 31
@@ -3900,6 +3903,13 @@ function keyString(host: ElfHost, addr: number, limit = PATH_MAX): Uint8Array {
   return text.length > limit ? fail(ERRNO.EINVAL) : text;
 }
 
+/** What of a payload goes with its call: the kernel is given the rest before. */
+function keyPayload(host: ElfHost, payload: Uint8Array): Uint8Array {
+  if (payload.length <= ROOM) return payload;
+  host.invoke(NR.nuriteo_key_data, [input(payload.subarray(0, ROOM)), ROOM]);
+  return payload.subarray(ROOM);
+}
+
 /** `add_key(type, description, payload, plen, ringid)`. */
 function addKey(host: ElfHost): number {
   const length = host.count(3);
@@ -3907,11 +3917,7 @@ function addKey(host: ElfHost): number {
   const type = keyString(host, host.ptr(0), KEY_TYPE);
   const name = host.ptr(1);
   const description = name === 0 ? 0 : input(keyString(host, name));
-  let payload = length === 0 ? new Uint8Array(0) : host.span(host.ptr(2), length);
-  if (length > ROOM) {
-    host.invoke(NR.nuriteo_key_data, [input(payload.subarray(0, ROOM)), ROOM]);
-    payload = payload.subarray(ROOM);
-  }
+  const payload = keyPayload(host, length === 0 ? new Uint8Array(0) : host.span(host.ptr(2), length));
   return host.invoke(NR.add_key, [input(type), description, input(payload), payload.length, host.int(4)]);
 }
 
@@ -3957,8 +3963,37 @@ function keyctl(host: ElfHost): number {
       const type = keyString(host, host.ptr(2), KEY_TYPE);
       return call(host.int(4), 0, strings(type, keyString(host, host.ptr(3))));
     }
-    case KEYCTL.INSTANTIATE:
-      return host.count(3) > KEY_PAYLOAD ? fail(ERRNO.EINVAL) : call(0, 0, new Uint8Array(0));
+    case KEYCTL.INSTANTIATE: {
+      const length = host.count(3);
+      if (length > KEY_PAYLOAD) return fail(ERRNO.EINVAL);
+      const payload = host.ptr(2) === 0 ? new Uint8Array(0) : host.span(host.ptr(2), length);
+      return call(0, host.int(4), keyPayload(host, payload));
+    }
+    case KEYCTL.INSTANTIATE_IOV: {
+      const count = host.ptr(2) === 0 ? 0 : host.count(3);
+      if (count > IOV_MAX) return fail(ERRNO.EINVAL);
+      const vectors = host.fields(host.ptr(2), count * IOVEC_SIZE);
+      const parts = Array.from({ length: count }, (_, index) => ({
+        addr: host.address(vectors.getBigUint64(index * IOVEC_SIZE, true)),
+        length: Number(vectors.getBigUint64(index * IOVEC_SIZE + 8, true))
+      }));
+      const length = parts.reduce((sum, part) => sum + part.length, 0);
+      if (length > KEY_PAYLOAD) return fail(ERRNO.EINVAL);
+      const payload = new Uint8Array(length);
+      let at = 0;
+      for (const part of parts) {
+        payload.set(host.span(part.addr, part.length), at);
+        at += part.length;
+      }
+      return call(0, host.int(4), keyPayload(host, payload));
+    }
+    case KEYCTL.REJECT: {
+      const ring = new Uint8Array(4);
+      new DataView(ring.buffer).setInt32(0, host.int(4), true);
+      return call(host.int(2), host.int(3), ring);
+    }
+    case KEYCTL.DH_COMPUTE:
+      return diffieHellman(host);
     case KEYCTL.RESTRICT_KEYRING: {
       const [type, rule] = [host.ptr(2), host.ptr(3)];
       const given = (type === 0 ? 0 : 1) | (rule === 0 ? 0 : 2);
@@ -3979,6 +4014,37 @@ function keyctl(host: ElfHost): number {
     default:
       return call(host.int(2), host.int(3), new Uint8Array(0));
   }
+}
+
+/** The longest name of a hash, and `struct keyctl_kdf_params`. */
+const KEY_HASH = 128;
+const KDF = { hash: 0, other: 8, otherLength: 16, spare: 20, size: 56, most: 64 } as const;
+
+/** `KEYCTL_DH_COMPUTE(params, buffer, size, kdf)`: the kernel computes, and gives the result after. */
+function diffieHellman(host: ElfHost): number {
+  const [params, buffer, size, kdf] = [host.ptr(1), host.ptr(2), host.count(3), host.ptr(4)];
+  if (params === 0 || (buffer === 0 && size > 0)) return fail(ERRNO.EINVAL);
+  let derive = new Uint8Array(0);
+  // The private number, the prime and the base.
+  const keys = host.span(params, 12).slice();
+  if (kdf !== 0) {
+    const bytes = host.span(kdf, KDF.size);
+    const fields = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const length = fields.getUint32(KDF.otherLength, true);
+    if (bytes.subarray(KDF.spare, KDF.spare + 32).some((byte) => byte !== 0)) return fail(ERRNO.EINVAL);
+    if (length > KDF.most) return fail(ERRNO.EMSGSIZE);
+    const [hash, other] = [KDF.hash, KDF.other].map((at) => host.address(fields.getBigUint64(at, true)));
+    const name = keyString(host, hash ?? 0, KEY_HASH);
+    derive = new Uint8Array(name.length + (other === 0 ? 0 : length));
+    derive.set(name);
+    if (other !== undefined && other !== 0) derive.set(host.span(other, length), name.length);
+  }
+  const data = new Uint8Array(16 + derive.length);
+  data.set(keys);
+  new DataView(data.buffer).setUint32(12, Math.min(size, 0xffff_ffff), true);
+  data.set(derive, 16);
+  const length = host.invoke(NR.keyctl, [KEYCTL.DH_COMPUTE, 0, 0, 0, input(data), data.length]);
+  return size === 0 ? length : keyctlGet(host, KEYCTL.DH_COMPUTE, 0, buffer, size);
 }
 
 /** What `operation` says of a key into the `size` bytes at `addr`; returns how long it is. */
