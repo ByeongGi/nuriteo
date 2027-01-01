@@ -212,8 +212,11 @@ const FILES = 24;
 const HIDDEN_COUNT = 25;
 /** Moves when the mapped, the used or the reserved ranges change: a thread's copy of them is good until then. */
 const VERSION = 26;
+/** How often a userfaultfd had a page put in place, and whether one was ever told to watch any. */
+const PAGES_PUT = 27;
+const WATCHES = 28;
 /** Who waits on the futexes of the process's own memory (elf/waiters.ts). */
-const WAITERS = 27;
+const WAITERS = 29;
 /** More threads than a process has, and room for some that wait on many futexes at once. */
 const WAITERS_SIZE = waitersSize(2048);
 const RANGES = WAITERS + WAITERS_SIZE;
@@ -362,6 +365,25 @@ export class Space {
 
   noteFilesLost(): void {
     Atomics.store(this.#words, FILES_LOST, 1);
+  }
+
+  /** How often a page was put where a userfaultfd watches (elf/userfault.ts). */
+  get pagesPut(): number {
+    return Atomics.load(this.#words, PAGES_PUT);
+  }
+
+  /** One more was, and how often that makes it. */
+  notePagesPut(): number {
+    return Atomics.add(this.#words, PAGES_PUT, 1) + 1;
+  }
+
+  /** Whether a userfaultfd may watch any of the memory. */
+  get watches(): boolean {
+    return Atomics.load(this.#words, WATCHES) !== 0;
+  }
+
+  noteWatches(): void {
+    Atomics.store(this.#words, WATCHES, 1);
   }
 
   /** Moves when translated code may no longer be what the memory holds. */
@@ -614,6 +636,13 @@ export class Space {
   mark(addr: number, length: number, mark: number, on: boolean): void {
     const [first, end] = [pageDown(addr) / PAGE, pageUp(addr + length) / PAGE];
     this.exclusive(() => this.#memory.rights.mark(first, end, mark, on));
+  }
+
+  /** Puts `guard` of `GUARD` on the pages of `[addr, addr + length)`, or with `on` false takes it off. */
+  guard(addr: number, length: number, guard: number, on: boolean): void {
+    const [first, end] = [pageDown(addr) / PAGE, pageUp(addr + length) / PAGE];
+    this.exclusive(() => this.#memory.rights.guard(first, end, guard, on));
+    if (on) this.changing(addr, addr + length);
   }
 
   /** What is mapped of `[start, end)` lost its file, which was made shorter: it is past the end of it now. */

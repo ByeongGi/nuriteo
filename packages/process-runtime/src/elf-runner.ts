@@ -4,6 +4,7 @@ import { syncSys } from "../../protocol/src/sys/index.ts";
 import type { Sys } from "../../protocol/src/sys/index.ts";
 import { Killed } from "./runner.ts";
 import type { Program, ProgramContext } from "./runner.ts";
+import { rightOfFault } from "./elf/userfault.ts";
 import { Orphaned, resume } from "./elf/fork.ts";
 import { RUNNER_THREAD } from "../../browser-host/src/kernel/worker-runner.ts";
 import { emulatorOf } from "../../browser-host/src/kernel/cpu-emulator.ts";
@@ -349,7 +350,7 @@ function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): 
       default: {
         const at = machine.fault;
         const addr = Number(at);
-        if (host.mend(addr)) break;
+        if (host.mend(addr, rightOfFault(host, addr), false)) break;
         // Another thread may have mapped the page, or allowed the access, since this one looked:
         // asking takes the lock it did that under, so a second try sees it.
         if (host.mapped(addr, 1) && (at !== tried.at || machine.pc !== tried.pc)) {

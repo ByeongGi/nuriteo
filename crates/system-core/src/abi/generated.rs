@@ -708,6 +708,12 @@ pub mod nr {
     pub const NURITEO_MAP_PATH: u32 = 0x8021;
     /// `nuriteo_map_cuts` (extension).
     pub const NURITEO_MAP_CUTS: u32 = 0x8022;
+    /// `nuriteo_barrier` (extension).
+    pub const NURITEO_BARRIER: u32 = 0x8024;
+    /// `nuriteo_userfault` (extension).
+    pub const NURITEO_USERFAULT: u32 = 0x8025;
+    /// `nuriteo_userfault_wait` (extension).
+    pub const NURITEO_USERFAULT_WAIT: u32 = 0x8026;
     /// `nuriteo_keyctl_get` (extension).
     pub const NURITEO_KEYCTL_GET: u32 = 0x801b;
     /// `nuriteo_key_data` (extension).
@@ -1008,8 +1014,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::MEMFD_CREATE => ("memfd_create", Status::Implemented, false),
         nr::BPF => ("bpf", Status::Implemented, false),
         nr::EXECVEAT => ("execveat", Status::Enosys, false),
-        nr::USERFAULTFD => ("userfaultfd", Status::Enosys, false),
-        nr::MEMBARRIER => ("membarrier", Status::Enosys, false),
+        nr::USERFAULTFD => ("userfaultfd", Status::Implemented, false),
+        nr::MEMBARRIER => ("membarrier", Status::Implemented, false),
         nr::MLOCK2 => ("mlock2", Status::Enosys, false),
         nr::COPY_FILE_RANGE => ("copy_file_range", Status::Enosys, false),
         nr::PREADV2 => ("preadv2", Status::Enosys, false),
@@ -1088,6 +1094,9 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_MAP_WRITE => ("nuriteo_map_write", Status::Implemented, true),
         nr::NURITEO_MAP_PATH => ("nuriteo_map_path", Status::Implemented, true),
         nr::NURITEO_MAP_CUTS => ("nuriteo_map_cuts", Status::Implemented, true),
+        nr::NURITEO_BARRIER => ("nuriteo_barrier", Status::Implemented, true),
+        nr::NURITEO_USERFAULT => ("nuriteo_userfault", Status::Implemented, true),
+        nr::NURITEO_USERFAULT_WAIT => ("nuriteo_userfault_wait", Status::Implemented, true),
         nr::NURITEO_KEYCTL_GET => ("nuriteo_keyctl_get", Status::Implemented, true),
         nr::NURITEO_KEY_DATA => ("nuriteo_key_data", Status::Implemented, true),
         nr::NURITEO_WRITEFILE => ("nuriteo_writefile", Status::Implemented, true),
@@ -2126,6 +2135,8 @@ pub mod ioctl {
     pub const NS_GET_OWNER_UID: u32 = 46852;
     /// `NS_GET_MNTNS_ID`.
     pub const NS_GET_MNTNS_ID: u32 = 2148054789;
+    /// `USERFAULTFD_IOC_NEW`.
+    pub const USERFAULTFD_IOC_NEW: u32 = 43520;
 }
 
 /// `magic` constants.
@@ -7228,6 +7239,24 @@ pub struct BpfArgs<'f> {
     pub index: u32,
 }
 
+/// Arguments of `userfaultfd`.
+#[derive(Debug)]
+pub struct UserfaultfdArgs {
+    /// `flags` argument.
+    pub flags: i32,
+}
+
+/// Arguments of `membarrier`.
+#[derive(Debug)]
+pub struct MembarrierArgs {
+    /// `cmd` argument.
+    pub cmd: i32,
+    /// `flags` argument.
+    pub flags: u32,
+    /// `cpu_id` argument.
+    pub cpu_id: i32,
+}
+
 /// Arguments of `statx`.
 #[derive(Debug)]
 pub struct StatxArgs<'f> {
@@ -7908,6 +7937,34 @@ pub struct NuriteoMapCutsArgs<'f> {
     pub cuts: &'f mut [u8],
 }
 
+/// Arguments of `nuriteo_userfault`.
+#[derive(Debug)]
+pub struct NuriteoUserfaultArgs {
+    /// `fd` argument.
+    pub fd: i32,
+    /// `op` argument.
+    pub op: u32,
+    /// `start` argument.
+    pub start: i64,
+    /// `length` argument.
+    pub length: i64,
+    /// `arg` argument.
+    pub arg: i64,
+}
+
+/// Arguments of `nuriteo_userfault_wait`.
+#[derive(Debug)]
+pub struct NuriteoUserfaultWaitArgs {
+    /// `addr` argument.
+    pub addr: i64,
+    /// `flags` argument.
+    pub flags: u32,
+    /// `seen` argument.
+    pub seen: i64,
+    /// `inside` argument.
+    pub inside: u32,
+}
+
 /// Arguments of `nuriteo_keyctl_get`.
 #[derive(Debug)]
 pub struct NuriteoKeyctlGetArgs<'f> {
@@ -8042,6 +8099,8 @@ pub enum IoctlRequest<'f> {
     NsGetOwnerUid(&'f mut [u8]),
     /// `NS_GET_MNTNS_ID` with its output bytes.
     NsGetMntnsId(&'f mut [u8]),
+    /// `USERFAULTFD_IOC_NEW` with its argument passed by value.
+    UserfaultfdIocNew(i64),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -8498,6 +8557,10 @@ pub enum Syscall<'f> {
     MemfdCreate(MemfdCreateArgs<'f>),
     /// `bpf` (280).
     Bpf(BpfArgs<'f>),
+    /// `userfaultfd` (282).
+    Userfaultfd(UserfaultfdArgs),
+    /// `membarrier` (283).
+    Membarrier(MembarrierArgs),
     /// `statx` (291).
     Statx(StatxArgs<'f>),
     /// `pidfd_send_signal` (424).
@@ -8620,6 +8683,12 @@ pub enum Syscall<'f> {
     NuriteoMapPath(NuriteoMapPathArgs<'f>),
     /// `nuriteo_map_cuts` (0x8022).
     NuriteoMapCuts(NuriteoMapCutsArgs<'f>),
+    /// `nuriteo_barrier` (0x8024).
+    NuriteoBarrier,
+    /// `nuriteo_userfault` (0x8025).
+    NuriteoUserfault(NuriteoUserfaultArgs),
+    /// `nuriteo_userfault_wait` (0x8026).
+    NuriteoUserfaultWait(NuriteoUserfaultWaitArgs),
     /// `nuriteo_keyctl_get` (0x801b).
     NuriteoKeyctlGet(NuriteoKeyctlGetArgs<'f>),
     /// `nuriteo_key_data` (0x801c).
@@ -8857,6 +8926,8 @@ impl Syscall<'_> {
             Self::Getrandom(_) => nr::GETRANDOM,
             Self::MemfdCreate(_) => nr::MEMFD_CREATE,
             Self::Bpf(_) => nr::BPF,
+            Self::Userfaultfd(_) => nr::USERFAULTFD,
+            Self::Membarrier(_) => nr::MEMBARRIER,
             Self::Statx(_) => nr::STATX,
             Self::PidfdSendSignal(_) => nr::PIDFD_SEND_SIGNAL,
             Self::IoUringSetup(_) => nr::IO_URING_SETUP,
@@ -8918,6 +8989,9 @@ impl Syscall<'_> {
             Self::NuriteoMapWrite(_) => nr::NURITEO_MAP_WRITE,
             Self::NuriteoMapPath(_) => nr::NURITEO_MAP_PATH,
             Self::NuriteoMapCuts(_) => nr::NURITEO_MAP_CUTS,
+            Self::NuriteoBarrier => nr::NURITEO_BARRIER,
+            Self::NuriteoUserfault(_) => nr::NURITEO_USERFAULT,
+            Self::NuriteoUserfaultWait(_) => nr::NURITEO_USERFAULT_WAIT,
             Self::NuriteoKeyctlGet(_) => nr::NURITEO_KEYCTL_GET,
             Self::NuriteoKeyData(_) => nr::NURITEO_KEY_DATA,
             Self::NuriteoWritefile(_) => nr::NURITEO_WRITEFILE,
@@ -9106,6 +9180,7 @@ pub(super) fn decode_args<'f>(
                 ioctl::NS_GET_NSTYPE => IoctlRequest::NsGetNstype,
                 ioctl::NS_GET_OWNER_UID => IoctlRequest::NsGetOwnerUid(r.output(a[2], 4)?),
                 ioctl::NS_GET_MNTNS_ID => IoctlRequest::NsGetMntnsId(r.output(a[2], 8)?),
+                ioctl::USERFAULTFD_IOC_NEW => IoctlRequest::UserfaultfdIocNew(a[2]),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),
@@ -9970,6 +10045,14 @@ pub(super) fn decode_args<'f>(
             data: r.input(a[2], len(a[3]))?,
             index: uint(a[4]),
         }),
+        nr::USERFAULTFD => Syscall::Userfaultfd(UserfaultfdArgs {
+            flags: sint(a[0]),
+        }),
+        nr::MEMBARRIER => Syscall::Membarrier(MembarrierArgs {
+            cmd: sint(a[0]),
+            flags: uint(a[1]),
+            cpu_id: sint(a[2]),
+        }),
         nr::STATX => Syscall::Statx(StatxArgs {
             dirfd: DirFd::from_raw(a[0]),
             path: r.path_or_null(a[1])?,
@@ -10280,6 +10363,20 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_MAP_CUTS => Syscall::NuriteoMapCuts(NuriteoMapCutsArgs {
             cuts: r.output(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_BARRIER => Syscall::NuriteoBarrier,
+        nr::NURITEO_USERFAULT => Syscall::NuriteoUserfault(NuriteoUserfaultArgs {
+            fd: sint(a[0]),
+            op: uint(a[1]),
+            start: a[2],
+            length: a[3],
+            arg: a[4],
+        }),
+        nr::NURITEO_USERFAULT_WAIT => Syscall::NuriteoUserfaultWait(NuriteoUserfaultWaitArgs {
+            addr: a[0],
+            flags: uint(a[1]),
+            seen: a[2],
+            inside: uint(a[3]),
         }),
         nr::NURITEO_KEYCTL_GET => Syscall::NuriteoKeyctlGet(NuriteoKeyctlGetArgs {
             option: sint(a[0]),

@@ -79,6 +79,9 @@ impl std::fmt::Debug for Kernel {
 /// the three of `F_OFD_`.
 const FCNTL_LOCKS: [i64; 6] = [5, 6, 7, 36, 37, 38];
 
+/// Which argument of `nuriteo_userfault_wait` says that a system call waits.
+const USERFAULT_INSIDE: usize = 3;
+
 impl Kernel {
     /// Boots a kernel whose `/` lives in memory; see [`Kernel::with_root`].
     pub fn new(host: impl Host + 'static) -> Self {
@@ -159,6 +162,7 @@ impl Kernel {
             !self.waits.is_parked(task, slot),
             "{task:?} submitted to its busy {slot:?} slot"
         );
+        self.pass_fence(task);
         let state = self.resumed_state(task, slot, &frame);
         let outcome = match self.run(task, slot, frame, state) {
             Ran::Reply(reply, _) => SysOutcome::Done(reply),
@@ -167,6 +171,18 @@ impl Kernel {
         };
         self.settle();
         outcome
+    }
+
+    /// `task` has come out of its program, which the barriers of other threads waited for.
+    fn pass_fence(&mut self, task: TaskId) {
+        let Some(entry) = self.tasks.task_mut(task) else {
+            return;
+        };
+        if entry.fence.take().is_some() {
+            let pid = entry.pid;
+            self.waits.fire(WaitKey::Fence);
+            self.sys().settle(pid);
+        }
     }
 
     /// Replies of parked calls that finished, in the order they finished.
@@ -486,6 +502,7 @@ impl Kernel {
             ns: self.tasks.spaces_of(parent).of_child(),
             fds: FdTable::default(),
             maps: crate::task::mappings::Mappings::default(),
+            barriers: 0,
             joins: None,
             shares_place: false,
             apart: None,
@@ -714,6 +731,7 @@ impl Kernel {
     /// A call that would wait while its task has a signal for a handler runs once more as
     /// interrupted; it then returns the bytes it moved, `EINTR`, or the restart marker when the
     /// handler has `SA_RESTART` and Linux restarts the call.
+    #[allow(clippy::too_many_lines)]
     fn run(&mut self, task: TaskId, slot: Slot, mut frame: Vec<u8>, mut state: CallState) -> Ran {
         let stopped = self
             .tasks
@@ -733,7 +751,12 @@ impl Kernel {
         if self.ring_work() && matches!(result, Err(Stop::Block(_))) {
             result = self.attempt(task, &mut frame, &mut state).0;
         }
-        let op = matches!(slot, Slot::Op(_));
+        // The others are quick to pass a barrier, and the page a system call reached for is not
+        // given up for a signal.
+        let steady = matches!(number, nr::MEMBARRIER | nr::NURITEO_BARRIER)
+            || number == nr::NURITEO_USERFAULT_WAIT
+                && crate::abi::raw_call(&frame).1[USERFAULT_INSIDE] != 0;
+        let op = matches!(slot, Slot::Op(_)) || steady;
         let asks = matches!(
             number,
             nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
@@ -786,6 +809,8 @@ impl Kernel {
                 | Resume::Asked
                 | Resume::Written { .. }
                 | Resume::Connecting
+                | Resume::Fenced { .. }
+                | Resume::Faulted
                 | Resume::Submitted { .. } => {
                     let restarts = syscall::restartable(number)
                         && !state.socket_timeout
