@@ -602,6 +602,7 @@ impl Cx<'_> {
                 raw.flags.set(OpenFlags::from_bits(
                     kept | (requested & OpenFlags::SETFL_MASK),
                 ));
+                raw.told_flags();
                 Ok(0)
             }
         }

@@ -14,6 +14,9 @@
  * Beside that is what the program asked for, the page's kind: `PROT_*` as `mmap` and `mprotect`
  * were given them, which is what `/proc/<pid>/maps` shows, and marks the access does not go by.
  *
+ * And beside both are the page's guards: what else holds back from it, whatever its kind allows.
+ * `mprotect` leaves them, and a page that is mapped anew has none.
+ *
  * The process's own pages and those of the memory processes share (elf/window.ts) have such
  * tables each. They are in the memory every thread of the process has. `mprotect` in one thread
  * is seen by the others at their next look: an access another thread is in the middle of, its
@@ -38,6 +41,21 @@ export const KIND = {
   /** It was mapped with `MAP_SHARED`; said of a process's own memory, as the other is all shared. */
   shared: 128
 } as const;
+/** What holds back from a page besides its kind. */
+export const GUARD = {
+  /** `mseal`: the mapping stays as it is until the program ends. */
+  sealed: 1,
+  /** A userfaultfd is told when the page is missing (elf/userfault.ts), */
+  watched: 2,
+  /** and it is: no access goes through. */
+  absent: 4,
+  /** A userfaultfd is told when the page is written. */
+  protected: 8,
+  /** Any access is a `SIGBUS` (`UFFDIO_POISON`). */
+  poisoned: 16,
+  /** What the page holds is being taken elsewhere: an access waits. */
+  moving: 32
+} as const;
 /** The bits the interpreter and system calls look for, the same numbers as in `crates/rv64-emu`'s `access`. */
 export const RIGHT = { read: 1, write: 2, exec: 4, readOn: 8, writeOn: 16 } as const;
 /** From a right on one page to the same on it and the next. */
@@ -51,10 +69,12 @@ const ON = 3;
  *   byte with the high half of the address and so looks at both at once;
  * - `readRun` and `writeRun` say how many pages from this one on have it, up to two, for its
  *   accesses of more bytes than one;
- * - `kinds` has the kinds.
+ * - `kinds` has the kinds;
+ * - `guards` has the guards. That of page 0, which nothing is ever mapped at, says whether there
+ *   is any.
  */
 export type Tables = Readonly<Record<(typeof TABLES)[number], number>>;
-export const TABLES = ["all", "read", "write", "readRun", "writeRun", "kinds"] as const;
+export const TABLES = ["all", "read", "write", "readRun", "writeRun", "kinds", "guards"] as const;
 
 /** The tables of `pages` pages, one after another from `at`. */
 export function tablesAt(at: number, pages: number): Tables {
@@ -66,15 +86,17 @@ export function tablesAt(at: number, pages: number): Tables {
  * no page that is written and not read, so `PROT_WRITE` gives both, and one that is only run
  * (`PROT_EXEC`) is not read, where x86-64 without protection keys lets it be.
  */
-function rightsOf(kind: number): number {
-  if ((kind & KIND.pastEnd) !== 0) return 0;
+function rightsOf(kind: number, guards: number): number {
+  if ((kind & KIND.pastEnd) !== 0 || (guards & (GUARD.absent | GUARD.poisoned | GUARD.moving)) !== 0) return 0;
   const reads = (kind & (PROT.read | PROT.write)) !== 0 ? RIGHT.read : 0;
-  return reads | (kind & (PROT.write | PROT.exec));
+  const rights = reads | (kind & (PROT.write | PROT.exec));
+  return (guards & GUARD.protected) === 0 ? rights : rights & ~RIGHT.write;
 }
 
 export class Rights {
   readonly #table: Uint8Array;
   readonly #kinds: Uint8Array;
+  readonly #guards: Uint8Array;
   /** Of each right: its bits in `all`, and the two tables of it alone. */
   readonly #single: readonly (readonly [right: number, table: Uint8Array, run: Uint8Array])[];
 
@@ -83,6 +105,7 @@ export class Rights {
     const table = (name: keyof Tables): Uint8Array => new Uint8Array(buffer, tables[name], pages);
     this.#table = table("all");
     this.#kinds = table("kinds");
+    this.#guards = table("guards");
     this.#single = [
       [RIGHT.read, table("read"), table("readRun")],
       [RIGHT.write, table("write"), table("writeRun")]
@@ -99,26 +122,60 @@ export class Rights {
     return this.#kinds[page] ?? 0;
   }
 
-  /** Makes every page from `first` to `end` of `kind`. */
+  /** Makes every page from `first` to `end` of `kind`, with no guard. */
   set(first: number, end: number, kind: number): void {
     if (first >= end) return;
+    if (this.guarded) this.#guards.fill(0, Math.max(first, 1), end);
+    this.#change(first, end, kind);
+  }
+
+  /** Makes every page from `first` to `end` of `kind`, and leaves their guards. */
+  #change(first: number, end: number, kind: number): void {
     this.#kinds.fill(kind, first, end);
-    this.#derive(first, end, kind);
+    if (!this.guarded) this.#derive(first, end, kind, 0);
+    else for (const [from, to, guards] of this.guardRuns(first, end)) this.#derive(from, to, kind, guards);
+  }
+
+  /** Whether any page has, or had, a guard. */
+  get guarded(): boolean {
+    return this.#guards[0] !== 0;
+  }
+
+  /** The guards of `page`. */
+  guards(page: number): number {
+    return page === 0 ? 0 : (this.#guards[page] ?? 0);
+  }
+
+  /** Puts `guard` of `GUARD` on the pages from `first` to `end`, or with `on` false takes it off. */
+  guard(first: number, end: number, guard: number, on: boolean): void {
+    if (!on && !this.guarded) return;
+    this.#guards[0] = 1;
+    for (const [from, to, guards] of this.guardRuns(Math.max(first, 1), end)) {
+      const now = on ? guards | guard : guards & ~guard;
+      if (now === guards) continue;
+      this.#guards.fill(now, from, to);
+      for (const [low, high, kind] of this.runs(from, to)) this.#derive(low, high, kind, now);
+    }
+  }
+
+  /** The pages from `first` to `end` in runs of the same guards. */
+  guardRuns(first: number, end: number): (readonly [first: number, end: number, guards: number])[] {
+    return runsOf(this.#guards, first, end);
   }
 
   /** Makes the `PROT_*` of the pages from `first` to `end` `prot`, and leaves their marks. */
   protect(first: number, end: number, prot: number): void {
-    for (const [from, to, kind] of this.runs(first, end)) this.set(from, to, (kind & ~PROT.all) | prot);
+    for (const [from, to, kind] of this.runs(first, end)) this.#change(from, to, (kind & ~PROT.all) | prot);
   }
 
   /** Puts `mark` of `KIND` on the pages from `first` to `end`, or with `on` false takes it off. */
   mark(first: number, end: number, mark: number, on: boolean): void {
-    for (const [from, to, kind] of this.runs(first, end)) this.set(from, to, on ? kind | mark : kind & ~mark);
+    for (const [from, to, kind] of this.runs(first, end)) this.#change(from, to, on ? kind | mark : kind & ~mark);
   }
 
-  /** Writes what accesses look at for pages that are all of `kind`. */
-  #derive(first: number, end: number, kind: number): void {
-    const rights = rightsOf(kind);
+  /** Writes what accesses look at for pages that are all of `kind` and have the same `guards`. */
+  #derive(first: number, end: number, kind: number, guards: number): void {
+    const rights = rightsOf(kind, guards);
     const both = (RIGHT.read | RIGHT.write) & rights;
     if (end - first > 1) this.#write(first, end - 1, rights | (both << ON));
     this.#write(end - 1, end, rights | ((both & (this.#table[end] ?? 0)) << ON));
@@ -152,15 +209,19 @@ export class Rights {
 
   /** The pages from `first` to `end` in runs of one kind. */
   runs(first: number, end: number): (readonly [first: number, end: number, kind: number])[] {
-    const kinds = this.#kinds;
-    const found: (readonly [number, number, number])[] = [];
-    for (let from = first; from < end;) {
-      const kind = kinds[from] ?? 0;
-      let to = from + 1;
-      while (to < end && kinds[to] === kind) to += 1;
-      found.push([from, to, kind]);
-      from = to;
-    }
-    return found;
+    return runsOf(this.#kinds, first, end);
   }
+}
+
+/** The entries of `table` from `first` to `end` in runs of one value. */
+function runsOf(table: Uint8Array, first: number, end: number): (readonly [number, number, number])[] {
+  const found: (readonly [number, number, number])[] = [];
+  for (let from = first; from < end;) {
+    const value = table[from] ?? 0;
+    let to = from + 1;
+    while (to < end && table[to] === value) to += 1;
+    found.push([from, to, value]);
+    from = to;
+  }
+  return found;
 }

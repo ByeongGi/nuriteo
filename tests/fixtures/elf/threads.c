@@ -19,6 +19,9 @@
  *   threads ptrace         a traced child: its calls, registers, memory, signals and fork
  *   threads breakpoint     a traced child stops at breakpoints its parent plants in its code
  *   threads mapped         files that get shorter and longer while they are mapped, and mappings that move
+ *   threads seal           mappings that stay as they are (mseal)
+ *   threads barrier        a fence for the other threads of the process (membarrier)
+ *   threads userfault      pages a thread puts in place when another misses them (userfaultfd)
  *   threads protect        pages that may be read, written or run, and the faults where they may not
  */
 #ifdef __linux__
@@ -87,6 +90,7 @@
 #include <linux/landlock.h>
 #include <linux/perf_event.h>
 #include <linux/seccomp.h>
+#include <linux/userfaultfd.h>
 #include <stddef.h>
 #include <netinet/in.h>
 
@@ -1630,6 +1634,8 @@ static const char *named(long result) {
     case EOVERFLOW: return "EOVERFLOW";
     case ESTALE: return "ESTALE";
     case EOPNOTSUPP: return "EOPNOTSUPP";
+    case ENOMEM: return "ENOMEM";
+    case ENOTTY: return "ENOTTY";
     default: return strerror(errno);
   }
 }
@@ -3483,7 +3489,8 @@ static int wall_clock(void) {
   struct timex state;
   memset(&state, 0, sizeof state);
   printf("adjtimex reads: %s\n", adjtimex(&state) >= 0 ? "ok" : strerror(errno));
-  printf("the tick: %ld\n", (long)state.tick);
+  // A machine whose clock is kept in step with another has one a little off.
+  printf("the tick is near 10000: %s\n", state.tick >= 9000 && state.tick <= 11000 ? "yes" : "no");
   printf("its time is the wall's: %s\n", state.time.tv_sec - now.tv_sec <= 1 ? "yes" : "no");
   memset(&state, 0, sizeof state);
   state.modes = ADJ_STATUS;
@@ -4535,6 +4542,309 @@ static int mapped_files(void) {
   return 0;
 }
 
+#ifndef SYS_mseal
+#define SYS_mseal 462
+#endif
+
+static long seal(void *at, size_t length, unsigned long flags) { return syscall(SYS_mseal, at, length, flags); }
+
+/* `mseal`: what is mapped stays as it is. */
+static int seals(void) {
+  const size_t page = 4096;
+  const int both = PROT_READ | PROT_WRITE, own = MAP_PRIVATE | MAP_ANONYMOUS;
+  char *at = mmap(NULL, 8 * page, both, own, -1, 0);
+  char *other = mmap(NULL, 4 * page, both, own, -1, 0);
+  strcpy(at + page, "kept");
+  printf("mseal with flags: %s", named(seal(at, page, 1)));
+  printf(", of no page's start: %s", named(seal(at + 1, page, 0)));
+  printf(", of nothing: %s", named(seal(at, 0, 0)));
+  munmap(at + 6 * page, page);
+  printf(", over a hole: %s", named(seal(at + 4 * page, 4 * page, 0)));
+  printf(", of two pages: %s", named(seal(at + page, 2 * page, 0)));
+  printf(", again: %s\n", named(seal(at + page, 2 * page, 0)));
+  printf("munmap: %s", named(munmap(at + page, page)));
+  printf(", of more: %s", named(munmap(at, 4 * page)));
+  printf(", mprotect: %s", named(mprotect(at + page, page, PROT_READ)));
+  printf(", mremap longer: %s", named((long)mremap(at + page, 2 * page, 3 * page, MREMAP_MAYMOVE)));
+  printf(", shorter: %s", named((long)mremap(at + page, 2 * page, page, 0)));
+  printf(", elsewhere: %s", named((long)mremap(at + page, page, page, MREMAP_MAYMOVE | MREMAP_FIXED, other)));
+  printf(", over it: %s", named((long)mremap(other, page, page, MREMAP_MAYMOVE | MREMAP_FIXED, at + page)));
+  printf(", mmap over it: %s\n", named((long)mmap(at + page, page, both, own | MAP_FIXED, -1, 0)));
+  printf("it holds: %s, and may be written: ", at + page);
+  strcpy(at + page, "new");
+  printf("%s", at + page);
+  printf(", and given back: %s", named(madvise(at + page, page, MADV_DONTNEED)));
+  printf(", then it holds %d\n", at[page]);
+  strcpy(other, "constant");
+  mprotect(other, 2 * page, PROT_READ);
+  seal(other, page, 0);
+  printf("what is only read, given back: %s", named(madvise(other, page, MADV_DONTNEED)));
+  printf(", freed: %s", named(madvise(other, page, MADV_FREE)));
+  printf(", and not sealed: %s", named(madvise(other + page, page, MADV_DONTNEED)));
+  printf(", it holds: %s\n", other);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    printf("in a child: %s", named(munmap(at + page, page)));
+    printf(", the page beside it: %s\n", named(munmap(at, page)));
+    fflush(stdout);
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+  char *heap = (char *)syscall(SYS_brk, 0);
+  syscall(SYS_brk, heap + 4 * page);
+  heap += -(uintptr_t)heap % page;
+  printf("of the heap: %s", named(seal(heap, page, 0)));
+  long before = syscall(SYS_brk, 0);
+  printf(", which gets no shorter: %s\n", syscall(SYS_brk, heap) == before ? "yes" : "no");
+  return 0;
+}
+
+enum { QUERY = 0, GLOBAL = 1, PRIVATE = 8, REGISTER_PRIVATE = 16, SYNC_CORE = 32, REGISTER_SYNC_CORE = 64 };
+
+static long barrier(int command, unsigned flags) { return syscall(SYS_membarrier, command, flags, 0); }
+
+enum { ROUNDS = 300 };
+static volatile int mine, theirs;
+static int saw_mine[ROUNDS], saw_theirs[ROUNDS];
+static atomic_int at_round, done_round;
+
+/* The side that is often taken has no fence, only an order the compiler keeps. */
+static void *without_fence(void *none) {
+  for (int round = 0; round < ROUNDS; round++) {
+    while (atomic_load(&at_round) <= round) {
+    }
+    theirs = 1;
+    atomic_signal_fence(memory_order_seq_cst);
+    saw_mine[round] = mine;
+    atomic_store(&done_round, round + 1);
+  }
+  return none;
+}
+
+/* `membarrier`: a fence for the other threads of the process, where they are. */
+static int barriers(void) {
+  const long wanted = GLOBAL | PRIVATE | REGISTER_PRIVATE;
+  long known = barrier(QUERY, 0);
+  printf("the commands there are: %s", (known & wanted) == wanted ? "global, private and its registration" : "fewer");
+  printf(", with flags: %s", named(barrier(QUERY, 1)));
+  printf(", one there is not: %s\n", named(barrier(1 << 20, 0)));
+  printf("private before it is registered for: %s", named(barrier(PRIVATE, 0)));
+  printf(", registered: %s", named(barrier(REGISTER_PRIVATE, 0)));
+  printf(", private: %s", named(barrier(PRIVATE, 0)));
+  printf(", global: %s\n", named(barrier(GLOBAL, 0)));
+  printf("for code, not registered for: %s", named(barrier(SYNC_CORE, 0)));
+  printf(", registered: %s", named(barrier(REGISTER_SYNC_CORE, 0)));
+  printf(", done: %s\n", named(barrier(SYNC_CORE, 0)));
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    printf("in a child: %s\n", named(barrier(PRIVATE, 0)));
+    fflush(stdout);
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+  pthread_t other;
+  pthread_create(&other, NULL, without_fence, NULL);
+  int neither = 0;
+  for (int round = 0; round < ROUNDS; round++) {
+    mine = theirs = 0;
+    atomic_store(&at_round, round + 1);
+    mine = 1;
+    barrier(PRIVATE, 0);
+    saw_theirs[round] = theirs;
+    while (atomic_load(&done_round) <= round) {
+    }
+    neither += !saw_mine[round] && !saw_theirs[round];
+  }
+  pthread_join(other, NULL);
+  printf("rounds in which neither thread saw the other: %d\n", neither);
+  return 0;
+}
+
+enum { PAGES = 8, PAGE_BYTES = 4096 };
+static int faults_fd;
+static char *watched;
+static char filler[PAGE_BYTES] __attribute__((aligned(4096)));
+/* What the thread that sees to the faults was told and did, for the first to say. */
+static struct { int page, writes, protected, thread; long done; } told[16];
+static atomic_int tells;
+static int fault_waits_for;
+static volatile sig_atomic_t came;
+
+static void on_came(int signal) {
+  (void)signal;
+  came = 1;
+}
+
+static long put_page(int page, char with, unsigned long mode) {
+  memset(filler, with, sizeof filler);
+  struct uffdio_copy copy = {.dst = (uintptr_t)watched + page * PAGE_BYTES, .src = (uintptr_t)filler, .len = PAGE_BYTES, .mode = mode};
+  long result = ioctl(faults_fd, UFFDIO_COPY, &copy);
+  return result < 0 ? copy.copy == -errno ? result : -2 : copy.copy;
+}
+
+static long put_zeros(int page) {
+  struct uffdio_zeropage zeros = {.range = {(uintptr_t)watched + page * PAGE_BYTES, PAGE_BYTES}};
+  return ioctl(faults_fd, UFFDIO_ZEROPAGE, &zeros) < 0 ? -1 : zeros.zeropage;
+}
+
+static long protect_pages(int page, int pages, int on) {
+  struct uffdio_writeprotect change = {{(uintptr_t)watched + page * PAGE_BYTES, pages * PAGE_BYTES}, on ? UFFDIO_WRITEPROTECT_MODE_WP : 0};
+  return ioctl(faults_fd, UFFDIO_WRITEPROTECT, &change);
+}
+
+static long watch(int page, int pages, unsigned long mode) {
+  struct uffdio_register asked = {.range = {(uintptr_t)watched + page * PAGE_BYTES, pages * PAGE_BYTES}, .mode = mode};
+  return ioctl(faults_fd, UFFDIO_REGISTER, &asked);
+}
+
+static int open_faults(unsigned long features) {
+  int fd = syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY);
+  struct uffdio_api api = {.api = UFFD_API, .features = features};
+  if (fd >= 0 && ioctl(fd, UFFDIO_API, &api) < 0) return -1;
+  return fd;
+}
+
+/* Sees to as many faults as it is given. */
+static void *see_to_faults(void *count) {
+  for (int left = *(int *)count; left > 0; left--) {
+    struct pollfd ready = {faults_fd, POLLIN, 0};
+    struct uffd_msg message;
+    poll(&ready, 1, -1);
+    if (read(faults_fd, &message, sizeof message) != sizeof message) break;
+    while (fault_waits_for && !came) usleep(1000);
+    int page = (message.arg.pagefault.address - (uintptr_t)watched) / PAGE_BYTES, next = atomic_load(&tells);
+    unsigned long long flags = message.arg.pagefault.flags;
+    told[next].page = message.event == UFFD_EVENT_PAGEFAULT ? page : -1;
+    told[next].writes = (flags & UFFD_PAGEFAULT_FLAG_WRITE) != 0;
+    told[next].protected = (flags & UFFD_PAGEFAULT_FLAG_WP) != 0;
+    atomic_store(&tells, next + 1);
+    told[next].done = told[next].protected ? protect_pages(page, 1, 0) : page % 2 ? put_zeros(page) : put_page(page, 'a' + page, 0);
+  }
+  return NULL;
+}
+
+static void tell(int which) {
+  printf("page %d, %s%s, put there: %ld", told[which].page, told[which].writes ? "written" : "read",
+         told[which].protected ? " where it is protected" : "", told[which].done);
+}
+
+static void *touch_last(void *none) {
+  watched[6 * PAGE_BYTES] += 1;
+  return none;
+}
+
+static sigjmp_buf no_page;
+static void on_no_page(int signal) { siglongjmp(no_page, signal); }
+
+/* Whether a load of a page ends in `SIGBUS`. */
+static const char *loads(int page) {
+  struct sigaction action = {.sa_handler = on_no_page}, old;
+  sigaction(SIGBUS, &action, &old);
+  const char *how = "SIGBUS";
+  if (sigsetjmp(no_page, 1) == 0) {
+    (void)*(volatile char *)(watched + page * PAGE_BYTES);
+    how = "ok";
+  }
+  sigaction(SIGBUS, &old, NULL);
+  return how;
+}
+
+/* `userfaultfd`: a thread puts the pages in place that another misses. */
+static int user_faults(void) {
+  int raw = syscall(SYS_userfaultfd, UFFD_USER_MODE_ONLY | O_CLOEXEC), pipe_ends[2];
+  watched = mmap(NULL, PAGES * PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  faults_fd = raw;
+  printf("a request before UFFDIO_API: %s", named(watch(0, 1, UFFDIO_REGISTER_MODE_MISSING)));
+  struct uffdio_api api = {.api = 1};
+  printf(", another version: %s", named(ioctl(raw, UFFDIO_API, &api)));
+  api = (struct uffdio_api){.api = UFFD_API};
+  printf(", this one: %s", named(ioctl(raw, UFFDIO_API, &api)));
+  printf(", again: %s", named(ioctl(raw, UFFDIO_API, &(struct uffdio_api){.api = UFFD_API})));
+  pipe(pipe_ends);
+  printf(", of another file: %s\n", named(ioctl(pipe_ends[0], UFFDIO_API, &api)));
+  close(raw);
+  faults_fd = open_faults(0);
+  printf("to watch with no mode: %s", named(watch(0, 4, 0)));
+  printf(", what is not mapped: %s", named(ioctl(faults_fd, UFFDIO_REGISTER, &(struct uffdio_register){.range = {PAGE_BYTES, PAGE_BYTES}, .mode = UFFDIO_REGISTER_MODE_MISSING})));
+  printf(", memory: %s", named(watch(0, 6, UFFDIO_REGISTER_MODE_MISSING)));
+  printf(", to put a page where none is watched: %s\n", named(put_page(7, 'x', 0)));
+  struct uffd_msg message;
+  printf("nothing is missing yet: %s\n", named(read(faults_fd, &message, sizeof message)));
+  int three = 3;
+  pthread_t sees;
+  pthread_create(&sees, NULL, see_to_faults, &three);
+  *(volatile char *)(watched + 2 * PAGE_BYTES + 1) = '!';
+  /* In this order, which the compiler is not to change. */
+  char zero = *(volatile char *)(watched + 3 * PAGE_BYTES);
+  char first = *(volatile char *)(watched + 4 * PAGE_BYTES);
+  pthread_join(sees, NULL);
+  for (int which = 0; which < 3; which++) tell(which), printf(which < 2 ? "; " : "\n");
+  printf("they hold %.3s, %d and %c\n", watched + 2 * PAGE_BYTES, zero, first);
+  printf("a page where one is: %s\n", named(put_page(2, 'x', 0)));
+  printf("before it is missed: %ld", put_page(0, 'z', UFFDIO_COPY_MODE_DONTWAKE));
+  printf(", it holds %c\n", watched[0]);
+  write(pipe_ends[1], "pipe", 4);
+  printf("a call that misses one: %s", named(read(pipe_ends[0], watched + PAGE_BYTES, 4)));
+  printf(", and one that does not: %s\n", named(read(pipe_ends[0], watched, 1) < 0 ? -1 : 0));
+  madvise(watched + 2 * PAGE_BYTES, PAGE_BYTES, MADV_DONTNEED);
+  int one = 1;
+  pthread_create(&sees, NULL, see_to_faults, &one);
+  first = *(volatile char *)(watched + 2 * PAGE_BYTES + 1);
+  pthread_join(sees, NULL);
+  printf("given back: "), tell(3), printf(", it holds %c\n", first);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    printf("in a child: %c, and where its parent misses a page %d\n", watched[2 * PAGE_BYTES], watched[PAGE_BYTES]);
+    fflush(stdout);
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+  /* A thread that waits for a page runs the handler of a signal. */
+  signal(SIGUSR1, on_came);
+  watch(6, 1, UFFDIO_REGISTER_MODE_MISSING);
+  fault_waits_for = 1;
+  pthread_t misses;
+  pthread_create(&misses, NULL, touch_last, NULL);
+  struct pollfd ready = {faults_fd, POLLIN, 0};
+  printf("one is missed: %d", poll(&ready, 1, -1));
+  pthread_kill(misses, SIGUSR1);
+  while (!came) usleep(1000);
+  printf(", a signal came first: %d", came);
+  pthread_create(&sees, NULL, see_to_faults, &one);
+  pthread_join(misses, NULL);
+  pthread_join(sees, NULL);
+  fault_waits_for = 0;
+  printf(", it holds %c\n", watched[6 * PAGE_BYTES]);
+  printf("to protect what is watched for no writes: %s", named(protect_pages(0, 1, 1)));
+  watch(0, 1, UFFDIO_REGISTER_MODE_WP);
+  printf(", and for them: %s", named(protect_pages(0, 1, 1)));
+  printf(", read: %c\n", watched[0]);
+  int before = atomic_load(&tells);
+  pthread_create(&sees, NULL, see_to_faults, &one);
+  *(volatile char *)(watched + 1) = 'w';
+  pthread_join(sees, NULL);
+  tell(before), printf(", it holds %.3s\n", watched);
+  close(faults_fd);
+  printf("closed: a page nobody put there holds %d\n", watched[PAGE_BYTES]);
+  faults_fd = open_faults(UFFD_FEATURE_SIGBUS);
+  madvise(watched, PAGES * PAGE_BYTES, MADV_DONTNEED);
+  watch(0, 4, UFFDIO_REGISTER_MODE_MISSING);
+  printf("with no one to wait for: %s", loads(0));
+  printf(", put there: %ld", put_page(0, 's', 0));
+  printf(", %s", loads(0));
+  struct uffdio_poison poison = {.range = {(uintptr_t)watched + PAGE_BYTES, PAGE_BYTES}};
+  printf(", poisoned: %s", named(ioctl(faults_fd, UFFDIO_POISON, &poison)));
+  printf(", %s\n", loads(1));
+  struct uffdio_range range = {(uintptr_t)watched, 4 * PAGE_BYTES};
+  printf("no longer watched: %s", named(ioctl(faults_fd, UFFDIO_UNREGISTER, &range)));
+  printf(", %s", loads(2));
+  printf(", it holds %d\n", watched[2 * PAGE_BYTES]);
+  return 0;
+}
+
 #endif
 
 int main(int argc, char **argv) {
@@ -4613,6 +4923,9 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "traps") == 0) return traps();
   if (strcmp(mode, "protect") == 0) return protect();
   if (strcmp(mode, "mapped") == 0) return mapped_files();
+  if (strcmp(mode, "seal") == 0) return seals();
+  if (strcmp(mode, "barrier") == 0) return barriers();
+  if (strcmp(mode, "userfault") == 0) return user_faults();
   if (strcmp(mode, "waits") == 0) return waits();
   if (strcmp(mode, "machine") == 0) return of_the_machine();
   if (strcmp(mode, "sigio") == 0) return signal_driven();

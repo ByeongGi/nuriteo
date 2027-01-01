@@ -382,7 +382,9 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 - init: pid 1은 커널이 가진 프로세스이고 프로그램이 아니다. 부모를 잃은 프로세스는 init의 자식이 되고, 그렇게 끝난 프로세스는 기다리는 이 없이 곧 사라진다. init은 시그널로 끝나지 않는다.
   - `prctl(PR_SET_CHILD_SUBREAPER)`를 부른 프로세스는 자손의 고아를 init 대신 물려받는다. 끝나는 프로세스의 조상 가운데 가장 가까운, 살아 있는 subreaper가 새 부모다. 이미 끝난 자식도 넘어가서 `SIGCHLD`가 가고 `wait4`로 거둔다. 설정은 `fork`로 물려지지 않고 `execve`를 넘어 남는다. tini 같은 컨테이너 init과 서비스 관리자가 쓰는 방식이다.
 - 쿼터(`quotactl`, `quotactl_fd`), NUMA(`mbind`, `get_mempolicy`, `set_mempolicy`, `migrate_pages`, `move_pages`) 호출은 `ENOSYS`이다. 그 기능 없이(`CONFIG_QUOTA`, `CONFIG_NUMA`) 빌드한 Linux가 내는 값이고, 프로그램은 이 값을 보고 기능 없이 간다.
-- `rseq`, `membarrier`: `ENOSYS`이다. 등록만 받는 `rseq`는 두지 않는다. `rseq`를 믿는 프로그램은 같은 CPU 번호를 받은 스레드가 동시에 돌지 않고 선점되면 커널이 임계 구간을 되돌린다고 여기는데, 스레드는 호스트의 워커여서 커널이 그 둘을 지킬 수 없다. `membarrier`도 다른 워커에 메모리 장벽을 강제할 방법이 없다. `ENOSYS`는 그 기능 없이 빌드한 Linux의 값이어서 glibc는 `rseq` 없이 가고 musl은 `membarrier` 대신 시그널로 스레드를 맞춘다.
+- `rseq`: `ENOSYS`이다. 등록만 받는 `rseq`는 두지 않는다. `rseq`를 믿는 프로그램은 같은 CPU 번호를 받은 스레드가 동시에 돌지 않고 선점되면 커널이 임계 구간을 되돌린다고 여기는데, 스레드는 호스트의 워커여서 커널이 그 둘을 지킬 수 없다. `ENOSYS`는 그 기능 없이 빌드한 Linux의 값이어서 glibc는 `rseq` 없이 간다.
+- `membarrier`: 다른 스레드가 모두 한 번씩 메모리 장벽을 지난 뒤에 돌아온다(`syscall/barrier.rs`, `address-space.md` 10.2).
+- `userfaultfd`, `mseal`, 보호 키: `address-space.md` 10절에 있다.
 - 프로세스에 온 시그널은 그것을 막지 않은 스레드가 받는다. 주 스레드가 막지 않았으면 주 스레드이고, 아니면 막지 않은 첫 스레드다(`task/control.rs`의 `picks`). 모두가 막았으면 프로세스에 남아 있다가 마스크를 푼 스레드나 `sigtimedwait`로 기다리는 스레드가 가져간다.
 - seccomp: 스레드가 자기 호출에 거는 제한이다(`task/seccomp.rs`, `syscall/seccomp.rs`). 모드와 필터는 커널이 스레드마다 간직하고, 스레드가 만드는 스레드와 프로세스가 물려받으며 `execve`를 넘어 남는다. 한번 건 것은 풀 수 없다.
   - 엄격 모드(`SECCOMP_SET_MODE_STRICT`, `prctl(PR_SET_SECCOMP, 1)`)는 `read`, `write`, `exit`, `rt_sigreturn`만 통과시키고 다른 호출을 한 스레드를 `SIGKILL`로 끝낸다.
