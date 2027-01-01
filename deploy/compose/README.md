@@ -217,6 +217,17 @@ Sites run arbitrary user HTML and JavaScript, so the sites domain must be a sepa
 
 Deployment files live in the same bucket as Project content, under `site-deployments/<deployment id>/`, and count against the owning Workspace's storage quota. Limits per deployment: 2,000 files, 10 MiB per file, 100 MiB in total; 30 deployments kept per Project. Deleted deployments' objects are removed the next time anyone creates or deletes a deployment.
 
+## Network gateway
+
+Programs in the Studio's virtual kernel (`curl`, `git`, `pip`, `apk`) can reach servers outside the browser through Core. It is off until `compose.network-gateway.yaml` is added, and then reaches only what `NURITEO_NETWORK_GATEWAY_ALLOW` names:
+
+```sh
+NURITEO_NETWORK_GATEWAY_ALLOW="github.com:443, pypi.org:443, files.pythonhosted.org:443"
+docker compose -f compose.yaml -f compose.network-gateway.yaml up --detach
+```
+
+Users with the write role on a project then open connections from this server's network position. Private, loopback, link-local and cloud metadata addresses stay closed unless a rule names their CIDR block. Keep a firewall in front of anything Core must not reach. Rules, limits, logs and the threat model are in [`docs/design/network.md`](../../docs/design/network.md).
+
 ## Startup lifecycle
 
 `compose up` enforces this order:

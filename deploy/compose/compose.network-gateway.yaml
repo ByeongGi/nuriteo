@@ -1,0 +1,12 @@
+# Turns on the network gateway: programs in the Studio's virtual kernel reach servers outside the
+# browser, through Core, as far as the rules below allow. Off unless this file is added:
+#   docker compose -f compose.yaml -f compose.network-gateway.yaml up --detach
+# Read docs/design/network.md, sections 5, 8 and 9, before allowing anything broad.
+services:
+  core:
+    environment:
+      NURITEO_NETWORK_GATEWAY_ENABLED: "true"
+      NURITEO_NETWORK_GATEWAY_ALLOW: ${NURITEO_NETWORK_GATEWAY_ALLOW:?set NURITEO_NETWORK_GATEWAY_ALLOW}
+  web:
+    environment:
+      NURITEO_NETWORK_GATEWAY_ENABLED: "true"

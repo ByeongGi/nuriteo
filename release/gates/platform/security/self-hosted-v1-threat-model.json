@@ -11,7 +11,21 @@
     { "id": "server-integrations", "untrusted": "remote OIDC, Git, Registry, SMTP and update endpoints", "trusted": "server adapters", "controls": ["registered endpoint only", "TLS validation", "SSRF and redirect checks", "credential host binding", "no fallback"] },
     { "id": "server-data", "untrusted": "network and storage failure", "trusted": "PostgreSQL and S3-compatible stores", "controls": ["TLS", "scoped credentials", "transactional metadata", "content digests", "isolated restore"] },
     { "id": "operator-plane", "untrusted": "administrator browser and deployment inputs", "trusted": "privileged operations", "controls": ["recent reauthentication", "optional MFA", "audit events", "maintenance and destructive acknowledgements"] },
-    { "id": "release-installation", "untrusted": "registry, mirror and downloaded bundle", "trusted": "running release", "controls": ["immutable digest", "checksum", "SBOM", "provenance", "signature", "offline verification"] }
+    { "id": "release-installation", "untrusted": "registry, mirror and downloaded bundle", "trusted": "running release", "controls": ["immutable digest", "checksum", "SBOM", "provenance", "signature", "offline verification"] },
+    {
+      "id": "network-gateway",
+      "untrusted": "guest programs in the browser kernel and the page that relays them",
+      "trusted": "Core's outbound network position",
+      "controls": [
+        "off by default",
+        "live Session, exact Origin and write role, rechecked",
+        "operator allow and deny rules",
+        "non-public addresses closed without a CIDR rule",
+        "checked address is the connected address",
+        "per-user connection, rate, byte and idle limits",
+        "session audit events"
+      ]
+    }
   ],
   "threats": [
     { "id": "TM-01", "category": "spoofing", "scenario": "forged preview client reads an application session", "severity": "critical", "status": "mitigated", "controls": ["separate preview origin", "session-bound preview relay"], "evidence": ["packages/preview/src/session.ts", "tests/system/browser/isolation.test.ts"] },
@@ -25,7 +39,28 @@
     { "id": "TM-09", "category": "tampering", "scenario": "concurrent save or stale upload overwrites the active project version", "severity": "high", "status": "mitigated", "controls": ["save session fencing", "part receipts", "content digest", "transactional completion"], "evidence": ["crates/nuriteo-server/src/save/service.rs", "crates/nuriteo-server/tests/save_cleanup.rs"] },
     { "id": "TM-10", "category": "information-disclosure", "scenario": "metrics, traces or support bundles contain PII, source code or credentials", "severity": "high", "status": "release-gated", "controls": ["allowlisted fields", "bounded labels", "subscriber redaction", "support bundle redaction"], "evidence": ["crates/nuriteo-server/src/observability/mod.rs", "packages/browser-host/src/observability/support-bundle.ts"] },
     { "id": "TM-11", "category": "elevation-of-privilege", "scenario": "container escape through root user, writable root filesystem or ambient capabilities", "severity": "critical", "status": "release-gated", "controls": ["non-root UID", "read-only filesystem", "drop ALL capabilities", "default-deny network policy"], "evidence": ["deploy/compose/compose.yaml", "deploy/charts/nuriteo/templates/networkpolicy.yaml"] },
-    { "id": "TM-12", "category": "availability", "scenario": "failed migration or upgrade leaves the previous release unavailable without bounded rollback", "severity": "high", "status": "mitigated", "controls": ["preflight", "forward-only migration guard", "maintenance mode", "application rollback"], "evidence": ["release/gates/self-hosted-upgrade-compatibility-v1.json", "deploy/charts/nuriteo/templates/preflight-job.yaml"] }
+    { "id": "TM-12", "category": "availability", "scenario": "failed migration or upgrade leaves the previous release unavailable without bounded rollback", "severity": "high", "status": "mitigated", "controls": ["preflight", "forward-only migration guard", "maintenance mode", "application rollback"], "evidence": ["release/gates/self-hosted-upgrade-compatibility-v1.json", "deploy/charts/nuriteo/templates/preflight-job.yaml"] },
+    {
+      "id": "TM-13",
+      "category": "server-side-request-forgery",
+      "scenario": "a guest program uses the network gateway to reach internal services or cloud metadata, or as an open proxy",
+      "severity": "high",
+      "status": "mitigated",
+      "controls": [
+        "disabled by default and refused without an allow rule",
+        "resolved-address check with no second resolution",
+        "private, link-local, loopback and own addresses refused",
+        "write role and Origin check",
+        "per-user limits and audit events"
+      ],
+      "evidence": [
+        "crates/nuriteo-server/src/network_gateway/policy.rs",
+        "crates/nuriteo-server/src/network_gateway/tests.rs",
+        "crates/nuriteo-server/tests/project_realtime_ws.rs",
+        "tests/fixtures/network-gateway/policy.json",
+        "docs/design/network.md"
+      ]
+    }
   ],
   "review": {
     "ownerRole": "self-hosted release owner",

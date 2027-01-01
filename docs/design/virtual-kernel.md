@@ -302,7 +302,7 @@ bind 마운트(`MS_BIND`)는 저장소가 있는 파일 시스템의 디렉터�
 ### 6.6 소켓
 
 - **커널 안의 연결.** `AF_UNIX`, 그리고 루프백(`127.0.0.0/8`, `::1`)의 `AF_INET`과 `AF_INET6`을 커널 안에서 처리한다. 스트림과 데이터그램(UDP)이 있다. 게스트는 루프백, 와일드카드, Unix 주소에만 묶을 수 있다. 버퍼 크기와 `SO_RCVBUF`의 두 배 규칙은 Linux 기본값(212992)을 따른다.
-- **커널 밖으로의 연결.** 루프백이 아닌 주소로의 `connect`는 `Host::net_connect`로 가고, 커널 호스트의 중계가 받는다(9.1절). 중계가 없으면 `ENETUNREACH`다. 바이트는 당겨 가는 방식이다. 게스트가 보낸 바이트가 빈 중계 버퍼에 들어오면 커널이 `net_send_ready`를 부르고 호스트가 `Kernel::net_take`로 가져간다. 중계 버퍼(`RELAY_BUFFER`, 256 KiB)가 차면 게스트의 쓰기가 기다린다. 받은 바이트는 `Kernel::net_give`로 넣는다. 커널은 게스트의 수신 버퍼에 들어가는 만큼만 받고, 호스트는 나머지를 `net_recv_ready` 뒤에 다시 낸다.
+- **커널 밖으로의 연결.** 루프백이 아닌 주소로의 `connect`는 `Host::net_connect`로 가고, 커널 호스트의 중계가 받는다(9.1절). 중계가 없으면 `ENETUNREACH`다. 바깥 주소로 보낸 데이터그램은 `Host::net_datagram`으로 나가고 답은 `Kernel::net_datagram`으로 들어온다. 네트워크 게이트웨이가 있을 때만 길이 있다([네트워크 설계](network.md)). 바이트는 당겨 가는 방식이다. 게스트가 보낸 바이트가 빈 중계 버퍼에 들어오면 커널이 `net_send_ready`를 부르고 호스트가 `Kernel::net_take`로 가져간다. 중계 버퍼(`RELAY_BUFFER`, 256 KiB)가 차면 게스트의 쓰기가 기다린다. 받은 바이트는 `Kernel::net_give`로 넣는다. 커널은 게스트의 수신 버퍼에 들어가는 만큼만 받고, 호스트는 나머지를 `net_recv_ready` 뒤에 다시 낸다.
 - **바깥에서 안으로의 연결.** 커널 워커는 `Kernel::net_accept(dest, peer)`로 게스트 리스너에 연결을 만든다. 커널이 `dest`에 맞는 리스너를 Linux의 바인딩 규칙대로 고른다. 와일드카드(`0.0.0.0`, `::`)에도 묶이고, `IPV6_V6ONLY`가 없는 `::`는 IPv4 목적지도 받는다. 리스너가 없으면 `ECONNREFUSED`, 백로그가 차면 `EAGAIN`이다. 미리보기가 이 길을 쓴다(9.2절).
 - **인터페이스.** 네트워크 인터페이스는 둘이고 바뀌지 않는다(`socket/netif.rs`). `lo`는 커널 안의 루프백이고(`127.0.0.1/8`, `::1/128`), `eth0`은 호스트의 중계를 대신한다. 그 주소 `10.0.2.15/24`와 `fd00::15/64`는 중계된 연결이 자기 주소로 알리는 값이다. 프로그램이 묻는 길은 둘이다. `AF_NETLINK`의 `NETLINK_ROUTE` 소켓은 `getifaddrs`와 `ip addr`가 보내는 링크 덤프(`RTM_GETLINK`)와 주소 덤프(`RTM_GETADDR`), 번호로 묻는 링크 하나에 답하고, 나머지 요청(라우팅 표, 설정 변경)에는 `EOPNOTSUPP`를 담은 `NLMSG_ERROR`로 답한다. 소켓의 포트 번호는 프로세스 id이고, 그룹에 가입해도 소식은 오지 않는다. 소켓의 `ioctl`은 `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFNETMASK`, `SIOCGIFBRDADDR`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFNAME`, `SIOCGIFTXQLEN`에 답한다. `/proc/net/dev`도 같은 둘을 보인다.
 - **포트 사건.** `listen`과 닫힘은 호스트에 `port_event`로 알려진다. 사건은 묶인 주소를 그대로 알린다. Vite는 `localhost`에 묶고 Node는 이를 `::1`로 풀 수 있으므로, 연결하는 쪽은 `127.0.0.1`을 가정하지 않고 커널이 아는 주소를 쓴다.
@@ -344,7 +344,7 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 | `uname` | `Linux`, `nuriteo`, `6.12.0-nuriteo`, `wasm32` |
 | 사용자 | 프로세스는 uid와 gid 1000, 보조 그룹 `[1000]`, umask 022로 시작한다. `/etc/passwd`의 홈은 `/home/user`. 호스트가 root로 시작한 프로세스만 uid 0이다(아래) |
 | `RLIMIT_NOFILE` | 1024(소프트), 4096(하드) |
-| `/etc/resolv.conf` | `nameserver 127.0.0.1` |
+| `/etc/resolv.conf` | `nameserver 127.0.0.1`. 네트워크 게이트웨이가 있으면 부팅할 때 `10.0.2.3`으로 바꾼다 |
 | 시간대 | UTC |
 
 **사용자와 root.** 프로세스는 실제, 유효, 저장 uid와 gid, 그리고 보조 그룹을 가진다. 권한 검사와 새 파일의 소유자는 유효 id를 따르고, `getuid`와 시그널의 `si_uid`, `access`는 실제 id를 따른다. `setuid`, `setgid`, `setreuid`, `setregid`, `setresuid`, `setresgid`, `getresuid`, `getresgid`, `setgroups`가 Linux `kernel/sys.c`의 규칙대로 동작한다(`syscall/cred.rs`). uid 0은 권한 비트와 소유권에 막히지 않는다. 읽고 쓰기는 항상 되고, 실행은 실행 비트가 하나라도 있어야 된다. 남의 파일을 `chown`, `chmod`하고, 스티키 디렉터리에서 남의 파일을 지우고, 어느 프로세스에나 시그널을 보낸다.
@@ -812,6 +812,8 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고, `vite build`가 호스�
 
 루프백과 Unix 소켓은 커널 안에서 끝난다(6.6절). 루프백 주소는 반드시 커널 소켓으로 간다. 커널 밖으로 나가는 연결은 커널 워커의 중계(`packages/browser-host/src/net/fetch-relay.ts`의 `FetchRelay`)가 받는다. 브라우저는 임의의 TCP 연결을 열 수 없으므로, 중계는 HTTP/1.1 요청을 읽어 요청마다 `fetch`를 부른다.
 
+운영자가 네트워크 게이트웨이를 켜면 진짜 주소로의 TCP와 UDP는 `GatewayRelay`가 받아 Core로 보낸다. 합성 주소(아래)로의 연결은 그대로 `FetchRelay`로 간다. 게이트웨이는 기본으로 꺼져 있다. 구조, 정책, 위협 모델은 [네트워크 설계](network.md)에 있다.
+
 **바깥 HTTP가 `fetch` 대체가 아니라 바이트 다리인 이유.** npm은 요청마다 `tls.connect`로 실제 TLS 소켓을 연다. 그래서 Node의 `https`를 `fetch`로 바꾸는 방식은 npm을 덮지 못한다. 게스트가 보는 것은 소켓이고, 그 소켓의 바이트가 커널 워커에서 `fetch`가 된다. 이 방식은 P7 실험으로 확인했다. 실제 npm 11이 `vite@8`과 React를 중계 서버 없이 설치했고, 모든 요청을 Chrome의 `fetch`가 했으며, 결과 `node_modules`와 `package-lock.json`이 일반 설치와 바이트 단위로 같았다(프로젝트 9개 비교).
 
 **요청과 응답.**
@@ -989,6 +991,7 @@ Node 계층은 샌드박스가 아니다. 게스트 워커가 앱과 같은 출�
 | `NURITEO_RUNTIME_SIGNING_KEY_FILE` | 런타임 이름표의 서명 키 파일(32바이트 base64url, 43자). 운영에서는 필수이고 미리보기 키와 같으면 거절한다 |
 | `NURITEO_RUNTIME_WILDCARD_READY` | `true`여야 운영에서 켜진다. 와일드카드 DNS와 인증서를 준비했다는 표시다 |
 | `NURITEO_PREVIEW_BASE_DOMAIN`, `NURITEO_PREVIEW_SIGNING_KEY_FILE` | 미리보기 출처와 그 서명 키 |
+| `NURITEO_NETWORK_GATEWAY_ENABLED` | `true`면 커널이 Core의 네트워크 게이트웨이를 쓴다. Core에도 같은 값과 허용 규칙을 준다([네트워크 설계](network.md) 8절) |
 
 - **시작할 때 검사한다.** 스위치가 켜진 운영 배포(루프백이 아닌 앱)에서 런타임 도메인이 없거나, 10.2절의 사이트 규칙에 걸리거나, 레이블이 둘 미만이거나, https와 와일드카드 준비 표시가 없거나, 런타임 키가 없거나 미리보기 키와 같으면 Next 서버가 상태 1로 끝난다(`apps/web/src/instrumentation.ts`, `apps/web/src/runtime/kernel/runtime-config.ts`). 다른 키로 조용히 대신하지 않는다. 루프백 개발에서 런타임 도메인이 없으면 경고만 내고 커널 없이 돈다.
 - **시작 뒤에 설정이 어긋나면** Studio 페이지는 이름을 만들지 않고 오류 화면을 보이며, 미들웨어는 런타임 도메인의 호스트와 커널 미리보기에 503을 준다. 런타임 호스트가 앱으로 넘어가지 않는다.
@@ -1020,7 +1023,7 @@ Node 계층은 샌드박스가 아니다. 게스트 워커가 앱과 같은 출�
 | 자원 | 게스트가 닿는가 |
 |---|---|
 | 자기 프로젝트 파일 | 읽고 쓴다. 동기화로 편집기와 다음 저장에 실린다 |
-| 바깥 네트워크 | 중계의 정책이 허락하는 요청만(9.1절). 프로세스 워커의 CSP가 직접 연결(`connect-src 'none'`)을 막는다 |
+| 바깥 네트워크 | 중계의 정책이 허락하는 요청만(9.1절). 네트워크 게이트웨이를 켜면 운영자의 규칙이 여는 주소까지([네트워크 설계](network.md) 9절). 프로세스 워커의 CSP가 직접 연결(`connect-src 'none'`)을 막는다 |
 | 앱의 세션 쿠키와 API | 닿지 않는다. 다른 사이트라 쿠키가 실리지 않고, CORP와 CORS가 응답을 막는다. 런타임 프레임 문서의 `connect-src 'self'`가 요청 자체를 막는다 |
 | 앱의 localStorage, IndexedDB, OPFS, Cache Storage | 닿지 않는다. 다른 출처이고 다른 저장소 분할이다 |
 | 다른 프로젝트의 파일 | 닿지 않는다. 다른 런타임 출처의 저장소다 |

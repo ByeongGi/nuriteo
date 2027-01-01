@@ -60,6 +60,7 @@
     "test:kernel-wasm-browser": "node --experimental-strip-types test/runtime/kernel-wasm-browser.test.ts",
     "bench:kernel-terminal": "node --experimental-strip-types test/runtime/kernel-terminal-bench.ts",
     "test:kernel-explorer-browser": "node --experimental-strip-types test/runtime/kernel-explorer-browser.test.ts",
+    "test:kernel-network-browser": "node --experimental-strip-types test/runtime/kernel-network-browser.test.ts",
     "test:kernel-problems-browser": "node --experimental-strip-types test/runtime/kernel-problems-browser.test.ts",
     "test:kernel-sandbox-browser": "node --experimental-strip-types test/runtime/kernel-sandbox-browser.test.ts",
     "test:kernel-preview-browser": "node --experimental-strip-types test/runtime/kernel-preview-browser.test.ts",
