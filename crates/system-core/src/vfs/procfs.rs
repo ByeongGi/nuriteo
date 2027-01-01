@@ -317,6 +317,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ),
     ("/proc/sys/vm", None),
     ("/proc/sys/vm/drop_caches", Some(FixedFile::DropCaches)),
+    (
+        "/proc/sys/vm/unprivileged_userfaultfd",
+        Some(FixedFile::Settings(&[Setting::UnprivilegedUserfaultfd])),
+    ),
     ("/proc/sysvipc", None),
     ("/proc/sysvipc/msg", Some(FixedFile::SysvIpc(SysvIpc::Msg))),
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),

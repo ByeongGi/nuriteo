@@ -109,7 +109,9 @@ impl Cx<'_> {
             FileKind::Device(_, Device::Loop(number)) => {
                 return self.loop_read(*number, offset, buf);
             }
-            FileKind::Device(_, Device::LoopControl) => return Err(Errno::EINVAL),
+            FileKind::Device(_, Device::LoopControl | Device::Userfaultfd) => {
+                return Err(Errno::EINVAL);
+            }
             FileKind::Directory(_) => return Err(Errno::EISDIR),
             FileKind::Path(_) => return Err(Errno::EBADF),
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
@@ -120,6 +122,7 @@ impl Cx<'_> {
             | FileKind::EventFd(_)
             | FileKind::Mqueue(_)
             | FileKind::TimerFd(_)
+            | FileKind::UserFault(_)
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
@@ -209,7 +212,9 @@ impl Cx<'_> {
             FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),
             // A loop device shows its file and writes nothing to it.
             FileKind::Device(_, Device::Loop(_)) => return Err(Errno::EPERM),
-            FileKind::Device(_, Device::LoopControl) => return Err(Errno::EINVAL),
+            FileKind::Device(_, Device::LoopControl | Device::Userfaultfd) => {
+                return Err(Errno::EINVAL);
+            }
             FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
@@ -224,6 +229,7 @@ impl Cx<'_> {
             | FileKind::EventFd(_)
             | FileKind::Mqueue(_)
             | FileKind::TimerFd(_)
+            | FileKind::UserFault(_)
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
@@ -282,6 +288,7 @@ impl Cx<'_> {
                 | FileKind::Perf(_)
                 | FileKind::Ring(_)
                 | FileKind::TimerFd(_)
+                | FileKind::UserFault(_)
                 | FileKind::SignalFd(_)
                 | FileKind::PidFd(_)
         ) {
@@ -298,7 +305,10 @@ impl Cx<'_> {
             (FileKind::Device(_, Device::Loop(number)), Whence::End) => {
                 self.loop_size(*number).cast_signed().checked_add(offset)
             }
-            (FileKind::Device(_, Device::Loop(_) | Device::LoopControl), _) => {
+            (
+                FileKind::Device(_, Device::Loop(_) | Device::LoopControl | Device::Userfaultfd),
+                _,
+            ) => {
                 return Err(Errno::EINVAL);
             }
             (FileKind::Directory(_) | FileKind::Proc(..), _) => return Err(Errno::EINVAL),
@@ -321,6 +331,7 @@ impl Cx<'_> {
                 | FileKind::EventFd(_)
                 | FileKind::Mqueue(_)
                 | FileKind::TimerFd(_)
+                | FileKind::UserFault(_)
                 | FileKind::SignalFd(_)
                 | FileKind::PidFd(_)
                 | FileKind::Inotify(_)
@@ -414,6 +425,11 @@ impl Cx<'_> {
                     return Err(Errno::EINVAL);
                 };
                 out.copy_from_slice(&self.uid_out(user.owner()).to_le_bytes());
+            }
+            IoctlRequest::UserfaultfdIocNew(flags)
+                if matches!(file.kind, FileKind::Device(_, Device::Userfaultfd)) =>
+            {
+                return self.new_userfault(i32::try_from(flags).map_err(|_| Errno::EINVAL)?);
             }
             IoctlRequest::LoopCtlGetFree
                 if matches!(file.kind, FileKind::Device(_, Device::LoopControl)) =>
@@ -542,6 +558,7 @@ impl Cx<'_> {
             | IoctlRequest::Tiocsctty(_)
             | IoctlRequest::Tiocnotty
             | IoctlRequest::Tiocgptpeer(_)
+            | IoctlRequest::UserfaultfdIocNew(_)
             | IoctlRequest::Tcflsh(_)
             | IoctlRequest::Tcsbrk(_)
             | IoctlRequest::Tcxonc(_) => {
@@ -640,6 +657,7 @@ impl Cx<'_> {
             | FileKind::EventFd(_)
             | FileKind::Mqueue(_)
             | FileKind::TimerFd(_)
+            | FileKind::UserFault(_)
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
@@ -704,4 +722,5 @@ fn set_flag(file: &Rc<OpenFile>, flag: u32, on: bool) {
     let bits = file.flags.get().bits();
     let bits = if on { bits | flag } else { bits & !flag };
     file.flags.set(OpenFlags::from_bits(bits));
+    file.told_flags();
 }

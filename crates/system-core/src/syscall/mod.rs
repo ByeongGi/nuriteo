@@ -2,6 +2,7 @@
 
 pub(crate) mod aio;
 pub(crate) mod arena;
+mod barrier;
 mod bpf;
 mod cgroup;
 mod clock;
@@ -44,6 +45,7 @@ mod time;
 mod timer;
 mod tty;
 mod uring;
+mod userfault;
 mod xattr;
 
 use std::cell::Cell;
@@ -140,6 +142,9 @@ pub(crate) fn dispatch(
         Syscall::NuriteoUringTake(a) => cx.uring_take(a.fd, a.ring_addr, a.want, a.out, a.timeout),
         Syscall::NuriteoSharedMap(a) => cx.shared_map(a),
         Syscall::NuriteoSharedRefill(a) => cx.shared_refill(a.page),
+        Syscall::Membarrier(a) => cx.membarrier(&a),
+        Syscall::NuriteoBarrier => cx.own_barrier(),
+        Syscall::NuriteoUserfaultWait(a) => cx.userfault_wait(&a),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
@@ -556,6 +561,8 @@ impl Cx<'_> {
             Syscall::OpenByHandleAt(a) => cx.open_by_handle_at(a.mount_fd, a.handle, a.flags),
             Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
             Syscall::NuriteoAsleep(a) => cx.asleep(a.asleep != 0),
+            Syscall::Userfaultfd(a) => cx.userfaultfd(a.flags),
+            Syscall::NuriteoUserfault(a) => cx.userfault(&a),
             Syscall::NuriteoTask(a) => cx.task_lives(a.task),
             Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
             Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),
@@ -594,6 +601,9 @@ impl Cx<'_> {
             | Syscall::NuriteoUringTake(_)
             | Syscall::NuriteoSharedMap(_)
             | Syscall::NuriteoSharedRefill(_)
+            | Syscall::Membarrier(_)
+            | Syscall::NuriteoBarrier
+            | Syscall::NuriteoUserfaultWait(_)
             | Syscall::Tee(_)
             | Syscall::MqTimedsend(_)
             | Syscall::MqTimedreceive(_)

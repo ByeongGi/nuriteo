@@ -10,8 +10,10 @@ import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/s
 import type { Sys } from "../../../protocol/src/sys/index.ts";
 import type { ElfHost } from "./host.ts";
 import { CPU_STATE } from "./machine.ts";
-import { KIND } from "./rights.ts";
+import { GUARD, KIND } from "./rights.ts";
+import type { Rights } from "./rights.ts";
 import { PAGE } from "./space.ts";
+import { inWindow, WINDOW } from "./window.ts";
 
 const { open: O, signal: SIG } = SYSCALL_FLAGS;
 
@@ -48,7 +50,7 @@ function writeAll(sys: Sys, fd: number, bytes: Uint8Array): void {
 }
 
 /** The runs of pages in `[start, end)` that hold anything but zeros. */
-function* dirty(memory: Uint8Array, start: number, end: number): Generator<[number, number]> {
+export function* dirty(memory: Uint8Array, start: number, end: number): Generator<[number, number]> {
   const words = new Uint32Array(memory.buffer, memory.byteOffset + start, (end - start) / 4);
   let run = -1;
   for (let page = 0; page * WORDS_PER_PAGE < words.length; page += 1) {
@@ -94,9 +96,24 @@ const RESERVED = 1;
 const HIDDEN = 2;
 /** It is of the memory processes share, and counted from its start. */
 const SHARED = 4;
+/** Not memory but guards of it (elf/rights.ts), which are where the kind would be: of its own or of shared memory. */
+const GUARDS = HIDDEN | SHARED;
+const SHARED_GUARDS = GUARDS | RESERVED;
+const FLAGS = SHARED_GUARDS;
+/** A child's memory is watched by no userfaultfd, and so waits for none. */
+const INHERITED = GUARD.sealed | GUARD.poisoned;
 /** And from this bit on the kind of its pages. */
 const KIND_SHIFT = 3;
 const MARKS = PAGE - 1;
+
+/** The pages of a table that have guards a child is to have too. */
+function guardsOf(rights: Rights, flags: number): readonly (readonly [number, number, number])[] {
+  if (!rights.guarded) return [];
+  return rights
+    .guardRuns(1, rights.pages)
+    .filter(([, , guards]) => (guards & INHERITED) !== 0)
+    .map(([from, to, guards]) => [from * PAGE, to * PAGE, ((guards & INHERITED) << KIND_SHIFT) | flags]);
+}
 
 /**
  * `clone` without shared memory: starts a child that is a copy of this process and returns its
@@ -129,7 +146,9 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
   const records = [
     ...ranges.map(([start, end, reserved, kind]) => [start, end, (kind << KIND_SHIFT) | (reserved ? RESERVED : 0)]),
     ...host.window.kinds.map(([start, end, kind]) => [start, end, (kind << KIND_SHIFT) | SHARED]),
-    ...space.hiddenWithin(0, machine.limit).map(([start, end]) => [start, end, HIDDEN])
+    ...space.hiddenWithin(0, machine.limit).map(([start, end]) => [start, end, HIDDEN]),
+    ...guardsOf(machine.rights, GUARDS),
+    ...guardsOf(machine.windowRights, SHARED_GUARDS)
   ] as const;
   const head = new Uint8Array(HEADER + records.length * 8);
   const fields = new DataView(head.buffer);
@@ -238,9 +257,15 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   machine.state.set(head.subarray(16 + FIELDS * 8, HEADER));
   const ranges = new DataView(take(count * 8).buffer);
   const kinds: (readonly [start: number, end: number, kind: number])[] = [];
+  const guarded: (readonly [start: number, end: number, guards: number])[] = [];
   for (let index = 0; index < count; index += 1) {
     const [marked, end] = [ranges.getUint32(index * 8, true), ranges.getUint32(index * 8 + 4, true)];
     const [start, kind] = [(marked & ~MARKS) >>> 0, (marked & MARKS) >> KIND_SHIFT];
+    const flag = marked & FLAGS;
+    if (flag === GUARDS || flag === SHARED_GUARDS) {
+      guarded.push([flag === GUARDS ? start : WINDOW + start, end - start, kind]);
+      continue;
+    }
     if ((marked & HIDDEN) !== 0) {
       space.hide(start, end - start, true);
       continue;
@@ -262,6 +287,7 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   }
   // The child may do with the pages what its parent may, now that they are filled.
   for (const [start, end, kind] of kinds) space.assign(start, end, kind);
+  for (const [at, length, guards] of guarded) (inWindow(at) ? host.window : space).guard(at, length, guards, true);
   // And the table of the files mapped, which came with the memory.
   if (number(15) !== 0) space.adoptFileTable(number(15));
   if (number(16) !== 0) space.noteFilesLost();
