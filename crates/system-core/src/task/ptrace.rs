@@ -138,10 +138,19 @@ pub(crate) struct Mail {
     done: usize,
 }
 
+/// Which pages a request for memory gets at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// All that are mapped, as a tracer that plants a breakpoint must.
+    Mapped,
+    /// Those the process itself may read, or write.
+    Allowed,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum MailWork {
-    Read(usize),
-    Write(Vec<u8>),
+    Read(usize, Reach),
+    Write(Vec<u8>, Reach),
     /// The lines of its `/proc/<pid>/maps`, or of `smaps` at address 1.
     Maps,
 }
@@ -150,8 +159,8 @@ impl Mail {
     /// The piece of a write its runner is at.
     fn piece(&self) -> &[u8] {
         match &self.work {
-            MailWork::Write(data) => &data[self.done..data.len().min(self.done + WRITE_MAX)],
-            MailWork::Read(_) | MailWork::Maps => &[],
+            MailWork::Write(data, _) => &data[self.done..data.len().min(self.done + WRITE_MAX)],
+            MailWork::Read(..) | MailWork::Maps => &[],
         }
     }
 }
@@ -221,10 +230,12 @@ pub(crate) enum Next {
     Read {
         addr: u64,
         len: usize,
+        reach: Reach,
     },
     Write {
         addr: u64,
         data: Vec<u8>,
+        reach: Reach,
     },
     /// Write the core of the process.
     Dump,
@@ -457,7 +468,7 @@ impl Sys<'_> {
             return;
         };
         let mut data = data;
-        if let MailWork::Write(all) = &mail.work {
+        if let MailWork::Write(all, _) = &mail.work {
             let whole = data.len() == mail.piece().len();
             mail.done += data.len();
             if whole && mail.done < all.len() {
@@ -528,10 +539,15 @@ impl Sys<'_> {
                 mail.sent = true;
                 let addr = mail.addr;
                 return match &mail.work {
-                    MailWork::Read(len) => Next::Read { addr, len: *len },
-                    MailWork::Write(_) => Next::Write {
+                    MailWork::Read(len, reach) => Next::Read {
+                        addr,
+                        len: *len,
+                        reach: *reach,
+                    },
+                    MailWork::Write(_, reach) => Next::Write {
                         addr: addr.wrapping_add(mail.done as u64),
                         data: mail.piece().to_vec(),
+                        reach: *reach,
                     },
                     MailWork::Maps => Next::Maps { kind: addr },
                 };

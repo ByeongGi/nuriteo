@@ -28,10 +28,10 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
-import { filesOf, forgetFiles, noteFile, pathOf, protectFiles } from "./files.ts";
-import { guard, guarded, prepareGuard } from "./guard.ts";
+import { changedFiles, filesOf, forgetFiles, noteFile, pathOf } from "./files.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
-import { mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
+import { KIND, PROT, RIGHT } from "./rights.ts";
+import { fileBehind, mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
 import {
   cutShort,
   OWN_DETAILS,
@@ -159,17 +159,18 @@ const F_SETLKW = 7;
 const F_OFD_GETLK = 36;
 const F_OFD_SETLKW = 38;
 const FLOCK_SIZE = 32;
-const PROT_WRITE = 2;
-/** `PROT_READ | PROT_WRITE | PROT_EXEC`: a page with none of them is `PROT_NONE`. */
-const PROT_ACCESS = 7;
+/** Taken and without effect on riscv64: memory for atomic operations. */
+const PROT_SEM = 8;
+/** `mprotect` from the start of the mapping that grows down, or to the end of one that grows up. */
+const PROT_GROWSDOWN = 0x0100_0000;
+const PROT_GROWSUP = 0x0200_0000;
 const MAP_SHARED = 0x01;
 const MAP_FIXED = 0x10;
 const MAP_ANONYMOUS = 0x20;
+const MAP_GROWSDOWN = 0x100;
 const MAP_FIXED_NOREPLACE = 0x10_0000;
 const MREMAP_MAYMOVE = 1;
-const MADV_DONTNEED = 4;
-const MADV_DONTDUMP = 16;
-const MADV_DODUMP = 17;
+const MADV = { DONTNEED: 4, FREE: 8, REMOVE: 9, DONTDUMP: 16, DODUMP: 17, WIPEONFORK: 18, KEEPONFORK: 19 } as const;
 const FUTEX_CMD = 0x7f;
 const FUTEX_WAIT = 0;
 const FUTEX_WAKE = 1;
@@ -214,6 +215,14 @@ const SECCOMP_DATA = 64;
 const AUDIT_ARCH_RISCV64 = 0xc000_00f3;
 /** What `#screen` answers for a call that is not made and whose registers stay as they are. */
 const TRAPPED = Symbol("trapped");
+/** `si_code`: of an address with nothing mapped and of a page that may not be used so, of an address that is no multiple and of one past the end of a file, and of a signal the kernel sends for a reason of its own. */
+const SEGV_MAPERR = 1;
+const SEGV_ACCERR = 2;
+const BUS_ADRALN = 1;
+const BUS_ADRERR = 2;
+const SI_KERNEL = 0x80;
+/** The major opcode of `lr`, `sc` and the `amo` instructions. */
+const OPCODE_ATOMIC = 0x2f;
 const SS_ONSTACK = 1;
 const SS_DISABLE = 2;
 const MINSIGSTKSZ = 2048;
@@ -355,7 +364,14 @@ export const ELF_IOCTLS: readonly string[] = [
 /** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
 /** With "next", as many as the output after it says, which is a number. */
 type Written = "all" | "ret" | "pos" | "seq" | "next";
-type Out = { readonly addr: number; readonly length: number; readonly written: Written; readonly unit: number };
+type Out = {
+  readonly addr: number;
+  readonly length: number;
+  readonly written: Written;
+  readonly unit: number;
+  /** The runner fills memory the program has: what the program may do with it does not matter. */
+  readonly filling?: true;
+};
 
 /** A length: fixed, or `unit` bytes for each of what another argument counts. */
 type Size = number | { readonly arg: number; readonly unit?: number };
@@ -450,7 +466,7 @@ export class ElfHost {
     machine.setNumber(REG.a0, 0);
     if (stack !== 0) machine.setNumber(REG.sp, stack);
     if ((flags & CLONE_SETTLS) !== 0) machine.setNumber(REG.tp, tls);
-    if ((flags & CLONE_CHILD_SETTID) !== 0 && ctid !== 0) this.fields(ctid, 4).setInt32(0, tid, true);
+    if ((flags & CLONE_CHILD_SETTID) !== 0) this.tell(ctid, tid);
   }
 
   get process(): ElfProcess {
@@ -466,7 +482,7 @@ export class ElfHost {
     this.#leaveRobust();
     syncAllShared(this);
     const { clearTid } = this;
-    const cell = clearTid === 0 ? undefined : this.cell(clearTid);
+    const cell = this.allows(clearTid, 4, RIGHT.write) ? this.cell(clearTid) : undefined;
     if (cell !== undefined) {
       Atomics.store(cell.words, cell.index, 0);
       this.waiters(clearTid).wake(futexKey(clearTid), 1);
@@ -493,17 +509,17 @@ export class ElfHost {
   /**
    * What the kernel does with a thread's robust list when the thread ends: every futex on it
    * that the thread still owns is marked `FUTEX_OWNER_DIED` and one waiter is woken, which
-   * then gets `EOWNERDEAD` from libc. A list that is not in mapped memory is left alone, as
+   * then gets `EOWNERDEAD` from libc. A list that is not in memory the program may use is left alone, as
    * a fault in it is on Linux.
    */
   #leaveRobust(): void {
     const head = this.robustList;
     const word = (addr: number): number | undefined => {
-      if (addr % 8 !== 0 || !this.mapped(addr, 8)) return undefined;
+      if (addr % 8 !== 0 || !this.allows(addr, 8, RIGHT.read)) return undefined;
       const value = this.fields(addr, 8).getBigUint64(0, true);
       return value >> 32n === 0n || inWindow(Number(value)) ? Number(value) : undefined;
     };
-    if (!this.mapped(head, ROBUST_HEAD)) return;
+    if (!this.allows(head, ROBUST_HEAD, RIGHT.read)) return;
     const first = word(head);
     if (first === undefined) return;
     // The word of a futex is often before its entry: the offset is signed.
@@ -514,7 +530,7 @@ export class ElfHost {
     const at = (entry: number): number => entry - (entry % 2);
     const died = (entry: number): void => {
       const addr = at(entry) + offset;
-      const cell = this.mapped(addr, 4) ? this.cell(addr) : undefined;
+      const cell = this.allows(addr, 4, RIGHT.write) ? this.cell(addr) : undefined;
       if (cell === undefined) return;
       const { words, index } = cell;
       for (;;) {
@@ -682,39 +698,79 @@ export class ElfHost {
     return this.machine.high(REG.a0 + index) !== 0 ? 0xffff_ffff : this.uint(index);
   }
 
-  /** `length` bytes of the guest's memory at `addr`; `EFAULT` when they are not all inside it. */
-  span(addr: number, length: number): Uint8Array {
-    const { bytes } = this;
-    if (length === 0) return bytes.subarray(0, 0);
-    if (addr >= WINDOW) return this.window.span(addr, length) ?? fail(ERRNO.EFAULT);
-    if (addr < PAGE || length < 0 || addr + length > bytes.byteLength) return fail(ERRNO.EFAULT);
-    if (this.space.guard !== 0 && guarded(this, addr, length) !== undefined) return fail(ERRNO.EFAULT);
-    return bytes.subarray(addr, addr + length);
+  /**
+   * `length` bytes of the program's memory at `addr`, for a call that reads them or, with
+   * `RIGHT.write`, writes them; `EFAULT` when the program may not do that itself with them all.
+   */
+  span(addr: number, length: number, right: number = RIGHT.read): Uint8Array {
+    if (length === 0) return new Uint8Array(0);
+    return this.allows(addr, length, right) ? this.held(addr, length) : fail(ERRNO.EFAULT);
   }
 
-  fields(addr: number, length: number): DataView {
-    const bytes = this.span(addr, length);
+  fields(addr: number, length: number, right: number = RIGHT.read): DataView {
+    const bytes = this.span(addr, length, right);
     return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  /** Whether the program may do what `right` (`RIGHT`) says with all of the `length` bytes at `addr`. */
+  allows(addr: number, length: number, right: number): boolean {
+    return length >= 0 && this.reach(addr, length, right) === length;
+  }
+
+  /** How many of the `length` bytes at `addr`, from the first, the program may do that with. */
+  reach(addr: number, length: number, right: number): number {
+    const far = inWindow(addr);
+    const [rights, start] = far ? [this.machine.windowRights, addr - WINDOW] : [this.machine.rights, addr];
+    for (;;) {
+      const page = rights.lacking(start, length, right);
+      if (page === undefined) return length;
+      if (!this.mend(page * PAGE + (far ? WINDOW : 0))) return Math.max(0, page * PAGE - start);
+    }
+  }
+
+  /** The `length` bytes at `addr`, which are mapped, whatever the program may do with them: for the runner's own work. */
+  held(addr: number, length: number): Uint8Array {
+    if (inWindow(addr)) return this.window.held(addr, length) ?? fail(ERRNO.EFAULT);
+    const { bytes } = this;
+    return addr + length > bytes.byteLength ? fail(ERRNO.EFAULT) : bytes.subarray(addr, addr + length);
+  }
+
+  /**
+   * The program, or a call it made, may not use `addr`: does what Linux's handler of page
+   * faults would do about that, and says whether there is now something to use. A mapping that
+   * grows down grows to it, and what was past the end of a mapped file is there when the file
+   * has become longer.
+   */
+  mend(addr: number): boolean {
+    const far = inWindow(addr);
+    const kind = far
+      ? this.machine.windowRights.kind((pageDown(addr) - WINDOW) / PAGE)
+      : this.machine.rights.kind(pageDown(addr) / PAGE);
+    if ((kind & KIND.pastEnd) !== 0) return followFile(this, pageDown(addr));
+    if (kind !== 0 || far || addr >= this.machine.limit || this.space.has(addr, 1)) return false;
+    return this.space.growDown(addr, STACK_SIZE, STACK_GAP);
+  }
+
+  /** The signal and its `si_code` for an access at `addr`, by the instruction at the program counter, that `mend` could not help. */
+  faultAt(addr: number): readonly [signal: number, code: number] {
+    const { machine } = this;
+    const far = inWindow(addr);
+    const page = Math.floor((far ? addr - WINDOW : addr) / PAGE);
+    const kind = (far ? machine.windowRights : machine.rights).kind(page);
+    if ((kind & KIND.pastEnd) !== 0) return [SIG.SIGBUS, BUS_ADRERR];
+    if (!this.mapped(addr, 1)) return [SIG.SIGSEGV, SEGV_MAPERR];
+    // An atomic instruction takes an address that is a multiple of its width, whatever the page.
+    if (this.allows(machine.pc, 4, RIGHT.exec)) {
+      const insn = new DataView(this.held(machine.pc, 4).slice().buffer).getUint32(0, true);
+      if ((insn & 0x7f) === OPCODE_ATOMIC && addr % (1 << ((insn >>> 12) & 7)) !== 0) return [SIG.SIGBUS, BUS_ADRALN];
+    }
+    return [SIG.SIGSEGV, SEGV_ACCERR];
   }
 
   /** The C string at `addr`, with its NUL. */
   cstring(addr: number): Uint8Array {
-    if (addr >= WINDOW) return this.#farString(addr);
-    const { bytes } = this;
-    if (addr < PAGE || addr >= bytes.byteLength) return fail(ERRNO.EFAULT);
-    const end = bytes.indexOf(0, addr);
-    if (end < 0) return fail(ERRNO.EFAULT);
-    // A string that runs into a page with no access before it ends, or before it is too long.
-    const read = Math.min(end - addr + 1, PATH_MAX);
-    if (this.space.guard !== 0 && guarded(this, addr, read) !== undefined) return fail(ERRNO.EFAULT);
-    if (end - addr >= PATH_MAX) return fail(ERRNO.ENAMETOOLONG);
-    return bytes.subarray(addr, end + 1);
-  }
-
-  /** `cstring` for a string in the memory processes share, read page by page of what is held. */
-  #farString(addr: number): Uint8Array {
     for (let end = addr; end - addr < PATH_MAX;) {
-      const room = PAGE - (end % PAGE);
+      const room = Math.min(PAGE - (end % PAGE), PATH_MAX - (end - addr));
       const nul = this.span(end, room).indexOf(0);
       if (nul >= 0) return this.span(addr, end - addr + nul + 1);
       end += room;
@@ -724,7 +780,12 @@ export class ElfHost {
 
   /** Writes `bytes` to the program's memory at `addr`. */
   put(addr: number, bytes: Uint8Array): void {
-    if (bytes.byteLength > 0) this.span(addr, bytes.byteLength).set(bytes);
+    if (bytes.byteLength > 0) this.span(addr, bytes.byteLength, RIGHT.write).set(bytes);
+  }
+
+  /** Writes an `int` where a thread asked to be told one, if anywhere. Linux does not look at whether it could either. */
+  tell(addr: number, value: number): void {
+    if (addr !== 0 && this.allows(addr, 4, RIGHT.write)) this.fields(addr, 4, RIGHT.write).setInt32(0, value, true);
   }
 
   /**
@@ -772,7 +833,9 @@ export class ElfHost {
           length = Math.min(length, left);
           left -= length;
         }
-        if (length > 0) this.put(out.addr, bytes.subarray(0, length));
+        if (length <= 0) return;
+        if (out.filling === true) this.held(out.addr, length).set(bytes.subarray(0, length));
+        else this.put(out.addr, bytes.subarray(0, length));
       });
       return result.value;
     });
@@ -947,7 +1010,7 @@ export class ElfHost {
     const [next, old] = [this.ptr(0), this.ptr(1)];
     const sp = this.machine.uint(REG.sp);
     if (old !== 0) {
-      const fields = this.fields(old, 24);
+      const fields = this.fields(old, 24, RIGHT.write);
       const { sp: base, size, disabled } = this.#altstack;
       fields.setBigUint64(0, BigInt(base), true);
       fields.setInt32(8, disabled ? SS_DISABLE : this.#onAltstack(sp) ? SS_ONSTACK : 0, true);
@@ -979,7 +1042,7 @@ export class ElfHost {
     for (;;) {
       if (this.tracing.active) this.tracing.at(POINT.check);
       let frameAt = 0;
-      let owed = false;
+      let [owed, framed] = [false, true];
       const signal = this.#process.raw.invoke(NR.nuriteo_sigtake, [output(TAKEN.size)], (result: CallResult) => {
         const reply = result.outputs[0];
         if (reply === undefined) return 0;
@@ -996,7 +1059,11 @@ export class ElfHost {
         }
         frameAt = sp - FRAME_SIZE;
         frameAt -= frameAt % 16;
-        const frame = this.span(frameAt, FRAME_SIZE);
+        if (!this.allows(frameAt, FRAME_SIZE, RIGHT.write)) {
+          framed = false;
+          return result.value;
+        }
+        const frame = this.held(frameAt, FRAME_SIZE);
         frame.fill(0);
         frame.set(reply.subarray(TAKEN.info, TAKEN.info + SIGINFO_SIZE));
         const fields = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
@@ -1019,10 +1086,24 @@ export class ElfHost {
         machine.pc = Number(handler);
         return result.value;
       });
-      if (signal !== 0) taken += 1;
+      if (!framed) this.#unframed(signal);
+      else if (signal !== 0) taken += 1;
       else if (owed) this.tracing.active = true;
       else return taken;
     }
+  }
+
+  /**
+   * There is no room on the stack for the frame of `signal`, which is often the one a stack that
+   * ran out was sent: the thread gets a `SIGSEGV`, and when that is what had no room it ends the
+   * process.
+   */
+  #unframed(signal: number): void {
+    if (signal === SIG.SIGSEGV) {
+      const reset = input(new Uint8Array(KERNEL_SIGACTION));
+      this.invoke(NR.rt_sigaction, [signal, reset, output(KERNEL_SIGACTION), SIGSET_SIZE]);
+    }
+    this.invoke(NR.nuriteo_fault, [SIG.SIGSEGV, SI_KERNEL, 0]);
   }
 
   /** A handler with `flags` is about to run: a call it does not let run again ends with `EINTR`. */
@@ -1039,7 +1120,11 @@ export class ElfHost {
   sigreturn(): undefined {
     const { machine } = this;
     const uc = machine.uint(REG.sp) + SIGINFO_SIZE;
-    const frame = this.span(uc, UC.size);
+    if (!this.allows(uc, UC.size, RIGHT.read)) {
+      this.trap(SIG.SIGSEGV, SI_KERNEL, 0n);
+      return undefined;
+    }
+    const frame = this.held(uc, UC.size);
     const state = machine.state;
     state.set(frame.subarray(UC.regs + 8, UC.regs + 256), CPU_STATE.x + 8);
     state.set(frame.subarray(UC.regs, UC.regs + 8), CPU_STATE.pc);
@@ -1056,6 +1141,7 @@ export class ElfHost {
       // li a7, 139 (rt_sigreturn); ecall
       this.view.setUint32(at, 0x08b0_0893, true);
       this.view.setUint32(at + 4, 0x0000_0073, true);
+      this.space.protect(at, PAGE, PROT.read | PROT.exec);
       this.#trampoline = at;
     }
     return this.#trampoline;
@@ -1116,23 +1202,22 @@ function pass(nr: number, ...kinds: readonly Kind[]): Call {
   return DESCRIPTOR_FIRST.has(nr) ? descriptorFirst(call) : call;
 }
 
+type Span = { readonly addr: number; readonly length: number };
+
 /**
- * The bytes of `spans`, up to the first the program may not read: a write goes as far as the
- * memory does. When that is nowhere it is `EFAULT`.
+ * `spans` up to the first byte the program may not read, or with `RIGHT.write` write: a transfer
+ * goes as far as the memory does. When that is nowhere it is `EFAULT`.
  */
-function readable(host: ElfHost, spans: readonly { readonly addr: number; readonly length: number }[]): Uint8Array[] {
-  const found: Uint8Array[] = [];
-  for (const { addr, length } of spans) {
-    try {
-      found.push(host.span(addr, length));
-    } catch (error) {
-      if (error instanceof Fault && found.some((bytes) => bytes.byteLength > 0)) break;
-      throw error;
-    }
-  }
+function reachable(host: ElfHost, spans: readonly Span[], right: number): readonly Span[] {
+  let [total, cut] = [0, false];
   // The kernel is told of as many vectors as the program did; the rest have nothing in them.
-  while (found.length < spans.length) found.push(new Uint8Array(0));
-  return found;
+  const found = spans.map(({ addr, length }) => {
+    const there = cut ? 0 : host.reach(addr, length, right);
+    cut ||= there < length;
+    total += there;
+    return { addr, length: there };
+  });
+  return cut && total === 0 ? fail(ERRNO.EFAULT) : found;
 }
 
 function forwarded(nr: number, kinds: readonly Kind[]): Call {
@@ -1158,7 +1243,7 @@ function forwarded(nr: number, kinds: readonly Kind[]): Call {
         const count = host.count(kind.count);
         if (count > IOV_MAX) return fail(ERRNO.EINVAL);
         const vectors = host.fields(addr, count * IOVEC_SIZE);
-        const spans: { readonly addr: number; readonly length: number }[] = [];
+        const spans: Span[] = [];
         for (let at = 0; at < count; at += 1) {
           const base = vectors.getBigUint64(at * IOVEC_SIZE, true);
           const asked = vectors.getBigUint64(at * IOVEC_SIZE + 8, true);
@@ -1170,13 +1255,13 @@ function forwarded(nr: number, kinds: readonly Kind[]): Call {
           spans.push({ addr: host.address(base), length });
         }
         counts.set(kind.count, count);
-        if (kind.iov === "in") frame[index] = iovecIn(readable(host, spans));
-        else {
-          for (const span of spans) {
-            host.span(span.addr, span.length);
-            outs.push({ ...span, written: "seq", unit: 1 });
-          }
-          frame[index] = iovecOut(spans.map((span) => span.length));
+        if (kind.iov === "in") {
+          const held = reachable(host, spans, RIGHT.read).map(({ addr, length }) => host.span(addr, length));
+          frame[index] = iovecIn(held);
+        } else {
+          const held = reachable(host, spans, RIGHT.write);
+          for (const span of held) outs.push({ ...span, written: "seq", unit: 1 });
+          frame[index] = iovecOut(held.map((span) => span.length));
         }
         return;
       }
@@ -1189,17 +1274,23 @@ function forwarded(nr: number, kinds: readonly Kind[]): Call {
         room -= length;
         frame[index] = input(host.span(addr, length));
       } else if ("out" in kind) {
-        const length = lengthOf(kind.out);
-        room -= length;
-        host.span(addr, length);
         const unit = typeof kind.out === "number" ? 1 : (kind.out.unit ?? 1);
+        let length = lengthOf(kind.out);
+        // Room for more than the kernel has to say may go past the end of the memory.
+        const there = Math.floor(host.reach(addr, length, RIGHT.write) / unit) * unit;
+        if (there < length) {
+          if (typeof kind.out === "number" || there === 0) return fail(ERRNO.EFAULT);
+          length = there;
+          counts.set(kind.out.arg, length / unit);
+        }
+        room -= length;
         outs.push({ addr, length, written: kind.written ?? "all", unit });
         frame[index] = output(length);
       } else {
         const length = lengthOf(kind.inout);
         room -= length;
         outs.push({ addr, length, written: "all", unit: 1 });
-        frame[index] = inout(host.span(addr, length));
+        frame[index] = inout(host.span(addr, length, RIGHT.write));
       }
     });
     kinds.forEach((kind, index) => {
@@ -1226,7 +1317,8 @@ const TIMESPEC: Kind = { in: 16, nullable: true };
 /** A write goes out in as many frames as it takes, stopping at the first one the kernel cut short. */
 function writeAll(nr: number, positioned: boolean): Call {
   return descriptorFirst((host) => {
-    const [fd, addr, count] = [host.int(0), host.ptr(1), host.count(2)];
+    const [fd, addr, asked] = [host.int(0), host.ptr(1), host.count(2)];
+    const count = reachable(host, [{ addr, length: asked }], RIGHT.read)[0]?.length ?? 0;
     const bytes = host.span(addr, count);
     let offset = positioned ? host.long(3) : 0;
     let done = 0;
@@ -1320,7 +1412,7 @@ function offsetAt(host: ElfHost, addr: number): number {
 }
 
 function putOffset(host: ElfHost, addr: number, offset: number): void {
-  host.fields(addr, 8).setBigInt64(0, BigInt(offset), true);
+  host.fields(addr, 8, RIGHT.write).setBigInt64(0, BigInt(offset), true);
 }
 
 /** `EBADF` unless `source` is open for reading and `target` for writing. */
@@ -1415,10 +1507,11 @@ const IOCB_FLAG_RESFD = 1;
  * expects of it: it looks there for a ring of events it could read without a call, and finds none.
  */
 function ioSetup(host: ElfHost): number {
-  const slot = host.fields(host.ptr(1), 8);
+  const slot = host.fields(host.ptr(1), 8, RIGHT.write);
   if (slot.getBigUint64(0, true) !== 0n) return -ERRNO.EINVAL;
   const page = host.space.map(PAGE);
   if (page === undefined) return -ERRNO.ENOMEM;
+  host.space.protect(page, PAGE, PROT.read | PROT.write);
   const made = errnoOf(() => host.invoke(NR.io_setup, [host.uint(0), page]));
   if (made < 0) {
     host.space.unmap(page, PAGE);
@@ -1437,7 +1530,7 @@ function ioDestroy(host: ElfHost): number {
 
 /** Reads or writes `length` bytes of memory at `addr`, at `offset` of `fd`; a file with no position takes them in order. */
 function transfer(host: ElfHost, writes: boolean, fd: number, addr: number, length: number, offset: number): number {
-  host.span(addr, length);
+  host.span(addr, length, writes ? RIGHT.read : RIGHT.write);
   let [done, seekable] = [0, true];
   while (done < length) {
     const want = Math.min(length - done, ROOM);
@@ -1550,7 +1643,7 @@ function ioGetevents(host: ElfHost): number {
   const [id, least, most, at, timeout] = [host.wide(0), host.long(1), host.long(2), host.ptr(3), host.ptr(4)];
   if (least < 0 || most < 0 || least > most) return -ERRNO.EINVAL;
   const room = Math.min(most, Math.floor(ROOM / IO_EVENT)) * IO_EVENT;
-  host.span(at, room);
+  host.span(at, room, RIGHT.write);
   const bytes = host.invoke(
     NR.io_getevents,
     [id, Math.min(least, room / IO_EVENT), output(room), room, timeout === 0 ? 0 : timespecAt(host, timeout)],
@@ -1683,7 +1776,7 @@ function onRing<T>(host: ElfHost, fd: number, call: (ring: Ring) => T): T {
  * out and reads and writes in `io_uring_enter`; the kernel holds the operations.
  */
 function ioUringSetup(host: ElfHost): number {
-  const params = host.fields(host.ptr(1), URING_PARAMS.size);
+  const params = host.fields(host.ptr(1), URING_PARAMS.size, RIGHT.write);
   const flags = params.getUint32(URING_PARAMS.flags, true);
   const known = Object.values(URING_SETUP).reduce((all, flag) => all | flag, 0);
   if ((flags & ~known) !== 0) return -ERRNO.EINVAL;
@@ -1713,8 +1806,10 @@ function ioUringSetup(host: ElfHost): number {
     host.space.unmap(sqes, sqesSize);
     return made;
   }
+  host.space.protect(ring, ringSize, PROT.read | PROT.write);
+  host.space.protect(sqes, sqesSize, PROT.read | PROT.write);
   host.rings.set(made, { ring, sqes, sq, cq });
-  const memory = host.fields(ring, ringSize);
+  const memory = host.fields(ring, ringSize, RIGHT.write);
   const array = URING.cqes + cq * CQE;
   memory.setUint32(URING.sqMask, sq - 1, true);
   memory.setUint32(URING.sqEntries, sq, true);
@@ -1947,7 +2042,7 @@ function ringRecord(sqe: DataView, entry: RingEntry): Uint8Array {
 
 /** Gives the kernel up to `count` entries of the submission ring; returns how many it took and what it said of the ring then. */
 function ringSubmit(host: ElfHost, fd: number, ring: Ring, count: number): { taken: number; state: number } {
-  const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq));
+  const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq), RIGHT.write);
   const array = URING.cqes + ring.cq * CQE;
   let head = memory.getUint32(URING.sqHead, true);
   const waiting = (memory.getUint32(URING.sqTail, true) - head) >>> 0;
@@ -1986,7 +2081,7 @@ function ringCollect(
   wanted: number,
   timeout: FrameArg
 ): { running: number; left: number; some: boolean } {
-  const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq));
+  const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq), RIGHT.write);
   let [running, left, some, size] = [0, 0, false, 1 << 16];
   for (;;) {
     let tail = memory.getUint32(URING.cqTail, true);
@@ -2044,7 +2139,7 @@ function ioUringEnter(host: ElfHost): number {
     if (at !== 0) timeout = timespecAt(host, at);
   }
   return onRing(host, fd, (ring) => {
-    const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq));
+    const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq), RIGHT.write);
     const { taken, state } = count > 0 ? ringSubmit(host, fd, ring, count) : { taken: 0, state: 0 };
     const waits = (flags & URING_ENTER.GETEVENTS) !== 0;
     let [running, left] = [state >= URING_RUNNING ? 1 : 0, 0];
@@ -2079,7 +2174,7 @@ function ioUringRegister(host: ElfHost): number {
   // `struct io_uring_probe`: the last operation, how many follow, and for each its number and whether it is supported.
   const last = Math.max(...URING_OPS);
   const ops = Math.min(count, last + 1);
-  const probe = host.fields(arg, 16 + count * 8);
+  const probe = host.fields(arg, 16 + count * 8, RIGHT.write);
   new Uint8Array(probe.buffer, probe.byteOffset, probe.byteLength).fill(0);
   probe.setUint8(0, last);
   probe.setUint8(1, ops);
@@ -2142,7 +2237,6 @@ function sized(
   lead: (host: ElfHost, room: number) => { args: FrameArg[]; outs: Out[] }
 ): Call {
   return socketFirst((host) => {
-    // What was received has an address or none, and only then is it looked at where that goes.
     const late = nr === NR.recvfrom;
     const [addr, lengthAt] = [late ? host.anywhere(bufferAt) : host.ptr(bufferAt), host.ptr(bufferAt + 1)];
     const size = addr === 0 || lengthAt === 0 ? 0 : host.fields(lengthAt, 4).getInt32(0, true);
@@ -2150,17 +2244,19 @@ function sized(
       host.descriptor(host.int(0));
       return -ERRNO.EINVAL;
     }
-    const capacity = Math.min(size, ROOM);
+    const wanted = Math.min(size, ROOM);
+    // What was received has an address or none, and only then is it looked at where that goes.
+    const capacity = late || addr === 0 || lengthAt === 0 ? wanted : host.reach(addr, wanted, RIGHT.write);
+    if (capacity === 0 && wanted > 0) return fail(ERRNO.EFAULT);
     const { args, outs } = lead(host, ROOM - capacity - 4);
     if (addr === 0 || lengthAt === 0) return host.invoke(nr, [...args, 0, 0, ...trailing(host, nr)], outs);
-    if (!late) host.span(addr, capacity);
     const tail: Out[] = [
       { addr, length: capacity, written: late ? "next" : "all", unit: 1 },
       { addr: lengthAt, length: 4, written: "all", unit: 1 }
     ];
     return host.invoke(
       nr,
-      [...args, output(capacity), inout(host.span(lengthAt, 4)), ...trailing(host, nr)],
+      [...args, output(capacity), inout(host.span(lengthAt, 4, RIGHT.write)), ...trailing(host, nr)],
       [...outs, ...tail]
     );
   });
@@ -2199,16 +2295,17 @@ function fcntl(host: ElfHost): number {
   const [fd, cmd] = [host.int(0), host.int(1)];
   if ((cmd >= F_GETLK && cmd <= F_SETLKW) || (cmd >= F_OFD_GETLK && cmd <= F_OFD_SETLKW)) {
     const at = host.ptr(2);
-    const lock = host.span(at, FLOCK_SIZE);
+    const asks = cmd === F_GETLK || cmd === F_OFD_GETLK;
+    const lock = host.span(at, FLOCK_SIZE, asks ? RIGHT.write : RIGHT.read);
     return host.invoke(
       NR.nuriteo_fcntl_lock,
       [fd, cmd, input(lock), output(FLOCK_SIZE)],
-      [{ addr: at, length: cmd === F_GETLK || cmd === F_OFD_GETLK ? FLOCK_SIZE : 0, written: "all", unit: 1 }]
+      [{ addr: at, length: asks ? FLOCK_SIZE : 0, written: "all", unit: 1 }]
     );
   }
   if (cmd === F_SETOWN_EX || cmd === F_GETOWN_EX) {
     // The kernel has the kind of the owner above its id, in one number.
-    const owner = host.fields(host.ptr(2), 8);
+    const owner = host.fields(host.ptr(2), 8, cmd === F_SETOWN_EX ? RIGHT.read : RIGHT.write);
     if (cmd === F_SETOWN_EX) {
       const packed = (BigInt(owner.getInt32(0, true)) << 32n) | BigInt(owner.getUint32(4, true));
       return host.invoke(NR.fcntl, [fd, cmd, packed]);
@@ -2227,7 +2324,7 @@ function fcntl(host: ElfHost): number {
 function netdevice(host: ElfHost, fd: number, request: number): number {
   const at = host.ptr(2);
   if (request === NETDEVICE.SIOCGIFCONF) {
-    const conf = host.fields(at, IFCONF.size);
+    const conf = host.fields(at, IFCONF.size, RIGHT.write);
     const buffer = Number(conf.getBigUint64(IFCONF.buffer, true));
     // With nowhere to put them, the call says how many bytes there are.
     const asked = buffer === 0 ? IFREQS * IFREQ.size : Math.max(0, conf.getInt32(IFCONF.length, true));
@@ -2237,10 +2334,10 @@ function netdevice(host: ElfHost, fd: number, request: number): number {
       [fd, request, input(new Uint8Array(1)), 0, output(room), room],
       buffer === 0 ? [] : [{ addr: buffer, length: room, written: "ret", unit: 1 }]
     );
-    host.fields(at, IFCONF.size).setInt32(IFCONF.length, written, true);
+    conf.setInt32(IFCONF.length, written, true);
     return 0;
   }
-  const ifreq = host.span(at, IFREQ.size);
+  const ifreq = host.span(at, IFREQ.size, RIGHT.write);
   const end = ifreq.subarray(0, IFREQ.name).indexOf(0);
   const name = new Uint8Array((end < 0 ? IFREQ.name : end) + 1);
   name.set(ifreq.subarray(0, name.length - 1));
@@ -2264,8 +2361,9 @@ const LOOP_NAME = 64;
 
 function loopStatus(host: ElfHost, fd: number, request: number): number {
   const at = host.ptr(2);
-  const old = host.fields(at, LOOP_STATUS.size);
-  const oldBytes = host.span(at, LOOP_STATUS.size);
+  const right = request === LOOP_STATUS.set ? RIGHT.read : RIGHT.write;
+  const old = host.fields(at, LOOP_STATUS.size, right);
+  const oldBytes = host.span(at, LOOP_STATUS.size, right);
   if (request === LOOP_STATUS.set) {
     const status = new Uint8Array(LOOP_STATUS.size64);
     const fields = new DataView(status.buffer);
@@ -2317,8 +2415,9 @@ function getcwd(host: ElfHost): number {
 function termio(host: ElfHost, fd: number, request: number): number {
   const at = host.ptr(2);
   const termios = host.filled(NR.ioctl, [fd, IOCTL.TCGETS >>> 0, output(TERMIOS_SIZE)]);
-  const [old, now] = [host.fields(at, TERMIO_SIZE), new DataView(termios.buffer)];
-  const bytes = host.span(at, TERMIO_SIZE);
+  const right = request === TERMIO.TCGETA ? RIGHT.write : RIGHT.read;
+  const [old, now] = [host.fields(at, TERMIO_SIZE, right), new DataView(termios.buffer)];
+  const bytes = host.span(at, TERMIO_SIZE, right);
   if (request === TERMIO.TCGETA) {
     for (let flag = 0; flag < 4; flag += 1) old.setUint16(flag * 2, now.getUint32(flag * 4, true) & 0xffff, true);
     bytes.set(termios.subarray(TERMIOS_LINE, TERMIOS_LINE + TERMIO_SIZE - TERMIO_LINE - 1), TERMIO_LINE);
@@ -2343,7 +2442,7 @@ function ioctl(host: ElfHost): number {
     if (CLONE_REQUESTS.has(request)) return -ERRNO.EOPNOTSUPP;
     if (request === SIOCATMARK && isStream(host, fd)) {
       // Without urgent data there is no mark to be at.
-      host.fields(host.ptr(2), 4).setInt32(0, 0, true);
+      host.fields(host.ptr(2), 4, RIGHT.write).setInt32(0, 0, true);
       return 0;
     }
     host.unsupported(1, request);
@@ -2352,7 +2451,7 @@ function ioctl(host: ElfHost): number {
   if (shape.dir === "none") return host.invoke(NR.ioctl, [fd, request, 0]);
   if (shape.dir === "value") return host.invoke(NR.ioctl, [fd, request, host.wide(2)]);
   const at = host.ptr(2);
-  const bytes = host.span(at, shape.size);
+  const bytes = host.span(at, shape.size, shape.dir === "in" ? RIGHT.read : RIGHT.write);
   if (shape.dir === "in") return host.invoke(NR.ioctl, [fd, request, input(bytes)]);
   return host.invoke(
     NR.ioctl,
@@ -2379,7 +2478,7 @@ const PRCTL_CALLS: readonly (readonly [name: string, option: number, call: (host
     "PR_GET_NAME",
     16,
     (host) => {
-      const at = host.span(host.ptr(1), COMM_SIZE);
+      const at = host.span(host.ptr(1), COMM_SIZE, RIGHT.write);
       const name = host.take(NR.nuriteo_get_comm, [output(COMM_SIZE), COMM_SIZE]);
       at.fill(0);
       at.set(name);
@@ -2392,17 +2491,71 @@ const PRCTLS = new Map(PRCTL_CALLS.map(([, option, call]) => [option, call]));
 /** The names of the `prctl` options done here, for the table of what is supported. */
 export const ELF_PRCTLS: readonly string[] = PRCTL_CALLS.map(([name]) => name);
 
-/** Reads `length` bytes of `fd` from `offset` into memory at `addr`; what the file does not have stays zero. */
-function loadFile(host: ElfHost, fd: number, offset: number, addr: number, length: number): void {
+/** Reads `length` bytes of `fd` from `offset` into memory at `addr`, and returns how many the file has; the rest stays zero. */
+function loadFile(host: ElfHost, fd: number, offset: number, addr: number, length: number): number {
   for (let done = 0; done < length;) {
     const want = Math.min(length - done, ROOM);
     const got = host.invoke(
       NR.pread64,
       [fd, output(want), want, offset + done],
-      [{ addr: addr + done, length: want, written: "ret", unit: 1 }]
+      [{ addr: addr + done, length: want, written: "ret", unit: 1, filling: true }]
     );
-    if (got === 0) return;
+    if (got === 0) return done;
     done += got;
+  }
+  return length;
+}
+
+/** Marks the pages of a mapping of `fd` at `addr` that are past the end of the file, which begin after `read` bytes. */
+function markPastEnd(host: ElfHost, fd: number, addr: number, length: number, read: number): void {
+  const [from, end] = [addr + pageUp(read), addr + pageUp(length)];
+  // A device has no end, and what Linux does with one that does is its own affair.
+  if (from >= end || (host.sys.fstat(fd).st_mode & S_IFMT) !== S_IFREG) return;
+  markPages(host, from, end - from, KIND.pastEnd, true);
+}
+
+const markPages = (host: ElfHost, addr: number, length: number, mark: number, on: boolean): void =>
+  (inWindow(addr) ? host.window : host.space).mark(addr, length, mark, on);
+
+/**
+ * The program touched the page at `page`, past the end of the file mapped there. When the file
+ * has become longer, as one that is mapped first and then given its size, the pages it now has
+ * are read and this is true.
+ */
+function followFile(host: ElfHost, page: number): boolean {
+  const own = fileBehind(host, page);
+  const named = own === undefined ? filesOf(host).find(({ start, end }) => page >= start && page < end) : undefined;
+  let fd = own?.fd ?? -1;
+  try {
+    // Of a mapping that is only read there is no descriptor; a file that lost its name is not found.
+    if (named !== undefined) fd = host.sys.openat(AT.AT_FDCWD, named.path, O.O_RDONLY | O.O_CLOEXEC, 0);
+    if (fd < 0) return false;
+    const { start, end, offset } = own ?? named ?? { start: page, end: page, offset: 0 };
+    const last = Math.min(end, start + pageUp(Math.max(0, host.sys.fstat(fd).st_size - offset)));
+    if (page >= last) return false;
+    const fresh = new Uint8Array(PAGE);
+    for (let at = page; at < last; at += PAGE) {
+      const held = host.held(at, PAGE);
+      // Another process may have stored to a page both have since.
+      if (held.some((byte) => byte !== 0)) continue;
+      const bytes = host.sys.pread64(fd, PAGE, offset + at - start);
+      fresh.fill(0);
+      fresh.set(bytes);
+      held.set(fresh);
+      // The copy is no memory of the program's: of shared memory the process does not hold its pages.
+      if (own !== undefined && own.copy !== 0) {
+        const copy = own.copy + at - start;
+        if (inWindow(copy)) host.window.bytes.set(fresh, copy - WINDOW);
+        else host.bytes.set(fresh, copy);
+      }
+    }
+    markPages(host, page, last - page, KIND.pastEnd, false);
+    return true;
+  } catch (error) {
+    if (error instanceof SyscallError && error.constructor === SyscallError) return false;
+    throw error;
+  } finally {
+    if (named !== undefined && fd >= 0) host.sys.close(fd);
   }
 }
 
@@ -2472,31 +2625,43 @@ function mapMemory(host: ElfHost): number {
   const type = flags & MAP_TYPE;
   if (type !== MAP_SHARED && type !== MAP_PRIVATE && (anonymous || type !== MAP_SHARED_VALIDATE)) return -ERRNO.EINVAL;
   if (type === MAP_SHARED_VALIDATE && (flags & ~MAP_KNOWN) !== 0) return -ERRNO.EOPNOTSUPP;
+  const [sharing, writes] = [(flags & MAP_SHARED) !== 0, (prot & PROT.write) !== 0];
+  const growsDown = (flags & MAP_GROWSDOWN) !== 0;
+  if (growsDown && sharing) return -ERRNO.EINVAL;
   // A file is mapped only when it can be read, and shared for writing when it can be written too.
   if (access === O_WRONLY) return -ERRNO.EACCES;
-  if (access === O_RDONLY && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0) return -ERRNO.EACCES;
+  if (access === O_RDONLY && sharing && writes) return -ERRNO.EACCES;
   if (length > host.machine.limit) return -ERRNO.ENOMEM;
-  if (!anonymous && !fixed && (flags & MAP_SHARED) !== 0) {
+  if (!anonymous && !fixed && sharing) {
     const ring = mapRing(host, fd, offset, length);
     if (ring !== undefined) return ring;
   }
-  // What the program writes to a shared mapping of a file goes back to the file (elf/shared.ts).
-  const shared = !anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0;
   // A memfd sealed against writing is not mapped shared for writing either.
-  if (shared && writeSealed(host, fd)) return -ERRNO.EPERM;
+  const sealed = !anonymous && sharing && access === O.O_RDWR && writeSealed(host, fd);
+  if (sealed && writes) return -ERRNO.EPERM;
+  // What the program writes to a shared mapping of a file goes back to the file (elf/shared.ts),
+  // now or once `mprotect` lets it.
+  const shared = !anonymous && sharing && access === O.O_RDWR && !sealed;
   // Address space kept for later: nothing is written there until `mprotect` gives access.
-  const reserved = anonymous && prot === 0;
+  const reserved = anonymous && (prot & PROT.all) === 0;
   // Shared with no file: what a forked child shares with its parent (elf/window.ts). At an
   // address the program chose it is the process's own, and a child gets a copy.
-  if (anonymous && (flags & MAP_SHARED) !== 0 && !fixed && !reserved && host.window.available) {
-    return host.window.map(length);
+  if (anonymous && sharing && !fixed && !reserved && host.window.available) {
+    const far = host.window.map(length);
+    if (far >= 0) host.window.protect(far, length, prot & PROT.all);
+    return far;
   }
   // A file mapped shared for writing is there too, with every process that maps it.
   if (shared && !fixed) {
-    const far = mapFar(host, fd, offset, length, (addr) => loadFile(host, fd, offset, addr, length));
-    if (far !== undefined) return far;
+    const fill = (addr: number): void => void loadFile(host, fd, offset, addr, length);
+    const far = mapFar(host, fd, offset, length, fill);
+    if (far !== undefined) {
+      if (far < 0) return far;
+      host.window.protect(far, length, prot & PROT.all);
+      markPastEnd(host, fd, far, length, Math.max(0, host.sys.fstat(fd).st_size - offset));
+      return far;
+    }
   }
-  if ((prot & PROT_ACCESS) === 0) prepareGuard(host);
   let at: number | undefined;
   if (fixed) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
@@ -2507,10 +2672,9 @@ function mapMemory(host: ElfHost): number {
   } else at = host.space.map(length, 0, reserved);
   if (at === undefined) return -ERRNO.ENOMEM;
   if (!anonymous) {
-    // What was mapped there before may have had no access; the file is read into it now.
-    guard(host, at, length, false);
+    let read: number;
     try {
-      loadFile(host, fd, offset, at, length);
+      read = loadFile(host, fd, offset, at, length);
       const failed = shared ? mapShared(host, fd, offset, at, length) : 0;
       if (failed !== 0) {
         host.space.unmap(at, length);
@@ -2521,12 +2685,15 @@ function mapMemory(host: ElfHost): number {
       throw error;
     }
     const path = pathOf(host.sys, fd);
-    if (path !== undefined) {
-      const flagged = { shared: (flags & MAP_SHARED) !== 0, changed: (prot & PROT_WRITE) !== 0 };
-      noteFile(host, { path, start: at, end: at + pageUp(length), offset, prot: prot & PROT_ACCESS, ...flagged });
-    }
+    if (path !== undefined)
+      noteFile(host, { path, start: at, end: at + pageUp(length), offset, shared: sharing, changed: writes });
+    markPastEnd(host, fd, at, length, read);
+    if (sharing && !shared) host.space.mark(at, length, KIND.readOnly, true);
   }
-  guard(host, at, length, (prot & PROT_ACCESS) === 0);
+  if (growsDown) host.space.mark(at, length, KIND.growsDown, true);
+  if (sharing) host.space.mark(at, length, KIND.shared, true);
+  // Only now that the file is there may anything use it.
+  host.space.protect(at, length, prot & PROT.all);
   return at;
 }
 
@@ -2534,6 +2701,8 @@ const RLIMIT_DATA = 2;
 const RLIMIT_AS = 9;
 /** Room kept for the main stack, which counts toward no limit until the program uses it. */
 export const STACK_SIZE = 8 << 20;
+/** What a mapping that grows down leaves between it and the next below (`stack_guard_gap`). */
+const STACK_GAP = 256 * PAGE;
 
 /**
  * Takes the limits on memory from the kernel, which keeps them: `RLIMIT_AS` bounds what `mmap`,
@@ -2559,24 +2728,49 @@ function limited(call: Call, limitAt?: number): Call {
   };
 }
 
-/**
- * Pages have no protection here, but for a load that is there to fault (elf/guard.ts); what
- * matters besides is that code about to be written is translated again.
- */
+/** `mprotect`: what the program may do with the pages from now on, in the table every access looks at (elf/rights.ts). */
 function mprotect(host: ElfHost): number {
-  const [addr, length, prot] = [host.place(0), host.count(1), host.int(2)];
-  if (addr % PAGE !== 0) return -ERRNO.EINVAL;
+  const [asked, prot] = [host.int(2), host.int(2) & PROT.all];
+  let [addr, length] = [host.place(0), host.count(1)];
+  const [down, up] = [(asked & PROT_GROWSDOWN) !== 0, (asked & PROT_GROWSUP) !== 0];
+  if (addr % PAGE !== 0 || (down && up)) return -ERRNO.EINVAL;
   if (length === 0) return 0;
-  if (inWindow(addr)) return host.window.holds(addr, length) ? 0 : -ERRNO.ENOMEM;
+  if ((asked & ~(PROT.all | PROT_SEM | PROT_GROWSDOWN | PROT_GROWSUP)) !== 0) return -ERRNO.EINVAL;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
+  // Nothing grows up on this machine.
+  if (up) return -ERRNO.EINVAL;
+  if (inWindow(addr)) {
+    if (down) return -ERRNO.EINVAL;
+    host.window.protect(addr, length, prot);
+    return 0;
+  }
+  if (down) {
+    const start = host.space.growsFrom(addr);
+    if (start === undefined) return -ERRNO.EINVAL;
+    [addr, length] = [start, length + addr - start];
+  }
+  const writes = (prot & PROT.write) !== 0;
+  const kinds = writes ? host.space.kinds(addr, addr + pageUp(length)) : [];
+  if (kinds.some(([, , kind]) => (kind & KIND.readOnly) !== 0)) return -ERRNO.EACCES;
   if (prot !== 0 && !host.space.access(addr, length)) return -ERRNO.ENOMEM;
-  guard(host, addr, length, (prot & PROT_ACCESS) === 0);
-  if ((prot & PROT_WRITE) !== 0) host.space.changing(addr, addr + pageUp(length));
-  protectFiles(host, addr, length, prot & PROT_ACCESS);
+  host.space.protect(addr, length, prot);
+  if (writes) changedFiles(host, addr, length);
   return 0;
 }
 
 const MREMAP_FIXED = 2;
+
+/** Gives `newLength` bytes at `at` what the program may do with the `oldLength` at `old`; the last page's goes for all past them. */
+function protectAs(host: ElfHost, old: number, oldLength: number, at: number, newLength: number): void {
+  let kind = 0;
+  let end = at;
+  for (const [from, to, held] of host.space.kinds(old, old + Math.min(oldLength, newLength))) {
+    kind = held;
+    end = at + to - old;
+    host.space.assign(at + from - old, end, kind);
+  }
+  host.space.assign(end, at + newLength, kind);
+}
 
 /** `mremap` to the address of its fifth argument, over whatever is mapped there. */
 function moveTo(host: ElfHost, old: number, oldLength: number, newLength: number, flags: number): number {
@@ -2589,9 +2783,8 @@ function moveTo(host: ElfHost, old: number, oldLength: number, newLength: number
   releaseShared(host, old, oldLength);
   releaseShared(host, target, newLength);
   if (!host.space.mapAt(target, newLength)) return -ERRNO.ENOMEM;
-  guard(host, target, newLength, false);
   host.bytes.copyWithin(target, old, old + Math.min(oldLength, newLength));
-  guard(host, old, oldLength, false);
+  protectAs(host, old, oldLength, target, newLength);
   forgetFiles(host, target, newLength);
   forgetFiles(host, old, oldLength);
   host.space.unmap(old, oldLength);
@@ -2632,43 +2825,59 @@ function remap(host: ElfHost): number {
   // A shared file mapping that is resized or moved is written back and is the program's own from then on.
   releaseShared(host, old, oldLength);
   if (newLength <= oldLength) {
-    guard(host, old + newLength, oldLength - newLength, false);
     forgetFiles(host, old + newLength, oldLength - newLength);
     host.space.unmap(old + newLength, oldLength - newLength);
     return old;
   }
   if (host.space.free(old + oldLength, old + newLength) && host.space.mapAt(old + oldLength, newLength - oldLength)) {
+    protectAs(host, old, oldLength, old, newLength);
     return old;
   }
   if ((flags & MREMAP_MAYMOVE) === 0) return -ERRNO.ENOMEM;
   const at = host.space.map(newLength, oldLength);
   if (at === undefined) return -ERRNO.ENOMEM;
   host.bytes.copyWithin(at, old, old + oldLength);
-  guard(host, old, oldLength, false);
+  protectAs(host, old, oldLength, at, newLength);
   forgetFiles(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return at;
 }
 
-/** The advice Linux knows: the generic ones, and those of a memory failure, which are not taken. */
+/** The advice Linux knows when it is built without merging equal pages. */
 const MADVICES: ReadonlySet<number> = new Set([
-  0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
+  0, 1, 2, 3, 4, 8, 9, 10, 11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
 ]);
+
+/** What Linux answers to `advice` about memory as what is at `addr` is, or 0 when it may be given. */
+function unadvisable(host: ElfHost, addr: number, length: number, advice: number): number {
+  const kind = inWindow(addr) ? KIND.shared : host.space.kinds(addr, addr + PAGE)[0]?.[2];
+  const shared = ((kind ?? 0) & KIND.shared) !== 0;
+  // Locked memory is not given back.
+  const gives = advice === MADV.DONTNEED || advice === MADV.FREE || advice === MADV.REMOVE;
+  if (gives && host.space.lockedWithin(addr, length).length > 0) return -ERRNO.EINVAL;
+  if (advice === MADV.REMOVE && !shared) return -ERRNO.EINVAL;
+  // These are for memory that is the process's alone, and no file's.
+  if (advice !== MADV.FREE && advice !== MADV.WIPEONFORK) return 0;
+  return shared || filesOf(host).some(({ start, end }) => addr < end && addr + length > start) ? -ERRNO.EINVAL : 0;
+}
 
 function madvise(host: ElfHost): number {
   const [addr, length, advice] = [host.place(0), host.count(1), host.int(2)];
   if (addr % PAGE !== 0 || !MADVICES.has(advice)) return -ERRNO.EINVAL;
   if (length === 0) return 0;
+  // What is mapped is looked at from the front, so its error comes before that of a hole behind it.
+  const refused = host.mapped(addr, 1) ? unadvisable(host, addr, length, advice) : 0;
+  if (refused !== 0) return refused;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
-  // Locked memory is not given back.
-  if (advice === MADV_DONTNEED && host.space.lockedWithin(addr, length).length > 0) return -ERRNO.EINVAL;
   // What is shared keeps what it holds, as on Linux.
   if (inWindow(addr)) return 0;
   // What is only reserved may be past the memory there is, where there is nothing to clear.
-  if (advice === MADV_DONTNEED) host.bytes.fill(0, addr, addr + pageUp(length));
-  if (advice === MADV_DONTDUMP || advice === MADV_DODUMP) {
-    return host.space.hide(addr, length, advice === MADV_DONTDUMP) ? 0 : -ERRNO.ENOMEM;
+  if (advice === MADV.DONTNEED) host.bytes.fill(0, addr, addr + pageUp(length));
+  if (advice === MADV.DONTDUMP || advice === MADV.DODUMP) {
+    return host.space.hide(addr, length, advice === MADV.DONTDUMP) ? 0 : -ERRNO.ENOMEM;
   }
+  if (advice === MADV.WIPEONFORK || advice === MADV.KEEPONFORK)
+    host.space.mark(addr, length, KIND.wiped, advice === MADV.WIPEONFORK);
   return 0;
 }
 
@@ -2701,7 +2910,7 @@ function sleep(host: ElfHost, request: number, rest: number, call: (time: FrameA
     const passed = wanted - (monotonic(host) - started);
     const left = passed > 0n ? passed : 0n;
     if (again) host.waitLeft = Number(left) / 1e6;
-    const out = host.fields(rest, 16);
+    const out = host.fields(rest, 16, RIGHT.write);
     out.setBigInt64(0, left / NANOS, true);
     out.setBigInt64(8, left % NANOS, true);
     throw error;
@@ -2782,7 +2991,8 @@ function futex(host: ElfHost): number {
   const [addr, op, value] = [host.ptr(0), host.int(1), host.int(2)];
   const command = op & FUTEX_CMD;
   if (addr % 4 !== 0) return -ERRNO.EINVAL;
-  host.span(addr, 4);
+  const owned = command === FUTEX_LOCK_PI || command === FUTEX_TRYLOCK_PI || command === FUTEX_UNLOCK_PI;
+  host.span(addr, 4, owned ? RIGHT.write : RIGHT.read);
   const { words, index } = host.cell(addr) ?? fail(ERRNO.EFAULT);
   const [waiters, key] = [host.waiters(addr), futexKey(addr)];
   // The bits a wait is for, which only the calls with a set of them say.
@@ -2903,7 +3113,7 @@ function sigaction(host: ElfHost): number {
     kernel.set(guest.subarray(16, 24), 24);
     next = input(kernel);
   }
-  if (old !== 0) host.span(old, GUEST_SIGACTION);
+  if (old !== 0) host.span(old, GUEST_SIGACTION, RIGHT.write);
   return host.process.raw.invoke(NR.rt_sigaction, [signal, next, output(KERNEL_SIGACTION), SIGSET_SIZE], (result) => {
     const kernel = result.outputs[0];
     if (old !== 0 && kernel !== undefined) {
@@ -3049,7 +3259,7 @@ function sendmmsg(host: ElfHost): number {
     const at = vector + sent * MMSGHDR_SIZE;
     try {
       const length = sendOne(host, at, flags);
-      host.fields(at, MMSGHDR_SIZE).setUint32(MSGHDR_SIZE, length, true);
+      host.fields(at, MMSGHDR_SIZE, RIGHT.write).setUint32(MSGHDR_SIZE, length, true);
     } catch (error) {
       if (sent > 0 && refused(error)) break;
       throw error;
@@ -3077,7 +3287,7 @@ function recvmmsg(host: ElfHost): number {
     const at = vector + received * MMSGHDR_SIZE;
     try {
       const length = receiveOne(host, at, flags & ~MSG_WAITFORONE);
-      host.fields(at, MMSGHDR_SIZE).setUint32(MSGHDR_SIZE, length, true);
+      host.fields(at, MMSGHDR_SIZE, RIGHT.write).setUint32(MSGHDR_SIZE, length, true);
     } catch (error) {
       if (received > 0 && refused(error)) break;
       throw error;
@@ -3094,7 +3304,7 @@ function receiveOne(host: ElfHost, at: number, flags: number): number {
   const { name, nameLength, spans, control, controlLength } = message(host, at);
   const nameRoom = name === 0 ? 0 : Math.min(nameLength, SOCKADDR_ROOM);
   const controlRoom = control === 0 ? 0 : Math.min(controlLength, PAGE);
-  for (const { addr, length } of spans) host.span(addr, length);
+  for (const { addr, length } of spans) host.span(addr, length, RIGHT.write);
   const frame = msghdrOut(
     nameRoom,
     spans.map(({ length }) => length),
@@ -3104,7 +3314,7 @@ function receiveOne(host: ElfHost, at: number, flags: number): number {
     const [header, ...rest] = result.outputs;
     if (header === undefined) return result.value;
     const head = new DataView(header.buffer, header.byteOffset, header.byteLength);
-    const guest = host.fields(at, MSGHDR_SIZE);
+    const guest = host.fields(at, MSGHDR_SIZE, RIGHT.write);
     const gotName = head.getUint32(8, true);
     const gotControl = Number(head.getBigUint64(40, true));
     const nameBytes = nameRoom > 0 ? rest.shift() : undefined;
@@ -3208,7 +3418,7 @@ const HANDLE_RECORD = 20;
  * of the program, with its `EOVERFLOW` when too short, is made here.
  */
 function nameToHandleAt(host: ElfHost): number {
-  const header = host.fields(host.ptr(2), 8);
+  const header = host.fields(host.ptr(2), 8, RIGHT.write);
   const room = header.getUint32(0, true);
   if (room > MAX_HANDLE) return -ERRNO.EINVAL;
   const path = input(host.cstring(host.ptr(1)));
@@ -3220,11 +3430,11 @@ function nameToHandleAt(host: ElfHost): number {
     host.uint(4)
   ]);
   const handle = record.subarray(8);
-  host.span(host.ptr(3), 4).set(record.subarray(0, 4));
+  host.span(host.ptr(3), 4, RIGHT.write).set(record.subarray(0, 4));
   header.setUint32(0, handle.length, true);
   header.setInt32(4, new DataView(record.buffer, record.byteOffset + 4, 4).getInt32(0, true), true);
   if (room < handle.length) return -ERRNO.EOVERFLOW;
-  host.span(host.ptr(2) + 8, handle.length).set(handle);
+  host.span(host.ptr(2) + 8, handle.length, RIGHT.write).set(handle);
   return 0;
 }
 
@@ -3261,7 +3471,7 @@ const fileAttr =
       return host.invoke(NR.file_setattr, [host.int(0), path, input(attr.subarray(0, FILE_ATTR)), FILE_ATTR, flags]);
     }
     const attr = host.filled(NR.file_getattr, [host.int(0), path, output(FILE_ATTR), flags]);
-    const out = host.span(at, size);
+    const out = host.span(at, size, RIGHT.write);
     out.fill(0);
     out.set(attr);
     return 0;
@@ -3273,7 +3483,7 @@ function cachestat(host: ElfHost): number {
   host.descriptor(fd);
   const range = host.fields(host.ptr(1), 16);
   const [from, length] = [range.getBigInt64(0, true), range.getBigInt64(8, true)];
-  host.span(out, 40);
+  host.span(out, 40, RIGHT.write);
   return host.invoke(
     NR.cachestat,
     [fd, from, length, output(40), host.uint(3)],
@@ -3343,7 +3553,7 @@ const TIMEX = 208;
 function adjustClock(nr: number, index: number): Call {
   return (host) => {
     const at = host.ptr(index);
-    const request = input(host.span(at, TIMEX));
+    const request = input(host.span(at, TIMEX, RIGHT.write));
     const lead = index === 0 ? [] : [host.int(0)];
     return host.invoke(
       nr,
@@ -3364,7 +3574,7 @@ function settimeofday(host: ElfHost): number {
 function mqGetsetattr(host: ElfHost): number {
   const old = host.ptr(2);
   if (old === 0) return host.invoke(NR.mq_getsetattr, [host.int(0), ...optional(host, 1, MQ_ATTR), 0]);
-  host.span(old, MQ_ATTR);
+  host.span(old, MQ_ATTR, RIGHT.write);
   const out = { addr: old, length: MQ_ATTR, unit: 1, written: "all" as const };
   return host.invoke(NR.mq_getsetattr, [host.int(0), ...optional(host, 1, MQ_ATTR), output(MQ_ATTR)], [out]);
 }
@@ -3373,7 +3583,7 @@ function uname(host: ElfHost): number {
   const at = host.ptr(0);
   const result = pass(NR.uname, { out: UTS_FIELD * 6 })(host) ?? 0;
   if (result === 0) {
-    const machine = host.span(at + UTS_FIELD * 4, UTS_FIELD);
+    const machine = host.span(at + UTS_FIELD * 4, UTS_FIELD, RIGHT.write);
     machine.fill(0);
     for (let index = 0; index < MACHINE.length; index += 1) machine[index] = MACHINE.charCodeAt(index);
   }
@@ -3420,10 +3630,10 @@ function cloneWith(host: ElfHost, { flags, stack, ptid, pidfd, tls, ctid }: Clon
   if ((flags & CLONE_SIGHAND) !== 0 && (flags & CLONE_VM) === 0) return -ERRNO.EINVAL;
   if ((flags & CLONE_THREAD) !== 0 && (flags & CLONE_SIGHAND) === 0) return -ERRNO.EINVAL;
   if (both(CLONE_FS, CLONE_NEWNS)) return -ERRNO.EINVAL;
-  if ((flags & CLONE_PARENT_SETTID) !== 0) host.span(ptid, 4);
-  if ((flags & CLONE_PIDFD) !== 0) host.span(pidfd, 4);
+  if ((flags & CLONE_PARENT_SETTID) !== 0) host.span(ptid, 4, RIGHT.write);
+  if ((flags & CLONE_PIDFD) !== 0) host.span(pidfd, 4, RIGHT.write);
   if ((flags & CLONE_THREAD) !== 0) {
-    if (ctid !== 0) host.span(ctid, 4);
+    if (ctid !== 0) host.span(ctid, 4, RIGHT.write);
     // A thread shares the memory, the files and the handlers, or it is not one; and no
     // descriptor names a thread.
     if ((flags & CLONE_VM) === 0 || stack === 0 || (flags & CLONE_PIDFD) !== 0) return -ERRNO.EINVAL;
@@ -3433,10 +3643,8 @@ function cloneWith(host: ElfHost, { flags, stack, ptid, pidfd, tls, ctid }: Clon
   if ((flags & CLONE_VM) !== 0 && (flags & CLONE_VFORK) === 0) return -ERRNO.EAGAIN;
   if (host.tracing.active) host.tracing.at(POINT.clone, flags);
   const pid = fork(host, host.sys, { flags, stack, tls, ctid: (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid });
-  if (pid > 0 && (flags & CLONE_PARENT_SETTID) !== 0) host.fields(ptid, 4).setInt32(0, pid, true);
-  if (pid > 0 && (flags & CLONE_PIDFD) !== 0) {
-    host.fields(pidfd, 4).setInt32(0, host.invoke(NR.pidfd_open, [pid, 0]), true);
-  }
+  if (pid > 0 && (flags & CLONE_PARENT_SETTID) !== 0) host.tell(ptid, pid);
+  if (pid > 0 && (flags & CLONE_PIDFD) !== 0) host.tell(pidfd, host.invoke(NR.pidfd_open, [pid, 0]));
   return pid;
 }
 
@@ -3518,6 +3726,9 @@ export type Mapped = {
   readonly start: number;
   readonly end: number;
   readonly reserved: boolean;
+  /** What the program asked to do with it: `PROT_*`. */
+  readonly prot: number;
+  readonly shared: boolean;
   readonly name: "[heap]" | "[stack]" | undefined;
   readonly file: FileMapping | undefined;
 };
@@ -3531,13 +3742,36 @@ export function piecesOf(host: ElfHost, at: readonly number[] = []): readonly Ma
   ] as const;
   const files = filesOf(host);
   const cuts = [...[...names, ...files].flatMap(({ start, end }) => [start, end]), ...at].sort((a, b) => a - b);
-  return host.space.mapped.flatMap(([start, end, reserved]) => {
+  const kinds = host.space.mapped.flatMap(([start, end, reserved]) =>
+    host.space.kinds(start, end).map(([from, to, kind]) => ({
+      start: from,
+      end: to,
+      reserved,
+      prot: kind & PROT.all,
+      shared: (kind & KIND.shared) !== 0
+    }))
+  );
+  return kinds.flatMap(({ start, end, reserved, prot, shared }) => {
     const edges = [...new Set([start, ...cuts.filter((cut) => cut > start && cut < end), end])];
     return edges.slice(1).map((to, index): Mapped => {
       const from = edges[index] ?? start;
       const holds = (range: { start: number; end: number }): boolean => from >= range.start && to <= range.end;
-      return { start: from, end: to, reserved, name: names.find(holds)?.name, file: files.find(holds) };
+      return { start: from, end: to, reserved, prot, shared, name: names.find(holds)?.name, file: files.find(holds) };
     });
+  });
+}
+
+/** And what it holds of the memory processes share, with the file of each that is one's. */
+function sharedPiecesOf(host: ElfHost): readonly Mapped[] {
+  return host.window.kinds.map(([from, to, kind]) => {
+    const [start, end] = [from + WINDOW, to + WINDOW];
+    const behind = fileBehind(host, start);
+    const path = behind === undefined ? undefined : pathOf(host.sys, behind.fd);
+    const file =
+      behind === undefined || path === undefined
+        ? undefined
+        : { path, start: behind.start, end: behind.end, offset: behind.offset, shared: true, changed: true };
+    return { start, end, reserved: false, prot: kind & PROT.all, shared: true, name: undefined, file };
   });
 }
 
@@ -3575,30 +3809,28 @@ function mapDetails(size: number, reserved: boolean, locked: boolean): string {
 }
 
 /**
- * The lines of `/proc/<pid>/maps` for this process. The machine has no page protection, so what
- * is mapped is read, written and run, and only what is reserved has no access; a file is shown
- * with the access the program asked for. `detailed` tells the size of each and what of it is
+ * The lines of `/proc/<pid>/maps` for this process. `detailed` tells the size of each and what of it is
  * locked, as `/proc/<pid>/smaps` does.
  */
 export function mapsOf(host: ElfHost, detailed: boolean): Uint8Array {
   const hex = (value: number, width: number): string => value.toString(16).padStart(width, "0");
   const locked = host.space.lockedWithin(0, 2 ** 32);
-  const line = ({ start, end, reserved, name, file }: Mapped): string => {
+  const line = ({ start, end, prot, shared, name, file }: Mapped): string => {
+    const access = [..."rwx"].map((letter, bit) => ((prot & (1 << bit)) === 0 ? "-" : letter)).join("");
     const range = `${hex(start, 8)}-${hex(end, 8)}`;
     if (file === undefined) {
-      const plain = `${range} ${reserved ? "---p" : "rwxp"} 00000000 00:00 0`;
+      const plain = `${range} ${access}${shared ? "s" : "p"} 00000000 00:00 0`;
       return name === undefined ? plain : plain.padEnd(MAPS_NAME_COLUMN) + name;
     }
-    const { prot, shared, offset, path } = file;
+    const { offset, path } = file;
     const { dev, ino } = identity(host, path);
-    const access = [..."rwx"].map((letter, bit) => ((prot & (1 << bit)) === 0 ? "-" : letter)).join("");
     // `dev_t` as `makedev` packs it.
     const [major, minor] = [Number((dev >> 8n) & 0xfffn), Number((dev & 0xffn) | ((dev >> 12n) & 0xfff00n))];
     const head = `${range} ${access}${shared ? "s" : "p"} ${hex(offset + start - file.start, 8)} ${hex(major, 2)}:${hex(minor, 2)} ${ino}`;
     return `${head} `.padEnd(MAPS_NAME_COLUMN) + new TextDecoder().decode(path);
   };
   const cuts = locked.flat();
-  const lines = piecesOf(host, cuts).map((piece) => {
+  const lines = [...piecesOf(host, cuts), ...sharedPiecesOf(host)].map((piece) => {
     const { start, end, reserved } = piece;
     if (!detailed) return `${line(piece)}\n`;
     const holds = locked.some(([low, high]) => start >= low && end <= high);
@@ -3801,6 +4033,7 @@ function msync(host: ElfHost): number {
   if ((flags & ~(both | MS.INVALIDATE)) !== 0 || (flags & both) === both || host.uint(0) % PAGE !== 0)
     return -ERRNO.EINVAL;
   if (length === 0) return 0;
+  if ((flags & MS.INVALIDATE) !== 0 && host.space.lockedWithin(addr, length).length > 0) return -ERRNO.EBUSY;
   syncShared(host, addr, length);
   return host.mapped(addr, length) ? 0 : -ERRNO.ENOMEM;
 }
@@ -3861,8 +4094,7 @@ function mincore(host: ElfHost): number {
   if (addr + length > host.machine.limit && !inWindow(addr)) return -ERRNO.ENOMEM;
   const pages = pageUp(length) / PAGE;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
-  if (!host.mapped(vector, pages)) return -ERRNO.EFAULT;
-  host.span(vector, pages).fill(1);
+  host.span(vector, pages, RIGHT.write).fill(1);
   return 0;
 }
 
@@ -3880,7 +4112,7 @@ function capHalves(host: ElfHost): number | undefined {
   const version = header.getUint32(0, true);
   if (version === CAP_VERSION.V1) return 1;
   if (version === CAP_VERSION.V2 || version === CAP_VERSION.V3) return 2;
-  header.setUint32(0, CAP_VERSION.V3, true);
+  host.fields(host.ptr(0), 4, RIGHT.write).setUint32(0, CAP_VERSION.V3, true);
   return undefined;
 }
 
@@ -3892,7 +4124,7 @@ function capget(host: ElfHost): number {
   const pid = host.fields(host.ptr(0), 8).getInt32(4, true);
   if (pid < 0) return -ERRNO.EINVAL;
   if (data === 0) return 0;
-  const out = host.fields(data, halves * CAP_DATA);
+  const out = host.fields(data, halves * CAP_DATA, RIGHT.write);
   const sets = host.process.raw.invoke(NR.capget, [pid, output(24)], (result) => result.outputs[0]);
   if (sets === undefined) return -ERRNO.EIO;
   const view = new DataView(sets.buffer, sets.byteOffset, sets.byteLength);
@@ -3960,6 +4192,7 @@ const IPC = {
   SHM_INFO_SIZE: 48,
   SHM_RDONLY: 0o10000,
   SHM_RND: 0o20000,
+  SHM_EXEC: 0o100000,
   SHM_REMAP: 0o40000,
   SEMBUF: 6,
   /** The most operations of one `semop`. */
@@ -3982,8 +4215,10 @@ function msgrcv(host: ElfHost): number {
   const message = host.ptr(1);
   if (host.long(2) < 0) return -ERRNO.EINVAL;
   // No message is longer than `MSGMAX`, whatever room the program says it has.
-  const room = Math.min(host.count(2), IPC.MSGMAX);
-  host.span(message, 8 + room);
+  const asked = Math.min(host.count(2), IPC.MSGMAX);
+  host.span(message, 8, RIGHT.write);
+  const room = host.reach(message + 8, asked, RIGHT.write);
+  if (room === 0 && asked > 0) return -ERRNO.EFAULT;
   return host.invoke(
     NR.msgrcv,
     [host.int(0), output(room), room, host.wide(3), host.int(4), output(8)],
@@ -4004,16 +4239,16 @@ function control(host: ElfHost, nr: number, size: number, written: ReadonlyMap<n
   const set = command === IPC.SET ? host.span(buffer, size) : new Uint8Array(0);
   const length = command === IPC.STAT ? size : (written.get(command) ?? 0);
   const outs: Out[] = length > 0 ? [{ addr: buffer, length, written: "all", unit: 1 }] : [];
-  if (length > 0) host.span(buffer, length);
+  if (length > 0) host.span(buffer, length, RIGHT.write);
   return host.invoke(nr, [host.int(0), command, input(set), set.byteLength, output(size)], outs);
 }
 
 /** Where `shmat` puts a segment of `length` bytes, or the error. */
-function attachAt(host: ElfHost, hint: number, flags: number, length: number): number {
-  if (hint === 0) return host.space.map(length) ?? -ERRNO.ENOMEM;
-  const addr = (flags & IPC.SHM_RND) === 0 ? hint : hint - (hint % PAGE);
-  if (addr % PAGE !== 0) return -ERRNO.EINVAL;
-  if ((flags & IPC.SHM_REMAP) === 0 && !host.space.free(addr, addr + length)) return -ERRNO.EINVAL;
+function attachAt(host: ElfHost, addr: number, flags: number, length: number): number {
+  const remaps = (flags & IPC.SHM_REMAP) !== 0;
+  if (addr === 0 && !remaps) return host.space.map(length) ?? -ERRNO.ENOMEM;
+  if (addr === 0 || addr % PAGE !== 0 || inWindow(addr)) return -ERRNO.EINVAL;
+  if (!remaps && !host.space.free(addr, addr + length)) return -ERRNO.EINVAL;
   releaseShared(host, addr, length);
   return host.space.mapAt(addr, length) ? addr : -ERRNO.ENOMEM;
 }
@@ -4023,7 +4258,8 @@ function attachAt(host: ElfHost, hint: number, flags: number, length: number): n
  * which is mapped here as a shared mapping of a file is (elf/shared.ts).
  */
 function shmat(host: ElfHost): number {
-  const [id, hint, flags] = [host.int(0), host.near(1), host.int(2)];
+  const [id, asked, flags] = [host.int(0), host.place(1), host.int(2)];
+  const hint = (flags & IPC.SHM_RND) === 0 ? asked : pageDown(asked);
   const fd = host.invoke(NR.shmat, [id, flags & IPC.SHM_RDONLY]);
   if (fd < 0) return fd;
   let result = -ERRNO.ENOMEM;
@@ -4033,19 +4269,30 @@ function shmat(host: ElfHost): number {
     const size = host.sys.fstat(fd).st_size;
     const length = pageUp(size);
     const writable = (flags & IPC.SHM_RDONLY) === 0;
+    const prot = PROT.read | (writable ? PROT.write : 0) | ((flags & IPC.SHM_EXEC) === 0 ? 0 : PROT.exec);
     // Where the runner chooses the address, every process attached finds the same pages.
+    const unsaid = hint === 0 && (flags & IPC.SHM_REMAP) === 0;
     const far =
-      hint === 0 ? mapFar(host, fd, 0, length, (addr) => loadFile(host, fd, 0, addr, size), id, writable) : undefined;
+      unsaid || (inWindow(hint) && hint % PAGE === 0)
+        ? mapFar(host, fd, 0, length, (addr) => void loadFile(host, fd, 0, addr, size), id, writable)
+        : undefined;
+    // A segment is at one address in every process, so one of those may be asked for only as that.
+    if (far !== undefined && far >= 0 && !unsaid && far !== hint) {
+      releaseShared(host, far, length);
+      host.window.unmap(far, length);
+      return (result = -ERRNO.EINVAL);
+    }
     const at = far ?? attachAt(host, hint, flags, length);
     result = at;
     if (far === undefined && at >= 0) {
       loadFile(host, fd, 0, at, size);
-      const failed = mapShared(host, fd, 0, at, length, id, (flags & IPC.SHM_RDONLY) === 0);
+      const failed = mapShared(host, fd, 0, at, length, id, writable);
       if (failed !== 0) {
         host.space.unmap(at, length);
         result = failed;
       }
     }
+    if (result >= 0) (far === undefined ? host.space : host.window).protect(result, length, prot);
   } finally {
     host.invoke(NR.close, [fd]);
     if (result < 0) host.invoke(NR.shmdt, [id]);
@@ -4086,17 +4333,17 @@ function semctl(host: ElfHost): number {
   }
   const buffer = host.ptr(3);
   if (infos) {
-    host.span(buffer, IPC.SEMINFO);
+    host.span(buffer, IPC.SEMINFO, RIGHT.write);
     return call(none, [{ addr: buffer, length: IPC.SEMINFO, written: "all", unit: 1 }]);
   }
   if (command === IPC.SET) return call(host.span(buffer, IPC.SEMID), []);
   if (stats) {
-    host.span(buffer, IPC.SEMID);
+    host.span(buffer, IPC.SEMID, RIGHT.write);
     return call(none, [{ addr: buffer, length: IPC.SEMID, written: "all", unit: 1 }]);
   }
   const { out } = host.sys.semctl(id, 0, IPC.STAT, none);
   const bytes = Number(new DataView(out.buffer, out.byteOffset).getBigUint64(64, true)) * 2;
-  host.span(buffer, bytes);
+  host.span(buffer, bytes, command === IPC.SETALL ? RIGHT.read : RIGHT.write);
   if (command === IPC.SETALL) return call(host.span(buffer, bytes), []);
   return call(none, [{ addr: buffer, length: bytes, written: "all", unit: 1 }]);
 }
@@ -4145,7 +4392,7 @@ function hwprobe(host: ElfHost): number {
   if (flags !== 0) return -ERRNO.EINVAL;
   if (setSize !== 0 && cpus === 0) return -ERRNO.EINVAL;
   if (count === 0) return 0;
-  const fields = host.fields(pairs, count * HWPROBE_PAIR);
+  const fields = host.fields(pairs, count * HWPROBE_PAIR, RIGHT.write);
   for (let index = 0; index < count; index += 1) {
     const value = HWPROBE.get(fields.getBigInt64(index * HWPROBE_PAIR, true));
     if (value === undefined) fields.setBigInt64(index * HWPROBE_PAIR, -1n, true);
@@ -4192,7 +4439,7 @@ function schedGetattr(host: ElfHost): number {
   );
   // The call returns 20 less the nice value, so that no nice value reads as an error.
   const nice = 20 - host.invoke(NR.getpriority, [PRIO_PROCESS, pid]);
-  const fields = host.fields(at, SCHED_ATTR.size);
+  const fields = host.fields(at, SCHED_ATTR.size, RIGHT.write);
   new Uint8Array(fields.buffer, fields.byteOffset, SCHED_ATTR.size).fill(0);
   fields.setUint32(0, SCHED_ATTR.size, true);
   fields.setUint32(SCHED_ATTR.policy, policy, true);
@@ -4357,7 +4604,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     NR.pipe2,
     (host) => {
       const at = host.ptr(0);
-      host.span(at, 8);
+      host.span(at, 8, RIGHT.write);
       const out = { addr: at, length: 8, written: "all" as const, unit: 1 };
       return host.invoke(NR.pipe2, [output(8), openFlagsIn(host.int(1))], [out]);
     }
@@ -4436,8 +4683,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     (host) => {
       // Whether the thread is there and may be looked into is told before what is wrong with the memory.
       const head = host.filled(NR.get_robust_list, [host.int(0), output(8), output(8)]);
-      host.fields(host.ptr(2), 8).setBigUint64(0, BigInt(ROBUST_HEAD), true);
-      host.span(host.ptr(1), 8).set(head);
+      host.fields(host.ptr(2), 8, RIGHT.write).setBigUint64(0, BigInt(ROBUST_HEAD), true);
+      host.put(host.ptr(1), head);
       return 0;
     }
   ],
@@ -4592,7 +4839,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       if (naming !== undefined) return naming(host);
       if (option === PR_GET_PDEATHSIG || option === PR_GET_CHILD_SUBREAPER) {
         // The kernel returns the value; Linux stores it where the second argument points.
-        const at = host.fields(host.ptr(1), 4);
+        const at = host.fields(host.ptr(1), 4, RIGHT.write);
         at.setInt32(0, host.invoke(NR.prctl, [option, 0, 0, 0, 0]), true);
         return 0;
       }
@@ -4648,8 +4895,9 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [
     NR.recvfrom,
     sized(NR.recvfrom, 4, (host, room) => {
-      const [addr, length] = [host.ptr(1), Math.min(host.count(2), room)];
-      host.span(addr, length);
+      const [addr, asked] = [host.ptr(1), Math.min(host.count(2), room)];
+      const length = host.reach(addr, asked, RIGHT.write);
+      if (length === 0 && asked > 0) return fail(ERRNO.EFAULT);
       return {
         args: [host.int(0), output(length), length, host.uint(3)],
         outs: [{ addr, length, written: "ret", unit: 1 }]
@@ -4676,7 +4924,6 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       releaseShared(host, addr, length);
       host.space.unlock(addr, length);
       if (inWindow(addr)) return host.window.unmap(addr, length);
-      guard(host, addr, length, false);
       if (!host.space.unmap(addr, length)) return -ERRNO.ENOMEM;
       forgetFiles(host, addr, length);
       return 0;

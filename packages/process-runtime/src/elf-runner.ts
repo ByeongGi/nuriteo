@@ -14,6 +14,7 @@ import { Jit } from "./elf/jit.ts";
 import type { Loaded } from "./elf/image.ts";
 import { EXIT, Machine, REG } from "./elf/machine.ts";
 import { noteFile, pathOf } from "./elf/files.ts";
+import { KIND, PROT } from "./elf/rights.ts";
 import { PAGE, pageUp, Space } from "./elf/space.ts";
 
 const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
@@ -191,17 +192,14 @@ export const elfProgram: Program = (context: ProgramContext): number => {
       ? Machine.create(emulator, addressSpace(image.envp))
       : Machine.thread(emulator, thread.memory, thread.base, thread.limit, thread.block);
   if (machine === undefined) return refuse("no memory for the program's address space");
-  const space: Space = new Space(
+  const space = new Space(
     machine.limit - PAGE,
-    (start, end) => machine.bytes.fill(0, start, end),
-    thread?.space,
-    (end) => {
-      const before = machine.size;
-      if (!machine.grow(end)) return false;
-      // Translated code has the size it was made with, and leaves what is past it to the interpreter.
-      if (machine.size !== before) space.invalidateCode();
-      return true;
-    }
+    {
+      rights: machine.rights,
+      zero: (start, end) => machine.bytes.fill(0, start, end),
+      grow: (end) => machine.grow(end)
+    },
+    thread?.space
   );
   const host = new ElfHost(machine, space, {
     raw,
@@ -242,9 +240,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     host.clearTid = thread.clearTid;
     host.tracing.active = thread.traced;
     host.trampoline = thread.trampoline;
-    for (const at of thread.setTid) {
-      if (at !== 0 && (at < machine.size - 4 || host.window.holds(at, 4))) host.fields(at, 4).setInt32(0, tid, true);
-    }
+    for (const at of thread.setTid) host.tell(at, tid);
     // The thread that asked stopped waiting: it has taken the block back.
     if (Atomics.compareExchange(cell, 0, 0, tid) !== 0) return context.exit(0);
     Atomics.notify(cell, 0);
@@ -263,14 +259,17 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   let stackTop = 0;
   /**
    * After the program at `end`: the heap's room, the main stack, and the mappings. The stack is
-   * not at the top, as on Linux: all below it must be memory, and little of it is used.
+   * not at the top, as on Linux: all below it must be memory, and little of it is used. A page
+   * between the heap and it stays unmapped, for a stack that runs out to fault at.
    */
-  const settle = (end: number): void => {
+  const settle = (end: number, runsStack: boolean): void => {
     for (const room of HEAP_ROOMS) {
-      const top = pageUp(end + room) + STACK_SIZE;
-      if (!space.free(top - STACK_SIZE, top) || !space.claim(top - STACK_SIZE, top)) continue;
+      const bottom = pageUp(end + room) + PAGE;
+      const top = bottom + STACK_SIZE;
+      if (!space.free(bottom, top) || !space.claim(bottom, top)) continue;
+      space.assign(bottom, top, PROT.read | PROT.write | (runsStack ? PROT.exec : 0) | KIND.growsDown);
       stackTop = top;
-      return space.layout(end, top - STACK_SIZE, top + PAGE, top);
+      return space.layout(end, bottom - PAGE, top + PAGE, top);
     }
     throw new NotRunnable("no memory for the program's stack");
   };
@@ -291,22 +290,23 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     if (error instanceof SyscallError && error.constructor === SyscallError) return refuse(error.message);
     throw error;
   }
-  machine.setNumber(REG.sp, startStack(machine, stackTop, image.argv, image.envp, loaded, sys, image.path));
+  // A page is left above what is there: the last page of a mapping takes accesses a closer look
+  // (elf/rights.ts), and the first frames of a program are among those it uses most.
+  machine.setNumber(REG.sp, startStack(machine, stackTop - PAGE, image.argv, image.envp, loaded, sys, image.path));
   [loaded.program, loaded.interpreter].forEach((parts, index) => {
     const path = files[index];
     if (path === undefined) return;
-    for (const part of parts) noteFile(host, { path, ...part, shared: false, changed: (part.prot & 2) !== 0 });
+    for (const { start, end, offset, writable } of parts)
+      noteFile(host, { path, start, end, offset, shared: false, changed: writable });
   });
   host.noteMemory();
   machine.pc = loaded.entry;
   return run();
 };
 
-/** `si_code` of a breakpoint, of an instruction that is not one, of an address with nothing mapped, and of a page that may not be read. */
+/** `si_code` of a breakpoint and of an instruction that is not one. */
 const TRAP_BRKPT = 1;
 const ILL_ILLOPC = 1;
-const SEGV_MAPERR = 1;
-const SEGV_ACCERR = 2;
 
 /** The last fault at a mapped page whose instruction was run again, and none. */
 type Tried = { readonly at: bigint; readonly pc: number };
@@ -339,17 +339,18 @@ function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): 
         if (!host.trap(SIG.SIGILL, ILL_ILLOPC, BigInt(machine.pc))) throw new Killed(SIG.SIGILL);
         break;
       default: {
-        // A page that is mapped faults only where the program may not read it (elf/guard.ts).
         const at = machine.fault;
-        const mapped = at < BigInt(machine.limit) && host.space.has(Number(at), 1);
-        // Or where another thread has just grown the memory and this one still read the old size.
-        // Asking for the page took the lock that thread mapped it under, so a second try sees it.
-        if (mapped && (at !== tried.at || machine.pc !== tried.pc)) {
+        const addr = Number(at);
+        if (host.mend(addr)) break;
+        // Another thread may have mapped the page, or allowed the access, since this one looked:
+        // asking takes the lock it did that under, so a second try sees it.
+        if (host.mapped(addr, 1) && (at !== tried.at || machine.pc !== tried.pc)) {
           tried = { at, pc: machine.pc };
           break;
         }
         tried = NOT_TRIED;
-        if (!host.trap(SIG.SIGSEGV, mapped ? SEGV_ACCERR : SEGV_MAPERR, at)) throw new Killed(SIG.SIGSEGV);
+        const [signal, code] = host.faultAt(addr);
+        if (!host.trap(signal, code, at)) throw new Killed(signal);
         break;
       }
     }

@@ -11,6 +11,7 @@ import fs from "node:fs";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import { Machine } from "../src/elf/machine.ts";
+import { KIND, PROT, RIGHT } from "../src/elf/rights.ts";
 import { PAGE, Space } from "../src/elf/space.ts";
 
 const MIB = 1 << 20;
@@ -42,12 +43,11 @@ function refusing(reserve: number, commit: number, work: () => void): void {
 function make(limit: number): { machine: Machine; space: Space } {
   const machine = Machine.create(emulator, limit);
   assert.ok(machine);
-  const space = new Space(
-    machine.limit - PAGE,
-    (start, end) => machine.bytes.fill(0, start, end),
-    undefined,
-    (end) => machine.grow(end)
-  );
+  const space = new Space(machine.limit - PAGE, {
+    rights: machine.rights,
+    zero: (start, end) => machine.bytes.fill(0, start, end),
+    grow: (end) => machine.grow(end)
+  });
   space.layout(PAGE, 16 * MIB, 16 * MIB, 0);
   return { machine, space };
 }
@@ -68,6 +68,69 @@ function make(limit: number): { machine: Machine; space: Space } {
   machine.view.setUint32(rest + 1024 * MIB, 7, true);
   assert.equal(machine.words[(rest + 1024 * MIB) / 4], 7);
   assert.equal(space.map(PAGE), undefined, "and no more");
+}
+
+// What the program may do with each page, and with it and the next together.
+{
+  const { machine, space } = make(64 * MIB);
+  const { rights } = machine;
+  const at = space.map(8 * PAGE) ?? assert.fail("room");
+  const page = at / PAGE;
+  const lacks = (addr: number, length: number, right: number): number | undefined => {
+    const found = rights.lacking(addr, length, right);
+    return found === undefined ? undefined : found - page;
+  };
+  const kinds = (): (readonly [number, number, number])[] =>
+    space.kinds(at, at + 8 * PAGE).map(([from, to, kind]) => [from / PAGE - page, to / PAGE - page, kind]);
+  const tables = (): number[][] =>
+    (["read", "readRun", "write", "writeRun"] as const).map((name) => [
+      ...new Uint8Array(machine.memory.buffer, machine.tables.own[name] + page, 8)
+    ]);
+  assert.equal(lacks(at, 1, RIGHT.read), 0, "a page is mapped with no access");
+  space.protect(at, 8 * PAGE, PROT.read | PROT.write);
+  space.protect(at + 2 * PAGE, 2 * PAGE, PROT.read);
+  space.protect(at + 5 * PAGE, PAGE, 0);
+  assert.deepEqual(kinds(), [
+    [0, 2, 3],
+    [2, 4, 1],
+    [4, 5, 3],
+    [5, 6, 0],
+    [6, 8, 3]
+  ]);
+  assert.deepEqual(tables(), [
+    [1, 1, 1, 1, 1, 0, 1, 1],
+    [2, 2, 2, 2, 1, 0, 2, 1],
+    [1, 1, 0, 0, 1, 0, 1, 1],
+    [2, 1, 0, 0, 1, 0, 2, 1]
+  ]);
+  assert.equal(lacks(at + 2 * PAGE - 1, 1, RIGHT.write), undefined);
+  assert.equal(lacks(at + 2 * PAGE - 1, 2, RIGHT.write), 2, "the first page that lacks it");
+  assert.equal(lacks(at, 5 * PAGE, RIGHT.read), undefined);
+  assert.equal(lacks(at, 5 * PAGE + 1, RIGHT.read), 5);
+  space.protect(at, PAGE, PROT.write);
+  assert.equal(lacks(at, 1, RIGHT.read), undefined, "what may be written may be read");
+  space.protect(at, PAGE, PROT.exec);
+  assert.equal(lacks(at, 1, RIGHT.read), 0, "what may only be run may not");
+  assert.equal(lacks(at, 1, RIGHT.exec), undefined);
+  space.mark(at, 2 * PAGE, KIND.pastEnd, true);
+  assert.equal(lacks(at + PAGE, 1, RIGHT.read), 1, "past the end of a file is nothing");
+  space.protect(at, 2 * PAGE, PROT.read);
+  assert.equal(lacks(at + PAGE, 1, RIGHT.read), 1, "whatever the program asks for");
+  space.mark(at, 2 * PAGE, KIND.pastEnd, false);
+  assert.equal(lacks(at, 2 * PAGE, RIGHT.read), undefined);
+  space.unmap(at, 3 * PAGE);
+  assert.equal(lacks(at, 1, RIGHT.read), 0);
+  assert.equal(rights.kind(page + 3), PROT.read, "and the pages after stay as they are");
+
+  // A mapping that grows down to what is touched below it, and leaves a gap to what is there.
+  const stack = at + 64 * PAGE;
+  assert.ok(space.mapAt(stack, PAGE));
+  space.assign(stack, stack + PAGE, PROT.read | PROT.write | KIND.growsDown);
+  assert.ok(!space.growDown(stack - 20 * PAGE, MIB, 64 * PAGE), "too near to the mapping below");
+  assert.ok(space.growDown(stack - 20 * PAGE, MIB, 16 * PAGE));
+  assert.equal(lacks(stack - 20 * PAGE, 21 * PAGE, RIGHT.write), undefined);
+  assert.equal(space.growsFrom(stack), stack - 20 * PAGE);
+  assert.ok(!space.growDown(stack - 30 * PAGE, 24 * PAGE, 0), "longer than it may get");
 }
 
 // An engine that has not the room for the largest memory: the program may have less.

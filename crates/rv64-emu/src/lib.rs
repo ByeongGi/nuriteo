@@ -2,8 +2,8 @@
 //!
 //! [`Cpu::run`] executes instructions against a [`Memory`] until one needs the host: `ecall`
 //! (a system call, which the caller answers through the registers), `ebreak`, an instruction
-//! outside RV64IMAFDC with Zicsr and Zifencei, or an access outside the memory. There is no
-//! privileged state.
+//! outside RV64IMAFDC with Zicsr and Zifencei, or an access to a page the program may not
+//! read, write or run. There is no privileged state.
 //!
 //! A [`Cpu`] is one hart. Several may run at once over the same [`Memory`], each on a thread of
 //! its own: the A extension's instructions are atomic on the host, and an `sc` succeeds when the
@@ -19,7 +19,7 @@ mod soft;
 mod wasm;
 
 pub use compressed::expand;
-pub use memory::{FLOOR, Fault, Memory, WINDOW, WINDOW_SIZE};
+pub use memory::{Fault, Memory, OWN_PAGES, PAGE, WINDOW, WINDOW_PAGES, WINDOW_SIZE, access};
 
 use core::sync::atomic::Ordering::SeqCst;
 use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, fence};
@@ -54,7 +54,8 @@ pub enum Exit {
     Break = 2,
     /// An instruction the interpreter does not have; `pc` is at it.
     Illegal = 3,
-    /// An access outside the memory, at the address in [`Cpu::fault`]; `pc` is at the instruction.
+    /// An access the program may not make, at the address in [`Cpu::fault`], or an atomic one at
+    /// an unaligned address; `pc` is at the instruction, which did nothing.
     Fault = 4,
     /// `fence.i`: the program changed its code; `pc` is past the instruction.
     Flush = 5,
@@ -119,6 +120,9 @@ enum Step {
 }
 
 const NO_RESERVATION: u64 = u64::MAX;
+/// The `funct5` of `lr`, the one instruction of the A extension that stores nothing. The others
+/// fault where the program may not write, also an `sc` that would not store.
+const LR: u32 = 2;
 
 impl Default for Cpu {
     fn default() -> Self {
@@ -158,6 +162,8 @@ impl Cpu {
         mut watch: impl FnMut(u64) -> Option<Exit>,
     ) -> Exit {
         let mut left = budget;
+        // A host may set any address; the machine's register has no lowest bit.
+        self.pc &= !1;
         let exit = loop {
             if left == 0 {
                 break Exit::Budget;
@@ -191,11 +197,11 @@ impl Cpu {
     #[inline(always)]
     fn step(&mut self, memory: &Memory, tables: &Tables) -> Result<Step, Fault> {
         let pc = self.pc;
-        let low = memory.read16(pc)?;
-        let (insn, len) = if low & 3 == 3 {
-            (memory.read32(pc)?, 4)
+        let word = memory.fetch(pc)?;
+        let (insn, len) = if word & 3 == 3 {
+            (word, 4)
         } else {
-            (tables.expanded[usize::from(low)], 2)
+            (tables.expanded[usize::from(word as u16)], 2)
         };
         let rd = ((insn >> 7) & 31) as usize;
         let rs1 = ((insn >> 15) & 31) as usize;
@@ -258,9 +264,6 @@ impl Cpu {
                     6 => u64::from(memory.read32(addr)?),
                     _ => return Ok(Step::Leave(Exit::Illegal)),
                 };
-                if rd == 0 {
-                    memory.probe(addr)?;
-                }
                 self.set(rd, value);
             }
             0x23 => {
@@ -526,7 +529,7 @@ impl Cpu {
             return self.far_atomic(memory, funct5, wide, addr, src);
         }
         Ok(Some(if wide {
-            let cell = memory.atomic64(addr)?;
+            let cell = memory.atomic64(addr, funct5 != LR)?;
             match funct5 {
                 // lr
                 2 => {
@@ -557,7 +560,7 @@ impl Cpu {
                 _ => return Ok(None),
             }
         } else {
-            let cell = memory.atomic32(addr)?;
+            let cell = memory.atomic32(addr, funct5 != LR)?;
             let src = src as u32;
             let old = match funct5 {
                 2 => {
@@ -601,7 +604,7 @@ impl Cpu {
         addr: u64,
         src: u64,
     ) -> Result<Option<u64>, Fault> {
-        let cell = memory.far_cell(addr, wide)?;
+        let cell = memory.far_cell(addr, wide, funct5 != LR)?;
         // A 32-bit word is its 32 bits here, and sign-extended in `rd`.
         let narrow = |value: u64| u64::from(value as u32);
         let extended = |value: u64| {

@@ -274,8 +274,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 267 | `syncfs` | 커널 |  |
 | 268 | `setns` | 커널 | fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN. Joining a UTS, an IPC or a mount namespace changes the names, the IPC objects and the mounts the caller sees; joining a PID namespace, which must be the caller's own or one below it, is where its children start. The others are the ones every thread is in |
 | 269 | `sendmmsg` | 실행기 |  |
-| 270 | `process_vm_readv` | 커널 | one span of the call: reads up to len bytes at addr of the memory of process pid, fewer when what follows is not mapped, EFAULT when nothing is. The runner of that process answers, so the call waits for it; a process that runs no riscv64 program is EPERM. The caller's runner makes the lists of spans into such calls |
-| 271 | `process_vm_writev` | 커널 | one span of the call: writes up to 4096 of the bytes of data at addr of the memory of process pid, as process_vm_readv reads |
+| 270 | `process_vm_readv` | 커널 | one span of the call: reads up to len bytes at addr of the memory of process pid, fewer when what follows is not mapped or the process may not read it, EFAULT when nothing is. The runner of that process answers, so the call waits for it; a process that runs no riscv64 program is EPERM. The caller's runner makes the lists of spans into such calls |
+| 271 | `process_vm_writev` | 커널 | one span of the call: writes up to 4096 of the bytes of data at addr of the memory of process pid, where that process may write, as process_vm_readv reads |
 | 272 | `kcmp` | 커널 | whether two threads have the same of what `type` says (KCMP_*): 0 for the same, else 1 or 2 for an order. KCMP_FILE compares the open files of descriptor idx1 of the one and idx2 of the other; the rest compare what threads of a process share. KCMP_EPOLL_TFD is EOPNOTSUPP, as of a kernel built without epoll's half of it |
 | 273 | `finit_module` | 없음 |  |
 | 274 | `sched_setattr` | 실행기 |  |
