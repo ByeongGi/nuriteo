@@ -12,6 +12,7 @@ import { changedFiles } from "./files.ts";
 import { mapsOf, openMaps } from "./host.ts";
 import type { ElfHost } from "./host.ts";
 import { PAGE } from "./space.ts";
+import { inWindow } from "./window.ts";
 
 const { open: O } = SYSCALL_FLAGS;
 
@@ -124,6 +125,8 @@ export class Tracing {
       const at = addr + done;
       const size = Math.min(PAGE - (at % PAGE), length - done);
       if (!Number.isSafeInteger(at) || !this.#host.mapped(at, size)) break;
+      // Reserved, and past the memory there is so far.
+      if (!inWindow(at) && at + size > this.#host.machine.size) break;
       work(at, size);
       done += size;
     }

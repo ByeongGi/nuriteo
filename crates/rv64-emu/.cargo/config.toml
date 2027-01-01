@@ -5,8 +5,8 @@
 # The flags are what the module needs to run guest threads (packages/browser-host/src/kernel/
 # cpu-emulator.ts): atomic instructions for the guest's atomics, an imported memory with a
 # stated maximum that several instances can be given, and the stack pointer exported so that
-# each instance can be put on a stack of its own. The maximum is the guest's gigabyte of address
-# space and 64 MiB for the emulator itself.
+# each instance can be put on a stack of its own. The maximum is all that 32-bit addresses reach: the
+# guest's address space grows into it (docs/design/address-space.md).
 
 [build]
 target = "wasm32-unknown-unknown"

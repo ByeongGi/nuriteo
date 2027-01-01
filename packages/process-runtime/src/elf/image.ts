@@ -119,10 +119,10 @@ type Placed = {
 /** `PF_*` of a segment as `PROT_*`: the bits are the same three in the other order. */
 const protection = (flags: number): number => ((flags & 4) >> 2) | (flags & 2) | ((flags & 1) << 2);
 
-/** Copies the segments of `file` into `memory`; `place` picks the load address of a relocatable one. */
+/** Copies the segments of `file` into the memory `memory` returns, which `space` may make grow; `place` picks the load address of a relocatable one. */
 function place(
   file: Uint8Array,
-  memory: Uint8Array,
+  memory: () => Uint8Array,
   space: Space,
   relocate: (length: number) => number | undefined
 ): Placed {
@@ -137,14 +137,14 @@ function place(
     if (at === undefined) throw new NotRunnable("no room for the program");
     bias = at - low;
   }
-  if (low + bias < PAGE || high + bias > memory.byteLength || !space.free(low + bias, high + bias)) {
+  if (low + bias < PAGE || !space.free(low + bias, high + bias) || !space.claim(low + bias, high + bias)) {
     throw new NotRunnable("the program does not fit the address space");
   }
+  const bytes = memory();
   for (const { offset, vaddr, filesz, memsz } of loads) {
     if (filesz > memsz || offset + filesz > file.byteLength) throw new NotRunnable("truncated segment");
-    memory.set(file.subarray(offset, offset + filesz), vaddr + bias);
+    bytes.set(file.subarray(offset, offset + filesz), vaddr + bias);
   }
-  space.claim(low + bias, high + bias);
   const files = loads
     .filter(({ filesz }) => filesz > 0)
     .map(({ offset, vaddr, filesz, flags }) => ({
@@ -172,7 +172,7 @@ function interpreterOf(file: Uint8Array, parts: readonly Segment[]): Uint8Array 
  */
 export function load(
   file: Uint8Array,
-  memory: Uint8Array,
+  memory: () => Uint8Array,
   space: Space,
   read: (path: Uint8Array) => Uint8Array,
   settle: (end: number) => void
@@ -202,7 +202,7 @@ export function load(
   const interpreter = interpreterOf(file, parts);
   if (interpreter === undefined) return { ...fixed, entry: programEntry, base: 0, interpreter: [] };
   const linker = place(read(interpreter), memory, space, (length) => {
-    // Only the address is wanted: `place` claims the range once the segments are in.
+    // Only the address is wanted: `place` claims the range again.
     const at = space.map(length);
     if (at !== undefined) space.unmap(at, length);
     return at;
