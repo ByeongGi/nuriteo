@@ -486,6 +486,7 @@ impl Kernel {
             fds: FdTable::default(),
             joins: None,
             shares_place: false,
+            apart: None,
             actions: Actions::default(),
             mask: SigSet::EMPTY,
             start: self.host.monotonic(),
@@ -530,7 +531,7 @@ impl Kernel {
         let (mask, seccomp) = (entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
-        let spaces = entry.ns.clone();
+        let (spaces, apart) = (entry.ns.clone(), entry.apart.clone());
         let now = self.host.monotonic();
         let thread = self.tasks.add_task(pid, mask, now);
         // A thread starts under the filters and in the Landlock domain of the one that made it.
@@ -541,6 +542,7 @@ impl Kernel {
         made.sched = sched;
         made.slack = slack;
         made.ns = spaces;
+        made.apart = apart;
         self.sys().cloned(sibling, thread);
         Some(thread)
     }

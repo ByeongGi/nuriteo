@@ -1376,10 +1376,10 @@ impl Walker<'_> {
         let link = match entry {
             PidNode::Cwd => process
                 .filter(|process| !process.is_zombie())
-                .map(|process| Link::Jump(process.cwd())),
+                .map(|process| Link::Jump(self.tasks.place_of(process).cwd.get())),
             PidNode::Root => process
                 .filter(|process| !process.is_zombie())
-                .map(|process| Link::Jump(process.root())),
+                .map(|process| Link::Jump(self.tasks.place_of(process).root.get())),
             // The file itself. A program of the host's is none, and has a name only.
             PidNode::Exe => process
                 .filter(|process| !process.is_zombie() && !process.image.path.is_empty())
@@ -1403,7 +1403,7 @@ impl Walker<'_> {
                             super::NsKind::Cgroup => spaces.cgroup.ino,
                             super::NsKind::Time => spaces.time.ino,
                             super::NsKind::TimeForChildren => spaces.time_children.ino,
-                            super::NsKind::Mnt => process.mnt.ino,
+                            super::NsKind::Mnt => self.tasks.mnt_of(process).ino,
                             super::NsKind::Pid => process.pid_ns.ino,
                             super::NsKind::PidForChildren => process.pid_ns_children.ino,
                             super::NsKind::User => process.cred.user_ns.ino(),
@@ -2091,10 +2091,11 @@ impl Walker<'_> {
             return Vec::new();
         };
         let from = Walker {
-            root: process.root(),
+            root: self.tasks.place_of(process).root.get(),
             ..self.clone()
         };
-        let here = |mount: &Mount| mount.ns == Some(process.mnt.ino);
+        let ns = self.tasks.mnt_of(process).ino;
+        let here = |mount: &Mount| mount.ns == Some(ns);
         let mounts = self.vfs.mounts().filter(|(_, mount)| here(mount));
         mounts
             .filter_map(|(id, mount)| {
@@ -2117,7 +2118,7 @@ impl Walker<'_> {
                 }
                 if let Some(master) = mount.master {
                     write!(spreads, " master:{master}").expect("write to string");
-                    let from = from.takes_from(id, process.mnt.ino);
+                    let from = from.takes_from(id, ns);
                     if let Some(from) = from.filter(|from| *from != master) {
                         write!(spreads, " propagate_from:{from}").expect("write to string");
                     }

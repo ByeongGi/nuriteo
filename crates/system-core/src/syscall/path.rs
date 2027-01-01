@@ -43,7 +43,7 @@ impl Cx<'_> {
             }
             let above = dir;
             let dir = dir.inode().ok_or(Errno::EOPNOTSUPP)?;
-            let perm = a.mode.bits() & !self.proc().place.umask.get().bits();
+            let perm = a.mode.bits() & !self.place().umask.get().bits();
             let linkable = !flags.has(open::O_EXCL);
             let now = self.now();
             let id = Vnode::Inode(self.vfs.tmpfile(dir, perm, &cred, linkable, now)?);
@@ -100,7 +100,7 @@ impl Cx<'_> {
                     self.landlock(parent.dir, None, access::MAKE_REG)?;
                     walker.require_dir_writable(parent.dir)?;
                     let dir = Vfs::stored(parent.dir)?;
-                    let perm = a.mode.bits() & !self.proc().place.umask.get().bits();
+                    let perm = a.mode.bits() & !self.place().umask.get().bits();
                     let name = name.to_vec();
                     let now = self.now();
                     let id = self.vfs.create(dir, name, Kind::File, perm, &cred, now)?;
@@ -471,14 +471,14 @@ impl Cx<'_> {
         if let Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) =
             parent.dir
         {
-            let umask = self.proc().place.umask.get().bits();
+            let umask = self.place().umask.get().bits();
             return self.cgroup_mkdir(parent.dir, group, name, a.mode.bits() & 0o1777 & !umask);
         }
         parent.dir.require_creatable()?;
         self.landlock(parent.dir, None, access::MAKE_DIR)?;
         walker.require_dir_writable(parent.dir)?;
         let dir = Vfs::stored(parent.dir)?;
-        let perm = a.mode.bits() & 0o1777 & !self.proc().place.umask.get().bits();
+        let perm = a.mode.bits() & 0o1777 & !self.place().umask.get().bits();
         let name = name.to_vec();
         let now = self.now();
         self.vfs.create(dir, name, Kind::Dir, perm, &cred, now)?;
@@ -647,7 +647,7 @@ impl Cx<'_> {
             _ => {}
         }
         let dir = Vfs::stored(parent.dir)?;
-        let perm = a.mode & 0o7777 & !self.proc().place.umask.get().bits();
+        let perm = a.mode & 0o7777 & !self.place().umask.get().bits();
         let name = name.to_vec();
         let now = self.now();
         let id = self.vfs.create(dir, name, kind, perm, &cred, now)?;

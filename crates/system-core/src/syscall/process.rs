@@ -86,7 +86,7 @@ impl Cx<'_> {
             KCMP_EPOLL_TFD => return Err(Errno::EOPNOTSUPP),
             KCMP_FILES => (one.fds.id(), other.fds.id()),
             KCMP_FS => {
-                let of = |process: &Process| Rc::as_ptr(&process.place).addr();
+                let of = |process: &Process| Rc::as_ptr(self.tasks.place_of(process)).addr();
                 (of(one), of(other))
             }
             KCMP_VM..=KCMP_SYSVSEM => {
@@ -105,7 +105,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn getcwd(&mut self, buf: &mut [u8]) -> SysResult {
-        let path = self.walker().path_of(self.proc().cwd())?;
+        let path = self.walker().path_of(self.cwd())?;
         if path.len() + 1 > buf.len() {
             return Err(Errno::ERANGE);
         }
@@ -115,11 +115,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn umask(&mut self, mask: Mode) -> i64 {
-        let old = self
-            .proc()
-            .place
-            .umask
-            .replace(Mode::new(mask.bits() & 0o777));
+        let old = self.place().umask.replace(Mode::new(mask.bits() & 0o777));
         i64::from(old.bits())
     }
 

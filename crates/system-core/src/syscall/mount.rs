@@ -134,7 +134,7 @@ fn options(asked: &Asked) -> Result<Options, Errno> {
 impl Cx<'_> {
     /// Whether the caller may change what is mounted in its mount namespace.
     pub(super) fn may_change_mounts(&self) -> Result<(), Errno> {
-        if self.cred().can_in(&self.proc().mnt.owner, cap::SYS_ADMIN) {
+        if self.cred().can_in(&self.mnt().owner, cap::SYS_ADMIN) {
             Ok(())
         } else {
             Err(Errno::EPERM)
@@ -143,7 +143,7 @@ impl Cx<'_> {
 
     /// Requires `node` to be reached through a mount of the caller's mount namespace.
     pub(super) fn require_here(&self, node: Vnode) -> Result<(), Errno> {
-        if self.vfs.is_in(node, self.proc().mnt.ino) {
+        if self.vfs.is_in(node, self.mnt().ino) {
             Ok(())
         } else {
             Err(Errno::EINVAL)
@@ -449,7 +449,7 @@ impl Cx<'_> {
     /// in the one there is.
     pub(super) fn may_show(&self, fs: Fs, flags: i64) -> Result<(), Errno> {
         let hides = matches!(fs, Fs::Proc | Fs::Sysfs) && !self.cred().user_ns.is_boot();
-        if hides && !self.vfs.shows_all_of(fs, self.proc().mnt.ino, flags) {
+        if hides && !self.vfs.shows_all_of(fs, self.mnt().ino, flags) {
             return Err(Errno::EPERM);
         }
         Ok(())
@@ -592,7 +592,7 @@ impl Cx<'_> {
         self.require_here(root)?;
         let lazy = flags & MNT_DETACH != 0;
         // The root of the caller stays; what Linux does is to make it read-only.
-        if root == self.proc().root() && self.vfs.is_mount_root(root) && !lazy {
+        if root == self.root() && self.vfs.is_mount_root(root) && !lazy {
             let id = self.vfs.mount_of(root);
             if self.vfs.owner(id) == Vfs::ROOT_MOUNT {
                 return Err(Errno::EBUSY);

@@ -91,7 +91,7 @@ impl Cx<'_> {
     pub(super) fn spawn(&mut self, a: NuriteoSpawnArgs<'_>) -> SysResult {
         self.may_start_a_process()?;
         let parent = self.proc();
-        let (cwd, root) = (parent.cwd(), parent.root());
+        let (cwd, root) = (self.cwd(), self.root());
         let child = Child {
             image: ProcessImage::default(),
             exe: None,
@@ -103,6 +103,7 @@ impl Cx<'_> {
             start: self.host.monotonic(),
             joins: None,
             shares_place: false,
+            apart: self.apart().cloned(),
             cred: None,
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
@@ -215,7 +216,7 @@ impl Cx<'_> {
         let watched = {
             let pid = self.pid;
             self.sys().traced_by_a_user(pid)
-        } || (self.proc().shares_place() && !self.cred().can(cap::SETUID));
+        } || (self.shares_place() && !self.cred().can(cap::SETUID));
         let process = self.proc_mut();
         process.fds = table;
         process.actions = process.actions.exec();
@@ -284,7 +285,7 @@ impl Cx<'_> {
         }
         let shares_place = low & CLONE_FS != 0;
         let parent = self.proc();
-        let (cwd, root, exe) = (parent.cwd(), parent.root(), parent.exe);
+        let (cwd, root, exe) = (self.cwd(), self.root(), parent.exe);
         let image = ProcessImage {
             resume: Some(a.token),
             ..parent.image.clone()
@@ -304,6 +305,7 @@ impl Cx<'_> {
             start: self.host.monotonic(),
             joins: (low & CLONE_FILES != 0).then(|| parent.fds.share()),
             shares_place,
+            apart: self.apart().cloned(),
             cred: Some(cred.clone()),
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
@@ -471,12 +473,20 @@ impl Cx<'_> {
         let pid = self.pid;
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
+        // The process is from here on where the thread is that goes on.
+        if let Some(apart) = self.me_mut().apart.take() {
+            let process = self.proc_mut();
+            process.mnt = apart.mnt;
+            let left = std::mem::replace(&mut process.place, apart.place);
+            self.sys().leave(left);
+        }
         for task in self.proc().tasks.clone() {
             for parked in self.waits.cancel_task(task) {
                 for (_, pinned) in parked.state.pins {
                     self.sys().release(pinned);
                 }
             }
+            self.sys().leave_apart(task);
             if task != main {
                 if task != self.task {
                     self.sys().trace_ended(task, pid, ExitStatus::Exited(0));

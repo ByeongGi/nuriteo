@@ -659,6 +659,32 @@ impl Cx<'_> {
             .expect("the calling process exists")
     }
 
+    /// The calling thread's own place and mount namespace, when it left those of its process.
+    fn apart(&self) -> Option<&crate::task::Apart> {
+        // A call made for a child that starts is the child's.
+        let me = self.tasks.task(self.task).filter(|me| me.pid == self.pid);
+        me.and_then(|me| me.apart.as_ref())
+    }
+
+    fn place(&self) -> &Rc<crate::task::Place> {
+        self.apart()
+            .map_or_else(|| &self.proc().place, |apart| &apart.place)
+    }
+
+    fn mnt(&self) -> &Rc<crate::task::ns::MntNs> {
+        self.apart()
+            .map_or_else(|| &self.proc().mnt, |apart| &apart.mnt)
+    }
+
+    /// The working directory of the caller, and its root.
+    fn cwd(&self) -> Vnode {
+        self.place().cwd.get()
+    }
+
+    fn root(&self) -> Vnode {
+        self.place().root.get()
+    }
+
     /// The value of a setting under `/proc/sys`, as the calling thread is under it.
     fn setting(&self, setting: Setting) -> u64 {
         if setting.of_ipc() {
@@ -702,7 +728,7 @@ impl Cx<'_> {
             cred: self.fs_cred(),
             root: match self.scope.beneath {
                 Some(dir) if self.scope.in_root => dir,
-                _ => self.proc().root(),
+                _ => self.root(),
             },
             scope: crate::vfs::Scope {
                 beneath: self.scope.beneath.filter(|_| !self.scope.in_root),
@@ -805,7 +831,7 @@ impl Cx<'_> {
 
     fn dirfd_node(&self, dirfd: DirFd, require: Require) -> Result<Vnode, Errno> {
         let DirFd::Fd(fd) = dirfd else {
-            return Ok(self.proc().cwd());
+            return Ok(self.cwd());
         };
         let file = self.file_raw(fd)?;
         if self.outlived(&file) {
@@ -910,13 +936,13 @@ impl Cx<'_> {
 
     fn set_cwd(&mut self, dir: Vnode) {
         self.vfs.acquire(dir);
-        let old = self.proc().place.cwd.replace(dir);
+        let old = self.place().cwd.replace(dir);
         self.vfs.release(old);
     }
 
     fn set_root(&mut self, dir: Vnode) {
         self.vfs.acquire(dir);
-        let old = self.proc().place.root.replace(dir);
+        let old = self.place().root.replace(dir);
         self.vfs.release(old);
     }
 }

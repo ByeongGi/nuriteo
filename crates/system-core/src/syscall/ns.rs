@@ -10,7 +10,7 @@ use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::ns::NsFile;
 use crate::task::settings::Setting;
-use crate::task::{Cred, Pid};
+use crate::task::{Apart, Cred, Pid, Place};
 use crate::vfs::{Follow, NsKind, Vfs, Vnode};
 
 const CLONE_VM: u32 = 0x100;
@@ -33,9 +33,10 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         // What the threads of a process share cannot be taken apart: for the memory, the
-        // handlers and the group that is Linux, and here the descriptors and the working
-        // directory are the process's too, and with the directory the mount namespace.
-        let of_all = [NsKind::Mnt, NsKind::Pid, NsKind::User].map(NsKind::flag);
+        // handlers and the group that is Linux, and here the descriptors are the process's too,
+        // and the PID namespace of its children.
+        let shared = shared & !CLONE_FS;
+        let of_all = [NsKind::Pid, NsKind::User].map(NsKind::flag);
         let apart = flags & of_all.into_iter().fold(shared, |all, flag| all | flag) != 0;
         if apart && self.proc().tasks.len() > 1 {
             return Err(Errno::EINVAL);
@@ -116,15 +117,40 @@ impl Cx<'_> {
         }
     }
 
-    /// Gives the caller a root, a working directory and a umask of its own, when it shares them.
+    /// Gives the caller a root, a working directory and a umask of its own, when it shares them
+    /// with another process or thread.
     fn own_place(&mut self) {
-        if !self.proc().shares_place() {
+        if !self.shares_place() {
             return;
         }
-        let place = Rc::new(crate::task::Place::clone(&self.proc().place));
+        let apart = self.apart().is_some() || self.proc().tasks.len() > 1;
+        let place = Rc::new(Place::clone(self.place()));
         self.vfs.acquire(place.cwd.get());
         self.vfs.acquire(place.root.get());
-        self.proc_mut().place = place;
+        let left = if apart {
+            let mnt = Rc::clone(self.mnt());
+            let apart = Apart { place, mnt };
+            self.me_mut().apart.replace(apart).map(|old| old.place)
+        } else {
+            Some(std::mem::replace(&mut self.proc_mut().place, place))
+        };
+        if let Some(left) = left {
+            self.sys().leave(left);
+        }
+    }
+
+    /// Whether the caller goes where another process or thread does.
+    pub(super) fn shares_place(&self) -> bool {
+        let with_siblings = self.apart().is_none() && self.proc().tasks.len() > 1;
+        with_siblings || Rc::strong_count(self.place()) > 1
+    }
+
+    /// Puts the caller, which has a place of its own, into the mount namespace.
+    fn enter_mnt(&mut self, mnt: Rc<crate::task::ns::MntNs>) {
+        match &mut self.me_mut().apart {
+            Some(apart) => apart.mnt = mnt,
+            None => self.proc_mut().mnt = mnt,
+        }
     }
 
     /// The credentials of the caller once it is in a user namespace of its own.
@@ -133,7 +159,7 @@ impl Cx<'_> {
     /// `EPERM` for a caller whose root is not that of its mount namespace, which it could
     /// leave otherwise, and what [`crate::task::userns::UserNsRef::child`] fails with.
     pub(super) fn in_a_new_user_ns(&mut self) -> Result<Cred, Errno> {
-        if self.proc().root() != self.proc().mnt.root.get() {
+        if self.root() != self.mnt().root.get() {
             return Err(Errno::EPERM);
         }
         let mut cred = self.cred().clone();
@@ -193,10 +219,11 @@ impl Cx<'_> {
                 NsFile::Pid(pid_ns) => self.proc_mut().pid_ns_children = pid_ns,
                 // The root and the working directory become the root of the namespace.
                 NsFile::Mnt(mnt) => {
+                    self.own_place();
                     let root = mnt.root.get();
                     self.set_root(root);
                     self.set_cwd(root);
-                    self.proc_mut().mnt = mnt;
+                    self.enter_mnt(mnt);
                 }
             }
         }
@@ -234,7 +261,7 @@ impl Cx<'_> {
             NsFile::Cgroup(Rc::clone(&spaces.cgroup)),
             NsFile::Time(Rc::clone(&spaces.time)),
             NsFile::Pid(Rc::clone(&process.pid_ns)),
-            NsFile::Mnt(Rc::clone(&process.mnt)),
+            NsFile::Mnt(Rc::clone(self.tasks.mnt_of(process))),
         ]
         .into_iter()
         .filter(|ns| flags & ns.kind().flag() != 0)
@@ -245,10 +272,10 @@ impl Cx<'_> {
     /// the namespace and where the caller is.
     fn may_enter(&self, cred: &Cred, ns: &NsFile) -> Result<(), Errno> {
         let single = self.proc().tasks.len() == 1;
-        let alone = single && !self.proc().shares_place();
+        let alone = !self.shares_place();
         if let NsFile::User(user) = ns {
             // Not the one it is in: that would give back capabilities it gave up.
-            if *user == cred.user_ns || !alone {
+            if *user == cred.user_ns || !alone || !single {
                 return Err(Errno::EINVAL);
             }
             return if cred.can_in(user, cap::SYS_ADMIN) {
@@ -327,7 +354,7 @@ impl Cx<'_> {
     /// What is mounted or taken away in one is in the other from then on only where the mount
     /// it is in is shared.
     fn unshare_mounts(&mut self, cred: &Cred) -> Result<(), Errno> {
-        let from = Rc::clone(&self.proc().mnt);
+        let from = Rc::clone(self.mnt());
         let old = from.root.get();
         let made = self.tasks.new_mnt(cred, old)?;
         let copies = self
@@ -339,11 +366,11 @@ impl Cx<'_> {
             copy.map_or(node, |(_, copy)| node.in_mount(*copy))
         };
         made.root.set(copy_of(self.vfs, old));
-        let (root, cwd) = (self.proc().root(), self.proc().cwd());
+        let (root, cwd) = (self.root(), self.cwd());
         let (root, cwd) = (copy_of(self.vfs, root), copy_of(self.vfs, cwd));
         self.set_root(root);
         self.set_cwd(cwd);
-        self.proc_mut().mnt = made;
+        self.enter_mnt(made);
         Ok(())
     }
 
@@ -353,7 +380,7 @@ impl Cx<'_> {
     /// the new one. Linux does it in the namespace there is from boot too; here that one keeps
     /// its root, which the kernel's own files are named from.
     pub(super) fn pivot_root(&mut self, new_root: &[u8], put_old: &[u8]) -> SysResult {
-        if !self.cred().can_in(&self.proc().mnt.owner, cap::SYS_ADMIN) {
+        if !self.cred().can_in(&self.mnt().owner, cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
         }
         let new = self.resolve_at(DirFd::Cwd, new_root, Follow::Yes)?;
@@ -362,8 +389,8 @@ impl Cx<'_> {
         if !walker.attr(new).is_dir() || !walker.attr(put).is_dir() {
             return Err(Errno::ENOTDIR);
         }
-        let mnt = Rc::clone(&self.proc().mnt);
-        let old = self.proc().root();
+        let mnt = Rc::clone(self.mnt());
+        let old = self.root();
         if !self.vfs.is_in(new, mnt.ino) || !self.vfs.is_in(old, mnt.ino) {
             return Err(Errno::EINVAL);
         }
@@ -390,13 +417,9 @@ impl Cx<'_> {
         if mnt.root.get() == old {
             mnt.root.set(new);
         }
-        let inside = self
-            .tasks
-            .processes()
-            .filter(|process| Rc::ptr_eq(&process.mnt, &mnt));
         // Those that share a place are moved as the first of them is.
-        for process in inside {
-            for at in [&process.place.root, &process.place.cwd] {
+        for place in self.tasks.places_in(&mnt) {
+            for at in [&place.root, &place.cwd] {
                 if at.get() == old {
                     at.set(new);
                     self.vfs.acquire(new);

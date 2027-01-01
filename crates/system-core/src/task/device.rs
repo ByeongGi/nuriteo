@@ -411,7 +411,7 @@ impl Attached {
 
 #[cfg(test)]
 mod tests {
-    use super::{Program, access};
+    use super::{About, Program, access};
     use crate::abi::Errno;
     use crate::vfs::DevNumber;
 
