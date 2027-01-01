@@ -252,12 +252,21 @@ impl Sys<'_> {
         for task in tasks {
             let counts = self.tasks.task(task).is_some_and(|entry| entry.counts);
             let want = counts || self.catchable(task).is_some() || self.owes(task);
+            // A file that is mapped was cut: the program must not run on without its runner
+            // knowing, but a call that waits need not end for it.
+            let cut = self
+                .tasks
+                .get(pid)
+                .is_some_and(|process| process.maps.is_cut());
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
+            if entry.raised != (want || cut) {
+                entry.raised = want || cut;
+                self.host.signal_pending(task, want || cut);
+            }
             if entry.flagged == want {
                 continue;
             }
             entry.flagged = want;
-            self.host.signal_pending(task, want);
             if want {
                 self.waits.fire(WaitKey::Signal(task));
             }
@@ -295,7 +304,8 @@ impl Sys<'_> {
         for task in process.tasks.clone() {
             let owed = self.owes(task);
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
-            if !std::mem::replace(&mut entry.flagged, true) {
+            entry.flagged = true;
+            if !std::mem::replace(&mut entry.raised, true) {
                 self.host.signal_pending(task, true);
             }
             if owed {
@@ -767,6 +777,7 @@ impl Sys<'_> {
         process.timers.clear();
         let left = process.leave_place();
         let exe = process.exe.take();
+        let maps = std::mem::take(&mut process.maps);
         let now = self.host.monotonic();
         self.vfs.forget_process(pid);
         for task in tasks {
@@ -798,7 +809,13 @@ impl Sys<'_> {
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
         }
-        let (files, woken) = self.ipc.arena.settle();
+        for file in maps.into_files() {
+            self.release(file);
+        }
+        let (held, files, woken) = self.ipc.arena.settle();
+        for file in held {
+            self.vfs.acquire(Vnode::Inode(file));
+        }
         for file in files {
             self.vfs.release(Vnode::Inode(file));
         }

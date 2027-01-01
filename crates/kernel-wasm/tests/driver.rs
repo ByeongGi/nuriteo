@@ -246,6 +246,9 @@ fn a_spawned_child_submits_without_registering_and_a_lost_runner_is_reaped() {
         .arg(2, 8)
         .build();
     assert_eq!(done(&mut driver, first, &write).0, 8);
+    // A file that is open for writing is not run.
+    let close = FrameBuilder::new(nr::CLOSE, first).arg(0, fd).build();
+    assert_eq!(done(&mut driver, first, &close).0, 0);
     let block = SpawnBlock::new(&[b"tool"]).encode();
     let spawn = FrameBuilder::new(nr::NURITEO_SPAWN, first)
         .arg(0, i64::from(at::AT_FDCWD))

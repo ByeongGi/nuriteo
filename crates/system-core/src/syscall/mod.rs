@@ -20,6 +20,7 @@ mod keys;
 mod landlock;
 pub(crate) mod lease;
 mod loopdev;
+mod mapping;
 mod mount;
 mod mqueue;
 mod ns;
@@ -139,7 +140,8 @@ pub(crate) fn dispatch(
         Syscall::IoGetevents(a) => cx.io_getevents(a.ctx_id, a.min_nr, a.events, a.timeout),
         Syscall::IoUringEnter(a) => cx.io_uring_enter(a.fd, a.ring_addr, a.given),
         Syscall::NuriteoUringTake(a) => cx.uring_take(a.fd, a.ring_addr, a.want, a.out, a.timeout),
-        Syscall::NuriteoSharedMap(a) => cx.shared_map(a.fd, a.offset, a.pages),
+        Syscall::NuriteoSharedMap(a) => cx.shared_map(a),
+        Syscall::NuriteoSharedRefill(a) => cx.shared_refill(a.page),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
@@ -483,6 +485,11 @@ impl Cx<'_> {
             Syscall::NuriteoFork(a) => cx.fork(&a).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
+            Syscall::NuriteoMapped(a) => cx.mapped(&a),
+            Syscall::NuriteoMapRead(a) => cx.map_read(a.addr, a.buf),
+            Syscall::NuriteoMapWrite(a) => cx.map_write(a.addr, a.data),
+            Syscall::NuriteoMapPath(a) => cx.map_path(a.addr, a.buf),
+            Syscall::NuriteoMapCuts(a) => cx.map_cuts(a.cuts),
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
             Syscall::Bpf(a) => cx.bpf(a.cmd, a.kind, a.data, a.index),
             Syscall::Seccomp(a) => cx
@@ -588,6 +595,7 @@ impl Cx<'_> {
             | Syscall::IoUringEnter(_)
             | Syscall::NuriteoUringTake(_)
             | Syscall::NuriteoSharedMap(_)
+            | Syscall::NuriteoSharedRefill(_)
             | Syscall::Tee(_)
             | Syscall::MqTimedsend(_)
             | Syscall::MqTimedreceive(_)
@@ -916,6 +924,7 @@ impl Cx<'_> {
             flags: Cell::new(flags),
             offset: Cell::new(0),
             no_truncate: Cell::new(false),
+            writes: Cell::new(false),
             created: Cell::new(false),
             tree: Cell::new(None),
             generation: self.generation(node),

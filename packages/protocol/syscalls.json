@@ -9758,7 +9758,7 @@
       "nr": 32774,
       "extension": true,
       "status": "implemented",
-      "doc": "pages of the memory every process of the machine can be given, for a runner that maps them into its program: fd is -1 for pages no other process has, or a regular file whose pages from offset every process that maps them shares. Returns four times the first page, plus one when the pages held something before and must be cleared, plus two when the caller must fill them from the file and call nuriteo_shared_ready; a call for pages another process is filling waits. A file's pages are followed by as many for what the file held. EBUSY when the file is mapped with another length or the caller already holds its pages. A forked child holds what its parent held; the pages are free again when no process holds them",
+      "doc": "pages of the memory every process of the machine can be given, for a runner that maps them into its program: fd is -1 for pages no other process has, or a regular file whose pages from offset every process that maps them shares, or -2 for the file the caller has mapped at the address behind. Returns four times the first page, plus one when the pages held something before and must be cleared, plus two when the caller must fill them from the file and call nuriteo_shared_ready, and for a file 2^20 times the first of as many pages more, for what the file held; a call for pages another process is filling waits. at is the first page the caller wants, or 0: EBUSY when any process holds one of them, EAGAIN while the runner of one that ended may still store to them. EBUSY too when the file is mapped with another length or the caller already holds its pages. A forked child holds what its parent held; the pages are free again when no process holds them",
       "args": [
         {
           "name": "fd",
@@ -9774,6 +9774,16 @@
           "name": "pages",
           "type": "uint",
           "dir": "in"
+        },
+        {
+          "name": "at",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "behind",
+          "type": "long",
+          "dir": "in"
         }
       ],
       "ret": "count"
@@ -9783,7 +9793,7 @@
       "nr": 32775,
       "extension": true,
       "status": "implemented",
-      "doc": "the calling process no longer holds the pages from page on",
+      "doc": "the calling process no longer holds the pages from page on, nor has a file mapped there",
       "args": [
         {
           "name": "page",
@@ -9913,7 +9923,7 @@
       "nr": 32780,
       "extension": true,
       "status": "implemented",
-      "doc": "opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC, and kind 1 for /proc/<pid>/smaps in its place, which tells more of each range. An open of its own maps, and a read or write of its own /proc/<pid>/mem, is refused with 524 (525 for smaps) so that the runner does it; for those of another process the kernel asks that one's runner (nuriteo_trace)",
+      "doc": "opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC, and kind 1 for /proc/<pid>/smaps in its place, which tells more of each range. An open of its own maps, and a read or write of its own /proc/<pid>/mem, is refused with 524 (525 for smaps, and 526 for a read of its pagemap) so that the runner does it; for those of another process the kernel asks that one's runner (nuriteo_trace)",
       "args": [
         {
           "name": "maps",
@@ -10005,7 +10015,7 @@
       "nr": 32783,
       "extension": true,
       "status": "implemented",
-      "doc": "tells the kernel how much the caller's runner has mapped for its program, for /proc/<pid>/stat, statm and status: size is the bytes of address space mapped, resident those of it that are not only reserved, and touched the bytes of the pages that hold something, which a runner counts when nuriteo_sigtake tells it to with a handler of 2 and no signal, and is -1 otherwise. A fork's child has its parent's figures, and a new image the nominal ones until its runner tells",
+      "doc": "tells the kernel how much the caller's runner has mapped for its program, for /proc/<pid>/stat, statm and status: size is the bytes of address space mapped, resident those of it that are not only reserved, and touched the bytes of the pages that hold something, which a runner counts when nuriteo_sigtake says with a 4 in the handler of no signal that it is to, and is -1 otherwise. A fork's child has its parent's figures, and a new image the nominal ones until its runner tells",
       "args": [
         {
           "name": "size",
@@ -10311,6 +10321,176 @@
       "doc": "opens the program the calling process was started with, or executed last, for reading and with O_CLOEXEC: the file itself, whatever became of its name and whether or not its user may read it, which is how the runner of a new image loads it. ENOENT for a process whose program is no file",
       "args": [],
       "ret": "fd"
+    },
+    {
+      "name": "nuriteo_shared_refill",
+      "nr": 32797,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the caller's program reached for page, which was past the end of the file whose pages it holds: 0 when it still is, else the page past the last the file reaches now, and 2^20 times the first page that the caller is to fill from the file and call nuriteo_shared_ready for, or 0 for none. Waits while another process fills them",
+      "args": [
+        {
+          "name": "page",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_mapped",
+      "nr": 32798,
+      "extension": true,
+      "status": "implemented",
+      "doc": "tells the kernel that the caller's runner has mapped the file fd from offset at addr, or with fd -2 the file that is mapped at behind. kind is 1 for a private mapping, 2 for a shared one the program can never write, 3 for a shared one it may, and 0 when no file is mapped there any more. The file stays open while it is mapped; ENODEV for one that is not regular, which is not followed. Returns how many bytes of the mapping the file has",
+      "args": [
+        {
+          "name": "fd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "kind",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "behind",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_map_read",
+      "nr": 32799,
+      "extension": true,
+      "status": "implemented",
+      "doc": "reads the file the caller has mapped at addr, from where addr is in it, up to the end of the mapping",
+      "args": [
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_map_write",
+      "nr": 32800,
+      "extension": true,
+      "status": "implemented",
+      "doc": "writes what the caller's program stored at addr to the file it has mapped shared there; what is past the end of the file is not written",
+      "args": [
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_map_path",
+      "nr": 32801,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the name of the file the caller has mapped at addr, as /proc/<pid>/maps shows it",
+      "args": [
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_map_cuts",
+      "nr": 32802,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the mappings of the caller whose files were made shorter since it last asked, each as three 64-bit addresses: from where to clear the last page the file has, where the pages past its end begin, and where the mapping ends. nuriteo_sigtake says with a 2 in the handler of no signal that there are any. Returns the bytes written",
+      "args": [
+        {
+          "name": "cuts",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "cuts"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
     },
     {
       "name": "nuriteo_keyctl_get",

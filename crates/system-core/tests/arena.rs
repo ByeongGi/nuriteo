@@ -93,8 +93,13 @@ fn what_cannot_be_mapped() {
 
 /// Maps `pages` pages of the file `fd` from its start.
 fn map_file(kernel: &mut Kernel, task: TaskId, fd: i64, pages: i64) -> i64 {
-    raw(kernel, task, nr::NURITEO_SHARED_MAP, &[fd, 0, pages])
+    // The copy is above the pages; which pages it has is asked in a test of its own.
+    let got = raw(kernel, task, nr::NURITEO_SHARED_MAP, &[fd, 0, pages]);
+    if got < 0 { got } else { got % COPY }
 }
+
+/// What the first page of what a file held is multiplied by.
+const COPY: i64 = 1 << 20;
 
 #[test]
 fn processes_that_map_a_file_are_given_the_same_pages() {
@@ -128,7 +133,7 @@ fn processes_that_map_a_file_are_given_the_same_pages() {
     assert_eq!(raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[1]), 0);
     let replies: Vec<Reply> = kernel.completions().collect();
     assert_eq!(replies.len(), 1);
-    assert_eq!(replies[0].ret, 4, "the same pages, filled");
+    assert_eq!(replies[0].ret % COPY, 4, "the same pages, filled");
     assert_eq!(
         map_file(&mut kernel, parent, fd, 2),
         errno(Errno::EBUSY),
@@ -174,8 +179,102 @@ fn a_process_that_ends_while_it_fills_pages_leaves_them_to_the_next() {
     let replies: Vec<Reply> = kernel.completions().collect();
     let mapped: Vec<i64> = replies
         .iter()
-        .map(|reply| reply.ret)
+        .map(|reply| reply.ret % COPY)
         .filter(|ret| *ret > 0)
         .collect();
     assert_eq!(mapped, [5 * 4 + 2], "new pages, for the parent to fill");
+}
+
+/// Maps `pages` pages at page `at`.
+fn map_at(kernel: &mut Kernel, task: TaskId, fd: i64, pages: i64, at: i64) -> i64 {
+    raw(kernel, task, nr::NURITEO_SHARED_MAP, &[fd, 0, pages, at])
+}
+
+#[test]
+fn pages_of_an_address_are_given_when_no_process_has_them() {
+    let (mut kernel, clock, parent) = boot();
+    assert_eq!(map(&mut kernel, parent, 8), 4, "page 1");
+    assert_eq!(
+        map_at(&mut kernel, parent, -1, 1, 3),
+        errno(Errno::EBUSY),
+        "a page it holds"
+    );
+    // What it let go of it may have again at once, and the rest stays.
+    assert_eq!(unmap(&mut kernel, parent, 3, 2), 0);
+    assert_eq!(map_at(&mut kernel, parent, -1, 2, 3), 3 * 4 + 1);
+    let fd = call(
+        &mut kernel,
+        parent,
+        &openat("/tmp/shared", open::O_RDWR | open::O_CREAT, 0o600),
+    )
+    .0;
+    assert_eq!(unmap(&mut kernel, parent, 3, 1), 0);
+    assert_eq!(
+        map_at(&mut kernel, parent, fd, 1, 3),
+        9 * COPY + 3 * 4 + 1 + 2,
+        "of a file: the copy is where there is room"
+    );
+    assert_eq!(raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[3]), 0);
+    assert_eq!(
+        map_at(&mut kernel, parent, -1, 1, 9),
+        errno(Errno::EBUSY),
+        "the copy is in use"
+    );
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0, 0, 17]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    assert_eq!(unmap(&mut kernel, parent, 5, 1), 0);
+    assert_eq!(
+        map_at(&mut kernel, parent, -1, 1, 5),
+        errno(Errno::EBUSY),
+        "the child has it"
+    );
+    let mut frame = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    frame.arg(0, 0);
+    let _ = kernel.submit(child, Slot::Sync, frame.build());
+    assert_eq!(
+        map_at(&mut kernel, parent, -1, 1, 5),
+        errno(Errno::EAGAIN),
+        "the runner of the child may still store to it"
+    );
+    clock.advance(3 * SECOND);
+    assert_eq!(map_at(&mut kernel, parent, -1, 1, 5), 5 * 4 + 1);
+}
+
+#[test]
+fn one_process_fills_the_pages_a_file_gets_again() {
+    const PAGE: i64 = 4096;
+    let (mut kernel, _clock, parent) = boot();
+    let fd = call(
+        &mut kernel,
+        parent,
+        &openat("/tmp/shared", open::O_RDWR | open::O_CREAT, 0o600),
+    )
+    .0;
+    assert_eq!(raw(&mut kernel, parent, nr::FTRUNCATE, &[fd, 3 * PAGE]), 0);
+    assert_eq!(map_file(&mut kernel, parent, fd, 4), 4 + 2);
+    assert_eq!(raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[1]), 0);
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0, 0, 17]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    let refill =
+        |kernel: &mut Kernel, task, page| raw(kernel, task, nr::NURITEO_SHARED_REFILL, &[page]);
+    assert_eq!(refill(&mut kernel, parent, 4), 0, "past the end");
+    assert_eq!(raw(&mut kernel, parent, nr::FTRUNCATE, &[fd, PAGE + 1]), 0);
+    assert_eq!(refill(&mut kernel, parent, 3), 0);
+    assert_eq!(raw(&mut kernel, parent, nr::FTRUNCATE, &[fd, 4 * PAGE]), 0);
+    assert_eq!(
+        refill(&mut kernel, parent, 3),
+        3 * COPY + 5,
+        "pages 3 and 4: page 2 holds the last byte there was"
+    );
+    let mut wait = FrameBuilder::new(nr::NURITEO_SHARED_REFILL, 1);
+    wait.arg(0, 4);
+    assert_eq!(
+        kernel.submit(child, Slot::Sync, wait.build()),
+        SysOutcome::Blocked
+    );
+    assert_eq!(raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[3]), 0);
+    let replies: Vec<Reply> = kernel.completions().collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].ret, 5, "filled by the other");
+    assert_eq!(refill(&mut kernel, parent, 9), errno(Errno::EINVAL));
 }

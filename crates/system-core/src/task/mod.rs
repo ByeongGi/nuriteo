@@ -8,6 +8,7 @@ pub(crate) mod cpu;
 pub(crate) mod device;
 pub(crate) mod keys;
 pub(crate) mod landlock;
+pub(crate) mod mappings;
 pub(crate) mod ns;
 mod oom;
 pub(crate) mod ptrace;
@@ -489,6 +490,8 @@ pub(crate) struct Process {
     /// AIO contexts by id. A fork's child has none and `execve` drops them, as Linux.
     pub(crate) aio: std::collections::BTreeMap<i64, crate::syscall::aio::AioContext>,
     pub(crate) fds: FdTable,
+    /// The files its program has mapped.
+    pub(crate) maps: mappings::Mappings,
     pub(crate) cred: Cred,
     pub(crate) limits: Limits,
     pub(crate) image: ProcessImage,
@@ -634,10 +637,12 @@ pub(crate) struct Task {
     /// Where its list of robust futexes is, for `get_robust_list`.
     pub(crate) robust_list: i64,
     pub(crate) altstack: StackT,
-    /// Whether the host was told the task has a signal for its runner.
+    /// Whether a call of the task was cut short for the signal it has for its runner.
     pub(crate) flagged: bool,
     /// Its runner is to count what the program uses, and say so with `nuriteo_memory`.
     pub(crate) counts: bool,
+    /// Whether the host was told that the kernel has something for the runner.
+    pub(crate) raised: bool,
     pub(crate) cpu: CpuClock,
     /// The policy, priority and CPUs the task asked for.
     pub(crate) sched: crate::syscall::sched::Sched,
@@ -673,6 +678,7 @@ impl Task {
             },
             flagged: false,
             counts: false,
+            raised: false,
             cpu: CpuClock::started(now),
             sched: crate::syscall::sched::Sched::default(),
             slack: Slack::default(),
@@ -817,6 +823,7 @@ impl Tasks {
                 joins: None,
                 aio: std::collections::BTreeMap::new(),
                 fds: FdTable::default(),
+                maps: mappings::Mappings::default(),
                 cred: Cred::ROOT,
                 limits: Limits::boot(),
                 image: ProcessImage::default(),
@@ -980,6 +987,7 @@ impl Tasks {
             joins: child.joins,
             aio: std::collections::BTreeMap::new(),
             fds: child.fds,
+            maps: child.maps,
             cred: match child.cred {
                 Some(cred) => cred,
                 None if from.pid == Pid::INIT => Cred::USER,
@@ -1662,6 +1670,8 @@ pub(crate) struct Child {
     /// The namespaces it starts in, from those of the thread that starts it.
     pub(crate) ns: ns::Spaces,
     pub(crate) fds: FdTable,
+    /// The files its program has mapped, as its parent's has.
+    pub(crate) maps: mappings::Mappings,
     /// The table it is to share once it runs, in place of `fds`.
     pub(crate) joins: Option<FdTable>,
     /// Whether it has the root, the working directory and the umask of its parent, and not

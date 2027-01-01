@@ -238,6 +238,7 @@ fn a_traced_child_stops_at_its_exec() {
     let mut write = plain(nr::WRITE, &[fd]);
     write.input(1, b"\x7fELF").arg(2, 4);
     assert_eq!(rig.call(first, &write).0, 4);
+    assert_eq!(rig.call(first, &plain(nr::CLOSE, &[fd])).0, 0);
 
     for (options, status) in [(0, stopped(TRAP)), (TRACEEXEC, stopped(TRAP | 4 << 8))] {
         let child = rig.traced(options);

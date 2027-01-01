@@ -18,6 +18,7 @@
  *   threads shared         what is written to a shared mapping of a file reaches the file
  *   threads ptrace         a traced child: its calls, registers, memory, signals and fork
  *   threads breakpoint     a traced child stops at breakpoints its parent plants in its code
+ *   threads mapped         files that get shorter and longer while they are mapped, and mappings that move
  *   threads protect        pages that may be read, written or run, and the faults where they may not
  */
 #ifdef __linux__
@@ -4355,6 +4356,182 @@ static int protect(void) {
   return 0;
 }
 
+/*
+ * Files that change while they are mapped, and shared mappings that move. Whoever has a file
+ * mapped loses what it loses, at once, and finds what it gains.
+ */
+static void reads_of(char *page) { (void)*(volatile char *)page; }
+
+/* `length` bytes of `of` mapped shared, to be written. */
+static char *shared_of(int of, size_t length, off_t from) {
+  return mmap(NULL, length, may_write, MAP_SHARED, of, from);
+}
+
+static int mapped_files(void) {
+  int status;
+  char name[] = "/tmp/mapped-XXXXXX";
+  int file = mkstemp(name);
+  char page[4096];
+  for (int index = 0; index < 4; index += 1) {
+    memset(page, 'a' + index, sizeof page);
+    if (write(file, page, sizeof page) != sizeof page) return 1;
+  }
+
+  /* Cut inside of its second page. */
+  char *all = shared_of(file, 4 * 4096, 0);
+  char *own = mmap(NULL, 4 * 4096, may_write, MAP_PRIVATE, file, 0);
+  char *seen = mmap(NULL, 4 * 4096, may_read, MAP_PRIVATE, file, 0);
+  own[3 * 4096] = '!';
+  all[4096 + 200] = 'x';
+  int go[2], done[2];
+  if (pipe(go) != 0 || pipe(done) != 0) return 1;
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    if (read(go[0], page, 1) != 1) _exit(1);
+    page[0] = all[4096 + 99];
+    page[1] = all[4096 + 100] == 0 && all[2 * 4096 - 1] == 0 ? '0' : '-';
+    page[2] = seen[4096 + 100] == 0 ? '0' : '-';
+    if (write(done[1], page, 3) != 3) _exit(1);
+    all[2 * 4096] = 1;
+    _exit(0);
+  }
+  if (ftruncate(file, 4096 + 100) != 0) return 1;
+  if (write(go[1], "x", 1) != 1 || read(done[0], page, 3) != 3) return 1;
+  waitpid(child, &status, 0);
+  printf("another process after the cut: %.3s, and past it %s\n", page,
+         WIFSIGNALED(status) && WTERMSIG(status) == SIGBUS ? "SIGBUS" : "nothing");
+  printf("the last byte there is %c, the next %d and %d\n", all[4096 + 99], all[4096 + 100], seen[4096 + 100]);
+  printf("past the cut: shared %s", ends_by(reads_of, all + 2 * 4096));
+  printf(", private %s", ends_by(reads_of, seen + 2 * 4096));
+  printf(", private and written %s\n", ends_by(reads_of, own + 3 * 4096));
+  /* To a pipe: a file that is written from itself may grow before the bytes are looked for. */
+  long result = write(go[1], all + 2 * 4096, 16);
+  printf("a call given what is past it: %s\n", errno_of(result));
+
+  /* Longer again: what was there is not. */
+  if (ftruncate(file, 4 * 4096) != 0) return 1;
+  printf("made longer: %d %d %d %d\n", all[2 * 4096], all[3 * 4096 + 5], seen[2 * 4096], own[3 * 4096]);
+  all[3 * 4096] = 'z';
+  msync(all, 4 * 4096, MS_SYNC);
+  result = pread(file, page, 2, 3 * 4096);
+  printf("written through it: %ld %c %d\n", result, page[0], page[1]);
+
+  /* Another open that empties it. */
+  close(open(name, O_RDWR | O_TRUNC));
+  printf("emptied by another: %s\n", ends_by(reads_of, all));
+  munmap(all, 4 * 4096);
+  munmap(own, 4 * 4096);
+  munmap(seen, 4 * 4096);
+
+  /* The mapping outlasts the descriptor and the name. */
+  if (ftruncate(file, 4 * 4096) != 0) return 1;
+  int again = open(name, O_RDONLY);
+  all = shared_of(file, 4 * 4096, 0);
+  close(file);
+  unlink(name);
+  for (int fd = 400; fd < 1024; fd += 1) close(fd);
+  strcpy(all + 4096, "kept");
+  munmap(all, 2 * 4096);
+  result = pread(again, page, 5, 4096);
+  printf("its descriptor closed: %ld %s\n", result, page);
+  munmap(all + 2 * 4096, 2 * 4096);
+  close(again);
+
+  /* A hole in the middle of a mapping leaves both ends the file's. */
+  file = mkstemp(strcpy(name, "/tmp/mapped-XXXXXX"));
+  if (ftruncate(file, 8 * 4096) != 0) return 1;
+  all = shared_of(file, 3 * 4096, 0);
+  munmap(all + 4096, 4096);
+  all[0] = '1';
+  all[2 * 4096] = '3';
+  msync(all, 4096, MS_SYNC);
+  msync(all + 2 * 4096, 4096, MS_SYNC);
+  page[0] = page[1] = 0;
+  result = pread(file, page, 1, 0) + pread(file, page + 1, 1, 2 * 4096);
+  printf("around a hole: %ld %.2s\n", result, page);
+  munmap(all, 3 * 4096);
+
+  /* What was written to the file shows after MS_INVALIDATE. */
+  all = shared_of(file, 4096, 0);
+  if (pwrite(file, "new", 3, 100) != 3) return 1;
+  result = msync(all, 4096, MS_INVALIDATE);
+  printf("written to the file: %s %.3s\n", errno_of(result), all + 100);
+
+  /* A shared mapping grows, and moves to where it is told. */
+  strcpy(all + 200, "moves");
+  char *longer = mremap(all, 4096, 3 * 4096, MREMAP_MAYMOVE);
+  printf("longer: %s", longer == MAP_FAILED ? "no" : longer + 200);
+  strcpy(longer + 2 * 4096, "more");
+  result = msync(longer, 3 * 4096, MS_SYNC);
+  result = pread(file, page, 5, 2 * 4096);
+  printf(", its end in the file: %s\n", page);
+  char *room = mmap(NULL, 8 * 4096, may_write, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  char *moved = mremap(longer, 3 * 4096, 3 * 4096, MREMAP_MAYMOVE | MREMAP_FIXED, room + 4096);
+  printf("moved: %d %s %s", moved == room + 4096, moved + 200, moved + 2 * 4096);
+  moved[1] = 'm';
+  msync(moved, 4096, MS_SYNC);
+  result = pread(file, page, 1, 1);
+  printf(", still the file's: %c, where it was: %s\n", page[0], ends_by(reads_of, longer));
+  char *over = mmap(room + 5 * 4096, 4096, may_write, MAP_SHARED | MAP_FIXED, file, 2 * 4096);
+  printf("mapped over shared memory: %d %s\n", over == room + 5 * 4096, over == MAP_FAILED ? "" : over);
+  munmap(room, 8 * 4096);
+
+  /* Its pages in another order. */
+  for (int index = 0; index < 4; index += 1)
+    if (pwrite(file, &"0123"[index], 1, index * 4096) != 1) return 1;
+  all = shared_of(file, 4 * 4096, 0);
+  for (int index = 0; index < 4; index += 1) {
+    if (syscall(SYS_remap_file_pages, all + index * 4096, 4096, 0, 3 - index, 0) != 0) printf("not remapped\n");
+  }
+  printf("turned around: %c%c%c%c\n", all[0], all[4096], all[2 * 4096], all[3 * 4096]);
+  result = syscall(SYS_remap_file_pages, all, 4096, 1, 0, 0);
+  printf("remap_file_pages with a protection: %s", errno_of(result));
+  result = syscall(SYS_remap_file_pages, page, 4096, 0, 0, 0);
+  printf(", of memory that is no file's: %s\n", errno_of(result));
+  munmap(all, 4 * 4096);
+
+  /* Shared memory with no file grows too, but has nothing there. */
+  all = mmap(NULL, 4096, may_write, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  strcpy(all, "nobody's");
+  longer = mremap(all, 4096, 2 * 4096, MREMAP_MAYMOVE);
+  printf("shared memory with no file: %s, past its end %s\n", longer == MAP_FAILED ? "no" : longer,
+         ends_by(reads_of, longer + 4096));
+  munmap(longer, 2 * 4096);
+
+  /* The seal against writing waits for the mappings that write. */
+  int sealed = (int)syscall(SYS_memfd_create, "sealed", 2u);
+  if (ftruncate(sealed, 4096) != 0) return 1;
+  all = shared_of(sealed, 4096, 0);
+  result = fcntl(sealed, 1033, 8);
+  printf("sealed while it is mapped: %s", result < 0 && errno == EBUSY ? "EBUSY" : "another result");
+  mprotect(all, 4096, may_read);
+  result = fcntl(sealed, 1033, 8);
+  printf(", only to be read by now: %s", result < 0 && errno == EBUSY ? "EBUSY" : "another result");
+  munmap(all, 4096);
+  result = fcntl(sealed, 1033, 8);
+  printf(", no more: %ld", result);
+  all = shared_of(sealed, 4096, 0);
+  printf(", mapped again: %s\n", all == MAP_FAILED && errno == EPERM ? "EPERM" : "another result");
+
+  /* A segment at an address the program says. */
+  int segment = shmget(IPC_PRIVATE, 2 * 4096, IPC_CREAT | 0600);
+  char *first = shmat(segment, NULL, 0);
+  strcpy(first, "segment");
+  shmdt(first);
+  char *at = shmat(segment, first + 100, SHM_RND);
+  printf("attached where it was: %d %s", at == first, at);
+  char *twice = shmat(segment, first + 100, 0);
+  printf(", at no page's start: %s", twice == (char *)-1 && errno == EINVAL ? "EINVAL" : "another result");
+  twice = shmat(segment, first, 0);
+  printf(", where it is: %s", twice == (char *)-1 && errno == EINVAL ? "EINVAL" : "another result");
+  twice = shmat(segment, first, SHM_REMAP);
+  printf(", over it: %d %s\n", twice == first, twice);
+  shmctl(segment, IPC_RMID, NULL);
+  shmdt(twice);
+  return 0;
+}
+
 #endif
 
 int main(int argc, char **argv) {
@@ -4432,6 +4609,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "caps") == 0) return capabilities();
   if (strcmp(mode, "traps") == 0) return traps();
   if (strcmp(mode, "protect") == 0) return protect();
+  if (strcmp(mode, "mapped") == 0) return mapped_files();
   if (strcmp(mode, "waits") == 0) return waits();
   if (strcmp(mode, "machine") == 0) return of_the_machine();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
