@@ -259,9 +259,10 @@ impl Sys<'_> {
                 .get(pid)
                 .is_some_and(|process| process.maps.is_cut());
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
-            if entry.raised != (want || cut) {
-                entry.raised = want || cut;
-                self.host.signal_pending(task, want || cut);
+            let raise = want || cut || entry.fence.is_some();
+            if entry.raised != raise {
+                entry.raised = raise;
+                self.host.signal_pending(task, raise);
             }
             if entry.flagged == want {
                 continue;
@@ -510,6 +511,12 @@ impl Sys<'_> {
         });
         let orphans = match closed {
             file::Closed::Nothing => Vec::new(),
+            // Who waited for a page finds that nothing watches it.
+            file::Closed::UserFault(file) => {
+                let tasks = file.borrow_mut().wake(0, u64::MAX);
+                woken.extend(tasks.into_iter().map(WaitKey::Fault));
+                Vec::new()
+            }
             file::Closed::Pty(pty) => {
                 self.fire(woken);
                 self.hangup(&pty);
@@ -694,6 +701,14 @@ impl Sys<'_> {
         }
     }
 
+    /// `task` does not wait for a page any more.
+    fn forget_fault(&self, task: TaskId) {
+        let process = self.tasks.pid_of(task).and_then(|pid| self.tasks.get(pid));
+        for file in process.iter().flat_map(|process| process.watched.files()) {
+            file.borrow_mut().drop_fault(task);
+        }
+    }
+
     /// Ends one task; the process exits with `code` when it was the last.
     pub(crate) fn exit_task(&mut self, task: TaskId, code: u8) {
         self.end_task(task, ExitStatus::Exited(code));
@@ -713,6 +728,8 @@ impl Sys<'_> {
             self.trace_ended(task, pid, status);
         }
         let now = self.host.monotonic();
+        self.waits.fire(WaitKey::Fence);
+        self.forget_fault(task);
         if self.tasks.remove_task(task, now) {
             self.exit(pid, status);
         } else if let Some(dump) = self.tasks.get(pid).and_then(|it| it.dump.as_deref()) {
@@ -762,6 +779,8 @@ impl Sys<'_> {
         let left = process.leave_place();
         let exe = process.exe.take();
         let maps = std::mem::take(&mut process.maps);
+        std::mem::take(&mut process.watched).end();
+        self.waits.fire(WaitKey::Fence);
         let now = self.host.monotonic();
         self.vfs.forget_process(pid);
         for task in tasks {

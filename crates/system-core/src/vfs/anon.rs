@@ -132,6 +132,7 @@ pub(crate) enum AnonClass {
     Perf,
     Uring,
     Timerfd,
+    Userfaultfd,
     Signalfd,
     Pidfd,
 }
@@ -152,6 +153,7 @@ impl AnonNode {
             Self::Inode(AnonClass::Landlock) => b"anon_inode:landlock-ruleset".to_vec(),
             Self::Inode(AnonClass::Perf) => b"anon_inode:[perf_event]".to_vec(),
             Self::Inode(AnonClass::Uring) => b"anon_inode:[io_uring]".to_vec(),
+            Self::Inode(AnonClass::Userfaultfd) => b"anon_inode:[userfaultfd]".to_vec(),
             Self::Inode(AnonClass::Timerfd) => b"anon_inode:[timerfd]".to_vec(),
             Self::Inode(AnonClass::Signalfd) => b"anon_inode:[signalfd]".to_vec(),
             Self::Inode(AnonClass::Pidfd) => b"anon_inode:[pidfd]".to_vec(),

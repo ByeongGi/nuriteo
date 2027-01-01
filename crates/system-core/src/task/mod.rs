@@ -491,6 +491,10 @@ pub(crate) struct Process {
     pub(crate) fds: FdTable,
     /// The files its program has mapped.
     pub(crate) maps: mappings::Mappings,
+    /// The userfaultfds of its memory.
+    pub(crate) watched: crate::file::userfault::Watched,
+    /// The barriers it registered for, as `MEMBARRIER_CMD_REGISTER_*`.
+    pub(crate) barriers: u32,
     pub(crate) cred: Cred,
     pub(crate) limits: Limits,
     pub(crate) image: ProcessImage,
@@ -632,6 +636,10 @@ pub(crate) struct Task {
     pub(crate) counts: bool,
     /// Whether the host was told that the kernel has something for the runner.
     pub(crate) raised: bool,
+    /// The first barrier of another thread that waits for this one to call the kernel.
+    pub(crate) fence: Option<u64>,
+    /// It sleeps in its runner, and calls the kernel before it goes on.
+    pub(crate) asleep: bool,
     pub(crate) cpu: CpuClock,
     /// The policy, priority and CPUs the task asked for.
     pub(crate) sched: crate::syscall::sched::Sched,
@@ -666,6 +674,8 @@ impl Task {
             flagged: false,
             counts: false,
             raised: false,
+            fence: None,
+            asleep: false,
             cpu: CpuClock::started(now),
             sched: crate::syscall::sched::Sched::default(),
             slack: Slack::default(),
@@ -750,9 +760,24 @@ pub(crate) struct Tasks {
     pub(crate) cgroups: cgroup::Cgroups,
     /// The inode number of the next namespace made.
     next_ns: u64,
+    /// The number of the last barrier (`syscall/barrier.rs`).
+    fences: u64,
 }
 
 impl Tasks {
+    /// The number of a new barrier.
+    pub(crate) fn next_fence(&mut self) -> u64 {
+        self.fences += 1;
+        self.fences
+    }
+
+    /// Whether a thread has not called the kernel since barrier `ticket`, or one before it, began.
+    pub(crate) fn owes_fence(&self, ticket: u64) -> bool {
+        self.tasks
+            .values()
+            .any(|task| task.fence.is_some_and(|first| first <= ticket))
+    }
+
     /// The table with only pid 1: the in-kernel init, owned by root, with no runner.
     pub(crate) fn new(init_cwd: Vnode, start: Timespec) -> Self {
         let mut tasks = Self {
@@ -781,6 +806,7 @@ impl Tasks {
             mnt_made: Vec::new(),
             cgroups: cgroup::Cgroups::new(),
             next_ns: ns::FIRST_MADE,
+            fences: 0,
         };
         let pid = tasks.allocate();
         tasks.processes.insert(
@@ -815,6 +841,8 @@ impl Tasks {
                 aio: std::collections::BTreeMap::new(),
                 fds: FdTable::default(),
                 maps: mappings::Mappings::default(),
+                watched: crate::file::userfault::Watched::default(),
+                barriers: 0,
                 cred: Cred::ROOT,
                 limits: Limits::boot(),
                 image: ProcessImage::default(),
@@ -975,6 +1003,8 @@ impl Tasks {
             aio: std::collections::BTreeMap::new(),
             fds: child.fds,
             maps: child.maps,
+            watched: crate::file::userfault::Watched::default(),
+            barriers: child.barriers,
             cred: match child.cred {
                 Some(cred) => cred,
                 None if from.pid == Pid::INIT => Cred::USER,
@@ -1616,6 +1646,8 @@ pub(crate) struct Child {
     pub(crate) fds: FdTable,
     /// The files its program has mapped, as its parent's has.
     pub(crate) maps: mappings::Mappings,
+    /// The barriers its program is registered for, as its parent's is.
+    pub(crate) barriers: u32,
     /// The table it is to share once it runs, in place of `fds`.
     pub(crate) joins: Option<FdTable>,
     /// Whether it has the root, the working directory and the umask of its parent, and not

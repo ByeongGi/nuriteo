@@ -100,6 +100,7 @@ impl Cx<'_> {
             ns: self.me().ns.of_child(),
             fds: parent.fds.copy(),
             maps: Mappings::default(),
+            barriers: 0,
             actions: parent.actions.clone(),
             mask: self.me().mask,
             start: self.host.monotonic(),
@@ -302,6 +303,7 @@ impl Cx<'_> {
             ns: self.me().ns.of_child(),
             fds: parent.fds.copy(),
             maps: parent.maps.clone(),
+            barriers: parent.barriers,
             actions: if flags & CLONE_CLEAR_SIGHAND == 0 {
                 parent.actions.clone()
             } else {
@@ -507,6 +509,10 @@ impl Cx<'_> {
         (me.sched, me.slack) = (sched, slack);
         // A new program has nothing attached, nor mapped.
         self.forget_mappings(0, u64::MAX);
+        let process = self.proc_mut();
+        process.barriers = 0;
+        std::mem::take(&mut process.watched).end();
+        self.woken.push(crate::wait::WaitKey::Fence);
         let seconds = self.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
@@ -515,7 +521,8 @@ impl Cx<'_> {
         let image = self.become_image(loaded);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
         let entry = self.tasks.task_mut(main).expect("the main task stays");
-        (entry.flagged, entry.raised) = (false, false);
+        (entry.flagged, entry.raised, entry.asleep) = (false, false, false);
+        entry.fence = None;
         self.host.stop_process(pid);
         if self.host.start_process(pid, image).is_err() {
             self.sys()
