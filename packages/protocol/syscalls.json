@@ -47,7 +47,8 @@
     "syscall.cachestat": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
     "syscall.fchmodat2": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
     "syscall.file_getattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
-    "syscall.file_setattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number"
+    "syscall.file_setattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
+    "statfs.ST_NOSYMFOLLOW": "the libc crate has MS_NOSYMFOLLOW only"
   },
   "frame": {
     "magic": "CCON",

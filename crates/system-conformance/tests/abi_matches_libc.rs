@@ -647,7 +647,6 @@ fn flag_values_match_libc() {
     assert_eq!(abi::statfs::ST_NOATIME, libc::ST_NOATIME as i64, "ST_NOATIME");
     assert_eq!(abi::statfs::ST_NODIRATIME, libc::ST_NODIRATIME as i64, "ST_NODIRATIME");
     assert_eq!(abi::statfs::ST_RELATIME, libc::ST_RELATIME as i64, "ST_RELATIME");
-    assert_eq!(abi::statfs::ST_NOSYMFOLLOW, libc::ST_NOSYMFOLLOW as i64, "ST_NOSYMFOLLOW");
     assert_eq!(abi::poll::POLLIN, libc::POLLIN as i16, "POLLIN");
     assert_eq!(abi::poll::POLLPRI, libc::POLLPRI as i16, "POLLPRI");
     assert_eq!(abi::poll::POLLOUT, libc::POLLOUT as i16, "POLLOUT");
