@@ -65,7 +65,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 44 | `fstatfs` | 커널 |  |
 | 45 | `truncate` | 커널 | by path, without opening the file: nobody who watches it is told of an open |
 | 46 | `ftruncate` | 커널 |  |
-| 47 | `fallocate` | 커널 | mode 0 grows the file to offset + len; FALLOC_FL_KEEP_SIZE alone does nothing, since no space is reserved; FALLOC_FL_PUNCH_HOLE and FALLOC_FL_ZERO_RANGE write zeros; other modes are EOPNOTSUPP |
+| 47 | `fallocate` | 커널 | mode 0 grows the file to offset + len and takes the room, which FALLOC_FL_KEEP_SIZE takes past the end too; the stored filesystem reserves nothing; FALLOC_FL_PUNCH_HOLE gives the blocks back, FALLOC_FL_ZERO_RANGE leaves room that reads as zeros; other modes are EOPNOTSUPP, as on tmpfs |
 | 48 | `faccessat` | 커널 |  |
 | 49 | `chdir` | 커널 |  |
 | 50 | `fchdir` | 커널 |  |

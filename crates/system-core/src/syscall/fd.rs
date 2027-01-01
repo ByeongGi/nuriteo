@@ -75,7 +75,9 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `fallocate`: no space is reserved here, so what is left is the size and the zeros.
+    /// `fallocate`: room is taken in a file that is in memory, and is not in the stored
+    /// filesystem, which writes what is overwritten to another place. Of the modes there are a
+    /// hole and, beyond Linux's tmpfs, zeros. Nothing moves the bytes that follow.
     pub(super) fn fallocate(&mut self, fd: Fd, mode: i32, offset: i64, len: i64) -> SysResult {
         const KEEP_SIZE: i32 = 1;
         const PUNCH_HOLE: i32 = 2;
@@ -111,20 +113,20 @@ impl Cx<'_> {
             return Err(Errno::EFBIG);
         }
         let now = self.now();
-        let size = self.vfs.inode_attr(id).size;
-        if mode & KEEP_SIZE == 0 && end > size && end > self.file_size_limit() {
+        let (size, keeps_size) = (self.vfs.inode_attr(id).size, mode & KEEP_SIZE != 0);
+        if !keeps_size && end > size && end > self.file_size_limit() {
             return Err(self.past_file_size_limit());
         }
-        if zero && start < size {
-            let length = usize::try_from(end.min(size) - start).expect("file sizes fit in usize");
-            self.vfs.write(id, start, &vec![0; length], now)?;
+        if zero {
+            self.vfs.punch(id, start, len, now)?;
         }
-        if mode & KEEP_SIZE == 0 && end > size {
+        if mode & PUNCH_HOLE == 0 {
+            self.vfs.reserve(id, start, len, keeps_size)?;
+        }
+        if !keeps_size && end > size {
             self.vfs.truncate(id, end, now)?;
         }
-        if zero || (mode & KEEP_SIZE == 0 && end > size) {
-            self.vfs.notify_file(&file, crate::abi::inotify::IN_MODIFY);
-        }
+        self.vfs.notify_file(&file, crate::abi::inotify::IN_MODIFY);
         Ok(0)
     }
 

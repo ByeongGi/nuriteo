@@ -154,8 +154,8 @@ function write(host: ElfHost, entry: Entry, start: number, end: number): void {
     const args = [page, input(data), data.byteLength];
     const wrote = quiet(() => host.process.raw.invoke(NR.nuriteo_map_write, args, (result) => result.value));
     if (wrote === undefined) return;
-    was.set(data);
-    // The file ends here.
+    // What is past the end of the file was not written, and is when the file has grown.
+    was.set(data.subarray(0, wrote));
     if (wrote < PAGE) return;
   }
 }

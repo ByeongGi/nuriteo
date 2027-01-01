@@ -25,7 +25,7 @@ const PAGE: u64 = 4096;
 
 impl Cx<'_> {
     pub(super) fn stat_node(&self, node: Vnode) -> Stat {
-        let attr = self.walker().attr(node);
+        let attr = self.walker().attr_with_blocks(node);
         let mut stat = attr.stat(self.vfs.mount_entry(attr.mount).dev);
         (stat.st_uid, stat.st_gid) = (self.uid_out(attr.uid), self.gid_out(attr.gid));
         stat
@@ -50,7 +50,7 @@ impl Cx<'_> {
             None => return Err(Errno::EFAULT),
             Some(path) => self.resolve_or_empty(a.dirfd, path.as_bytes(), empty_path, follow)?,
         };
-        let attr = self.walker().attr(node);
+        let attr = self.walker().attr_with_blocks(node);
         let mount = self.vfs.mount_entry(attr.mount);
         let stored = mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs);
         let requested = a.mask.bits();

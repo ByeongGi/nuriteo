@@ -30,6 +30,9 @@ use crate::task::{Cred, Pid, TaskId};
 use crate::vfs::{Follow, InodeId, SysvIpc, Vnode};
 use crate::wait::WaitKey;
 
+/// The largest segment: no more memory than that is shared between processes in all.
+const MOST_SEGMENT: u64 = 1 << 30;
+
 const IPC_CREAT: i32 = 0o1000;
 const IPC_EXCL: i32 = 0o2000;
 const IPC_NOWAIT: i32 = 0o4000;
@@ -976,7 +979,7 @@ impl Cx<'_> {
             }
             return Ok(i64::from(id));
         }
-        if size == 0 || size > super::io::MAX_FILE_BYTES || size > self.setting(Setting::ShmMax) {
+        if size == 0 || size > MOST_SEGMENT || size > self.setting(Setting::ShmMax) {
             return Err(Errno::EINVAL);
         }
         // There are no huge pages: a kernel built without them says so.

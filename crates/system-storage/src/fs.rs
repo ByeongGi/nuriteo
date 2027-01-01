@@ -226,10 +226,22 @@ impl From<DeviceError> for Error {
     }
 }
 
+/// What a file is stored by: a block all of whose bytes are in a hole is not stored.
+pub const BLOCK: u64 = 4096;
+
+/// What [`FileStore::seek`] looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seek {
+    /// Bytes that were written (`SEEK_DATA`).
+    Data,
+    /// A hole, as the end of every file is (`SEEK_HOLE`).
+    Hole,
+}
+
 /// Bytes and inodes a filesystem holds, as `statfs` reports them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
-    /// Bytes of regular files and symlinks, holes included.
+    /// Bytes stored of regular files and symlinks, which the holes of files are not.
     pub bytes: u64,
     /// Inodes, unlinked ones still held included.
     pub inodes: u64,
@@ -385,6 +397,44 @@ pub trait FileStore {
     /// # Errors
     /// [`Error::NotFound`], [`Error::IsDir`] for a non-file, storage errors.
     fn truncate(&mut self, ino: Ino, len: u64, now: Timespec) -> Result<(), Error>;
+
+    /// The bytes of the [`BLOCK`]s that are stored of a file.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`] for a non-file.
+    fn stored(&self, ino: Ino) -> Result<u64, Error> {
+        Ok(self.attr(ino)?.size.next_multiple_of(BLOCK))
+    }
+
+    /// Where the data, or the hole, at or after `off` starts; `None` when `off` is not inside
+    /// the file, or only a hole follows it.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`] for a non-file.
+    fn seek(&self, ino: Ino, off: u64, what: Seek) -> Result<Option<u64>, Error> {
+        let size = self.attr(ino)?.size;
+        Ok((off < size).then_some(match what {
+            Seek::Data => off,
+            Seek::Hole => size,
+        }))
+    }
+
+    /// Makes `len` bytes at `off` read as zeros and stores no block that lies inside them, and
+    /// sets `mtime` and `ctime` to `now`. The size stays.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`] for a non-file, storage errors.
+    fn punch(&mut self, ino: Ino, off: u64, len: u64, now: Timespec) -> Result<(), Error>;
+
+    /// Takes the room of `len` bytes at `off` now, past the end of the file too, so that writing
+    /// them does not run out of it. They read as before, and the size stays. A store that writes
+    /// what is overwritten to another place has nothing to take, and does nothing.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], [`Error::IsDir`] for a non-file, [`Error::NoSpace`].
+    fn reserve(&mut self, _ino: Ino, _off: u64, _len: u64) -> Result<(), Error> {
+        Ok(())
+    }
 
     /// Notes that the kernel holds `ino` open; an unlinked inode lives until its last release.
     ///

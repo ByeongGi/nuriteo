@@ -46,6 +46,10 @@ const MNT_DETACH: i32 = 2;
 const MNT_EXPIRE: i32 = 4;
 const UMOUNT_NOFOLLOW: i32 = 8;
 
+/// The largest image that is mounted: all of it is in the kernel's memory, of which a 32-bit wasm
+/// module has 4 GiB at most.
+const MOST_IMAGE: u64 = 1 << 30;
+
 /// The types of filesystem there are to be mounted.
 pub(super) const TYPES: [&[u8]; 12] = [
     b"tmpfs",
@@ -448,7 +452,14 @@ impl Cx<'_> {
             }
             _ => return Err(Errno::ENOTBLK),
         };
-        let mut bytes = vec![0; usize::try_from(size).map_err(|_| Errno::EFBIG)?];
+        // The image is held whole, its holes too.
+        if size > MOST_IMAGE {
+            return Err(Errno::EFBIG);
+        }
+        let length = usize::try_from(size).expect("no more than the most");
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(length).map_err(|_| Errno::ENOMEM)?;
+        bytes.resize(length, 0);
         let read = self.vfs.read(file, start, &mut bytes)?;
         bytes.truncate(read);
         let refused = |err| match err {

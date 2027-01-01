@@ -839,6 +839,10 @@ impl FileStore for SquashImage {
         Err(READ_ONLY)
     }
 
+    fn punch(&mut self, _: Ino, _: u64, _: u64, _: Timespec) -> Result<(), Error> {
+        Err(READ_ONLY)
+    }
+
     /// An open file holds nothing here: no inode of the image ever goes.
     fn retain(&mut self, ino: Ino) -> Result<(), Error> {
         self.inode(self.disk(ino)?).map(|_| ())
