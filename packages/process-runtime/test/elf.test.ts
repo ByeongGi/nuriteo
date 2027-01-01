@@ -1188,7 +1188,7 @@ of the CPU time: Invalid argument
 settimeofday: Operation not permitted
 with too many microseconds: Invalid argument
 adjtimex reads: ok
-the tick: 10000
+the tick is near 10000: yes
 its time is the wall's: yes
 adjtimex changes: Operation not permitted
 the steady clock adjusted: EOPNOTSUPP

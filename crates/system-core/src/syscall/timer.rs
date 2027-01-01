@@ -117,6 +117,7 @@ impl Cx<'_> {
             ..Timer::new(clock, notify)
         };
         self.proc_mut().timers.insert(TimerId::Posix(id), timer);
+        self.tasks.note_timed(self.pid);
         out.copy_from_slice(&id.to_le_bytes());
         Ok(0)
     }
@@ -128,7 +129,7 @@ impl Cx<'_> {
         new: Itimerspec,
         old: Option<&mut [u8]>,
     ) -> SysResult {
-        let id = TimerId::Posix(id);
+        let (number, id) = (id, TimerId::Posix(id));
         let (left, interval) = self.timer_state(id).ok_or(Errno::EINVAL)?;
         let next = spec(new.it_interval_sec, new.it_interval_nsec)?;
         let value = spec(new.it_value_sec, new.it_value_nsec)?;
@@ -144,8 +145,9 @@ impl Cx<'_> {
         } else if !absolute {
             Some(time::add(self.timer_now(clock), value))
         } else if wall {
-            // A time that is past is so by as much here: an interval counts from there.
-            let (now, wall) = (self.host.monotonic(), self.now());
+            // A time that is past is so by as much here: an interval counts from there. The wall
+            // clock is read first, as in `wall_deadline`.
+            let (wall, now) = (self.now(), self.host.monotonic());
             let late = time::remaining(wall, value);
             Some(time::before(
                 time::add(now, time::remaining(value, wall)),
@@ -159,6 +161,7 @@ impl Cx<'_> {
         timer.absolute = wall && absolute && expiry.is_some();
         timer.interval = next;
         timer.overrun = 0;
+        self.tasks.forget_timer_signal(self.pid, number);
         if let Some(old) = old {
             encode_spec(left, interval, old);
         }
@@ -184,8 +187,9 @@ impl Cx<'_> {
         self.proc_mut()
             .timers
             .remove(TimerId::Posix(id))
-            .map(|_| 0)
-            .ok_or(Errno::EINVAL)
+            .ok_or(Errno::EINVAL)?;
+        self.tasks.forget_timer_signal(self.pid, id);
+        Ok(0)
     }
 
     pub(super) fn getitimer(&mut self, which: i32, out: &mut [u8]) -> SysResult {
@@ -213,6 +217,7 @@ impl Cx<'_> {
             timer.expiry = Some(time::add(self.timer_now(timer.clock), value));
             timer.interval = interval;
             self.proc_mut().timers.insert(id, timer);
+            self.tasks.note_timed(self.pid);
         }
         if let Some(old) = old {
             encode_val(before.0, before.1, old);
@@ -283,7 +288,7 @@ impl Cx<'_> {
         } else if how & TFD_TIMER_ABSTIME == 0 {
             Some(time::add(now, value))
         } else if timer.wall {
-            Some(time::add(now, time::remaining(value, self.now())))
+            Some(self.wall_deadline(value))
         } else {
             Some(time::before(value, timer.ahead))
         };

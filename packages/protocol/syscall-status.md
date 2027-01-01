@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 289 |
+| implemented | 290 |
 | enosys | 56 |
 | not_planned | 6 |
 
@@ -47,11 +47,12 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8020 | `nuriteo_map_write` | implemented | writes what the caller's program stored at addr to the file it has mapped shared there; what is past the end of the file is not written |
 | 0x8021 | `nuriteo_map_path` | implemented | the name of the file the caller has mapped at addr, as /proc/<pid>/maps shows it |
 | 0x8022 | `nuriteo_map_cuts` | implemented | the mappings of the caller whose files were made shorter since it last asked, each as three 64-bit addresses: from where to clear the last page the file has, where the pages past its end begin, and where the mapping ends. nuriteo_sigtake says with a 2 in the handler of no signal that there are any. Returns the bytes written |
-| 0x8023 | `nuriteo_barrier` | implemented | returns when every other thread of the process that ran program code has come out of it once: what one of them was in the middle of when the call was made is done by then |
-| 0x8024 | `nuriteo_userfault` | implemented | what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. With an fd of -1 op 2 is for every userfaultfd of the process, as the memory is unmapped. ESRCH when the memory the file is for is not the caller's |
-| 0x8025 | `nuriteo_userfault_wait` | implemented | the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, and 2 when it is to fail with SIGBUS |
+| 0x8024 | `nuriteo_barrier` | implemented | returns when every other thread of the process that ran program code has come out of it once: what one of them was in the middle of when the call was made is done by then |
+| 0x8025 | `nuriteo_userfault` | implemented | what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. With an fd of -1 op 2 is for every userfaultfd of the process, as the memory is unmapped. ESRCH when the memory the file is for is not the caller's |
+| 0x8026 | `nuriteo_userfault_wait` | implemented | the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, and 2 when it is to fail with SIGBUS |
 | 0x801b | `nuriteo_keyctl_get` | implemented | what KEYCTL_DESCRIBE, KEYCTL_READ, KEYCTL_GET_SECURITY and KEYCTL_CAPABILITIES put in their buffer, as much of it as buf has room for; returns the length of all of it |
 | 0x801c | `nuriteo_key_data` | implemented | keeps the beginning of a payload for the next add_key of the calling thread, which brings the rest: with its names a payload of nearly 1 MiB does not fit in a frame |
+| 0x8023 | `nuriteo_writefile` | implemented | openat(dirfd, path, O_WRONLY | O_CREAT | O_CLOEXEC, mode), with O_TRUNC when offset is 0, + pwrite64 at offset + close, in one round trip: no process sees the file between the truncation and the write, and one that watches it with inotify is told of one change. Returns the bytes written; what one call did not carry goes at its offset in the next |
 
 ## Linux calls
 

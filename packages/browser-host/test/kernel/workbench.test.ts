@@ -4,12 +4,14 @@
 import assert from "node:assert/strict";
 
 import { bootMachine, shutdown } from "../../../process-runtime/test/harness.ts";
+import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { KernelWorkbench } from "../../src/kernel/workbench.ts";
 import type { KernelTerminal } from "../../src/kernel/workbench.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const ROOT = "/workspace/app";
+const { inotify: IN } = SYSCALL_FLAGS;
 let checks = 0;
 const check = (name: string): void => {
   checks += 1;
@@ -72,6 +74,30 @@ try {
     "a file larger than one channel reply reads back whole"
   );
   check("writeFile creates parents, readFile returns bytes (3 MiB too) or null");
+
+  // An editor's save. Vite reads the file at the first change it hears of and drops one that
+  // follows within milliseconds: that change must be the only one.
+  const saved = `${ROOT}/src/main.js`;
+  const lengths: number[] = [];
+  const stopSaved = await machine.client.watch(saved, IN.IN_MODIFY, () => {
+    void workbench.readFile(saved).then((bytes) => lengths.push(bytes?.byteLength ?? -1));
+  });
+  const texts = ["console.log('a longer line than before')\n", "short\n", "console.log('hi')\n"];
+  for (const [index, text] of texts.entries()) {
+    await workbench.writeFile(saved, encoder.encode(text));
+    for (let waited = 0; lengths.length <= index; waited += 10) {
+      assert.ok(waited < 5_000, `save ${index} was not reported`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  // Whatever else was told of a save came before a later one's.
+  await stopSaved();
+  assert.deepEqual(
+    lengths,
+    texts.map((text) => text.length),
+    "a watcher hears of a save once and finds all of it"
+  );
+  check("writeFile is one change to a watcher, which never finds the file empty");
 
   assert.deepEqual(
     (await workbench.listTree(ROOT, (name) => name === "node_modules"))
