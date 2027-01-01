@@ -188,6 +188,9 @@ impl Cx<'_> {
                     (Level::Tcp, so::TCP_KEEPIDLE) => opts.keepidle = ranged(value, 32_767)?,
                     (Level::Tcp, so::TCP_KEEPINTVL) => opts.keepintvl = ranged(value, 32_767)?,
                     (Level::Tcp, so::TCP_KEEPCNT) => opts.keepcnt = ranged(value, 127)?,
+                    (Level::Tcp, so::TCP_USER_TIMEOUT) => {
+                        opts.user_timeout = u32::try_from(value).map_err(|_| Errno::EINVAL)?;
+                    }
                     (Level::Ip, so::IP_TOS) => opts.tos = value.cast_unsigned() & 0xff,
                     (Level::Ip, so::IP_TTL) if value == -1 => opts.ttl = 64,
                     (Level::Ip, so::IP_TTL) => opts.ttl = ranged(value, 255)?,
@@ -245,6 +248,10 @@ impl Cx<'_> {
                     let usec = time.tv_nsec / 1000;
                     [time.tv_sec.to_le_bytes(), usec.to_le_bytes()].concat()
                 }
+                so::SO_PEERNAME => {
+                    drop(s);
+                    return self.getpeername(fd, out);
+                }
                 so::SO_PEERCRED => {
                     let cred = s.peer_cred;
                     let mut bytes = vec![0; Ucred::SIZE];
@@ -292,6 +299,7 @@ impl Cx<'_> {
                     (Level::Tcp, so::TCP_KEEPIDLE) => s.opts.keepidle.cast_signed(),
                     (Level::Tcp, so::TCP_KEEPINTVL) => s.opts.keepintvl.cast_signed(),
                     (Level::Tcp, so::TCP_KEEPCNT) => s.opts.keepcnt.cast_signed(),
+                    (Level::Tcp, so::TCP_USER_TIMEOUT) => s.opts.user_timeout.cast_signed(),
                     (Level::Tcp, so::TCP_MAXSEG) if connected => MSS_LOOPBACK,
                     (Level::Tcp, so::TCP_MAXSEG) => MSS_UNCONNECTED,
                     (Level::Ip, so::IP_TOS) => s.opts.tos.cast_signed(),

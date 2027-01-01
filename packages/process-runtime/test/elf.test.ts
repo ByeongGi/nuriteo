@@ -1241,6 +1241,59 @@ a pipe entered as a ring: -1, EOPNOTSUPP: yes
 closed: 0
 `;
 
+/** `threads rings`: what io_uring has beyond single calls. */
+const RINGS = `a receive of 20 ms at most:
+  1: -125
+  2: -62
+and of one that is in time:
+  1: 7
+  2: -125
+written 7, read "in time"
+a message:
+  3: 9
+  4: 9
+"a message", a descriptor with it: yes, which works: 1
+files registered: 0, again: EBUSY
+a buffer registered: 0
+by their places, and past the buffer:
+  5: 10
+  6: 10
+  7: -14
+read: "registered"
+opened into a place, read and closed:
+  9: 0
+  10: 6
+  11: 0
+read: Linux
+a ring of buffers: 0
+  12: 3, buffer 40, more
+  12: 3, buffer 41, more
+received "one" and "two"; and with no buffer left:
+  12: -105
+  13: 2, buffer 42
+the start of it: "th"
+a poll that goes on, until it is cancelled:
+  14: 1, more
+  14: 1, more
+  14: -125
+  15: 1
+accepted: yes, more: yes
+accepted: yes, more: yes
+two descriptors: yes
+and no more:
+  16: -125
+  22: 0
+a message to another ring, and there:
+  17: 0
+  99: 1234
+held back: 2 submitted, 0 complete; after 3 bytes:
+  18: 3
+  19: 0
+heard of only when it fails:
+  21: -9
+let go: files 0, buffers 0, again ENXIO
+`;
+
 /** `threads aio`: Linux AIO by its system calls. */
 const AIO = `io_setup: ok
 over a context that is set: Invalid argument
@@ -1259,6 +1312,11 @@ a descriptor that is not open: Bad file descriptor
 an operation there is not: Invalid argument
 nothing submitted: 0
 io_cancel of what is done: Invalid argument
+two polls submitted: 2
+neither done: 0
+after 1 byte: 1, data 10, readable: yes
+the other cancelled: in progress
+its event: 1, data 11, result 0
 io_destroy: ok
 again: Invalid argument
 events of no context: Invalid argument
@@ -1415,13 +1473,19 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["aio"], { encoding: "utf8" }).stdout, AIO, "aio on the host");
   }
-  assert.equal(await run("uring", []), URING);
-  if (process.platform === "linux") {
+  for (const [mode, expected] of [
+    ["uring", URING],
+    ["rings", RINGS]
+  ] as const) {
+    assert.equal(await run(mode, []), expected);
+    if (process.platform !== "linux") continue;
     // A host that keeps io_uring from its programs says so in one line, and is not compared.
-    const native = spawnSync(fixtures.threadsNative, ["uring"], { encoding: "utf8", timeout: 60_000 }).stdout;
-    if (native !== "io_uring: none here\n") assert.equal(native, URING, "uring on the host");
+    const native = spawnSync(fixtures.threadsNative, [mode], { encoding: "utf8", timeout: 60_000 }).stdout;
+    if (native !== "io_uring: none here\n") assert.equal(native, expected, `${mode} on the host`);
   }
-  console.log("  ok io_uring: reads, writes, sockets, timeouts, polls, cancels and links through the rings");
+  console.log(
+    "  ok io_uring: reads, writes, sockets, timeouts, polls, cancels and links through the rings; registered files, multishots"
+  );
   assert.equal(await run("traps", []), TRAPS);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["traps"], { encoding: "utf8" }).stdout, TRAPS, "traps on the host");
