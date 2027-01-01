@@ -587,8 +587,8 @@ impl Cx<'_> {
         let attr = self.walker().attr(file.kind.vnode());
         let pages = match file.kind {
             FileKind::Regular(_) => attr.size.div_ceil(PAGE),
-            FileKind::Directory(_) => 0,
-            _ => return Err(Errno::EOPNOTSUPP),
+            // What is no file has no pages.
+            _ => 0,
         };
         let (off, len) = (a.off.cast_unsigned(), a.len.cast_unsigned());
         // No length is up to the end.

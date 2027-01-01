@@ -987,6 +987,10 @@ impl Cx<'_> {
         let follow = follow_unless(a.flags.has(at::AT_SYMLINK_NOFOLLOW));
         let node = match a.path {
             None if a.dirfd == DirFd::Cwd => return Err(Errno::EFAULT),
+            // Flags are for a name, and there is none.
+            None if a.flags.has(at::AT_SYMLINK_NOFOLLOW) || a.flags.has(at::AT_EMPTY_PATH) => {
+                return Err(Errno::EINVAL);
+            }
             None => self.dirfd_node(a.dirfd, Require::Any)?,
             Some(path) => self.resolve_or_empty(
                 a.dirfd,

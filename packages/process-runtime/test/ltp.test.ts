@@ -40,6 +40,8 @@ const ENV = [
   `LTPROOT=${LTPROOT}`,
   `KCONFIG_PATH=${LTPROOT}/kconfig`,
   "LTP_COLORIZE_OUTPUT=n",
+  // No filesystem is written on a device here: what a test wants on one is a tmpfs.
+  "LTP_DEV_FS_TYPE=tmpfs",
   // Tests that repeat something for a set time do it for a hundredth of that.
   "LTP_RUNTIME_MUL=0.01"
 ];

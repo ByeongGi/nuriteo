@@ -66,6 +66,8 @@ enum FixedFile {
     CorePattern,
     /// The id given last, which can be set for the next to follow.
     NsLastPid,
+    /// What is written asks to forget what can be read again.
+    DropCaches,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
     Overflow,
     Tainted,
@@ -84,6 +86,7 @@ pub(crate) enum Change {
     /// `coredump_filter` of a process.
     CoreFilter(Pid),
     LastPid,
+    DropCaches,
     /// A map of the user namespace of a process, and whether `setgroups` is allowed there.
     IdMap(Pid, IdKind),
     Setgroups(Pid),
@@ -282,6 +285,8 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         "/proc/sys/user/max_uts_namespaces",
         Some(FixedFile::Settings(&[Setting::MaxUtsNs])),
     ),
+    ("/proc/sys/vm", None),
+    ("/proc/sys/vm/drop_caches", Some(FixedFile::DropCaches)),
     ("/proc/sysvipc", None),
     ("/proc/sysvipc/msg", Some(FixedFile::SysvIpc(SysvIpc::Msg))),
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
@@ -719,6 +724,7 @@ impl ProcNode {
             FixedFile::UtsName(which) => Some(Change::UtsName(which)),
             FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
+            FixedFile::DropCaches => Some(Change::DropCaches),
             _ => None,
         }
     }
@@ -1024,6 +1030,7 @@ impl Walker<'_> {
                 0o555
             }
             ProcNode::Fixed(fixed) if fixed.file().is_none() => 0o555,
+            ProcNode::Fixed(_) if node.changes() == Some(Change::DropCaches) => 0o200,
             ProcNode::Fixed(_) if node.changes().is_some() => 0o644,
             ProcNode::Fixed(_) => 0o444,
             ProcNode::Cgroup(_, file) => file.perm(),
@@ -1570,7 +1577,9 @@ impl Walker<'_> {
         let line = |value: &dyn std::fmt::Display| format!("{value}\n").into_bytes();
         let name = |name: &[u8]| [name, b"\n"].concat();
         match fixed.file() {
-            None | Some(FixedFile::Uuid | FixedFile::SysvIpc(_)) => Vec::new(),
+            None | Some(FixedFile::Uuid | FixedFile::SysvIpc(_) | FixedFile::DropCaches) => {
+                Vec::new()
+            }
             // The types there are to mount; none is on a block device.
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()
