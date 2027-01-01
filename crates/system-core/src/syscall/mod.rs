@@ -2,6 +2,7 @@
 
 pub(crate) mod aio;
 pub(crate) mod arena;
+mod bpf;
 mod cgroup;
 mod clock;
 mod coredump;
@@ -479,6 +480,7 @@ impl Cx<'_> {
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
+            Syscall::Bpf(a) => cx.bpf(a.cmd, a.kind, a.data, a.index),
             Syscall::Seccomp(a) => cx
                 .seccomp(a.operation, a.flags, a.args)
                 .map(|tid| cx.pid_ret(tid)),

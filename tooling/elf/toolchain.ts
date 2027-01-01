@@ -296,6 +296,32 @@ const ROOT_PACKAGES = {
     file: "e2fsprogs-1.47.0-r5.apk",
     sha256: "7ddf6aa6fda168eacc26b4d3f40ced8ce834298e26700448f0fb42e6c980fdcb"
   },
+  "squashfs-tools": {
+    file: "squashfs-tools-4.6.1-r1.apk",
+    sha256: "00dd1432a651d89f5729f5de21d948bba02fdd943a3bb7ed43f84e0648b38f5c"
+  },
+  /** A container runtime, and what it loads beside `libcap2`. */
+  crun: {
+    file: "crun-1.17-r0.apk",
+    sha256: "60bb57b6c6a0d572e2c67b2d9d33ec17e3121c31b07c48fe530a1194f6e10889",
+    community: true
+  },
+  libseccomp: {
+    file: "libseccomp-2.5.5-r1.apk",
+    sha256: "d4ebcc6a3fb0699cc189b2bc3a2ca81aca6b6c96e5421e85e0779029e22b6d86"
+  },
+  yajl: {
+    file: "yajl-2.1.0-r9.apk",
+    sha256: "0c792582066a551d20e0159bff6788de18e05b67077dd407bc440830fc6b08c2"
+  },
+  lzo: {
+    file: "lzo-2.10-r5.apk",
+    sha256: "59f746908a1abb533d72057f313e076331b8b87215b8817a559cb32135757033"
+  },
+  "lz4-libs": {
+    file: "lz4-libs-1.9.4-r5.apk",
+    sha256: "7bdf3d24195744d5ba8f578bac6e997a4a01f7ea7d7d53156cd804529419039f"
+  },
   libcap2: {
     file: "libcap2-2.78-r0.apk",
     sha256: "b175c50936412b90ee9029912922544e1e5adcd8495b8d746f3815ef1a161162"
@@ -695,6 +721,12 @@ export const E2FS_PACKAGES: readonly RootPackage[] = [
   "e2fsprogs-libs",
   "e2fsprogs"
 ];
+
+/** mksquashfs and unsquashfs, which also need `xz-libs` of `TRACE_PACKAGES`. */
+export const SQUASHFS_PACKAGES: readonly RootPackage[] = ["lz4-libs", "lzo", "squashfs-tools"];
+
+/** crun, which runs a container as an OCI bundle describes it. It also needs `libcap2` of `OPENRC_PACKAGES`. */
+export const CONTAINER_PACKAGES: readonly RootPackage[] = ["libseccomp", "yajl", "crun"];
 
 /** OpenRC, the service manager Alpine boots with: `openrc`, `rc-service`, `rc-update`, `rc-status`. */
 export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];

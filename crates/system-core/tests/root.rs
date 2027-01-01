@@ -8,6 +8,7 @@ mod common;
 use common::{call, cstr, errno, openat};
 use system_core::abi::{Errno, FrameBuilder, Rlimit, Stat, at, nr, open, rlimit, signal};
 use system_core::host::TestHost;
+use system_core::wait::{Slot, SysOutcome};
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 const CWD: i64 = -100;
@@ -1825,6 +1826,228 @@ fn mount_image(
         .input(2, &cstr(kind))
         .arg(3, flags);
     call(kernel, task, &frame).0
+}
+
+#[test]
+fn a_squashfs_image_in_a_file_is_mounted_read_only() {
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    mkdir(kernel, root, "/tmp/disk");
+    for kind in ["gzip", "zstd", "lz4"] {
+        let path = format!(
+            "{}/../system-storage/tests/fixtures/squash-{kind}.img",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let image = std::fs::read(path).expect("the fixture is there");
+        store(kernel, root, "/tmp/image", &image);
+        let mut attach =
+            |as_type, flags| mount_image(kernel, root, "/tmp/image", "/tmp/disk", as_type, flags);
+        assert_eq!(attach("squashfs", 0), errno(Errno::EACCES));
+        assert_eq!(attach("ext4", MS_RDONLY), errno(Errno::EINVAL));
+        assert_eq!(attach("squashfs", MS_RDONLY), 0, "{kind}");
+
+        assert_eq!(read_all(kernel, user, "/tmp/disk/link"), "hello\n");
+        assert!(read_all(kernel, user, "/tmp/disk/sub/nums").starts_with("1\n2\n3\n"));
+        let hello = stat(kernel, user, "/tmp/disk/hello");
+        assert_eq!((hello.st_mode, hello.st_nlink), (0o104_755, 2));
+        assert!(
+            read_all(kernel, user, "/proc/mounts")
+                .contains("/tmp/image /tmp/disk squashfs ro,relatime 0 0")
+        );
+        let mut statfs = FrameBuilder::new(nr::STATFS, 1);
+        statfs.input(0, &cstr("/tmp/disk")).output(1, 120);
+        let (ret, out) = call(kernel, user, &statfs);
+        assert_eq!(ret, 0);
+        assert_eq!(&out[..8], &0x7371_7368_i64.to_le_bytes());
+
+        // The attributes of the image, of which `trusted` ones are root's.
+        let attribute = |kernel: &mut Kernel, task, path: &str, name: &str| {
+            let mut frame = FrameBuilder::new(nr::GETXATTR, 1);
+            frame.input(0, &cstr(path)).input(1, &cstr(name));
+            frame.output(2, 16).arg(3, 16);
+            let (ret, out) = call(kernel, task, &frame);
+            usize::try_from(ret).map(|length| out[..length].to_vec())
+        };
+        let note = attribute(kernel, user, "/tmp/disk/hello", "user.note");
+        assert_eq!(note, Ok(b"kept".to_vec()));
+        let what = attribute(kernel, root, "/tmp/disk/sub", "trusted.what");
+        assert_eq!(what, Ok(vec![0, 1, 0xff]));
+        assert!(attribute(kernel, user, "/tmp/disk/sub", "trusted.what").is_err());
+
+        let read_only = errno(Errno::EROFS);
+        assert_eq!(put(kernel, root, "/tmp/disk/new", "x"), read_only);
+        assert_eq!(put(kernel, root, "/tmp/disk/hello", "x"), read_only);
+        assert_eq!(umount(kernel, root, "/tmp/disk", 0), 0);
+    }
+}
+
+/// `bpf` as the runner asks it: the command, the program's type, the instructions or the words
+/// of the attributes, and the index for a query.
+fn bpf(kernel: &mut Kernel, task: TaskId, cmd: i64, kind: i64, data: &[u8], index: i64) -> i64 {
+    let mut frame = FrameBuilder::new(nr::BPF, 1);
+    frame.arg(0, cmd).arg(1, kind).input(2, data);
+    frame.arg(3, common::len(data.len())).arg(4, index);
+    call(kernel, task, &frame).0
+}
+
+#[test]
+fn a_program_says_which_devices_a_control_group_may_use() {
+    const LOAD: i64 = 5;
+    const ATTACH: i64 = 8;
+    const DETACH: i64 = 9;
+    const BY_ID: i64 = 13;
+    const QUERY: i64 = 16;
+    const CGROUP_DEVICE: i64 = 15;
+    const MULTI: i64 = 2;
+    const REPLACE: i64 = 4;
+    let words = |words: [i64; 5]| -> Vec<u8> {
+        let word = |word: i64| u32::try_from(word).expect("small").to_le_bytes();
+        words.into_iter().flat_map(word).collect()
+    };
+    // `r0 = *(u32 *)(r1 + 8); r0 ^= refused; exit`: every device but those of that minor.
+    let but = |refused: u8| -> Vec<u8> {
+        [
+            [0x61, 0x10, 8, 0, 0, 0, 0, 0],
+            [0xa7, 0, 0, 0, refused, 0, 0, 0],
+            [0x95, 0, 0, 0, 0, 0, 0, 0],
+        ]
+        .concat()
+    };
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    mkdir(kernel, root, "/sys/fs/cgroup/box");
+    mkdir(kernel, root, "/sys/fs/cgroup/box/inner");
+    let group = call(kernel, root, &openat("/sys/fs/cgroup/box", 0, 0)).0;
+    let inner = call(kernel, root, &openat("/sys/fs/cgroup/box/inner", 0, 0)).0;
+
+    // Root loads one, of this type; what else `bpf` does is not there.
+    let refused = bpf(kernel, user, LOAD, CGROUP_DEVICE, &but(5), 0);
+    assert_eq!(refused, errno(Errno::EPERM));
+    assert_eq!(bpf(kernel, root, LOAD, 1, &but(5), 0), errno(Errno::EINVAL));
+    assert_eq!(bpf(kernel, root, 0, 0, &[], 0), errno(Errno::ENOSYS));
+    let no_zero = bpf(kernel, root, LOAD, CGROUP_DEVICE, &but(5), 0);
+    let no_full = bpf(kernel, root, LOAD, CGROUP_DEVICE, &but(7), 0);
+    assert!(no_zero > inner && no_full > no_zero);
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, no_zero).output(1, 8).arg(2, 8);
+    assert_eq!(call(kernel, root, &read).0, errno(Errno::EINVAL));
+
+    let attach = words([group, no_zero, 6, MULTI, 0]);
+    assert_eq!(bpf(kernel, root, ATTACH, 0, &attach, 0), 0);
+    assert_eq!(
+        bpf(kernel, root, ATTACH, 0, &attach, 0),
+        errno(Errno::EINVAL),
+        "it is there already"
+    );
+    let other = words([group, no_full, 6, 0, 0]);
+    assert_eq!(
+        bpf(kernel, root, ATTACH, 0, &other, 0),
+        errno(Errno::EPERM),
+        "others are there with other flags"
+    );
+    let below = words([inner, no_full, 6, 0, 0]);
+    assert_eq!(bpf(kernel, root, ATTACH, 0, &below, 0), 0);
+    let query = words([group, 6, 0, 0, 0]);
+    assert_eq!(bpf(kernel, root, QUERY, 0, &query, 0), MULTI << 32 | 1);
+    let id = bpf(kernel, root, QUERY, 0, &query, 1);
+    assert_eq!(
+        bpf(kernel, root, QUERY, 0, &words([inner, 6, 1, 0, 0]), 0),
+        2
+    );
+
+    // Outside of the group nothing changes; in it and below it the programs are asked.
+    let opened = |kernel: &mut Kernel, path| {
+        let fd = call(kernel, root, &openat(path, open::O_RDWR, 0)).0;
+        if fd >= 0 {
+            assert_eq!(raw(kernel, root, nr::CLOSE, &[fd]), 0);
+        }
+        fd.min(0)
+    };
+    let no = errno(Errno::EPERM);
+    let both = |kernel: &mut Kernel| (opened(kernel, "/dev/zero"), opened(kernel, "/dev/full"));
+    assert_eq!(both(kernel), (0, 0));
+    set(kernel, root, "/sys/fs/cgroup/box/cgroup.procs", "0");
+    assert_eq!(both(kernel), (no, 0));
+    set(kernel, root, "/sys/fs/cgroup/box/inner/cgroup.procs", "0");
+    assert_eq!(both(kernel), (no, no));
+    assert_eq!(opened(kernel, "/dev/null"), 0);
+    let node = |kernel: &mut Kernel, minor: i64| {
+        let mode = i64::from(0o020_666);
+        path_call(
+            kernel,
+            root,
+            nr::MKNODAT,
+            "/tmp/node",
+            &[mode, 1 << 8 | minor],
+        )
+    };
+    assert_eq!(node(kernel, 5), no);
+    assert_eq!(node(kernel, 3), 0);
+
+    // One takes the place of another, by the id the query gave; then none is left.
+    let old = bpf(kernel, root, BY_ID, 0, &words([id, 0, 0, 0, 0]), 0);
+    assert!(old > 0);
+    let replace = words([group, no_full, 6, MULTI | REPLACE, old]);
+    assert_eq!(bpf(kernel, root, ATTACH, 0, &replace, 0), 0);
+    assert_eq!(both(kernel), (0, no));
+    let gone = errno(Errno::ENOENT);
+    assert_eq!(bpf(kernel, root, DETACH, 0, &attach, 0), gone);
+    let detach = words([group, no_full, 6, 0, 0]);
+    assert_eq!(bpf(kernel, root, DETACH, 0, &detach, 0), 0);
+    assert_eq!(bpf(kernel, root, DETACH, 0, &below, 0), 0);
+    assert_eq!(both(kernel), (0, 0));
+    for fd in [old, no_zero] {
+        assert_eq!(raw(kernel, root, nr::CLOSE, &[fd]), 0);
+    }
+    assert_eq!(
+        bpf(kernel, root, BY_ID, 0, &words([id, 0, 0, 0, 0]), 0),
+        gone,
+        "nothing has it any more"
+    );
+}
+
+#[test]
+fn a_control_group_is_frozen_and_ended_as_a_whole() {
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    mkdir(kernel, root, "/sys/fs/cgroup/box");
+    mkdir(kernel, root, "/sys/fs/cgroup/box/inner");
+    let pid = raw(kernel, root, nr::NURITEO_FORK, &[0, 0, 17]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    let ask = |kernel: &mut Kernel| {
+        let frame = FrameBuilder::new(nr::GETPPID, 1);
+        kernel.submit(child, Slot::Sync, frame.build())
+    };
+    let freeze = "/sys/fs/cgroup/box/cgroup.freeze";
+    let inner = "/sys/fs/cgroup/box/inner/cgroup.procs";
+    let events = "/sys/fs/cgroup/box/inner/cgroup.events";
+
+    // It is held when its group is frozen, or one above it, and when it comes to such a one.
+    assert_eq!(read_all(kernel, user, freeze), "0\n");
+    assert_eq!(set(kernel, root, freeze, "2"), errno(Errno::ERANGE));
+    set(kernel, root, inner, &pid.to_string());
+    assert_eq!(set(kernel, root, freeze, "1"), 1);
+    assert_eq!(read_all(kernel, user, freeze), "1\n");
+    assert_eq!(read_all(kernel, user, events), "populated 1\nfrozen 1\n");
+    assert!(matches!(ask(kernel), SysOutcome::Blocked));
+    assert_eq!(set(kernel, root, freeze, "0"), 1);
+    assert_eq!(kernel.completions().count(), 1, "the call goes on");
+    set(
+        kernel,
+        root,
+        "/sys/fs/cgroup/cgroup.procs",
+        &pid.to_string(),
+    );
+    set(kernel, root, freeze, "1");
+    assert!(matches!(ask(kernel), SysOutcome::Done(_)));
+    set(kernel, root, inner, &pid.to_string());
+    assert!(matches!(ask(kernel), SysOutcome::Blocked));
+
+    // `cgroup.kill` ends what is in it and below it, frozen as it is.
+    let kill = "/sys/fs/cgroup/box/cgroup.kill";
+    assert_eq!(set(kernel, root, kill, "0"), errno(Errno::ERANGE));
+    assert_eq!(set(kernel, root, kill, "1"), 1);
+    assert_eq!(read_all(kernel, user, events), "populated 0\nfrozen 1\n");
 }
 
 #[test]

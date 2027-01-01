@@ -47,12 +47,13 @@ const MNT_EXPIRE: i32 = 4;
 const UMOUNT_NOFOLLOW: i32 = 8;
 
 /// The types of filesystem there are to be mounted.
-pub(super) const TYPES: [&[u8]; 11] = [
+pub(super) const TYPES: [&[u8]; 12] = [
     b"tmpfs",
     b"ramfs",
     b"ext2",
     b"ext3",
     b"ext4",
+    b"squashfs",
     b"proc",
     b"sysfs",
     b"cgroup2",
@@ -290,7 +291,7 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         // An image is read and not written, whatever is asked.
-        if matches!(entry.fs, Fs::Ext(_)) && !asked.read_only {
+        if entry.fs.is_image() && !asked.read_only {
             return Err(Errno::EROFS);
         }
         let sealed = self.vfs.is_sealed(id);
@@ -333,6 +334,7 @@ impl Cx<'_> {
             b"ext2" => self.image(asked, "ext2")?,
             b"ext3" => self.image(asked, "ext3")?,
             b"ext4" => self.image(asked, "ext4")?,
+            b"squashfs" => self.image(asked, "squashfs")?,
             b"proc" => {
                 let view = ProcView {
                     pid_ns: Some(std::rc::Rc::clone(&proc.pid_ns)),
@@ -401,7 +403,7 @@ impl Cx<'_> {
             b"sysfs" => spaces.net.owner.clone(),
             b"cgroup2" => spaces.cgroup.owner.clone(),
             b"mqueue" => spaces.ipc.owner.clone(),
-            b"ext2" | b"ext3" | b"ext4" | b"devtmpfs" => UserNsRef::BOOT,
+            b"ext2" | b"ext3" | b"ext4" | b"squashfs" | b"devtmpfs" => UserNsRef::BOOT,
             _ => return Ok(()),
         };
         if self.cred().can_in(&of, cap::SYS_ADMIN) {
@@ -422,7 +424,7 @@ impl Cx<'_> {
         Ok(())
     }
 
-    /// A mount of the ext2, ext3 or ext4 filesystem in the file `asked` names, read-only.
+    /// A mount of the filesystem `name`, squashfs or one of ext, in the file `asked` names, read-only.
     /// Linux mounts a block device, and a file through a loop device; here the file itself may
     /// be named too. Its bytes are read once: what is written to the file later does not show.
     fn image(&mut self, asked: &Asked, name: &'static str) -> Result<MountId, Errno> {
@@ -449,14 +451,20 @@ impl Cx<'_> {
         let mut bytes = vec![0; usize::try_from(size).map_err(|_| Errno::EFBIG)?];
         let read = self.vfs.read(file, start, &mut bytes)?;
         bytes.truncate(read);
-        let image = system_storage::ext::ExtImage::open(bytes).map_err(|err| match err {
+        let refused = |err| match err {
             system_storage::Error::Corrupt(_) => Errno::EUCLEAN,
             _ => Errno::EINVAL,
-        })?;
-        if !image.is_of_type(name) {
-            return Err(Errno::EINVAL);
-        }
-        let made = self.vfs.stored_fs(Fs::Ext(name), Box::new(image));
+        };
+        let made = if name == "squashfs" {
+            let image = system_storage::squash::SquashImage::open(bytes).map_err(refused)?;
+            self.vfs.stored_fs(Fs::Squashfs, Box::new(image))
+        } else {
+            let image = system_storage::ext::ExtImage::open(bytes).map_err(refused)?;
+            if !image.is_of_type(name) {
+                return Err(Errno::EINVAL);
+            }
+            self.vfs.stored_fs(Fs::Ext(name), Box::new(image))
+        };
         self.vfs.set_loop(made, device);
         Ok(made)
     }

@@ -1,4 +1,9 @@
+use std::collections::BTreeMap;
+
 use crate::device::DeviceError;
+
+/// Extended attributes: the value of each by its whole name.
+pub type Xattrs = BTreeMap<Vec<u8>, Vec<u8>>;
 
 /// Identifies an inode. Numbers are never reused within one store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -284,6 +289,15 @@ pub trait FileStore {
     /// # Errors
     /// [`Error::NotFound`], or [`Error::Invalid`] for a non-symlink.
     fn readlink(&self, ino: Ino) -> Result<Vec<u8>, Error>;
+
+    /// The extended attributes an image has for `ino`, each with its whole name. Those of a
+    /// filesystem that is written are the kernel's to keep.
+    ///
+    /// # Errors
+    /// [`Error::NotFound`], or [`Error::Corrupt`].
+    fn xattrs(&self, _ino: Ino) -> Result<Xattrs, Error> {
+        Ok(Xattrs::new())
+    }
 
     /// Creates `name` in `parent`.
     ///

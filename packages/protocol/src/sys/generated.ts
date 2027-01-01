@@ -1192,7 +1192,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 272 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 273 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1413,6 +1413,7 @@ export type Sys = {
   seccomp(operation: number, flags: number, args: Uint8Array): number;
   getrandom(count: number, flags: number): Uint8Array;
   memfd_create(name: Path, flags: number): number;
+  bpf(cmd: number, kind: number, data: Uint8Array, index: number): number;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
   pidfd_send_signal(pidfd: number, sig: number, info: Siginfo | null, flags: number): void;
   io_uring_setup(sq_entries: number, cq_entries: number, ring_addr: number, sqes_addr: number): number;
@@ -3030,6 +3031,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [name, flags]) => {
       const name_ = cstring(name);
       return [input(name_), flags];
+    },
+    (result) => result.value
+  ),
+  bpf: spec<Sys["bpf"]>(
+    280,
+    (room, [cmd, kind, data, index]) => {
+      const data_ = fitBytes(data, room);
+      return [cmd, kind, input(data_), data_.byteLength, index];
     },
     (result) => result.value
   ),

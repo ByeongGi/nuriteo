@@ -160,6 +160,46 @@ fn a_reader_that_does_not_wait_and_an_open_of_both_ends_never_block() {
     assert!(writer >= 0);
 }
 
+/// The events of `POLLIN` on `fd` that are there now.
+fn poll(kernel: &mut Kernel, task: TaskId, fd: i64) -> i16 {
+    const POLLIN: i16 = 1;
+    let fd = i32::try_from(fd).expect("a descriptor");
+    let asked = [
+        &fd.to_le_bytes()[..],
+        &POLLIN.to_le_bytes(),
+        &0_i16.to_le_bytes(),
+    ];
+    let mut frame = FrameBuilder::new(nr::PPOLL, 1);
+    frame.inout(0, &asked.concat()).arg(1, 1).input(2, &[0; 16]);
+    let (ret, out) = call(kernel, task, &frame);
+    assert!(ret >= 0, "ppoll: {ret}");
+    i16::from_le_bytes([out[6], out[7]])
+}
+
+#[test]
+fn a_writer_that_never_was_has_not_hung_up() {
+    const POLLIN: i16 = 1;
+    const POLLHUP: i16 = 16;
+    let (mut kernel, one, two) = boot();
+    let kernel = &mut kernel;
+    let quiet = open::O_RDONLY | open::O_NONBLOCK;
+    let reader = call(kernel, one, &openat(PATH, quiet, 0)).0;
+    assert_eq!(poll(kernel, one, reader), 0);
+    let writer = call(kernel, two, &openat(PATH, open::O_WRONLY, 0)).0;
+    assert_eq!(poll(kernel, one, reader), 0);
+    assert_eq!(write(kernel, two, writer, b"x"), 1);
+    assert_eq!(poll(kernel, one, reader), POLLIN);
+    close(kernel, two, writer);
+    assert_eq!(poll(kernel, one, reader), POLLIN | POLLHUP);
+    // To one that comes after it there was no writer yet.
+    let late = call(kernel, one, &openat(PATH, quiet, 0)).0;
+    assert_eq!(poll(kernel, one, late), POLLIN);
+    let all = kernel.submit(one, Slot::Sync, read(late));
+    assert_eq!(bytes(&done(all)), b"x");
+    assert_eq!(poll(kernel, one, late), 0);
+    assert_eq!(poll(kernel, one, reader), POLLHUP);
+}
+
 #[test]
 fn mknodat_makes_files_and_for_root_devices() {
     let (mut kernel, user, _) = boot();

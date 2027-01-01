@@ -223,7 +223,8 @@ impl Sys<'_> {
                 return;
             };
             // Its threads come in for its core, and no other signal but `SIGKILL` matters.
-            if process.life == Life::Stopped || process.dump.is_some() {
+            let held = process.life == Life::Stopped || process.frozen;
+            if held || process.dump.is_some() {
                 self.flag_stopped(pid);
                 return;
             }
@@ -260,6 +261,25 @@ impl Sys<'_> {
                 self.waits.fire(WaitKey::Signal(task));
             }
         }
+    }
+
+    /// Holds `pid` or lets it go on, as its control group and those above it say by now.
+    pub(crate) fn follow_group(&mut self, pid: Pid) {
+        let Some(process) = self.tasks.live(pid) else {
+            return;
+        };
+        let frozen = self.tasks.cgroups.is_frozen(process.cgroup);
+        if process.frozen == frozen {
+            return;
+        }
+        let tasks = process.tasks.clone();
+        self.tasks.get_mut(pid).expect("checked live").frozen = frozen;
+        if !frozen {
+            for task in tasks {
+                self.waits.fire(WaitKey::Signal(task));
+            }
+        }
+        self.settle(pid);
     }
 
     /// Has the threads of a stopped process look at their signals, where each waits until the

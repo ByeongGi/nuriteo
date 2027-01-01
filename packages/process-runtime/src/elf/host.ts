@@ -1369,6 +1369,10 @@ function sendfile(host: ElfHost): number {
 function copyFileRange(host: ElfHost): number {
   const [source, sourceAt, target, targetAt] = [host.int(0), host.ptr(1), host.int(2), host.ptr(3)];
   if (host.int(5) !== 0) return -ERRNO.EINVAL;
+  // Of anything but two files it says EINVAL, by which a program knows to copy by itself.
+  const kinds = [source, target].map((fd) => host.sys.fstat(fd).st_mode & S_IFMT);
+  if (kinds.includes(S_IFDIR)) return -ERRNO.EISDIR;
+  if (kinds.some((kind) => kind !== S_IFREG)) return -ERRNO.EINVAL;
   requireAccess(host, source, target);
   const from: End = { fd: source, at: sourceAt === 0 ? position(host, source) : offsetAt(host, sourceAt) };
   const to: End = { fd: target, at: targetAt === 0 ? position(host, target) : offsetAt(host, targetAt) };
@@ -3309,6 +3313,46 @@ function listmount(host: ElfHost): number {
   return ids.length / 8;
 }
 
+/** What `bpf` is asked, and how much of `union bpf_attr` is looked at and may be given. */
+const BPF = { load: 5, query: 16, words: 20, attr: 48, longest: 1 << 16 } as const;
+
+/**
+ * `bpf(cmd, attr, size)`. The kernel has a program's instructions, or the first words of the
+ * attributes; the ids `BPF_PROG_QUERY` finds are written where the attributes say.
+ */
+function bpf(host: ElfHost): number {
+  const [cmd, addr, size] = [host.uint(0), host.ptr(1), host.uint(2)];
+  if (size > PAGE) return fail(ERRNO.E2BIG);
+  const given = host.span(addr, size);
+  const bytes = new Uint8Array(Math.max(size, BPF.attr));
+  bytes.set(given);
+  const attr = new DataView(bytes.buffer);
+  const word = (at: number): number => attr.getUint32(at, true);
+  const pointer = (at: number): number => host.address(attr.getBigUint64(at, true));
+  if (cmd === BPF.load) {
+    const count = word(4);
+    const allowed = count > 0 && count <= BPF.longest;
+    const insns = allowed ? host.span(pointer(8), count * 8) : new Uint8Array(0);
+    return host.invoke(NR.bpf, [cmd, word(0), input(insns), insns.length, 0]);
+  }
+  const words = bytes.subarray(0, BPF.words);
+  const ask = (index: number): number => host.invoke(NR.bpf, [cmd, 0, input(words), words.length, index]);
+  const result = ask(0);
+  if (cmd !== BPF.query || result < 0) return result;
+  const found = result % 2 ** 32;
+  const room = word(24);
+  const ids = pointer(16);
+  const back = host.fields(addr, size);
+  if (size >= 16) back.setUint32(12, Math.floor(result / 2 ** 32), true);
+  if (size >= 28) back.setUint32(24, found, true);
+  if (room === 0 || ids === 0 || found === 0) return 0;
+  const told = Math.min(room, found);
+  for (let index = 0; index < told; index += 1) {
+    host.fields(ids + index * 4, 4).setUint32(0, ask(index + 1), true);
+  }
+  return found > room ? fail(ERRNO.ENOSPC) : 0;
+}
+
 /** `landlock_add_rule(ruleset_fd, rule_type, rule_attr, flags)`: a rule on a file hierarchy. */
 function landlockAddRule(host: ElfHost): number {
   const type = host.uint(1);
@@ -3948,6 +3992,7 @@ function msync(host: ElfHost): number {
 const S_IFMT = 0o170000;
 const S_IFIFO = 0o010000;
 const S_IFREG = 0o100000;
+const S_IFDIR = 0o040000;
 const S_IFBLK = 0o060000;
 /** The kinds of advice of `posix_fadvise`, which are all taken and change nothing. */
 const FADVICES = 6;
@@ -4456,6 +4501,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.open_tree_attr, openTreeAttr],
   [NR.move_mount, pass(NR.move_mount, "i", "path", "i", "path", "u")],
   [NR.fsopen, pass(NR.fsopen, "path", "u")],
+  [NR.bpf, bpf],
   [NR.fsconfig, fsconfig],
   [NR.fsmount, pass(NR.fsmount, "i", "u", "u")],
   [NR.fspick, pass(NR.fspick, "i", "path", "u")],
