@@ -1,3 +1,4 @@
+use crate::fs::{BLOCK, Seek};
 use crate::record::Extent;
 use crate::tree::Content;
 
@@ -11,6 +12,16 @@ impl Content for FileData {
     fn size(&self) -> u64 {
         self.size
     }
+
+    fn stored(&self) -> u64 {
+        let (mut blocks, mut counted) = (0, 0);
+        for extent in &self.extents {
+            let first = (extent.file_off / BLOCK).max(counted);
+            counted = extent.file_end().div_ceil(BLOCK);
+            blocks += counted - first;
+        }
+        blocks * BLOCK
+    }
 }
 
 fn contiguous(a: &Extent, b: &Extent) -> bool {
@@ -23,6 +34,21 @@ impl FileData {
             return Vec::new();
         };
         let (off, end) = (first.file_off, last.file_end());
+        let dropped = self.replace(off, end, placed);
+        self.size = self.size.max(end);
+        dropped
+    }
+
+    /// Nothing is stored from `off` to `end` any more.
+    pub(crate) fn remove(&mut self, off: u64, end: u64) -> Vec<Extent> {
+        if off >= end {
+            return Vec::new();
+        }
+        self.replace(off, end, &[])
+    }
+
+    /// Puts `placed`, which are from `off` to `end` or are none, in the place of what is there.
+    fn replace(&mut self, off: u64, end: u64, placed: &[Extent]) -> Vec<Extent> {
         let i = self.extents.partition_point(|e| e.file_end() <= off);
         let j = self.extents.partition_point(|e| e.file_off < end);
         let mut dropped = Vec::new();
@@ -55,12 +81,42 @@ impl FileData {
         }
         self.extents.splice(i..j, middle);
         let seam = i + left;
-        if seam > 0 && contiguous(&self.extents[seam - 1], &self.extents[seam]) {
+        if seam > 0
+            && !placed.is_empty()
+            && contiguous(&self.extents[seam - 1], &self.extents[seam])
+        {
             self.extents[seam - 1].len += self.extents[seam].len;
             self.extents.remove(seam);
         }
-        self.size = self.size.max(end);
         dropped
+    }
+
+    /// Whether the block `at` is in has any byte stored.
+    pub(crate) fn has_block(&self, at: u64) -> bool {
+        let first = at / BLOCK * BLOCK;
+        self.pieces(first, first + BLOCK).next().is_some()
+    }
+
+    /// Where the blocks that are stored, or those that are not, start at or after `off`.
+    pub(crate) fn seek(&self, off: u64, what: Seek) -> Option<u64> {
+        if off >= self.size {
+            return None;
+        }
+        let from = self
+            .extents
+            .partition_point(|e| e.file_end().next_multiple_of(BLOCK) <= off);
+        let mut rest = self.extents[from..].iter();
+        if what == Seek::Data {
+            return rest.next().map(|e| (e.file_off / BLOCK * BLOCK).max(off));
+        }
+        let mut hole = off;
+        for extent in rest {
+            if extent.file_off / BLOCK * BLOCK > hole {
+                break;
+            }
+            hole = extent.file_end().next_multiple_of(BLOCK);
+        }
+        Some(hole.min(self.size))
     }
 
     pub(crate) fn truncate(&mut self, len: u64) -> Vec<Extent> {
@@ -141,6 +197,28 @@ mod tests {
             f.extents,
             vec![ext(0, 1, 100, 2), ext(2, 3, 16, 6), ext(8, 1, 108, 2)]
         );
+    }
+
+    #[test]
+    fn blocks_are_stored_when_any_byte_of_them_is() {
+        let mut f = FileData::default();
+        f.overwrite(&[ext(10, 1, 16, 5)]);
+        f.overwrite(&[ext(100, 1, 21, 4000)]);
+        f.overwrite(&[ext(5 * BLOCK, 1, 5000, 2 * BLOCK)]);
+        assert_eq!(f.stored(), 4 * BLOCK);
+        assert_eq!(f.seek(0, Seek::Data), Some(0));
+        assert_eq!(f.seek(20, Seek::Data), Some(20));
+        assert_eq!(f.seek(20, Seek::Hole), Some(2 * BLOCK));
+        assert_eq!(f.seek(2 * BLOCK, Seek::Hole), Some(2 * BLOCK));
+        assert_eq!(f.seek(2 * BLOCK, Seek::Data), Some(5 * BLOCK));
+        assert_eq!(f.seek(5 * BLOCK, Seek::Hole), Some(7 * BLOCK));
+        assert_eq!(f.seek(7 * BLOCK, Seek::Hole), None);
+        let dropped = f.remove(5 * BLOCK, 6 * BLOCK);
+        assert_eq!(dropped, vec![ext(5 * BLOCK, 1, 5000, BLOCK)]);
+        assert_eq!((f.size, f.stored()), (7 * BLOCK, 3 * BLOCK));
+        f.truncate(9 * BLOCK);
+        assert_eq!(f.seek(8 * BLOCK, Seek::Data), None);
+        assert_eq!(f.seek(6 * BLOCK, Seek::Hole), Some(7 * BLOCK));
     }
 
     #[test]
