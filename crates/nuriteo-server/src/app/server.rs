@@ -20,6 +20,7 @@ use crate::integration::{IntegrationRepository, MasterKeyring};
 use crate::integration_ca::IntegrationCaHttpService;
 use crate::invitations::{InvitationHttpPolicy, InvitationHttpService};
 use crate::mfa::MfaHttpService;
+use crate::network_gateway::NetworkGateway;
 use crate::notification::{
     DatabaseDeliveryEligibility, DatabaseInvitationAttemptTokenIssuer, EmailOutboxRepository,
     NotificationHttpService, NotificationWorker, NotificationWorkerPolicy,
@@ -313,7 +314,13 @@ pub(crate) async fn run_server(
         ContentServicePolicy::default(),
     )
     .and_then(|projects| projects.with_environment(keyring.clone()))
-    {
+    .and_then(|projects| {
+        let Some(gateway) = global.network_gateway.clone() else {
+            return Ok(projects);
+        };
+        let own_host = global.public.external_url.host_str().map(ToOwned::to_owned);
+        projects.with_network_gateway(NetworkGateway::new(gateway, own_host))
+    }) {
         Ok(projects) => projects,
         Err(_) => {
             close_pool(pool, close_timeout).await?;

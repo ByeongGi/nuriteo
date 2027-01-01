@@ -30,6 +30,7 @@ pub mod integration_ca;
 pub mod invitations;
 pub mod maintenance;
 pub(crate) mod mfa;
+pub mod network_gateway;
 pub mod notification;
 pub mod object_storage;
 pub mod observability;

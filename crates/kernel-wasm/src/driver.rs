@@ -309,6 +309,12 @@ impl Driver {
         taken
     }
 
+    /// Delivers a datagram from `from` to the guest's UDP `port`.
+    pub fn net_datagram(&mut self, port: u16, from: SocketAddr, data: &[u8]) {
+        self.kernel.net_datagram(port, from, data);
+        self.collect();
+    }
+
     /// Opens a host connection to the guest listener for `dest`; returns its id.
     ///
     /// # Errors

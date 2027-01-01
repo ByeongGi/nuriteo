@@ -607,14 +607,10 @@ impl Cx<'_> {
     }
 
     /// Binds the source of a connection to `dest` if the socket has no port yet, and names
-    /// the loopback address it will use.
+    /// the address it will use.
     fn source_bind(&mut self, sock: &SocketRef, dest: SocketAddr) -> Result<(), Errno> {
         let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
-        let source_ip = match (canonical(dest).ip(), sock.borrow().domain) {
-            (IpAddr::V4(_), Domain::Inet6) => IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
-            (IpAddr::V4(_), _) => IpAddr::V4(Ipv4Addr::LOCALHOST),
-            (IpAddr::V6(_), _) => IpAddr::V6(Ipv6Addr::LOCALHOST),
-        };
+        let source_ip = source_ip(dest, sock.borrow().domain);
         match local.filter(|_| sock.borrow().bound) {
             Some(local) => {
                 let ip = if local.ip().is_unspecified() {
@@ -638,13 +634,7 @@ impl Cx<'_> {
             self.net.relays.remove(&conn);
             return Err(errno.into());
         }
-        let source = match dest {
-            SocketAddr::V4(_) if sock.borrow().domain == Domain::Inet6 => {
-                IpAddr::V6(RELAY_V4.to_ipv6_mapped())
-            }
-            SocketAddr::V4(_) => IpAddr::V4(RELAY_V4),
-            SocketAddr::V6(_) => IpAddr::V6(RELAY_V6),
-        };
+        let source = source_ip(dest, sock.borrow().domain);
         if !sock.borrow().bound {
             self.bind_inet(sock, SocketAddr::new(source, 0))?;
         }
@@ -663,13 +653,37 @@ impl Cx<'_> {
         let domain = sock.borrow().domain;
         let dest = loopback_default(connect_addr(domain, addr, sock.borrow().opts.v6only)?);
         if !is_loopback(dest.ip()) {
-            return Err(Errno::ENETUNREACH);
+            self.outside(sock, dest)?;
+        }
+        // A socket that turns from loopback to the outside, or back, gets the other interface's
+        // address, so its binding is made again; `bind`'s own choice stays.
+        let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
+        if local.is_some_and(|local| {
+            !canonical(local).ip().is_unspecified()
+                && is_loopback(local.ip()) != is_loopback(dest.ip())
+        }) {
+            self.release_port(sock);
         }
         self.source_bind(sock, dest)?;
         let mut s = sock.borrow_mut();
         s.remote = Some(SockAddr::Inet(dest));
         s.error = None;
         Ok(0)
+    }
+
+    /// Whether a UDP socket can send to `dest`, outside the kernel: the host has a way there, and
+    /// the socket is not bound to loopback, from where Linux routes nothing out (`EINVAL`).
+    pub(super) fn outside(&self, sock: &SocketRef, dest: SocketAddr) -> Result<(), Errno> {
+        if !self.host.net_routes(canonical(dest).ip()) {
+            return Err(Errno::ENETUNREACH);
+        }
+        let s = sock.borrow();
+        let local = s.local.as_ref().and_then(SockAddr::inet);
+        // Before it is connected elsewhere, a source that `bind` did not choose is no source.
+        if s.port_locked && local.is_some_and(|local| is_loopback(local.ip())) {
+            return Err(Errno::EINVAL);
+        }
+        Ok(())
     }
 
     /// Resolves a Unix address to the socket bound there.
@@ -1075,6 +1089,21 @@ fn connect_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr
             Ok(SocketAddr::V6(addr))
         }
         Domain::Unix | Domain::Netlink => unreachable!("these sockets connect by name"),
+    }
+}
+
+/// The address a socket of `domain` sends to `dest` from: loopback, or `eth0`'s outside it.
+pub(super) fn source_ip(dest: SocketAddr, domain: Domain) -> IpAddr {
+    let dest = canonical(dest).ip();
+    let (v4, v6) = if is_loopback(dest) {
+        (Ipv4Addr::LOCALHOST, Ipv6Addr::LOCALHOST)
+    } else {
+        (RELAY_V4, RELAY_V6)
+    };
+    match (dest, domain) {
+        (IpAddr::V4(_), Domain::Inet6) => IpAddr::V6(v4.to_ipv6_mapped()),
+        (IpAddr::V4(_), _) => IpAddr::V4(v4),
+        (IpAddr::V6(_), _) => IpAddr::V6(v6),
     }
 }
 

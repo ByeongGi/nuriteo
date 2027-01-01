@@ -11,5 +11,12 @@ the next check, and the size, rate and protocol limits.
 crates/nuriteo-server/tests/fixtures/postgres-project-realtime/run.sh
 ```
 
+The network gateway's WebSocket (`docs/design/network.md`) shares the fixture:
+
+```sh
+NURITEO_PROJECT_REALTIME_TEST_NAME=network_gateway_needs_a_writer_and_keeps_to_its_policy \
+  crates/nuriteo-server/tests/fixtures/postgres-project-realtime/run.sh
+```
+
 `run.sh browser` serves the same Core router for the two-browser Playwright
 test (`apps/web/test/studio/realtime-collaboration-browser.test.ts`).

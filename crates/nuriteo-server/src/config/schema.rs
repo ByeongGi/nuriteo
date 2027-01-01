@@ -38,6 +38,11 @@ pub(super) const CLEANUP_MAX_BACKOFF_MS: &str = "NURITEO_CLEANUP_MAX_BACKOFF_MS"
 pub(super) const CLEANUP_STALE_THRESHOLD_SECONDS: &str = "NURITEO_CLEANUP_STALE_THRESHOLD_SECONDS";
 pub(super) const CLEANUP_FAILED_THRESHOLD: &str = "NURITEO_CLEANUP_FAILED_THRESHOLD";
 pub(super) const CLEANUP_STATUS_TIMEOUT_MS: &str = "NURITEO_CLEANUP_STATUS_TIMEOUT_MS";
+pub(super) const NETWORK_GATEWAY_ENABLED: &str = "NURITEO_NETWORK_GATEWAY_ENABLED";
+pub(super) const NETWORK_GATEWAY_ALLOW: &str = "NURITEO_NETWORK_GATEWAY_ALLOW";
+pub(super) const NETWORK_GATEWAY_DENY: &str = "NURITEO_NETWORK_GATEWAY_DENY";
+pub(super) const NETWORK_GATEWAY_CONNECTIONS: &str = "NURITEO_NETWORK_GATEWAY_CONNECTIONS";
+pub(super) const NETWORK_GATEWAY_HOURLY_MIB: &str = "NURITEO_NETWORK_GATEWAY_HOURLY_MIB";
 
 const fn field(
     environment: &'static str,
@@ -80,6 +85,46 @@ const fn secret_field(
 
 /// The M0 registry used for typo detection and deployment documentation.
 pub const CONFIG_FIELDS: &[ConfigField] = &[
+    field(
+        NETWORK_GATEWAY_ENABLED,
+        Some("network_gateway.enabled"),
+        "boolean",
+        Some("false"),
+        "true or false; true needs at least one rule to allow",
+        "server.networkGateway.enabled",
+    ),
+    field(
+        NETWORK_GATEWAY_ALLOW,
+        Some("network_gateway.allow"),
+        "list",
+        None,
+        "target:ports rules separated by commas or spaces; targets are public, host names, *.domain, and CIDR blocks",
+        "server.networkGateway.allow",
+    ),
+    field(
+        NETWORK_GATEWAY_DENY,
+        Some("network_gateway.deny"),
+        "list",
+        None,
+        "target:ports rules like the allowed ones, which they override",
+        "server.networkGateway.deny",
+    ),
+    field(
+        NETWORK_GATEWAY_CONNECTIONS,
+        Some("network_gateway.connections"),
+        "integer",
+        Some("64"),
+        "connections one user may have open, from 1 through 512",
+        "server.networkGateway.connections",
+    ),
+    field(
+        NETWORK_GATEWAY_HOURLY_MIB,
+        Some("network_gateway.hourly_mib"),
+        "MiB",
+        Some("1024"),
+        "data one user may move in an hour, from 1 through 1048576",
+        "server.networkGateway.hourlyMib",
+    ),
     field(
         CONFIG_FILE,
         None,

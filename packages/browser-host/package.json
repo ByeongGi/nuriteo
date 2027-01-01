@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./gateway-wire": "./src/net/gateway-wire.ts",
     "./kernel": "./src/kernel/workbench.ts",
     "./package-cache": "./src/net/package-cache-service.ts",
     "./preview/protocol": "./src/preview/protocol.ts",

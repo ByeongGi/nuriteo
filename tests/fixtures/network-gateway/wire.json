@@ -1,0 +1,27 @@
+{
+  "frames": [
+    { "hex": "010700000004005001020304", "frame": { "kind": "open", "id": 7, "address": "1.2.3.4", "port": 80 } },
+    { "hex": "01ffffffff0601bb20010db8000000000000000000000001", "frame": { "kind": "open", "id": 4294967295, "address": "2001:db8::1", "port": 443 } },
+    { "hex": "0201000000686900ff", "frame": { "kind": "data", "id": 1, "bytes": "686900ff" } },
+    { "hex": "0301000000", "frame": { "kind": "end", "id": 1 } },
+    { "hex": "0401000000", "frame": { "kind": "reset", "id": 1 } },
+    { "hex": "050100000000000100", "frame": { "kind": "credit", "id": 1, "credit": 65536 } },
+    { "hex": "06020000006578616d706c652e636f6d", "frame": { "kind": "resolve", "id": 2, "name": "example.com" } },
+    { "hex": "0735820000040035080808080102", "frame": { "kind": "datagram", "id": 33333, "address": "8.8.8.8", "port": 53, "bytes": "0102" } },
+    { "hex": "100100000001", "frame": { "kind": "hello", "id": 1, "v6": true } },
+    { "hex": "1101000000", "frame": { "kind": "opened", "id": 1 } },
+    { "hex": "120100000000", "frame": { "kind": "failed", "id": 1, "reason": "refused" } },
+    { "hex": "120100000001", "frame": { "kind": "failed", "id": 1, "reason": "no-route" } },
+    { "hex": "120100000002", "frame": { "kind": "failed", "id": 1, "reason": "no-host" } },
+    { "hex": "120100000003", "frame": { "kind": "failed", "id": 1, "reason": "timed-out" } },
+    { "hex": "120100000004", "frame": { "kind": "failed", "id": 1, "reason": "policy" } },
+    { "hex": "120100000005", "frame": { "kind": "failed", "id": 1, "reason": "limit" } },
+    { "hex": "1302000000000401020304", "frame": { "kind": "resolved", "id": 2, "result": "found", "addresses": ["1.2.3.4"] } },
+    { "hex": "130200000001", "frame": { "kind": "resolved", "id": 2, "result": "none", "addresses": [] } },
+    { "hex": "130200000002", "frame": { "kind": "resolved", "id": 2, "result": "failed", "addresses": [] } }
+  ],
+  "invalid": [
+    "", "01", "01000000", "0100000000", "010000000005005001020304", "0100000000040050010203", "01000000000400500102030405",
+    "0200000000", "030000000000", "05000000000000", "0600000000", "0700000000040035080808080102", "070000010004003508080808", "0600000000ff", "ff00000000"
+  ]
+}

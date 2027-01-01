@@ -100,7 +100,8 @@ export class KernelWorkerClient {
       readonly network?: NetworkConfig;
     } = {}
   ): Promise<void> {
-    const transfer = options.network?.packageCache === undefined ? [] : [options.network.packageCache];
+    const { packageCache, gateway } = options.network ?? {};
+    const transfer = [packageCache, gateway].filter((port) => port !== undefined);
     await this.#request(
       {
         kind: "boot",

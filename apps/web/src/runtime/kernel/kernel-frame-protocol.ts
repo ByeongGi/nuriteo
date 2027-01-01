@@ -23,18 +23,27 @@ const MAX_MESSAGE_LENGTH = 4096;
 /** A terminal's `NAME=value`: a project variable's name and value may be 128 bytes and 32 KiB. */
 const MAX_ENV_ENTRY_LENGTH = 128 + 1 + 32 * 1024;
 
+const BOOT_PORTS = ["packageCache", "gateway"] as const;
+export type BootPort = (typeof BOOT_PORTS)[number];
+
 export type FrameStorage = "persistent" | "memory";
 export type FsChange = { readonly kind: "content" | "entries"; readonly path: string };
 
 /** App to frame. Requests with an `id` get one `reply`; the others get none. */
 export type FrameRequest =
-  /** `packageCache`: a port to the shared package cache (package-cache-main.ts), transferred with the message. */
+  /**
+   * `packageCache`: a port to the shared package cache (package-cache-main.ts). `gateway`: a port to
+   * the network gateway (network-bridge.ts). Both are transferred with the message, and `transfers`
+   * says which ports those are, in order.
+   */
   | {
       readonly op: "boot";
       readonly id: number;
       readonly storage: FrameStorage;
       readonly project: string;
+      readonly transfers?: readonly BootPort[];
       readonly packageCache?: MessagePort;
+      readonly gateway?: MessagePort;
     }
   | { readonly op: "read"; readonly id: number; readonly path: string }
   | {
@@ -197,13 +206,18 @@ export function parseRequest(value: unknown, ports: readonly MessagePort[] = [])
     case "boot": {
       const storage = fields["storage"];
       if (storage !== "persistent" && storage !== "memory") throw new ProtocolError("boot needs a storage kind");
-      const packageCache = ports[0];
+      const transfers = fields["transfers"] ?? [];
+      if (!Array.isArray(transfers) || transfers.length !== ports.length)
+        throw new ProtocolError("boot does not name the ports it came with");
+      const named = (port: BootPort): MessagePort | undefined => ports[transfers.indexOf(port)];
+      const [packageCache, gateway] = [named("packageCache"), named("gateway")];
       return {
         op,
         id,
         storage,
         project: text(fields, "project", 128),
-        ...(packageCache === undefined ? {} : { packageCache })
+        ...(packageCache === undefined ? {} : { packageCache }),
+        ...(gateway === undefined ? {} : { gateway })
       };
     }
     case "read":

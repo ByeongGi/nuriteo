@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 pub use crate::socket::net::ConnId;
 
@@ -66,6 +66,17 @@ pub trait Host {
     /// the remote connection and forgets it.
     fn net_reset(&mut self, conn: ConnId) {
         let _ = conn;
+    }
+    /// Whether datagrams to `dest`, which is not loopback, have a way out. It is what `connect`
+    /// of a UDP socket says, by which a C library learns which address families are of use.
+    fn net_routes(&self, dest: IpAddr) -> bool {
+        let _ = dest;
+        false
+    }
+    /// The guest sent a UDP datagram from its local `port` to a non-loopback `dest`; answers come
+    /// back through `Kernel::net_datagram`. Like the network, the host may lose it.
+    fn net_datagram(&mut self, port: u16, dest: SocketAddr, data: &[u8]) {
+        let _ = (port, dest, data);
     }
     /// A TCP listener started or stopped, for the preview.
     fn port_event(&mut self, event: PortEvent) {
@@ -140,6 +151,7 @@ struct NoticeLog {
     echo: Vec<(ConnId, Vec<u8>)>,
     closed: Vec<ConnId>,
     resets: Vec<ConnId>,
+    datagrams: Vec<(u16, SocketAddr, Vec<u8>)>,
 }
 
 /// How a remote end the [`TestHost`] relay reaches behaves.
@@ -179,6 +191,17 @@ impl TestNotices {
     #[must_use]
     pub fn resets(&self) -> Vec<ConnId> {
         self.inner.borrow().resets.clone()
+    }
+
+    /// Turns the relay on for datagrams alone; they are kept for [`TestNotices::datagrams`].
+    pub fn route(&self) {
+        self.inner.borrow_mut().relay = true;
+    }
+
+    /// Datagrams the guest sent out, in order: its port, where to, and the bytes.
+    #[must_use]
+    pub fn datagrams(&self) -> Vec<(u16, SocketAddr, Vec<u8>)> {
+        self.inner.borrow().datagrams.clone()
     }
 
     /// Plays every remote end until nothing changes: answers connects, echoes bytes, and ends
@@ -457,6 +480,15 @@ impl Host for TestHost {
 
     fn watch_ready(&mut self) {
         self.notices.inner.borrow_mut().watch_ready += 1;
+    }
+
+    fn net_routes(&self, _dest: IpAddr) -> bool {
+        self.notices.inner.borrow().relay
+    }
+
+    fn net_datagram(&mut self, port: u16, dest: SocketAddr, data: &[u8]) {
+        let sent = (port, dest, data.to_vec());
+        self.notices.inner.borrow_mut().datagrams.push(sent);
     }
 
     fn net_connect(&mut self, conn: ConnId, addr: SocketAddr) -> Result<(), Errno> {

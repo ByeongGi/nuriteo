@@ -10,6 +10,7 @@ import type { PortEvent, TerminalSize, WaitStatus, WorkbenchFailure } from "@nur
 
 import type { RuntimeTerminalFileChange, RuntimeWorkspacePort } from "#src/runtime/runtime-adapter.ts";
 import { FramedWorkbench } from "#src/runtime/kernel/kernel-frame.ts";
+import { NetworkBridge } from "#src/runtime/kernel/network-bridge.ts";
 import { PackageCacheFrame } from "#src/runtime/kernel/package-cache-frame.ts";
 import type { CacheUsage } from "#src/runtime/kernel/package-cache-frame.ts";
 import type { FramedTerminal } from "#src/runtime/kernel/kernel-frame.ts";
@@ -85,6 +86,8 @@ export type StudioKernelOptions = {
   readonly projectKey: string;
   /** The project's runtime origin (runtime-origin.ts); without one this deployment has no kernel. */
   readonly runtimeOrigin: string | undefined;
+  /** The network gateway's WebSocket (network-bridge.ts), when the deployment has one; without it the kernel has only the fetch relay. */
+  readonly networkGateway?: string;
   readonly workspace: () => WorkspacePort | undefined;
   /** Files a terminal process changed, already applied to the workspace. */
   readonly onWorkspaceChanged: (changes: readonly RuntimeTerminalFileChange[]) => void;
@@ -197,6 +200,8 @@ export class StudioKernel {
   #packageTypes: PackageTypes | undefined;
   /** The shared package cache, opened with the first kernel and kept across restarts; undefined when it did not start. */
   #packageCache: Promise<PackageCacheFrame | undefined> | undefined;
+  /** The running kernel's way to the network gateway, when the deployment has one. */
+  #network: NetworkBridge | undefined;
 
   constructor(options: StudioKernelOptions) {
     this.#options = options;
@@ -258,11 +263,15 @@ export class StudioKernel {
       if (runtimeOrigin === undefined) throw new UnavailableError();
       this.#packageCache ??= PackageCacheFrame.open(runtimeOrigin).catch(() => undefined);
       const packageCache = await this.#packageCache;
+      const { networkGateway } = this.#options;
+      this.#network?.close();
+      this.#network = networkGateway === undefined ? undefined : new NetworkBridge(() => new WebSocket(networkGateway));
       const workbench = await FramedWorkbench.open({
         runtimeOrigin,
         project: this.#options.projectKey,
         storage,
-        ...(packageCache === undefined ? {} : { packageCache })
+        ...(packageCache === undefined ? {} : { packageCache }),
+        ...(this.#network === undefined ? {} : { gateway: this.#network.kernelPort })
       });
       if (generation !== this.#generation) {
         await workbench.close();
@@ -362,6 +371,8 @@ export class StudioKernel {
   }
 
   async #teardown(): Promise<void> {
+    this.#network?.close();
+    this.#network = undefined;
     clearTimeout(this.#settle);
     clearTimeout(this.#packagesSettle);
     for (const stop of this.#stops.splice(0)) await stop();

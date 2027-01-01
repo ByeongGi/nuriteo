@@ -113,6 +113,7 @@ pub(crate) struct Runtime {
     history: ProjectHistoryService,
     environment: Option<crate::project::environment::ProjectEnvironmentStore>,
     realtime: Arc<crate::project::realtime::RealtimeHub>,
+    network_gateway: Option<Arc<crate::network_gateway::NetworkGateway>>,
 }
 
 pub(crate) struct BrowserIdentity {
@@ -197,6 +198,7 @@ mod tests {
 mod environment;
 mod history;
 mod lifecycle;
+mod network;
 mod project_api;
 mod realtime;
 mod response_cursors;
@@ -211,6 +213,7 @@ pub(crate) use history::{
     RecoveryCheckpointListView, RecoveryCheckpointView, SaveProjectContext,
 };
 pub(crate) use lifecycle::{ProjectAccessTokenIdentity, ProjectListView, ProjectView};
+pub(crate) use network::NetworkSession;
 pub(crate) use project_api::*;
 pub(crate) use realtime::RealtimeGrant;
 pub(crate) use response_cursors::*;

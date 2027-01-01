@@ -16,6 +16,7 @@ import {
   replies
 } from "#src/runtime/kernel/kernel-frame-protocol.ts";
 import type {
+  BootPort,
   FrameEvent,
   FrameRequest,
   FrameStats,
@@ -43,6 +44,8 @@ export type FramedWorkbenchOptions = {
   readonly container?: HTMLElement;
   /** The shared package cache; the kernel gets a port of its own to it. */
   readonly packageCache?: PackageCacheFrame;
+  /** The kernel's end of the way to the network gateway (network-bridge.ts). */
+  readonly gateway?: MessagePort;
 };
 
 /** A terminal in the frame: the slice of KernelTerminal the Studio uses. */
@@ -147,11 +150,15 @@ export class FramedWorkbench {
         channel.port2
       ]);
       const workbench = new FramedWorkbench(frame, channel.port1);
-      const packageCache = options.packageCache?.kernelPort();
+      const ports: Partial<Record<BootPort, MessagePort | undefined>> = {
+        packageCache: options.packageCache?.kernelPort(),
+        gateway: options.gateway
+      };
+      const transfers = (["packageCache", "gateway"] as const).filter((name) => ports[name] !== undefined);
       await workbench.call(
-        { op: "boot", storage: options.storage, project: options.project },
+        { op: "boot", storage: options.storage, project: options.project, transfers },
         replies.none,
-        packageCache === undefined ? [] : [packageCache]
+        transfers.flatMap((name) => ports[name] ?? [])
       );
       return workbench;
     } catch (error) {

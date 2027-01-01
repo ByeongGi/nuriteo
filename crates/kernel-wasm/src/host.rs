@@ -28,6 +28,14 @@ mod imports {
         pub(super) fn net_send_ready(conn: u32);
         pub(super) fn net_recv_ready(conn: u32);
         pub(super) fn net_reset(conn: u32);
+        pub(super) fn net_routes(v6: u32) -> u32;
+        pub(super) fn net_datagram(
+            port: u32,
+            addr: *const u8,
+            addr_len: usize,
+            data: *const u8,
+            len: usize,
+        );
         pub(super) fn port_event(pid: u32, listening: u32, addr: *const u8, len: usize);
     }
 }
@@ -92,6 +100,19 @@ mod imports {
     pub(super) unsafe fn net_recv_ready(_conn: u32) {}
 
     pub(super) unsafe fn net_reset(_conn: u32) {}
+
+    pub(super) unsafe fn net_routes(_v6: u32) -> u32 {
+        0
+    }
+
+    pub(super) unsafe fn net_datagram(
+        _port: u32,
+        _addr: *const u8,
+        _addr_len: usize,
+        _data: *const u8,
+        _len: usize,
+    ) {
+    }
 
     pub(super) unsafe fn port_event(_pid: u32, _listening: u32, _addr: *const u8, _len: usize) {}
 }
@@ -199,6 +220,25 @@ impl Host for WasmHost {
     fn net_reset(&mut self, conn: ConnId) {
         // SAFETY: the import takes a plain integer.
         unsafe { imports::net_reset(conn.0) }
+    }
+
+    fn net_routes(&self, dest: IpAddr) -> bool {
+        // SAFETY: the import takes a plain integer.
+        unsafe { imports::net_routes(u32::from(dest.is_ipv6())) != 0 }
+    }
+
+    fn net_datagram(&mut self, port: u16, dest: SocketAddr, data: &[u8]) {
+        let addr = encode_sockaddr(dest);
+        // SAFETY: the import only reads the given lengths at the two pointers.
+        unsafe {
+            imports::net_datagram(
+                u32::from(port),
+                addr.as_ptr(),
+                addr.len(),
+                data.as_ptr(),
+                data.len(),
+            );
+        }
     }
 
     fn port_event(&mut self, event: PortEvent) {

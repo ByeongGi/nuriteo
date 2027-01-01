@@ -4,6 +4,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
+use super::socket::source_ip;
 use super::{CallResult, Cx, Stop, count};
 use crate::abi::{
     Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
@@ -309,22 +310,22 @@ impl Cx<'_> {
         if data.len() > limit {
             return Err(Errno::EMSGSIZE.into());
         }
-        if !is_loopback(dest.ip()) {
-            return Err(Errno::ENETUNREACH.into());
+        let outside = !is_loopback(dest.ip());
+        if outside {
+            self.outside(sock, dest)?;
         }
         if flags & so::MSG_MORE != 0 {
             sock.borrow_mut().begun = Some((dest, data.to_vec()));
             return Ok(count(sent));
         }
         if !sock.borrow().bound {
-            let source = match (canonical(dest).ip(), domain) {
-                (IpAddr::V4(_), Domain::Inet6) => IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
-                (IpAddr::V4(_), _) => IpAddr::V4(Ipv4Addr::LOCALHOST),
-                (IpAddr::V6(_), _) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+            let any = match domain {
+                Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                Domain::Inet | Domain::Unix | Domain::Netlink => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             };
             let request = crate::socket::net::BindRequest {
                 proto: Proto::Udp,
-                addr: SocketAddr::new(source, 0),
+                addr: SocketAddr::new(any, 0),
                 v6only,
                 reuseaddr: false,
                 reuseport: false,
@@ -332,10 +333,6 @@ impl Cx<'_> {
                 ports: self.ephemeral_ports(),
             };
             let port = self.net.bind(sock, request)?;
-            let any = match domain {
-                Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-                Domain::Inet | Domain::Unix | Domain::Netlink => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            };
             let mut s = sock.borrow_mut();
             s.local = Some(SockAddr::Inet(SocketAddr::new(any, port)));
             s.bound = true;
@@ -348,15 +345,16 @@ impl Cx<'_> {
                 .and_then(SockAddr::inet)
                 .expect("bound above");
             let ip = if local.ip().is_unspecified() {
-                match canonical(dest).ip() {
-                    IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
-                    IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
-                }
+                canonical(SocketAddr::new(source_ip(dest, domain), 0)).ip()
             } else {
                 local.ip()
             };
             SocketAddr::new(ip, local.port())
         };
+        if outside {
+            self.host.net_datagram(from.port(), canonical(dest), data);
+            return Ok(count(sent));
+        }
         let receiver = self.net.find(Proto::Udp, dest, |other| {
             other
                 .remote

@@ -32,6 +32,10 @@ export type NetworkServices = {
   readonly netSendReady: (conn: number) => void;
   readonly netRecvReady: (conn: number) => void;
   readonly netReset: (conn: number) => void;
+  /** Whether datagrams to addresses of this family have a way out. */
+  readonly netRoutes: (family: "inet" | "inet6") => boolean;
+  /** The guest sent a datagram from its UDP `port`; `data` is a copy. */
+  readonly netDatagram: (port: number, dest: SockAddr, data: Uint8Array) => void;
   readonly portEvent: (event: PortEvent) => void;
 };
 
@@ -131,6 +135,7 @@ type Exports = {
   readonly kernel_net_event: (kind: number, conn: number, errno: number) => number;
   readonly kernel_net_take: (conn: number, max: number) => number;
   readonly kernel_net_give: (conn: number, len: number) => number;
+  readonly kernel_net_datagram: (port: number, fromLen: number, len: number) => number;
   readonly kernel_net_accept: (destLen: number, peerLen: number) => number;
   readonly kernel_listeners: () => number;
   readonly kernel_watch: (len: number, mask: number) => number;
@@ -162,6 +167,7 @@ const EXPORTED_FUNCTIONS = [
   "kernel_net_event",
   "kernel_net_take",
   "kernel_net_give",
+  "kernel_net_datagram",
   "kernel_net_accept",
   "kernel_listeners",
   "kernel_watch",
@@ -266,6 +272,13 @@ export class KernelModule {
         net_send_ready: (conn: number) => services.network?.netSendReady(conn),
         net_recv_ready: (conn: number) => services.network?.netRecvReady(conn),
         net_reset: (conn: number) => services.network?.netReset(conn),
+        net_routes: (v6: number) => (services.network?.netRoutes(v6 === 0 ? "inet" : "inet6") === true ? 1 : 0),
+        net_datagram: (portNumber: number, addr: number, addrLen: number, ptr: number, len: number) =>
+          services.network?.netDatagram(
+            portNumber,
+            decodeSockaddr(bytes(addr, addrLen).slice()),
+            bytes(ptr, len).slice()
+          ),
         port_event: (pid: number, listening: number, ptr: number, len: number) =>
           services.network?.portEvent({
             addr: decodeSockaddr(bytes(ptr, len).slice()),
@@ -459,6 +472,16 @@ export class KernelModule {
   netGive(conn: number, data: Uint8Array): number {
     this.#write(data);
     return this.#exports.kernel_net_give(conn, data.byteLength);
+  }
+
+  /** Delivers a datagram from `from` to the guest's UDP `port`; lost when nothing there takes it. */
+  netDatagram(port: number, from: SockAddr, data: Uint8Array): void {
+    const address = encodeSockaddr(from);
+    const joined = new Uint8Array(address.byteLength + data.byteLength);
+    joined.set(address);
+    joined.set(data, address.byteLength);
+    this.#write(joined);
+    this.#exports.kernel_net_datagram(port, address.byteLength, data.byteLength);
   }
 
   /** A host connection to the guest listener for `dest`, from `peer`: the connection id, or `-errno`. */

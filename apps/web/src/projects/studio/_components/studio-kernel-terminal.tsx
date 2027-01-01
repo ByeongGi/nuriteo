@@ -36,6 +36,8 @@ import type {
 export type VirtualKernelConfiguration = {
   /** The project's runtime origin, from the server; absent when the deployment has no runtime domain. */
   readonly runtimeOrigin?: string;
+  /** Whether Core serves the network gateway (NURITEO_NETWORK_GATEWAY_ENABLED). */
+  readonly networkGateway?: boolean;
   /** Called with each kernel the Studio creates, for test fixtures and measurements. */
   readonly onKernel?: (kernel: StudioKernel) => void;
 };
@@ -67,11 +69,17 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
     let created: StudioKernel | undefined;
     let cancelled = false;
     // Loaded only with the flag on, so the shipped Studio downloads none of the kernel's code.
-    void import("#src/runtime/kernel/studio-kernel.ts").then(({ KERNEL_WORKSPACE, StudioKernel }) => {
+    void Promise.all([
+      import("#src/runtime/kernel/studio-kernel.ts"),
+      import("#src/runtime/kernel/network-bridge.ts")
+    ]).then(([{ KERNEL_WORKSPACE, StudioKernel }, { networkGatewayUrl }]) => {
       if (cancelled) return;
       created = new StudioKernel({
         projectKey,
         runtimeOrigin: latest.current.virtualKernel?.runtimeOrigin,
+        ...(latest.current.virtualKernel?.networkGateway === true
+          ? { networkGateway: networkGatewayUrl(globalThis.location, latest.current.project) }
+          : {}),
         workspace: () => latest.current.adapterRef.current?.workspace,
         environment: () => latest.current.processEnvironmentRef.current,
         onWorkspaceChanged: (changes) => {

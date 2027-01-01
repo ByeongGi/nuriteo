@@ -96,6 +96,7 @@ function Fixture() {
         : {
             virtualKernel: {
               ...runtimeOrigin,
+              networkGateway: query.get("network") === "on",
               onKernel: (kernel: StudioKernel) => {
                 window.__kernelJourney.kernel = kernel;
               }
