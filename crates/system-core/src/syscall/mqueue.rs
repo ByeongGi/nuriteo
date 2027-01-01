@@ -151,7 +151,7 @@ impl Cx<'_> {
             }
         };
         let id = self.new_file_id();
-        let mode = mode & 0o777 & !self.proc().place.umask.get().bits();
+        let mode = mode & 0o777 & !self.place().umask.get().bits();
         let queue = Rc::new(RefCell::new(Mqueue::new(id, capacity, size, &cred, mode)));
         self.vfs
             .mqueues

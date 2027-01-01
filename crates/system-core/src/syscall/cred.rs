@@ -442,16 +442,25 @@ impl Cx<'_> {
                 unused(&args)?;
                 Ok(i64::from(caps.no_new_privs))
             }
-            // There is no ambient set: none is raised, and none can be.
-            PR_CAP_AMBIENT => match arg {
-                PR_CAP_AMBIENT_CLEAR_ALL => unused(&rest).map(|()| 0),
-                PR_CAP_AMBIENT_IS_SET | PR_CAP_AMBIENT_LOWER => {
-                    cap_bit(rest[0])?;
-                    unused(&rest[1..]).map(|()| 0)
+            PR_CAP_AMBIENT => {
+                if arg == PR_CAP_AMBIENT_CLEAR_ALL {
+                    unused(&rest)?;
+                    caps.ambient = 0;
+                    return Ok(0);
                 }
-                PR_CAP_AMBIENT_RAISE => cap_bit(rest[0]).and(Err(Errno::EPERM)),
-                _ => Err(Errno::EINVAL),
-            },
+                unused(&rest[1..])?;
+                let bit = cap_bit(rest[0])?;
+                match arg {
+                    PR_CAP_AMBIENT_IS_SET => return Ok(i64::from(caps.ambient & bit != 0)),
+                    PR_CAP_AMBIENT_LOWER => caps.ambient &= !bit,
+                    PR_CAP_AMBIENT_RAISE if caps.permitted & caps.inheritable & bit == 0 => {
+                        return Err(Errno::EPERM);
+                    }
+                    PR_CAP_AMBIENT_RAISE => caps.ambient |= bit,
+                    _ => return Err(Errno::EINVAL),
+                }
+                Ok(0)
+            }
             _ => {
                 let kind = crate::task::unsupported::Kind::Prctl;
                 let number = u64::from(option.cast_unsigned());

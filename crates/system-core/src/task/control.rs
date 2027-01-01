@@ -740,6 +740,21 @@ impl Sys<'_> {
         self.end_task(task, ExitStatus::Exited(code));
     }
 
+    /// Lets go of a place, and of its directories when nothing else is there.
+    pub(crate) fn leave(&mut self, place: Rc<super::Place>) {
+        for dir in super::Place::leave(place).into_iter().flatten() {
+            self.vfs.release(dir);
+        }
+    }
+
+    /// The same for the place a thread has for itself, if it has one.
+    pub(crate) fn leave_apart(&mut self, task: TaskId) {
+        let apart = self.tasks.task_mut(task).and_then(|it| it.apart.take());
+        if let Some(apart) = apart {
+            self.leave(apart.place);
+        }
+    }
+
     /// Ends one task; the process ends with `status` when it was the last.
     pub(crate) fn end_task(&mut self, task: TaskId, status: ExitStatus) {
         let Some(pid) = self.tasks.pid_of(task) else {
@@ -754,6 +769,7 @@ impl Sys<'_> {
             self.trace_ended(task, pid, status);
         }
         let now = self.host.monotonic();
+        self.leave_apart(task);
         self.waits.fire(WaitKey::Fence);
         self.forget_fault(task);
         self.perf_ended(task);
@@ -817,6 +833,7 @@ impl Sys<'_> {
                 }
             }
             self.trace_ended(task, pid, status);
+            self.leave_apart(task);
             self.perf_ended(task);
             self.tasks.remove_task(task, now);
         }
