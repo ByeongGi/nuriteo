@@ -3766,8 +3766,8 @@ static int breakpoints(void) {
  */
 static volatile long told_at;
 static volatile int told_code, told_signal, told_times;
-static char *allowed_page;
-static int allowed_as;
+static char *volatile allowed_page;
+static volatile int allowed_as;
 
 static void allows(int signal, siginfo_t *info, void *context) {
   (void)context;
@@ -3878,7 +3878,7 @@ static const char *errno_of(long result) {
   }
 }
 
-/* The access a line of /proc/self/maps says `page` has. */
+/* The access a line of /proc/self/maps says `page` has, until the next question. */
 static const char *shown_as(const char *page) {
   static char found[5];
   char line[512];
@@ -3990,7 +3990,8 @@ static int protect(void) {
   pthread_t thread;
   pthread_create(&thread, NULL, fills_its_stack, page + 4096);
   pthread_join(thread, NULL);
-  printf("a thread whose stack runs out: %s, below its stack: %s\n", told_as(),
+  /* Not the code: a guard of glibc's is a mapping with no access or, since 2.42, MADV_GUARD_INSTALL's. */
+  printf("a thread whose stack runs out: a fault below its stack: %s\n",
          told_at < (long)stack_low && told_at >= (long)stack_low - 4096 ? "yes" : "no");
 
   /* Calls with memory the program may not use so. */
@@ -4029,7 +4030,9 @@ static int protect(void) {
   printf("in /proc/self/maps: %s", shown_as(page));
   printf(" %s", shown_as(page + 4096));
   printf(" %s", shown_as(page + 8192));
-  printf(" %s, a constant %s", shown_as(page + 12288), shown_as(literal));
+  printf(" %s", shown_as(page + 12288));
+  /* Some linkers put constants beside the code, where they may be run. */
+  printf(", a constant may be written: %s", shown_as(literal)[1] == 'w' ? "yes" : "no");
   printf(", code %s", shown_as((const char *)protect));
   printf(", the stack %s\n", shown_as((const char *)&result));
   char *moved = mremap(page, 4096, 8 * 4096, MREMAP_MAYMOVE);

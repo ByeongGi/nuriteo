@@ -485,13 +485,13 @@ taken from a function that ran often: 2 faults
 a child that stores to a constant: SIGSEGV
 to a page its parent made only readable: SIGSEGV
 whose stack runs out: SIGSEGV
-a thread whose stack runs out: SEGV_ACCERR, below its stack: yes
+a thread whose stack runs out: a fault below its stack: yes
 read into a page that is only read: EFAULT
 into one with no access: EFAULT, a write from it: EFAULT, a name there: EFAULT
 process_vm_writev to a page that is only read: EFAULT
 /proc/self/mem does: 4, done
 mprotect of no page's start: EINVAL, of no such access: EINVAL, of what is not all mapped: ENOMEM
-in /proc/self/maps: r--p rw-p r-xp r--p, a constant r--p, code r-xp, the stack rw-p
+in /proc/self/maps: r--p rw-p r-xp none, a constant may be written: no, code r-xp, the stack rw-p
 moved by mremap and longer: still only read: yes
 and so is what was added: EFAULT
 after the end of a file, on its last page: 0, on the next: SIGBUS
