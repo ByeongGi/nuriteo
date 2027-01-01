@@ -17,6 +17,48 @@ const from = args.includes("--from")
   : path.resolve(path.dirname(process.execPath), "../lib/node_modules/npm");
 const output = path.join(packageRoot, "dist/npm-image.bin");
 
+/**
+ * The files of the distribution that can be executed; the others are 0644 and directories 0755.
+ * The modes an install has are not read: GitHub's runner images open all of theirs to everyone
+ * (0777). The digest covers the modes, so a name wrong or missing here does not pass it.
+ */
+const EXECUTABLE: ReadonlySet<string> = new Set([
+  "bin/node-gyp-bin/node-gyp",
+  "bin/node-gyp-bin/node-gyp.cmd",
+  "bin/npm",
+  "bin/npm-cli.js",
+  "bin/npm-prefix.js",
+  "bin/npm.cmd",
+  "bin/npx",
+  "bin/npx-cli.js",
+  "bin/npx.cmd",
+  "lib/utils/completion.sh",
+  "node_modules/@npmcli/arborist/bin/index.js",
+  "node_modules/@npmcli/installed-package-contents/bin/index.js",
+  "node_modules/@npmcli/run-script/lib/node-gyp-bin/node-gyp",
+  "node_modules/@npmcli/run-script/lib/node-gyp-bin/node-gyp.cmd",
+  "node_modules/cssesc/bin/cssesc",
+  "node_modules/node-gyp/bin/node-gyp.js",
+  "node_modules/node-gyp/gyp/gyp",
+  "node_modules/node-gyp/gyp/gyp.bat",
+  "node_modules/node-gyp/gyp/gyp_main.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/MSVSSettings_test.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/__init__.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/common_test.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/easy_xml_test.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/flock_tool.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/generator/msvs_test.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/input_test.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/mac_tool.py",
+  "node_modules/node-gyp/gyp/pylib/gyp/win_tool.py",
+  "node_modules/node-gyp/gyp/test_gyp.py",
+  "node_modules/nopt/bin/nopt.js",
+  "node_modules/pacote/bin/index.js",
+  "node_modules/qrcode-terminal/bin/qrcode-terminal.js",
+  "node_modules/semver/bin/semver.js",
+  "node_modules/which/bin/which.js"
+]);
+
 type Walked = { readonly relative: string; readonly kind: "dir" | "file"; readonly mode: number };
 
 function walk(relative = ""): Walked[] {
@@ -29,10 +71,9 @@ function walk(relative = ""): Walked[] {
       .flatMap((entry): Walked[] => {
         const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
         if (entry.isSymbolicLink()) throw new Error(`${child} is a symlink; npm's tree has none`);
-        const mode = fs.statSync(path.join(from, child)).mode & 0o777;
         return entry.isDirectory()
-          ? [{ relative: child, kind: "dir", mode }, ...walk(child)]
-          : [{ relative: child, kind: "file", mode }];
+          ? [{ relative: child, kind: "dir", mode: 0o755 }, ...walk(child)]
+          : [{ relative: child, kind: "file", mode: EXECUTABLE.has(child) ? 0o755 : 0o644 }];
       })
   );
 }

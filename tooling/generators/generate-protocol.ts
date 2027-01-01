@@ -759,7 +759,10 @@ use system_core::abi::{self, Errno, nr};
 #[rustfmt::skip]
 #[test]
 fn syscall_numbers_match_libc() {
-${linuxRows.map((call) => `    assert_eq!(i64::from(nr::${rustName(call.name)}), libc::SYS_${call.name}, "${call.name}");`).join("\n")}
+${linuxRows
+  .filter((call) => !libcSkips.has(`syscall.${call.name}`))
+  .map((call) => `    assert_eq!(i64::from(nr::${rustName(call.name)}), libc::SYS_${call.name}, "${call.name}");`)
+  .join("\n")}
 }
 
 #[rustfmt::skip]

@@ -1,16 +1,17 @@
 //! File handles: `name_to_handle_at` and `open_by_handle_at`.
 //!
 //! A handle names an inode of a stored filesystem by its number. A store never gives a number
-//! twice, so a handle needs no generation: one whose inode is gone is stale for good.
+//! twice, so a handle needs no generation: one whose inode is gone is stale for good. In its
+//! place is the device of the filesystem, so that a handle opens nothing on another.
 
 use super::{Cx, Require, SysResult, count};
 use crate::abi::{DirFd, Errno, OpenFlags, at};
 use crate::task::caps::cap;
-use crate::vfs::{Follow, InodeId, Vnode};
+use crate::vfs::{Follow, InodeId, MountId, Vnode};
 
 /// `FILEID_INO64_GEN`: a 64-bit inode number and a generation.
 const HANDLE_TYPE: i32 = 0x81;
-/// The bytes of a handle: the inode number and the generation, which is zero.
+/// The bytes of a handle: the inode number and, for the generation, the device.
 const HANDLE_BYTES: usize = 12;
 /// `MAX_HANDLE_SZ`.
 const MAX_HANDLE: usize = 128;
@@ -20,6 +21,17 @@ const RECORD: usize = 8 + HANDLE_BYTES;
 const AT_HANDLE_FID: u32 = 0x200;
 
 impl Cx<'_> {
+    /// The device of the filesystem `node` is on, by whichever mount of it it was reached.
+    fn filesystem(&self, mount: MountId, node: Vnode) -> u32 {
+        let mount = self
+            .vfs
+            .canon_node(node)
+            .inode()
+            .map_or(mount, |id| id.mount);
+        let dev = self.vfs.mount_entry(mount).dev.encode();
+        u32::try_from(dev).expect("small device numbers")
+    }
+
     pub(super) fn name_to_handle_at(
         &mut self,
         dirfd: DirFd,
@@ -39,15 +51,22 @@ impl Cx<'_> {
             Follow::Yes
         };
         let node = self.resolve_or_empty(dirfd, path, flags & at::AT_EMPTY_PATH != 0, follow)?;
-        // A file of `/proc` or `/sys`, a pipe or a socket has no number that stays.
-        let Vnode::Inode(id) = node else {
-            return Err(Errno::EOPNOTSUPP);
+        let (mount, ino) = match node {
+            Vnode::Inode(id) => (id.mount, id.ino.0),
+            // A file of `/proc` or `/sys`, a pipe or a socket has no number to open it by, but
+            // one that tells it from others.
+            _ if flags & AT_HANDLE_FID != 0 => {
+                let attr = self.walker().attr(node);
+                (attr.mount, attr.ino)
+            }
+            _ => return Err(Errno::EOPNOTSUPP),
         };
-        let mount = self.vfs.mount_entry(id.mount).dev.minor;
+        let within = self.filesystem(mount, node);
+        let mount = self.vfs.mount_entry(mount).dev.minor;
         out[..4].copy_from_slice(&mount.cast_signed().to_le_bytes());
         out[4..8].copy_from_slice(&HANDLE_TYPE.to_le_bytes());
-        out[8..16].copy_from_slice(&id.ino.0.to_le_bytes());
-        out[16..].fill(0);
+        out[8..16].copy_from_slice(&ino.to_le_bytes());
+        out[16..].copy_from_slice(&within.to_le_bytes());
         Ok(count(RECORD))
     }
 
@@ -79,7 +98,8 @@ impl Cx<'_> {
             mount: at.mount,
             ino: system_storage::Ino(ino),
         };
-        if generation != [0; 4] || !self.vfs.exists(id) {
+        let within = self.filesystem(id.mount, Vnode::Inode(id)).to_le_bytes();
+        if generation != within || !self.vfs.exists(id) {
             return Err(Errno::ESTALE);
         }
         self.open_node(Vnode::Inode(id), flags, false)

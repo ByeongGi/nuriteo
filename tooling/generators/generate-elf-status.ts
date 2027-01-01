@@ -124,15 +124,19 @@ const LEVELS: Readonly<Record<string, string>> = {
   Ipv6: "IPPROTO_IPV6"
 };
 
-/** What `call` does with each option it knows, by level and name: an errno when that is all it gives. */
-function socketOptions(call: string): ReadonlyMap<string, string> {
+/** What the functions at `heads` do with each option they know, by level and name: an errno when that is all they give. */
+function socketOptions(...heads: readonly string[]): ReadonlyMap<string, string> {
   const found = new Map<string, string>();
-  for (const { pattern, refusal } of arms(kernelFunction("syscall/sockopt.rs", `pub(super) fn ${call}(`))) {
-    const level = LEVELS[/Level::(\w+)/u.exec(pattern)?.[1] ?? "Socket"] ?? "";
-    const options = names(pattern, /so::(\w+)/gu);
-    if (options.length === 0) continue;
-    for (const name of known(call, options, SOCKET[level] ?? {}))
-      found.set(`${level} ${name}`, refusal === undefined ? "커널" : `\`${refusal}\``);
+  for (const { pattern, refusal } of heads.flatMap((head) => arms(kernelFunction("syscall/sockopt.rs", head)))) {
+    // Levels go with options in pairs, each side of which may name more than one.
+    for (const part of pattern.includes("(") ? names(pattern, /\(([^()]*)\)/gu) : [pattern]) {
+      const options = names(part, /so::(\w+)/gu);
+      if (options.length === 0) continue;
+      const levels = names(part, /Level::(\w+)/gu);
+      for (const level of (levels.length === 0 ? ["Socket"] : levels).map((name) => LEVELS[name] ?? ""))
+        for (const name of known(heads.join(), options, SOCKET[level] ?? {}))
+          found.set(`${level} ${name}`, refusal === undefined ? "커널" : `\`${refusal}\``);
+    }
   }
   return found;
 }
@@ -146,7 +150,10 @@ const list = (options: Options, wanted: (name: string) => boolean): string =>
     .map(([name, number]) => `\`${name}\`(${number})`)
     .join(", ");
 
-const [setters, getters] = [socketOptions("setsockopt"), socketOptions("getsockopt")];
+const [setters, getters] = [
+  socketOptions("pub(super) fn setsockopt(", "fn membership("),
+  socketOptions("pub(super) fn getsockopt(")
+];
 const hasOption = (level: string, name: string): boolean =>
   setters.has(`${level} ${name}`) || getters.has(`${level} ${name}`);
 const socketRows = Object.entries(SOCKET).flatMap(([level, options]) =>
@@ -168,7 +175,7 @@ const text = `<!-- 이 파일은 tooling/generators/generate-elf-status.ts가 �
 riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇을 받는지 적은 표다. \`pnpm generate:elf-status\`가 만들고 \`pnpm check:elf-status\`가 최신인지 확인한다.
 
 - **커널**: 실행기가 가상 커널에 넘기고 커널이 처리한다. 비고는 커널의 호출 표가 적은 제한이다.
-- **실행기**: 가상 커널에 그 호출이 없고 실행기(ELF 호스트)가 처리한다. 메모리 호출(\`mmap\`, \`brk\`)과 프로세스를 만드는 호출(\`clone\`, \`execve\`)이 그렇고, 다른 호출 여럿으로 풀어 하는 것(\`sendfile\`, \`splice\`)과 아무 일도 하지 않고 성공하는 것(\`mlock\`, \`readahead\`)도 여기에 든다.
+- **실행기**: 가상 커널에 그 호출이 없고 실행기(ELF 호스트)가 처리한다. 메모리 호출(\`mmap\`, \`brk\`)과 프로세스를 만드는 호출(\`clone\`, \`execve\`)이 그렇고, 다른 호출 여럿으로 풀어 하는 것(\`sendfile\`, \`splice\`)과 아무 일도 하지 않고 성공하는 것(\`readahead\`)도 여기에 든다.
 - **없음**: \`ENOSYS\`다.
 
 | 받는 것 | 호출 수 |

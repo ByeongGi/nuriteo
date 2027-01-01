@@ -438,6 +438,19 @@ sched_setattr with a nice value of 5: ok, getpriority says 5, sched_getattr 5
 a real-time policy for a user: Operation not permitted
 `;
 
+/** `threads waits`: how long a call on a socket waits, who sleeps on a futex, and an open that a lease holds up. */
+const WAITS = `SO_RCVTIMEO: ok, recv: -1 Resource temporarily unavailable, not before its time: yes
+read: -1 Resource temporarily unavailable, not before its time: yes
+SO_SNDTIMEO, send to one that does not read: -1 Resource temporarily unavailable
+four threads that sleep on a futex: SSSS
+woken for a bit nobody has: 0, for one that one has: 1, one woken and one moved: 2
+woken where it was moved to: 1, where the last was: 1, then nobody: 0
+a read lease of a file open for writing: Resource temporarily unavailable
+of one that is not: ok, it is F_RDLCK: yes
+an open for writing that does not wait: -1 Resource temporarily unavailable, its holder was told: yes
+one that waits is not done: yes, the lease given up: ok, then it is: yes
+`;
+
 /** And what only a riscv64 program asks. */
 const MACHINE = `${SCHED_ATTR}riscv_hwprobe: ok, the base is IMA: 1, F and D: 1, C: 1, unaligned accesses are fast: yes
 a key there is not: -1 with 0
@@ -1083,6 +1096,12 @@ async function linuxOnly(): Promise<void> {
     assert.equal(host, SCHED_ATTR, "machine on the host");
   }
   console.log("  ok sched_getattr and sched_setattr, riscv_hwprobe, and code written again and flushed runs anew");
+  assert.equal(await run("waits", []), WAITS);
+  if (process.platform === "linux") {
+    const host = spawnSync(fixtures.threadsNative, ["waits"], { encoding: "utf8" }).stdout;
+    assert.equal(host, WAITS, "waits on the host");
+  }
+  console.log("  ok a socket's timeouts end its calls, a futex wakes and moves as many as it says, and leases");
   assert.equal(await run("order", []), ORDER);
   assert.equal(await run("together", []), TOGETHER);
   if (process.platform === "linux") {

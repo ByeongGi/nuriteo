@@ -7,10 +7,10 @@ use super::{
     CallResult, Cx, Require, Stop, SysResult, count, follow_unless, nonempty, readfile_flags,
 };
 use crate::abi::{
-    Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, FchmodatArgs, FchownatArgs, Fd, LinkatArgs,
-    MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs, ReadlinkatArgs,
-    RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at,
-    inotify, mode, open, utime,
+    Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
+    Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs,
+    ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs,
+    UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
 };
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
@@ -18,7 +18,7 @@ use crate::task::caps::cap;
 use crate::task::landlock::access;
 use crate::vfs::{
     AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
-    MAY_WRITE, Vfs, Vnode,
+    MAY_WRITE, Vfs, Vnode, flag,
 };
 
 use crate::wait::WaitKey;
@@ -103,6 +103,10 @@ impl Cx<'_> {
         };
         self.landlock_open(node, found_in, flags)?;
         let fd = self.open_node(node, flags, created)?;
+        if created {
+            let fd = Fd::new(u32::try_from(fd).expect("a descriptor"));
+            self.file_raw(fd)?.created.set(true);
+        }
         // What may not truncate the file by its name may not through the descriptor either.
         if self.landlock_denied(node, found_in, access::TRUNCATE) != 0 {
             let fd = Fd::new(u32::try_from(fd).expect("a descriptor"));
@@ -191,7 +195,24 @@ impl Cx<'_> {
         if resident > size {
             return Err(Errno::EINVAL);
         }
-        self.proc_mut().memory = Some((size, resident));
+        let process = self.proc_mut();
+        process.memory = Some((size, resident));
+        process.max_resident = process.max_resident.max(resident);
+        Ok(0)
+    }
+
+    /// `nuriteo_locked`: how much memory the caller has locked, or asks to have.
+    pub(super) fn set_locked(&mut self, bytes: i64, more: u32) -> SysResult {
+        let bytes = u64::try_from(bytes).map_err(|_| Errno::EINVAL)?;
+        if more != 0 && !self.cred().can(cap::IPC_LOCK) {
+            let limit = self.proc().limits.get(rlimit::RLIMIT_MEMLOCK);
+            match limit.expect("a known resource").rlim_cur {
+                0 => return Err(Errno::EPERM),
+                limit if bytes > limit => return Err(Errno::ENOMEM),
+                _ => {}
+            }
+        }
+        self.proc_mut().locked = bytes;
         Ok(0)
     }
 
@@ -206,9 +227,10 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// The caller's `/proc/<pid>/maps`, open for reading, with the lines its runner wrote.
-    pub(super) fn open_maps(&mut self, maps: &[u8], cloexec: u32) -> SysResult {
-        let node = crate::vfs::ProcNode::maps_of(self.pid);
+    /// The caller's `/proc/<pid>/maps`, or with `kind` 1 its `smaps`, open for reading, with
+    /// the lines its runner wrote.
+    pub(super) fn open_maps(&mut self, maps: &[u8], cloexec: u32, kind: u32) -> SysResult {
+        let node = crate::vfs::ProcNode::maps_of(self.pid, kind != 0);
         let cloexec = if cloexec == 0 {
             Cloexec::Keep
         } else {
@@ -270,8 +292,24 @@ impl Cx<'_> {
         if kept_there && (want & MAY_WRITE != 0 || flags.has(open::O_TRUNC)) {
             self.vfs.require_writable_mount(node)?;
         }
+        if want & MAY_WRITE != 0 && !created {
+            self.vfs.require_unflagged(node, flag::IMMUTABLE)?;
+            if !flags.has(open::O_APPEND) || flags.has(open::O_TRUNC) {
+                self.vfs.require_unflagged(node, flag::APPEND)?;
+            }
+        }
         if flags.has(open::O_NOATIME) && !cred.owns(attr.uid) {
             return Err(Errno::EPERM);
+        }
+        if let Vnode::Inode(id) = node
+            && attr.kind == FileType::Regular
+            && !created
+        {
+            let writes = want & MAY_WRITE != 0 || flags.has(open::O_TRUNC);
+            if let Some(key) = self.break_leases(id, writes, flags.has(open::O_NONBLOCK))? {
+                self.lease_wait = Some(key);
+                return Err(Errno::EINTR);
+            }
         }
         let truncate = flags.has(open::O_TRUNC) && !created && attr.kind == FileType::Regular;
         let kind = match (attr.kind, node) {
@@ -406,12 +444,14 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `openat` that waits where `open` of a named pipe waits for its other end.
+    /// `openat` that waits where `open` of a named pipe waits for its other end, or for a
+    /// lease of the file.
     pub(super) fn open_waiting(&mut self, a: OpenatArgs<'_>) -> CallResult {
         match self.openat(a) {
-            Err(errno) => match self.fifo_wait.take() {
-                Some(fifo) => Err(Stop::Block(vec![WaitKey::Fifo(fifo)])),
-                None => Err(errno.into()),
+            Err(errno) => match (self.fifo_wait.take(), self.lease_wait.take()) {
+                (Some(fifo), _) => Err(Stop::Block(vec![WaitKey::Fifo(fifo)])),
+                (None, Some(lease)) => Err(Stop::Block(vec![lease])),
+                (None, None) => Err(errno.into()),
             },
             Ok(fd) => Ok(fd),
         }
@@ -428,8 +468,10 @@ impl Cx<'_> {
             Some(pipe) => pipe,
             None => {
                 let now = self.now();
+                let slots = self.slots_of_a_pipe()?;
                 let ino = self.vfs.new_pipe_inode(self.fs_cred(), now);
                 let mut pipe = Pipe::new(self.new_file_id(), ino);
+                pipe.set_slots(slots);
                 (pipe.readers, pipe.writers) = (0, 0);
                 let pipe = Rc::new(RefCell::new(pipe));
                 self.vfs.pipe_inode_mut(ino).pipe = Rc::downgrade(&pipe);
@@ -799,6 +841,8 @@ impl Cx<'_> {
         if attr.is_dir() {
             return Err(Errno::EPERM);
         }
+        self.vfs
+            .require_unflagged(source, flag::IMMUTABLE | flag::APPEND)?;
         let dir = Vfs::stored(parent.dir)?;
         let source = source.inode().ok_or(Errno::EPERM)?;
         let now = self.now();
@@ -836,6 +880,7 @@ impl Cx<'_> {
                 );
                 if kept_there && mode.bits() & MAY_WRITE != 0 {
                     self.vfs.require_writable_mount(node)?;
+                    self.vfs.require_unflagged(node, flag::IMMUTABLE)?;
                 }
                 if self.walker().permits(node, mode.bits()) {
                     Ok(0)
@@ -849,6 +894,21 @@ impl Cx<'_> {
 
     pub(super) fn fchmodat(&mut self, a: FchmodatArgs<'_>) -> SysResult {
         let node = self.resolve_at(a.dirfd, a.path.as_bytes(), Follow::Yes)?;
+        self.chmod_node(node, a.mode)
+    }
+
+    /// `fchmodat2`: `fchmodat` that can take a descriptor alone, and not follow a link. The
+    /// mode of a link itself is not kept.
+    pub(super) fn fchmodat2(&mut self, a: Fchmodat2Args<'_>) -> SysResult {
+        let node = self.resolve_or_empty(
+            a.dirfd,
+            a.path.as_bytes(),
+            a.flags.has(at::AT_EMPTY_PATH),
+            follow_unless(a.flags.has(at::AT_SYMLINK_NOFOLLOW)),
+        )?;
+        if self.walker().attr(node).kind == FileType::Symlink {
+            return Err(Errno::EOPNOTSUPP);
+        }
         self.chmod_node(node, a.mode)
     }
 
@@ -886,6 +946,10 @@ impl Cx<'_> {
         }
         if matches!(node, Vnode::Inode(_)) {
             self.vfs.require_writable_mount(node)?;
+            // Of an append-only file the times may only become now.
+            let against = if times.is_some() { flag::APPEND } else { 0 };
+            self.vfs
+                .require_unflagged(node, flag::IMMUTABLE | against)?;
         }
         let walker = self.walker();
         let owner = self.fs_cred().owns(walker.attr(node).uid);

@@ -8,10 +8,12 @@ pub(crate) mod landlock;
 pub(crate) mod ns;
 pub(crate) mod ptrace;
 pub(crate) mod seccomp;
+pub(crate) mod settings;
 pub(crate) mod signal;
 pub(crate) mod timer;
 pub(crate) mod unsupported;
 
+use self::settings::{Setting, Settings};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -262,11 +264,6 @@ impl Cred {
 /// Default file mode creation mask, as set by common Linux login shells.
 pub(crate) const DEFAULT_UMASK: u32 = 0o022;
 
-/// Linux `fs.nr_open` default: the highest `RLIMIT_NOFILE` any process may set.
-pub(crate) const NR_OPEN: u64 = 1_048_576;
-
-/// Ids of processes and threads are below this, as a 64-bit Linux has it.
-pub(crate) const PID_MAX: u32 = 4_194_304;
 /// Where ids start again after the highest, as Linux `RESERVED_PIDS`.
 const PID_AGAIN: u32 = 300;
 
@@ -375,6 +372,9 @@ impl JobReport {
 
 #[derive(Debug)]
 pub(crate) struct Process {
+    /// Which of the processes of its id it is: 0 while no id was given twice, and then a
+    /// number no other process has.
+    pub(crate) generation: u32,
     pub(crate) pid: Pid,
     pub(crate) parent: Pid,
     pub(crate) pgid: Pid,
@@ -440,6 +440,12 @@ pub(crate) struct Process {
     /// The bytes its runner has mapped for it, and those of them not only reserved; `None`
     /// for a program whose runner does not tell.
     pub(crate) memory: Option<(u64, u64)>,
+    /// The most that was mapped so, which an exec does not take back (`ru_maxrss`).
+    pub(crate) max_resident: u64,
+    /// The most of any child this process waited for, and of theirs.
+    pub(crate) children_max_resident: u64,
+    /// Bytes its program has locked in memory (`VmLck`).
+    pub(crate) locked: u64,
     /// The name its last exec gave it: the last component of the path as it was called, which
     /// a symbolic link or a `#!` line makes differ from the file that runs. `None` for a
     /// process the host started.
@@ -485,6 +491,8 @@ pub(crate) struct Task {
     pub(crate) saved_mask: Option<SigSet>,
     /// A signal dequeued when it interrupted a call; the runner takes it first.
     pub(crate) committed: Option<crate::abi::Siginfo>,
+    /// Where its list of robust futexes is, for `get_robust_list`.
+    pub(crate) robust_list: i64,
     pub(crate) altstack: StackT,
     /// Whether the host was told the task has a signal for its runner.
     pub(crate) flagged: bool,
@@ -514,6 +522,7 @@ impl Task {
             pending: Pending::default(),
             saved_mask: None,
             committed: None,
+            robust_list: 0,
             altstack: StackT {
                 ss_flags: sig::SS_DISABLE.cast_signed(),
                 ..StackT::default()
@@ -564,7 +573,12 @@ pub(crate) struct Tasks {
     processes: BTreeMap<Pid, Process>,
     tasks: BTreeMap<TaskId, Task>,
     next: u32,
-    /// Ids were given up to the highest, so one that comes next may still be in use.
+    /// The ids given since `wrapped`, each of which something may have had before.
+    reuses: u32,
+    /// The settings of the system under `/proc/sys`.
+    pub(crate) settings: Settings,
+    /// Ids were given up to the highest, or from one that was asked for, so one that comes
+    /// next may still be in use.
     wrapped: bool,
     /// What programs asked for that the kernel does not have.
     pub(crate) unsupported: unsupported::Log,
@@ -599,6 +613,8 @@ impl Tasks {
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             next: 1,
+            reuses: 0,
+            settings: Settings::default(),
             wrapped: false,
             unsupported: unsupported::Log::default(),
             trace: ptrace::Trace::default(),
@@ -607,6 +623,7 @@ impl Tasks {
             uts: ns::Uts::boot(),
             ipc: Rc::new(ns::IpcNs {
                 ino: crate::vfs::NsKind::Ipc.boot_ino(),
+                settings: Settings::default(),
             }),
             ipc_made: Vec::new(),
             mnt: Rc::new(ns::MntNs {
@@ -622,6 +639,7 @@ impl Tasks {
         tasks.processes.insert(
             pid,
             Process {
+                generation: 0,
                 pid,
                 parent: Pid::NONE,
                 pgid: pid,
@@ -659,6 +677,9 @@ impl Tasks {
                 ended_parks: 0,
                 auxv: Rc::from([]),
                 memory: None,
+                max_resident: 0,
+                children_max_resident: 0,
+                locked: 0,
                 name: None,
                 children_cpu: Timespec::default(),
                 timers: timer::Timers::default(),
@@ -669,28 +690,75 @@ impl Tasks {
 
     /// The next id that nothing goes by: no process or thread, and no process group or session.
     fn allocate(&mut self) -> Pid {
-        while self.next < PID_MAX && self.names(self.next) {
+        let end = self.pid_max();
+        while self.next < end && self.names(self.next) {
             self.next += 1;
         }
-        if self.next >= PID_MAX {
+        if self.next >= end {
             self.next = PID_AGAIN;
+            self.wrapped = true;
             while self.names(self.next) {
                 self.next += 1;
             }
         }
+        if self.wrapped {
+            self.reuses += 1;
+        }
         let pid = Pid(self.next);
         self.next += 1;
-        self.wrapped |= self.next >= PID_MAX;
         pid
+    }
+
+    fn pid_max(&self) -> u32 {
+        u32::try_from(self.settings.get(Setting::PidMax)).expect("within its range")
+    }
+
+    /// Whether one more thread is within `threads-max`, and there is an id for it.
+    pub(crate) fn has_room(&self) -> bool {
+        let threads = self.tasks.len();
+        if threads as u64 >= self.settings.get(Setting::ThreadsMax) {
+            return false;
+        }
+        let ids = self.pid_max() - PID_AGAIN;
+        // Three numbers at most to a process, its own, its group's and its session's: only
+        // where they could be all there are is it worth looking.
+        let most = threads + self.processes.len() * 3;
+        most < ids as usize || (PID_AGAIN..self.pid_max()).any(|id| !self.uses(id))
+    }
+
+    /// The value of a setting for the process `pid`: the system's, or of its IPC namespace.
+    pub(crate) fn setting_of(&self, pid: Pid, setting: Setting) -> u64 {
+        if setting.of_ipc() {
+            self.ipc_of(pid).settings.get(setting)
+        } else {
+            self.settings.get(setting)
+        }
+    }
+
+    /// The id given last in the PID namespace `viewer`, as `ns_last_pid` says it.
+    pub(crate) fn last_id_in(&self, viewer: &ns::PidNs) -> u32 {
+        viewer.last().unwrap_or_else(|| self.last_id())
+    }
+
+    /// Makes the next id in `viewer` the first free one after `last`.
+    pub(crate) fn set_last_id(&mut self, viewer: &ns::PidNs, last: u32) {
+        if !viewer.set_last(last) {
+            self.next = last + 1;
+            self.wrapped = true;
+        }
     }
 
     /// Whether something goes by the number `id`. Nothing does while every id is new.
     fn names(&self, id: u32) -> bool {
-        self.wrapped
-            && (self.tasks.contains_key(&TaskId(id))
-                || self.processes.values().any(|process| {
-                    process.pid.0 == id || process.pgid.0 == id || process.sid.0 == id
-                }))
+        self.wrapped && self.uses(id)
+    }
+
+    fn uses(&self, id: u32) -> bool {
+        self.tasks.contains_key(&TaskId(id))
+            || self
+                .processes
+                .values()
+                .any(|process| process.pid.0 == id || process.pgid.0 == id || process.sid.0 == id)
     }
 
     /// Adds a single-task child of `parent` in its process group and session, with its cwd,
@@ -702,6 +770,7 @@ impl Tasks {
         from.children.push(pid);
         from.pid_ns_children.admit(pid.0);
         let process = Process {
+            generation: self.reuses,
             pid,
             parent,
             pgid: from.pgid,
@@ -745,6 +814,9 @@ impl Tasks {
             ended_parks: 0,
             auxv: child.auxv,
             memory: child.memory,
+            max_resident: child.memory.map_or(0, |(_, resident)| resident),
+            children_max_resident: 0,
+            locked: 0,
             name: child.name,
             children_cpu: Timespec::default(),
             timers: timer::Timers::default(),
@@ -919,6 +991,7 @@ impl Tasks {
         self.next_ns += 1;
         let made = Rc::new(ns::IpcNs {
             ino: self.next_ns - 1,
+            settings: Settings::default(),
         });
         self.ipc_made.push((made.ino, Rc::downgrade(&made)));
         made

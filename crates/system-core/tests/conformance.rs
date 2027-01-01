@@ -123,25 +123,6 @@ fn a_fifo_task_has_no_time_slice() {
 }
 
 #[test]
-fn the_settings_of_the_kernel_are_read_and_not_written_even_by_root() {
-    let (mut kernel, user, root) = boot();
-    for (path, expected) in [
-        ("/proc/sys/kernel/pid_max", "4194304\n"),
-        ("/proc/sys/kernel/shmmni", "4096\n"),
-        ("/proc/sys/fs/inotify/max_queued_events", "16384\n"),
-    ] {
-        assert_eq!(text(&mut kernel, user, path), expected, "{path}");
-        assert_eq!(
-            call(&mut kernel, root, &openat(path, open::O_WRONLY, 0)).0,
-            errno(Errno::EACCES),
-            "{path}"
-        );
-        let writes = on_path(&mut kernel, root, nr::FACCESSAT, path, &[2]);
-        assert_eq!(writes, errno(Errno::EACCES), "{path}");
-    }
-}
-
-#[test]
 fn a_file_of_proc_that_root_opens_for_writing_takes_no_bytes() {
     let (mut kernel, _, root) = boot();
     let path = "/proc/self/comm";

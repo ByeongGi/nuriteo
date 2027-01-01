@@ -314,7 +314,11 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "process_mrelease": 448,
   "futex_waitv": 449,
   "set_mempolicy_home_node": 450,
+  "cachestat": 451,
+  "fchmodat2": 452,
   "mseal": 462,
+  "file_getattr": 468,
+  "file_setattr": 469,
   "nuriteo_readfile": 0x8000,
   "nuriteo_spawn": 0x8001,
   "nuriteo_sigtake": 0x8002,
@@ -334,7 +338,12 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_set_comm": 0x8010,
   "nuriteo_get_comm": 0x8011,
   "nuriteo_uring_take": 0x8012,
-  "nuriteo_trace": 0x8013
+  "nuriteo_trace": 0x8013,
+  "nuriteo_asleep": 0x8014,
+  "nuriteo_task": 0x8015,
+  "nuriteo_locked": 0x8016,
+  "nuriteo_set_deadline": 0x8017,
+  "nuriteo_get_deadline": 0x8018
 });
 
 export const ERRNO = Object.freeze({
@@ -537,7 +546,14 @@ export const SYSCALL_FLAGS = Object.freeze({
     "F_SEAL_GROW": 4,
     "F_SEAL_WRITE": 8,
     "F_SEAL_FUTURE_WRITE": 16,
-    "F_SEAL_EXEC": 32
+    "F_SEAL_EXEC": 32,
+    "F_SETSIG": 10,
+    "F_SETLEASE": 1024,
+    "F_GETLEASE": 1025,
+    "F_GETSIG": 11,
+    "F_SETOWN_EX": 15,
+    "F_GETOWN_EX": 16,
+    "F_CREATED_QUERY": 1028
   }),
   "seek": Object.freeze({
     "SEEK_SET": 0,
@@ -691,7 +707,12 @@ export const SYSCALL_FLAGS = Object.freeze({
     "BLKROGET": 4702,
     "BLKGETSIZE": 4704,
     "BLKSSZGET": 4712,
-    "BLKGETSIZE64": 2148012658
+    "BLKGETSIZE64": 2148012658,
+    "FS_IOC_GETFLAGS": 2148034049,
+    "FS_IOC_SETFLAGS": 1074292226,
+    "FS_IOC_FSGETXATTR": 2149341215,
+    "FS_IOC_FSSETXATTR": 1075599392,
+    "RNDGETENTCNT": 2147766784
   }),
   "magic": Object.freeze({
     "TMPFS_MAGIC": 16914836,
@@ -956,6 +977,14 @@ export const SYSCALL_FLAGS = Object.freeze({
     "IP_TOS": 1,
     "IP_TTL": 2,
     "IPV6_V6ONLY": 26,
+    "IP_ADD_MEMBERSHIP": 35,
+    "IP_DROP_MEMBERSHIP": 36,
+    "MCAST_JOIN_GROUP": 42,
+    "MCAST_LEAVE_GROUP": 45,
+    "IPV6_ADDRFORM": 1,
+    "IPV6_ADD_MEMBERSHIP": 20,
+    "IPV6_DROP_MEMBERSHIP": 21,
+    "IPV6_RTHDR": 57,
     "MSG_OOB": 1,
     "MSG_PEEK": 2,
     "MSG_DONTROUTE": 4,

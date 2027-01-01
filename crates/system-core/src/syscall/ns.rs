@@ -10,6 +10,7 @@ use crate::abi::{DirFd, Errno, Fd};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::ns::NsFile;
+use crate::task::settings::Setting;
 use crate::vfs::{Follow, InodeId, MountId, NsKind, Vfs, Vnode};
 
 const CLONE_VM: u32 = 0x100;
@@ -40,6 +41,11 @@ impl Cx<'_> {
         }
         if flags & NsKind::User.flag() != 0 {
             return Err(Errno::EINVAL);
+        }
+        // The copy of the descriptors would not fit in a table that ends sooner now.
+        let most = self.setting(Setting::NrOpen);
+        if flags & CLONE_FILES != 0 && self.proc().fds.end() > most {
+            return Err(Errno::EMFILE);
         }
         let made = flags & namespaces();
         if made != 0 {

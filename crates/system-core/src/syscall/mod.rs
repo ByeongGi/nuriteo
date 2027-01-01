@@ -7,12 +7,14 @@ mod clock;
 mod cred;
 mod fanotify;
 mod fd;
+mod fileattr;
 pub(crate) mod futex;
 mod handle;
 mod inotify;
 mod io;
 pub(crate) mod ipc;
 mod landlock;
+pub(crate) mod lease;
 mod loopdev;
 mod mount;
 mod mqueue;
@@ -42,12 +44,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::abi::nr;
-use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, Syscall, Timespec, open};
+use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, PathArg, Syscall, Timespec, open};
 use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::host::Host;
 use crate::kernel::Kernel;
 use crate::socket::net::Net;
 use crate::task::control::Sys;
+use crate::task::settings::Setting;
 use crate::task::{Cred, Pid, Process, Task, TaskId, Tasks};
 use crate::vfs::{Backing, Follow, Fs, Parent, SystemInfo, Vfs, Vnode, Walker};
 use crate::wait::{CallState, WaitKey, WaitQueues};
@@ -112,6 +115,7 @@ pub(crate) fn dispatch(
         state,
         woken,
         fifo_wait: None,
+        lease_wait: None,
     };
     // The objects of an IPC namespace that ended since the last call go with it.
     for ended in cx.tasks.ended_ipc() {
@@ -311,6 +315,18 @@ impl Cx<'_> {
             }
             Syscall::Fchmod(a) => cx.fchmod(a.fd, a.mode),
             Syscall::Fchmodat(a) => cx.fchmodat(a),
+            Syscall::Fchmodat2(a) => cx.fchmodat2(a),
+            Syscall::FileGetattr(a) => {
+                let path = a.path.as_ref().map(PathArg::as_bytes);
+                cx.file_getattr(a.dirfd, path, a.attr, a.at_flags)
+            }
+            Syscall::FileSetattr(a) => {
+                let path = a.path.as_ref().map(PathArg::as_bytes);
+                cx.file_setattr(a.dirfd, path, a.attr, a.at_flags)
+            }
+            Syscall::Cachestat(a) => cx.cachestat(a),
+            Syscall::Kcmp(a) => cx.kcmp(&a),
+            Syscall::Vhangup => cx.vhangup(),
             Syscall::Fchown(a) => cx.fchown(a.fd, a.owner, a.group),
             Syscall::Fchownat(a) => cx.fchownat(a),
             Syscall::Utimensat(a) => cx.utimensat(a),
@@ -459,6 +475,14 @@ impl Cx<'_> {
             Syscall::LandlockRestrictSelf(a) => cx.landlock_restrict_self(a.ruleset_fd, a.flags),
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoAuxv(a) => cx.set_auxv(a.auxv),
+            Syscall::NuriteoSetDeadline(a) => {
+                let times = [a.runtime, a.deadline, a.period];
+                cx.set_deadline(cx.pid_in_signed(a.pid), times, a.reset != 0)
+            }
+            Syscall::NuriteoGetDeadline(a) => cx.get_deadline(cx.pid_in_signed(a.pid), a.out),
+            Syscall::NuriteoLocked(a) => cx.set_locked(a.bytes, a.more),
+            Syscall::SetRobustList(a) => cx.set_robust_list(a.head, a.len),
+            Syscall::GetRobustList(a) => cx.get_robust_list(a.pid, a.head, a.len),
             Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
             Syscall::FanotifyInit(a) => cx.fanotify_init(a.flags, a.event_f_flags),
             Syscall::FanotifyMark(a) => {
@@ -469,12 +493,14 @@ impl Cx<'_> {
             }
             Syscall::OpenByHandleAt(a) => cx.open_by_handle_at(a.mount_fd, a.handle, a.flags),
             Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
+            Syscall::NuriteoAsleep(a) => cx.asleep(a.asleep != 0),
+            Syscall::NuriteoTask(a) => cx.task_lives(a.task),
             Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
             Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),
             Syscall::PerfEventOpen(a) => {
                 cx.perf_event_open(a.attr, cx.pid_in_signed(a.pid), a.cpu, a.group_fd, a.flags)
             }
-            Syscall::NuriteoMaps(a) => cx.open_maps(a.maps, a.cloexec),
+            Syscall::NuriteoMaps(a) => cx.open_maps(a.maps, a.cloexec, a.kind),
             Syscall::NuriteoNetdevice(a) => {
                 cx.netdevice(a.fd, a.request, a.name.as_bytes(), a.index, a.out)
             }
@@ -542,6 +568,8 @@ struct Cx<'k> {
     woken: &'k mut Vec<WaitKey>,
     /// The named pipe whose other end this call's `open` must wait for.
     fifo_wait: Option<crate::vfs::InodeId>,
+    /// What the open of a file with a lease waits for.
+    lease_wait: Option<WaitKey>,
 }
 
 impl Cx<'_> {
@@ -575,6 +603,26 @@ impl Cx<'_> {
         self.tasks
             .get(self.pid)
             .expect("the calling process exists")
+    }
+
+    /// The value of a setting under `/proc/sys`, as the calling thread is under it.
+    fn setting(&self, setting: Setting) -> u64 {
+        if setting.of_ipc() {
+            self.me().ipc.settings.get(setting)
+        } else {
+            self.tasks.settings.get(setting)
+        }
+    }
+
+    /// The same for a setting that counts things or bytes in memory.
+    fn size_of(&self, setting: Setting) -> usize {
+        usize::try_from(self.setting(setting)).unwrap_or(usize::MAX)
+    }
+
+    /// The end of the calling process's descriptors: its `RLIMIT_NOFILE` and `nr_open`.
+    fn fd_limit(&self) -> u64 {
+        let most = self.setting(Setting::NrOpen);
+        self.proc().limits.nofile().min(most)
     }
 
     fn proc_mut(&mut self) -> &mut Process {
@@ -695,7 +743,11 @@ impl Cx<'_> {
         let DirFd::Fd(fd) = dirfd else {
             return Ok(self.proc().cwd);
         };
-        let node = self.file_raw(fd)?.kind.vnode();
+        let file = self.file_raw(fd)?;
+        if self.outlived(&file) {
+            return Err(Errno::ENOENT);
+        }
+        let node = file.kind.vnode();
         if require == Require::Directory && !self.walker().attr(node).is_dir() {
             return Err(Errno::ENOTDIR);
         }
@@ -738,15 +790,40 @@ impl Cx<'_> {
         self.resolve_at(dirfd, path, follow)
     }
 
+    /// Which of the processes of its id the one that `node` is about is; 0 for another file.
+    fn generation(&self, node: Vnode) -> u32 {
+        let about = match node {
+            Vnode::Proc(node) => node.process(),
+            _ => None,
+        };
+        about
+            .and_then(|pid| self.tasks.get(pid))
+            .map_or(0, |process| process.generation)
+    }
+
+    /// Whether `file` is about a process in `/proc` that is gone and whose id another has.
+    fn outlived(&self, file: &OpenFile) -> bool {
+        file.generation != self.generation(file.kind.vnode())
+    }
+
     fn install(&mut self, kind: FileKind, flags: OpenFlags, cloexec: Cloexec) -> SysResult {
         let node = kind.vnode();
+        // Root goes past the limit, so that it can still raise it.
+        if self.vfs.open_files() >= self.setting(Setting::FileMax)
+            && !self.cred().can(crate::task::caps::cap::SYS_ADMIN)
+        {
+            return Err(Errno::ENFILE);
+        }
         let file = Rc::new(OpenFile {
+            _counted: self.vfs.count_file(),
             flags: Cell::new(flags),
             offset: Cell::new(0),
             no_truncate: Cell::new(false),
+            created: Cell::new(false),
+            generation: self.generation(node),
             kind,
         });
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         let fd = self
             .proc_mut()
             .fds
@@ -789,8 +866,9 @@ fn nonempty(path: &[u8]) -> Result<&[u8], Errno> {
 
 /// Whether Linux restarts the call after a handler with `SA_RESTART`: it returns
 /// `-ERESTARTSYS` when interrupted. `ppoll`, `epoll_pwait`, the sleeps, the signal waits, and
-/// the calls of System V IPC return `EINTR` instead. Linux does not restart the calls of a
-/// socket with a timeout either; the timeouts of sockets are kept here and have no effect.
+/// the calls of System V IPC return `EINTR` instead, and so do the calls of a socket while its
+/// timeout runs (`CallState::socket_timeout`). A `connect` that begins again finds the socket
+/// connecting and waits on.
 pub(crate) fn restartable(number: u32) -> bool {
     matches!(
         number,
@@ -806,6 +884,7 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::FLOCK
             | nr::ACCEPT
             | nr::ACCEPT4
+            | nr::CONNECT
             | nr::RECVFROM
             | nr::RECVMSG
             | nr::SENDTO

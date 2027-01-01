@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::identity;
+use crate::task::settings::Settings;
 use crate::vfs::{NsKind, Vnode};
 
 /// The first inode number of a namespace made after boot. Linux numbers them from
@@ -54,6 +55,8 @@ impl Uts {
 #[derive(Debug)]
 pub(crate) struct IpcNs {
     pub(crate) ino: u64,
+    /// What `/proc/sys` says of its objects, at first what it says at boot.
+    pub(crate) settings: Settings,
 }
 
 /// A mount namespace: a tree of mounts, which the file system keeps, under its root. The
@@ -107,6 +110,20 @@ impl PidNs {
         })
     }
 
+    /// The number given last here; `None` in the namespace from boot, which the table of
+    /// processes numbers.
+    pub(crate) fn last(&self) -> Option<u32> {
+        (!self.is_boot()).then(|| self.next.get() - 1)
+    }
+
+    /// Makes `last` the number given last; `false` in the namespace from boot.
+    pub(crate) fn set_last(&self, last: u32) -> bool {
+        if !self.is_boot() {
+            self.next.set(last + 1);
+        }
+        !self.is_boot()
+    }
+
     pub(crate) fn is_boot(&self) -> bool {
         self.parent.is_none()
     }
@@ -135,7 +152,10 @@ impl PidNs {
         let mut at = Some(self);
         let mut own = true;
         while let Some(ns) = at.filter(|ns| !ns.is_boot()) {
-            let number = ns.next.get();
+            let mut number = ns.next.get();
+            while ns.known.borrow().contains_key(&number) {
+                number += 1;
+            }
             ns.next.set(number + 1);
             ns.known.borrow_mut().insert(number, pid);
             ns.numbered.borrow_mut().insert(pid, number);

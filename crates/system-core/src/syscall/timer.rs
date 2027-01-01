@@ -141,8 +141,13 @@ impl Cx<'_> {
         } else if !absolute {
             Some(time::add(self.timer_now(clock), value))
         } else if wall {
-            let now = self.host.monotonic();
-            Some(time::add(now, time::remaining(value, self.now())))
+            // A time that is past is so by as much here: an interval counts from there.
+            let (now, wall) = (self.host.monotonic(), self.now());
+            let late = time::remaining(wall, value);
+            Some(time::before(
+                time::add(now, time::remaining(value, wall)),
+                late,
+            ))
         } else {
             Some(value)
         };

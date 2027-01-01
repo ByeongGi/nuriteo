@@ -46,6 +46,8 @@ pub(crate) struct Taken {
 pub(crate) struct RecvQueue {
     records: VecDeque<Record>,
     bytes: usize,
+    /// What a TCP peer sent with `MSG_MORE`, and holds back until it sends the rest.
+    held: Vec<u8>,
 }
 
 impl RecvQueue {
@@ -63,6 +65,30 @@ impl RecvQueue {
         self.bytes
     }
 
+    /// Bytes that take room: the unread, and those held back.
+    pub(crate) fn taken(&self) -> usize {
+        self.bytes + self.held.len()
+    }
+
+    /// Keeps `data` back until [`Self::release`].
+    pub(crate) fn hold(&mut self, data: &[u8]) {
+        self.held.extend_from_slice(data);
+    }
+
+    pub(crate) fn held(&self) -> usize {
+        self.held.len()
+    }
+
+    /// What was held back can be read; whether anything was.
+    pub(crate) fn release(&mut self) -> bool {
+        let held = std::mem::take(&mut self.held);
+        let any = !held.is_empty();
+        if any {
+            self.push(Record::new(held, None, Vec::new()));
+        }
+        any
+    }
+
     pub(crate) fn messages(&self) -> usize {
         self.records.len()
     }
@@ -77,6 +103,7 @@ impl RecvQueue {
     /// Takes every record, for a socket going away.
     pub(crate) fn drain(&mut self) -> Vec<Record> {
         self.bytes = 0;
+        self.held.clear();
         self.records.drain(..).collect()
     }
 

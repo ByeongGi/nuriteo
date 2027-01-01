@@ -215,6 +215,15 @@ impl Vfs {
         ino
     }
 
+    /// The buffers of the pipes that `uid` made.
+    pub(crate) fn pipe_pages(&self, uid: u32) -> usize {
+        let theirs = self.anon.pipes.values().filter(|inode| inode.uid == uid);
+        theirs
+            .filter_map(|inode| inode.pipe.upgrade())
+            .map(|pipe| pipe.borrow().slots())
+            .sum()
+    }
+
     /// Allocates the sockfs inode of a new socket, owned by `cred`, with mode 0777.
     pub(crate) fn new_socket_inode(&mut self, cred: Cred, now: Timespec) -> u64 {
         self.anon.next_ino += 1;

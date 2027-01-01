@@ -36,6 +36,44 @@ const RR_INTERVAL: Timespec = Timespec {
     tv_nsec: 100_000_000,
 };
 
+/// The shortest runtime and the shortest and longest period of `SCHED_DEADLINE`, in
+/// nanoseconds.
+const DEADLINE_RUNTIME_MIN: u64 = 1024;
+const DEADLINE_PERIOD: std::ops::RangeInclusive<u64> = 100_000..=(1 << 22) * 1000;
+/// The share of a CPU, in 2^20ths, that the runtimes may take together: 95 %, as Linux
+/// `sched_rt_runtime_us` leaves it.
+const DEADLINE_SHARE: u64 = (950_000 << DEADLINE_SHIFT) / 1_000_000;
+const DEADLINE_SHIFT: u32 = 20;
+
+/// The time a `SCHED_DEADLINE` task asked for: `runtime` in each `period`, before `deadline`
+/// of it is over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Deadline {
+    runtime: u64,
+    deadline: u64,
+    period: u64,
+}
+
+impl Deadline {
+    fn new(runtime: u64, deadline: u64, period: u64) -> Result<Self, Errno> {
+        let period = if period == 0 { deadline } else { period };
+        let ordered = runtime <= deadline && deadline <= period;
+        if runtime < DEADLINE_RUNTIME_MIN || !ordered || !DEADLINE_PERIOD.contains(&period) {
+            return Err(Errno::EINVAL);
+        }
+        Ok(Self {
+            runtime,
+            deadline,
+            period,
+        })
+    }
+
+    /// Its share of a CPU.
+    fn share(self) -> u64 {
+        (self.runtime << DEADLINE_SHIFT) / self.period
+    }
+}
+
 /// How a task asked to be scheduled.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Sched {
@@ -45,15 +83,23 @@ pub(crate) struct Sched {
     pub(crate) affinity: Option<Vec<u8>>,
     /// `SCHED_RESET_ON_FORK`: what the task starts is scheduled as any other.
     pub(crate) reset: bool,
+    /// The time of a `SCHED_DEADLINE` task.
+    deadline: Option<Deadline>,
 }
 
 impl Sched {
+    /// Whether the task may start others: the time of a `SCHED_DEADLINE` task is its alone,
+    /// so it does only with `SCHED_RESET_ON_FORK`.
+    pub(crate) fn may_start(&self) -> bool {
+        self.deadline.is_none() || self.reset
+    }
+
     /// How a process or thread that the task starts is scheduled.
     pub(crate) fn inherited(&self) -> Self {
         if !self.reset {
             return self.clone();
         }
-        let (policy, priority) = if realtime(self.policy) {
+        let (policy, priority) = if realtime(self.policy) || self.deadline.is_some() {
             (SCHED_OTHER, 0)
         } else {
             (self.policy, self.priority)
@@ -63,6 +109,7 @@ impl Sched {
             priority,
             affinity: self.affinity.clone(),
             reset: false,
+            deadline: None,
         }
     }
 }
@@ -254,6 +301,53 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         (sched.policy, sched.priority, sched.reset) = (policy, priority, reset);
+        sched.deadline = None;
+        Ok(0)
+    }
+
+    /// `nuriteo_set_deadline`: `SCHED_DEADLINE` with a runtime, a deadline and a period. Like
+    /// the other policies it is kept and changes nothing of when the task runs.
+    pub(super) fn set_deadline(&mut self, pid: i32, times: [i64; 3], reset: bool) -> SysResult {
+        if pid < 0 {
+            return Err(Errno::EINVAL);
+        }
+        let task = self.sched_task(pid)?;
+        // One past what is signed is no time to Linux either.
+        let [runtime, deadline, period] =
+            times.map(|time| u64::try_from(time).map_err(|_| Errno::EINVAL));
+        let wanted = Deadline::new(runtime?, deadline?, period?)?;
+        if !self.cred().can(cap::SYS_NICE) {
+            return Err(Errno::EPERM);
+        }
+        // The CPUs are given out as one: a task that keeps to some of them cannot be counted.
+        let every = self.every_cpu();
+        let affinity = &self.tasks.task(task).expect("found").sched.affinity;
+        if affinity.as_ref().is_some_and(|some| *some != every) {
+            return Err(Errno::EPERM);
+        }
+        let all = self.tasks.threads().filter_map(|task| task.sched.deadline);
+        let taken: u64 = all.map(Deadline::share).sum();
+        let had = self.tasks.task(task).expect("found").sched.deadline;
+        if taken - had.map_or(0, Deadline::share) + wanted.share()
+            > DEADLINE_SHARE * u64::from(self.host.cpu_count())
+        {
+            return Err(Errno::EBUSY);
+        }
+        let sched = &mut self.tasks.task_mut(task).expect("found").sched;
+        (sched.policy, sched.priority, sched.reset) = (SCHED_DEADLINE, 0, reset);
+        sched.deadline = Some(wanted);
+        Ok(0)
+    }
+
+    /// `nuriteo_get_deadline`: the three times of the task, zeros where it has none.
+    pub(super) fn get_deadline(&mut self, pid: i32, out: &mut [u8]) -> SysResult {
+        let task = self.sched_task(pid)?;
+        let kept = self.tasks.task(task).expect("found").sched.deadline;
+        let kept = kept.unwrap_or_default();
+        let times = [kept.runtime, kept.deadline, kept.period];
+        for (field, time) in out.chunks_exact_mut(8).zip(times) {
+            field.copy_from_slice(&time.to_le_bytes());
+        }
         Ok(0)
     }
 
@@ -349,7 +443,13 @@ impl Cx<'_> {
         if allowed.iter().all(|byte| *byte == 0) {
             return Err(Errno::EINVAL);
         }
-        self.tasks.task_mut(task).expect("found").sched.affinity = Some(allowed);
+        // Its time was given out over every CPU.
+        let every = self.every_cpu();
+        let sched = &mut self.tasks.task_mut(task).expect("found").sched;
+        if sched.deadline.is_some() && allowed != every {
+            return Err(Errno::EBUSY);
+        }
+        sched.affinity = Some(allowed);
         Ok(0)
     }
 

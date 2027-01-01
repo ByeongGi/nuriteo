@@ -219,6 +219,8 @@ fn encode(event: &Event, who: u32, record: &mut [u8]) {
         out[12..16].copy_from_slice(&small::<u32>(HANDLE).to_le_bytes());
         out[16..20].copy_from_slice(&HANDLE_TYPE.to_le_bytes());
         out[20..28].copy_from_slice(&fid.ino.to_le_bytes());
+        // The device of the filesystem, as in the handles of `name_to_handle_at`.
+        out[28..32].copy_from_slice(&fid.fsid[0].to_le_bytes());
         if let Some(name) = name {
             out[INFO..INFO + name.len()].copy_from_slice(name);
         }

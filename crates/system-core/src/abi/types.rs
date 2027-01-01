@@ -442,6 +442,26 @@ pub enum FcntlCmd {
     SetOwn(i32),
     /// `F_GETOWN`.
     GetOwn,
+    /// `F_SETOWN_EX`: a thread, a process or a group (`F_OWNER_*`), and its id. The runner
+    /// passes both in one number: the kind is the high half.
+    SetOwnEx {
+        /// `F_OWNER_TID`, `F_OWNER_PID` or `F_OWNER_PGRP`.
+        kind: u32,
+        /// The id.
+        id: i32,
+    },
+    /// `F_GETOWN_EX`: the same number.
+    GetOwnEx,
+    /// `F_SETSIG`: the signal sent in place of `SIGIO`.
+    SetSig(i32),
+    /// `F_GETSIG`.
+    GetSig,
+    /// `F_SETLEASE`: `F_RDLCK`, `F_WRLCK`, or `F_UNLCK` to give the lease up.
+    SetLease(i32),
+    /// `F_GETLEASE`.
+    GetLease,
+    /// `F_CREATED_QUERY`: whether the open that made the description made the file.
+    CreatedQuery,
     /// `F_SETPIPE_SZ` with the requested size in bytes.
     SetPipeSz(u32),
     /// `F_ADD_SEALS` with the seals to add.
@@ -474,6 +494,16 @@ impl FcntlCmd {
             fcntl::F_GETPIPE_SZ => Self::GetPipeSz,
             fcntl::F_SETOWN => Self::SetOwn(low_u32(arg).cast_signed()),
             fcntl::F_GETOWN => Self::GetOwn,
+            fcntl::F_SETOWN_EX => Self::SetOwnEx {
+                kind: low_u32(arg >> 32),
+                id: low_u32(arg).cast_signed(),
+            },
+            fcntl::F_GETOWN_EX => Self::GetOwnEx,
+            fcntl::F_SETSIG => Self::SetSig(low_u32(arg).cast_signed()),
+            fcntl::F_GETSIG => Self::GetSig,
+            fcntl::F_SETLEASE => Self::SetLease(low_u32(arg).cast_signed()),
+            fcntl::F_GETLEASE => Self::GetLease,
+            fcntl::F_CREATED_QUERY => Self::CreatedQuery,
             fcntl::F_SETPIPE_SZ => Self::SetPipeSz(low_u32(arg)),
             fcntl::F_ADD_SEALS => Self::AddSeals(low_u32(arg)),
             fcntl::F_GET_SEALS => Self::GetSeals,

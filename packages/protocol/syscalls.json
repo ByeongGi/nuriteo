@@ -33,7 +33,21 @@
     "ioctl.BLKROGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKGETSIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKSSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
-    "ioctl.BLKGETSIZE64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with"
+    "ioctl.BLKGETSIZE64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.FS_IOC_GETFLAGS": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "ioctl.FS_IOC_SETFLAGS": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "ioctl.FS_IOC_FSGETXATTR": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "ioctl.FS_IOC_FSSETXATTR": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "ioctl.RNDGETENTCNT": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "fcntl.F_CREATED_QUERY": "libc does not define it; the value is linux/fcntl.h's",
+    "fcntl.F_GETOWN_EX": "libc does not define it for Linux with glibc; the value is that of the uapi headers",
+    "fcntl.F_GETSIG": "libc does not define it for Linux with glibc; the value is that of the uapi headers",
+    "fcntl.F_SETOWN_EX": "libc does not define it for Linux with glibc; the value is that of the uapi headers",
+    "fcntl.F_SETSIG": "libc does not define it for Linux with glibc; the value is that of the uapi headers",
+    "syscall.cachestat": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
+    "syscall.fchmodat2": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
+    "syscall.file_getattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
+    "syscall.file_setattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number"
   },
   "frame": {
     "magic": "CCON",
@@ -252,7 +266,14 @@
       "F_SEAL_GROW": 4,
       "F_SEAL_WRITE": 8,
       "F_SEAL_FUTURE_WRITE": 16,
-      "F_SEAL_EXEC": 32
+      "F_SEAL_EXEC": 32,
+      "F_SETSIG": 10,
+      "F_SETLEASE": 1024,
+      "F_GETLEASE": 1025,
+      "F_GETSIG": 11,
+      "F_SETOWN_EX": 15,
+      "F_GETOWN_EX": 16,
+      "F_CREATED_QUERY": 1028
     },
     "seek": {
       "SEEK_SET": 0,
@@ -406,7 +427,12 @@
       "BLKROGET": 4702,
       "BLKGETSIZE": 4704,
       "BLKSSZGET": 4712,
-      "BLKGETSIZE64": 2148012658
+      "BLKGETSIZE64": 2148012658,
+      "FS_IOC_GETFLAGS": 2148034049,
+      "FS_IOC_SETFLAGS": 1074292226,
+      "FS_IOC_FSGETXATTR": 2149341215,
+      "FS_IOC_FSSETXATTR": 1075599392,
+      "RNDGETENTCNT": 2147766784
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -671,6 +697,14 @@
       "IP_TOS": 1,
       "IP_TTL": 2,
       "IPV6_V6ONLY": 26,
+      "IP_ADD_MEMBERSHIP": 35,
+      "IP_DROP_MEMBERSHIP": 36,
+      "MCAST_JOIN_GROUP": 42,
+      "MCAST_LEAVE_GROUP": 45,
+      "IPV6_ADDRFORM": 1,
+      "IPV6_ADD_MEMBERSHIP": 20,
+      "IPV6_DROP_MEMBERSHIP": 21,
+      "IPV6_RTHDR": 57,
       "MSG_OOB": 1,
       "MSG_PEEK": 2,
       "MSG_DONTROUTE": 4,
@@ -3119,6 +3153,39 @@
                 "fixed": 8
               },
               "written": "all"
+            },
+            "FS_IOC_GETFLAGS": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "FS_IOC_SETFLAGS": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "FS_IOC_FSGETXATTR": {
+              "dir": "out",
+              "size": {
+                "fixed": 28
+              },
+              "written": "all"
+            },
+            "FS_IOC_FSSETXATTR": {
+              "dir": "in",
+              "size": {
+                "fixed": 28
+              }
+            },
+            "RNDGETENTCNT": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
             }
           }
         },
@@ -3739,7 +3806,9 @@
     {
       "name": "vhangup",
       "nr": 58,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [],
+      "ret": "zero"
     },
     {
       "name": "pipe2",
@@ -4706,12 +4775,53 @@
     {
       "name": "set_robust_list",
       "nr": 99,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the head of the list of the robust futexes the calling thread holds, which its runner walks when the thread ends: the kernel keeps it for get_robust_list",
+      "args": [
+        {
+          "name": "head",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "len",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "get_robust_list",
       "nr": 100,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the head of the list of thread pid, 0 for the caller's own: of another as ptrace may look into it (ESRCH, EPERM). The length is that of struct robust_list_head, 24",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "head",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 8
+          },
+          "written": "all"
+        },
+        {
+          "name": "len",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 8
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "nanosleep",
@@ -8058,7 +8168,36 @@
     {
       "name": "kcmp",
       "nr": 272,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "whether two threads have the same of what `type` says (KCMP_*): 0 for the same, else 1 or 2 for an order. KCMP_FILE compares the open files of descriptor idx1 of the one and idx2 of the other; the rest compare what threads of a process share. KCMP_EPOLL_TFD is EOPNOTSUPP, as of a kernel built without epoll's half of it",
+      "args": [
+        {
+          "name": "pid1",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "pid2",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "type",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "idx1",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "idx2",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "finit_module",
@@ -8740,9 +8879,161 @@
       "status": "enosys"
     },
     {
+      "name": "cachestat",
+      "nr": 451,
+      "status": "implemented",
+      "doc": "how many pages of a range of a file are in memory: here all it has, since the kernel keeps files there. The range is by value, not in a struct cachestat_range",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "off",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "len",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "cstat",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 40
+          },
+          "written": "all"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fchmodat2",
+      "nr": 452,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
       "name": "mseal",
       "nr": 462,
       "status": "enosys"
+    },
+    {
+      "name": "file_getattr",
+      "nr": 468,
+      "status": "implemented",
+      "doc": "the struct file_attr of a file: its FS_XFLAG_* flags. The size of the caller's struct is its runner's matter",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 24
+          },
+          "written": "all"
+        },
+        {
+          "name": "at_flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "file_setattr",
+      "nr": 469,
+      "status": "implemented",
+      "doc": "sets the FS_XFLAG_* flags of a file: IMMUTABLE, APPEND, NODUMP and NOATIME, as tmpfs has. An extent size or a project is EOPNOTSUPP",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "attr"
+        },
+        {
+          "name": "at_flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "nuriteo_readfile",
@@ -9107,7 +9398,7 @@
       "nr": 32780,
       "extension": true,
       "status": "implemented",
-      "doc": "opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC. The file of another process reads as empty",
+      "doc": "opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC, and kind 1 for /proc/<pid>/smaps in its place, which tells more of each range. The file of another process reads as empty",
       "args": [
         {
           "name": "maps",
@@ -9125,6 +9416,11 @@
         },
         {
           "name": "cloexec",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "kind",
           "type": "uint",
           "dir": "in"
         }
@@ -9352,6 +9648,115 @@
       ],
       "ret": "count",
       "retName": "next"
+    },
+    {
+      "name": "nuriteo_asleep",
+      "nr": 32788,
+      "extension": true,
+      "status": "implemented",
+      "doc": "tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), or that it runs again (0): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts",
+      "args": [
+        {
+          "name": "asleep",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_task",
+      "nr": 32789,
+      "extension": true,
+      "status": "implemented",
+      "doc": "for task 0, the id of the calling thread that every PID namespace has in common; for such an id, whether that thread is still there (1) or not (0). A runner asks it of a waiter on a futex processes share that does not answer",
+      "args": [
+        {
+          "name": "task",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "pid"
+    },
+    {
+      "name": "nuriteo_locked",
+      "nr": 32790,
+      "extension": true,
+      "status": "implemented",
+      "doc": "tells the kernel that the caller's runner has bytes of its program's memory locked (mlock), for VmLck; memory is never paged out, so to be locked is only to be counted. more is 1 when the program asked for more to be locked, which one without CAP_IPC_LOCK may do up to RLIMIT_MEMLOCK (ENOMEM), and not at all when that is 0 (EPERM)",
+      "args": [
+        {
+          "name": "bytes",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "more",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_set_deadline",
+      "nr": 32791,
+      "extension": true,
+      "status": "implemented",
+      "doc": "sched_setattr with SCHED_DEADLINE: keeps the runtime, deadline and period in nanoseconds of a thread, once Linux would have found them right (EINVAL) and room on the CPUs for them (EBUSY). It is for one with CAP_SYS_NICE. reset is 1 for SCHED_FLAG_RESET_ON_FORK",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "runtime",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "deadline",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "period",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "reset",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_get_deadline",
+      "nr": 32792,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the runtime, deadline and period of a SCHED_DEADLINE thread for sched_getattr; zeros for any other policy",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "out",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 24
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }

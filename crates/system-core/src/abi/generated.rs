@@ -626,8 +626,16 @@ pub mod nr {
     pub const FUTEX_WAITV: u32 = 449;
     /// `set_mempolicy_home_node`.
     pub const SET_MEMPOLICY_HOME_NODE: u32 = 450;
+    /// `cachestat`.
+    pub const CACHESTAT: u32 = 451;
+    /// `fchmodat2`.
+    pub const FCHMODAT2: u32 = 452;
     /// `mseal`.
     pub const MSEAL: u32 = 462;
+    /// `file_getattr`.
+    pub const FILE_GETATTR: u32 = 468;
+    /// `file_setattr`.
+    pub const FILE_SETATTR: u32 = 469;
     /// `nuriteo_readfile` (extension).
     pub const NURITEO_READFILE: u32 = 0x8000;
     /// `nuriteo_spawn` (extension).
@@ -668,6 +676,16 @@ pub mod nr {
     pub const NURITEO_URING_TAKE: u32 = 0x8012;
     /// `nuriteo_trace` (extension).
     pub const NURITEO_TRACE: u32 = 0x8013;
+    /// `nuriteo_asleep` (extension).
+    pub const NURITEO_ASLEEP: u32 = 0x8014;
+    /// `nuriteo_task` (extension).
+    pub const NURITEO_TASK: u32 = 0x8015;
+    /// `nuriteo_locked` (extension).
+    pub const NURITEO_LOCKED: u32 = 0x8016;
+    /// `nuriteo_set_deadline` (extension).
+    pub const NURITEO_SET_DEADLINE: u32 = 0x8017;
+    /// `nuriteo_get_deadline` (extension).
+    pub const NURITEO_GET_DEADLINE: u32 = 0x8018;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -754,7 +772,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::FCHOWN => ("fchown", Status::Implemented, false),
         nr::OPENAT => ("openat", Status::Implemented, false),
         nr::CLOSE => ("close", Status::Implemented, false),
-        nr::VHANGUP => ("vhangup", Status::Enosys, false),
+        nr::VHANGUP => ("vhangup", Status::Implemented, false),
         nr::PIPE2 => ("pipe2", Status::Implemented, false),
         nr::QUOTACTL => ("quotactl", Status::Enosys, false),
         nr::GETDENTS64 => ("getdents64", Status::Implemented, false),
@@ -795,8 +813,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SET_TID_ADDRESS => ("set_tid_address", Status::Implemented, false),
         nr::UNSHARE => ("unshare", Status::Implemented, false),
         nr::FUTEX => ("futex", Status::Implemented, false),
-        nr::SET_ROBUST_LIST => ("set_robust_list", Status::Enosys, false),
-        nr::GET_ROBUST_LIST => ("get_robust_list", Status::Enosys, false),
+        nr::SET_ROBUST_LIST => ("set_robust_list", Status::Implemented, false),
+        nr::GET_ROBUST_LIST => ("get_robust_list", Status::Implemented, false),
         nr::NANOSLEEP => ("nanosleep", Status::Implemented, false),
         nr::GETITIMER => ("getitimer", Status::Implemented, false),
         nr::SETITIMER => ("setitimer", Status::Implemented, false),
@@ -952,7 +970,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SENDMMSG => ("sendmmsg", Status::Enosys, false),
         nr::PROCESS_VM_READV => ("process_vm_readv", Status::Implemented, false),
         nr::PROCESS_VM_WRITEV => ("process_vm_writev", Status::Implemented, false),
-        nr::KCMP => ("kcmp", Status::Enosys, false),
+        nr::KCMP => ("kcmp", Status::Implemented, false),
         nr::FINIT_MODULE => ("finit_module", Status::NotPlanned, false),
         nr::SCHED_SETATTR => ("sched_setattr", Status::Enosys, false),
         nr::SCHED_GETATTR => ("sched_getattr", Status::Enosys, false),
@@ -1001,7 +1019,11 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::PROCESS_MRELEASE => ("process_mrelease", Status::Enosys, false),
         nr::FUTEX_WAITV => ("futex_waitv", Status::Enosys, false),
         nr::SET_MEMPOLICY_HOME_NODE => ("set_mempolicy_home_node", Status::Enosys, false),
+        nr::CACHESTAT => ("cachestat", Status::Implemented, false),
+        nr::FCHMODAT2 => ("fchmodat2", Status::Implemented, false),
         nr::MSEAL => ("mseal", Status::Enosys, false),
+        nr::FILE_GETATTR => ("file_getattr", Status::Implemented, false),
+        nr::FILE_SETATTR => ("file_setattr", Status::Implemented, false),
         nr::NURITEO_READFILE => ("nuriteo_readfile", Status::Implemented, true),
         nr::NURITEO_SPAWN => ("nuriteo_spawn", Status::Implemented, true),
         nr::NURITEO_SIGTAKE => ("nuriteo_sigtake", Status::Implemented, true),
@@ -1022,6 +1044,11 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_GET_COMM => ("nuriteo_get_comm", Status::Implemented, true),
         nr::NURITEO_URING_TAKE => ("nuriteo_uring_take", Status::Implemented, true),
         nr::NURITEO_TRACE => ("nuriteo_trace", Status::Implemented, true),
+        nr::NURITEO_ASLEEP => ("nuriteo_asleep", Status::Implemented, true),
+        nr::NURITEO_TASK => ("nuriteo_task", Status::Implemented, true),
+        nr::NURITEO_LOCKED => ("nuriteo_locked", Status::Implemented, true),
+        nr::NURITEO_SET_DEADLINE => ("nuriteo_set_deadline", Status::Implemented, true),
+        nr::NURITEO_GET_DEADLINE => ("nuriteo_get_deadline", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -1713,6 +1740,20 @@ pub mod fcntl {
     pub const F_SEAL_FUTURE_WRITE: u32 = 16;
     /// `F_SEAL_EXEC`.
     pub const F_SEAL_EXEC: u32 = 32;
+    /// `F_SETSIG`.
+    pub const F_SETSIG: u32 = 10;
+    /// `F_SETLEASE`.
+    pub const F_SETLEASE: u32 = 1024;
+    /// `F_GETLEASE`.
+    pub const F_GETLEASE: u32 = 1025;
+    /// `F_GETSIG`.
+    pub const F_GETSIG: u32 = 11;
+    /// `F_SETOWN_EX`.
+    pub const F_SETOWN_EX: u32 = 15;
+    /// `F_GETOWN_EX`.
+    pub const F_GETOWN_EX: u32 = 16;
+    /// `F_CREATED_QUERY`.
+    pub const F_CREATED_QUERY: u32 = 1028;
 }
 
 /// `seek` constants.
@@ -2021,6 +2062,16 @@ pub mod ioctl {
     pub const BLKSSZGET: u32 = 4712;
     /// `BLKGETSIZE64`.
     pub const BLKGETSIZE64: u32 = 2148012658;
+    /// `FS_IOC_GETFLAGS`.
+    pub const FS_IOC_GETFLAGS: u32 = 2148034049;
+    /// `FS_IOC_SETFLAGS`.
+    pub const FS_IOC_SETFLAGS: u32 = 1074292226;
+    /// `FS_IOC_FSGETXATTR`.
+    pub const FS_IOC_FSGETXATTR: u32 = 2149341215;
+    /// `FS_IOC_FSSETXATTR`.
+    pub const FS_IOC_FSSETXATTR: u32 = 1075599392;
+    /// `RNDGETENTCNT`.
+    pub const RNDGETENTCNT: u32 = 2147766784;
 }
 
 /// `magic` constants.
@@ -2549,6 +2600,22 @@ pub mod socket {
     pub const IP_TTL: u32 = 2;
     /// `IPV6_V6ONLY`.
     pub const IPV6_V6ONLY: u32 = 26;
+    /// `IP_ADD_MEMBERSHIP`.
+    pub const IP_ADD_MEMBERSHIP: u32 = 35;
+    /// `IP_DROP_MEMBERSHIP`.
+    pub const IP_DROP_MEMBERSHIP: u32 = 36;
+    /// `MCAST_JOIN_GROUP`.
+    pub const MCAST_JOIN_GROUP: u32 = 42;
+    /// `MCAST_LEAVE_GROUP`.
+    pub const MCAST_LEAVE_GROUP: u32 = 45;
+    /// `IPV6_ADDRFORM`.
+    pub const IPV6_ADDRFORM: u32 = 1;
+    /// `IPV6_ADD_MEMBERSHIP`.
+    pub const IPV6_ADD_MEMBERSHIP: u32 = 20;
+    /// `IPV6_DROP_MEMBERSHIP`.
+    pub const IPV6_DROP_MEMBERSHIP: u32 = 21;
+    /// `IPV6_RTHDR`.
+    pub const IPV6_RTHDR: u32 = 57;
     /// `MSG_OOB`.
     pub const MSG_OOB: u32 = 1;
     /// `MSG_PEEK`.
@@ -5814,6 +5881,26 @@ pub struct FutexArgs {
     pub val3: u32,
 }
 
+/// Arguments of `set_robust_list`.
+#[derive(Debug)]
+pub struct SetRobustListArgs {
+    /// `head` argument.
+    pub head: i64,
+    /// `len` argument.
+    pub len: i64,
+}
+
+/// Arguments of `get_robust_list`.
+#[derive(Debug)]
+pub struct GetRobustListArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `head` argument.
+    pub head: &'f mut [u8],
+    /// `len` argument.
+    pub len: &'f mut [u8],
+}
+
 /// Arguments of `nanosleep`.
 #[derive(Debug)]
 pub struct NanosleepArgs<'f> {
@@ -6966,6 +7053,21 @@ pub struct ProcessVmWritevArgs<'f> {
     pub data: &'f [u8],
 }
 
+/// Arguments of `kcmp`.
+#[derive(Debug)]
+pub struct KcmpArgs {
+    /// `pid1` argument.
+    pub pid1: i32,
+    /// `pid2` argument.
+    pub pid2: i32,
+    /// `type` argument.
+    pub r#type: i32,
+    /// `idx1` argument.
+    pub idx1: i32,
+    /// `idx2` argument.
+    pub idx2: i32,
+}
+
 /// Arguments of `renameat2`.
 #[derive(Debug)]
 pub struct Renameat2Args<'f> {
@@ -7163,6 +7265,60 @@ pub struct LandlockRestrictSelfArgs {
     pub flags: u32,
 }
 
+/// Arguments of `cachestat`.
+#[derive(Debug)]
+pub struct CachestatArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `off` argument.
+    pub off: i64,
+    /// `len` argument.
+    pub len: i64,
+    /// `cstat` argument.
+    pub cstat: &'f mut [u8],
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `fchmodat2`.
+#[derive(Debug)]
+pub struct Fchmodat2Args<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `mode` argument.
+    pub mode: Mode,
+    /// `flags` argument.
+    pub flags: AtFlags,
+}
+
+/// Arguments of `file_getattr`.
+#[derive(Debug)]
+pub struct FileGetattrArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: Option<PathArg<'f>>,
+    /// `attr` argument.
+    pub attr: &'f mut [u8],
+    /// `at_flags` argument.
+    pub at_flags: AtFlags,
+}
+
+/// Arguments of `file_setattr`.
+#[derive(Debug)]
+pub struct FileSetattrArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: Option<PathArg<'f>>,
+    /// `attr` argument.
+    pub attr: &'f [u8],
+    /// `at_flags` argument.
+    pub at_flags: AtFlags,
+}
+
 /// Arguments of `nuriteo_readfile`.
 #[derive(Debug)]
 pub struct NuriteoReadfileArgs<'f> {
@@ -7296,6 +7452,8 @@ pub struct NuriteoMapsArgs<'f> {
     pub maps: &'f [u8],
     /// `cloexec` argument.
     pub cloexec: u32,
+    /// `kind` argument.
+    pub kind: u32,
 }
 
 /// Arguments of `nuriteo_auxv`.
@@ -7365,6 +7523,53 @@ pub struct NuriteoTraceArgs<'f> {
     pub state: &'f [u8],
     /// `reply` argument.
     pub reply: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_asleep`.
+#[derive(Debug)]
+pub struct NuriteoAsleepArgs {
+    /// `asleep` argument.
+    pub asleep: i32,
+}
+
+/// Arguments of `nuriteo_task`.
+#[derive(Debug)]
+pub struct NuriteoTaskArgs {
+    /// `task` argument.
+    pub task: i32,
+}
+
+/// Arguments of `nuriteo_locked`.
+#[derive(Debug)]
+pub struct NuriteoLockedArgs {
+    /// `bytes` argument.
+    pub bytes: i64,
+    /// `more` argument.
+    pub more: u32,
+}
+
+/// Arguments of `nuriteo_set_deadline`.
+#[derive(Debug)]
+pub struct NuriteoSetDeadlineArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `runtime` argument.
+    pub runtime: i64,
+    /// `deadline` argument.
+    pub deadline: i64,
+    /// `period` argument.
+    pub period: i64,
+    /// `reset` argument.
+    pub reset: u32,
+}
+
+/// Arguments of `nuriteo_get_deadline`.
+#[derive(Debug)]
+pub struct NuriteoGetDeadlineArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `out` argument.
+    pub out: &'f mut [u8],
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -7448,6 +7653,16 @@ pub enum IoctlRequest<'f> {
     Blksszget(&'f mut [u8]),
     /// `BLKGETSIZE64` with its output bytes.
     Blkgetsize64(&'f mut [u8]),
+    /// `FS_IOC_GETFLAGS` with its output bytes.
+    FsIocGetflags(&'f mut [u8]),
+    /// `FS_IOC_SETFLAGS` with its input bytes.
+    FsIocSetflags(&'f [u8]),
+    /// `FS_IOC_FSGETXATTR` with its output bytes.
+    FsIocFsgetxattr(&'f mut [u8]),
+    /// `FS_IOC_FSSETXATTR` with its input bytes.
+    FsIocFssetxattr(&'f [u8]),
+    /// `RNDGETENTCNT` with its output bytes.
+    Rndgetentcnt(&'f mut [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -7566,6 +7781,8 @@ pub enum Syscall<'f> {
     Openat(OpenatArgs<'f>),
     /// `close` (57).
     Close(CloseArgs),
+    /// `vhangup` (58).
+    Vhangup,
     /// `pipe2` (59).
     Pipe2(Pipe2Args<'f>),
     /// `getdents64` (61).
@@ -7634,6 +7851,10 @@ pub enum Syscall<'f> {
     Unshare(UnshareArgs),
     /// `futex` (98).
     Futex(FutexArgs),
+    /// `set_robust_list` (99).
+    SetRobustList(SetRobustListArgs),
+    /// `get_robust_list` (100).
+    GetRobustList(GetRobustListArgs<'f>),
     /// `nanosleep` (101).
     Nanosleep(NanosleepArgs<'f>),
     /// `getitimer` (102).
@@ -7880,6 +8101,8 @@ pub enum Syscall<'f> {
     ProcessVmReadv(ProcessVmReadvArgs<'f>),
     /// `process_vm_writev` (271).
     ProcessVmWritev(ProcessVmWritevArgs<'f>),
+    /// `kcmp` (272).
+    Kcmp(KcmpArgs),
     /// `renameat2` (276).
     Renameat2(Renameat2Args<'f>),
     /// `seccomp` (277).
@@ -7914,6 +8137,14 @@ pub enum Syscall<'f> {
     LandlockAddRule(LandlockAddRuleArgs<'f>),
     /// `landlock_restrict_self` (446).
     LandlockRestrictSelf(LandlockRestrictSelfArgs),
+    /// `cachestat` (451).
+    Cachestat(CachestatArgs<'f>),
+    /// `fchmodat2` (452).
+    Fchmodat2(Fchmodat2Args<'f>),
+    /// `file_getattr` (468).
+    FileGetattr(FileGetattrArgs<'f>),
+    /// `file_setattr` (469).
+    FileSetattr(FileSetattrArgs<'f>),
     /// `nuriteo_readfile` (0x8000).
     NuriteoReadfile(NuriteoReadfileArgs<'f>),
     /// `nuriteo_spawn` (0x8001).
@@ -7954,6 +8185,16 @@ pub enum Syscall<'f> {
     NuriteoUringTake(NuriteoUringTakeArgs<'f>),
     /// `nuriteo_trace` (0x8013).
     NuriteoTrace(NuriteoTraceArgs<'f>),
+    /// `nuriteo_asleep` (0x8014).
+    NuriteoAsleep(NuriteoAsleepArgs),
+    /// `nuriteo_task` (0x8015).
+    NuriteoTask(NuriteoTaskArgs),
+    /// `nuriteo_locked` (0x8016).
+    NuriteoLocked(NuriteoLockedArgs),
+    /// `nuriteo_set_deadline` (0x8017).
+    NuriteoSetDeadline(NuriteoSetDeadlineArgs),
+    /// `nuriteo_get_deadline` (0x8018).
+    NuriteoGetDeadline(NuriteoGetDeadlineArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8016,6 +8257,7 @@ impl Syscall<'_> {
             Self::Fchown(_) => nr::FCHOWN,
             Self::Openat(_) => nr::OPENAT,
             Self::Close(_) => nr::CLOSE,
+            Self::Vhangup => nr::VHANGUP,
             Self::Pipe2(_) => nr::PIPE2,
             Self::Getdents64(_) => nr::GETDENTS64,
             Self::Lseek(_) => nr::LSEEK,
@@ -8050,6 +8292,8 @@ impl Syscall<'_> {
             Self::SetTidAddress => nr::SET_TID_ADDRESS,
             Self::Unshare(_) => nr::UNSHARE,
             Self::Futex(_) => nr::FUTEX,
+            Self::SetRobustList(_) => nr::SET_ROBUST_LIST,
+            Self::GetRobustList(_) => nr::GET_ROBUST_LIST,
             Self::Nanosleep(_) => nr::NANOSLEEP,
             Self::Getitimer(_) => nr::GETITIMER,
             Self::Setitimer(_) => nr::SETITIMER,
@@ -8173,6 +8417,7 @@ impl Syscall<'_> {
             Self::Setns(_) => nr::SETNS,
             Self::ProcessVmReadv(_) => nr::PROCESS_VM_READV,
             Self::ProcessVmWritev(_) => nr::PROCESS_VM_WRITEV,
+            Self::Kcmp(_) => nr::KCMP,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Seccomp(_) => nr::SECCOMP,
             Self::Getrandom(_) => nr::GETRANDOM,
@@ -8190,6 +8435,10 @@ impl Syscall<'_> {
             Self::LandlockCreateRuleset(_) => nr::LANDLOCK_CREATE_RULESET,
             Self::LandlockAddRule(_) => nr::LANDLOCK_ADD_RULE,
             Self::LandlockRestrictSelf(_) => nr::LANDLOCK_RESTRICT_SELF,
+            Self::Cachestat(_) => nr::CACHESTAT,
+            Self::Fchmodat2(_) => nr::FCHMODAT2,
+            Self::FileGetattr(_) => nr::FILE_GETATTR,
+            Self::FileSetattr(_) => nr::FILE_SETATTR,
             Self::NuriteoReadfile(_) => nr::NURITEO_READFILE,
             Self::NuriteoSpawn(_) => nr::NURITEO_SPAWN,
             Self::NuriteoSigtake(_) => nr::NURITEO_SIGTAKE,
@@ -8210,6 +8459,11 @@ impl Syscall<'_> {
             Self::NuriteoGetComm(_) => nr::NURITEO_GET_COMM,
             Self::NuriteoUringTake(_) => nr::NURITEO_URING_TAKE,
             Self::NuriteoTrace(_) => nr::NURITEO_TRACE,
+            Self::NuriteoAsleep(_) => nr::NURITEO_ASLEEP,
+            Self::NuriteoTask(_) => nr::NURITEO_TASK,
+            Self::NuriteoLocked(_) => nr::NURITEO_LOCKED,
+            Self::NuriteoSetDeadline(_) => nr::NURITEO_SET_DEADLINE,
+            Self::NuriteoGetDeadline(_) => nr::NURITEO_GET_DEADLINE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8385,6 +8639,11 @@ pub(super) fn decode_args<'f>(
                 ioctl::BLKGETSIZE => IoctlRequest::Blkgetsize(r.output(a[2], 8)?),
                 ioctl::BLKSSZGET => IoctlRequest::Blksszget(r.output(a[2], 4)?),
                 ioctl::BLKGETSIZE64 => IoctlRequest::Blkgetsize64(r.output(a[2], 8)?),
+                ioctl::FS_IOC_GETFLAGS => IoctlRequest::FsIocGetflags(r.output(a[2], 4)?),
+                ioctl::FS_IOC_SETFLAGS => IoctlRequest::FsIocSetflags(r.input(a[2], 4)?),
+                ioctl::FS_IOC_FSGETXATTR => IoctlRequest::FsIocFsgetxattr(r.output(a[2], 28)?),
+                ioctl::FS_IOC_FSSETXATTR => IoctlRequest::FsIocFssetxattr(r.input(a[2], 28)?),
+                ioctl::RNDGETENTCNT => IoctlRequest::Rndgetentcnt(r.output(a[2], 4)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),
@@ -8506,6 +8765,7 @@ pub(super) fn decode_args<'f>(
         nr::CLOSE => Syscall::Close(CloseArgs {
             fd: Fd::from_raw(a[0]),
         }),
+        nr::VHANGUP => Syscall::Vhangup,
         nr::PIPE2 => Syscall::Pipe2(Pipe2Args {
             pipefd: r.output(a[0], 8)?,
             flags: PipeFlags::decode(a[1])?,
@@ -8658,6 +8918,15 @@ pub(super) fn decode_args<'f>(
             timeout: r.futex_timeout(a[1], a[3])?,
             uaddr2: r.futex_word_or_null(a[4])?,
             val3: uint(a[5]),
+        }),
+        nr::SET_ROBUST_LIST => Syscall::SetRobustList(SetRobustListArgs {
+            head: a[0],
+            len: a[1],
+        }),
+        nr::GET_ROBUST_LIST => Syscall::GetRobustList(GetRobustListArgs {
+            pid: sint(a[0]),
+            head: r.output(a[1], 8)?,
+            len: r.output(a[2], 8)?,
         }),
         nr::NANOSLEEP => Syscall::Nanosleep(NanosleepArgs {
             req: Timespec::decode(r.input(a[0], Timespec::SIZE as u64)?),
@@ -9187,6 +9456,13 @@ pub(super) fn decode_args<'f>(
             addr: a[1],
             data: r.input(a[2], len(a[3]))?,
         }),
+        nr::KCMP => Syscall::Kcmp(KcmpArgs {
+            pid1: sint(a[0]),
+            pid2: sint(a[1]),
+            r#type: sint(a[2]),
+            idx1: sint(a[3]),
+            idx2: sint(a[4]),
+        }),
         nr::RENAMEAT2 => Syscall::Renameat2(Renameat2Args {
             olddirfd: DirFd::from_raw(a[0]),
             oldpath: r.path(a[1])?,
@@ -9277,6 +9553,31 @@ pub(super) fn decode_args<'f>(
             ruleset_fd: Fd::from_raw(a[0]),
             flags: uint(a[1]),
         }),
+        nr::CACHESTAT => Syscall::Cachestat(CachestatArgs {
+            fd: Fd::from_raw(a[0]),
+            off: a[1],
+            len: a[2],
+            cstat: r.output(a[3], 40)?,
+            flags: uint(a[4]),
+        }),
+        nr::FCHMODAT2 => Syscall::Fchmodat2(Fchmodat2Args {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            mode: Mode::from_raw(a[2]),
+            flags: AtFlags::decode(a[3], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
+        }),
+        nr::FILE_GETATTR => Syscall::FileGetattr(FileGetattrArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path_or_null(a[1])?,
+            attr: r.output(a[2], 24)?,
+            at_flags: AtFlags::decode(a[3], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
+        }),
+        nr::FILE_SETATTR => Syscall::FileSetattr(FileSetattrArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path_or_null(a[1])?,
+            attr: r.input(a[2], len(a[3]))?,
+            at_flags: AtFlags::decode(a[4], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
+        }),
         nr::NURITEO_READFILE => Syscall::NuriteoReadfile(NuriteoReadfileArgs {
             dirfd: DirFd::from_raw(a[0]),
             path: r.path(a[1])?,
@@ -9337,6 +9638,7 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_MAPS => Syscall::NuriteoMaps(NuriteoMapsArgs {
             maps: r.input(a[0], len(a[1]))?,
             cloexec: uint(a[2]),
+            kind: uint(a[3]),
         }),
         nr::NURITEO_AUXV => Syscall::NuriteoAuxv(NuriteoAuxvArgs {
             auxv: r.input(a[0], len(a[1]))?,
@@ -9368,6 +9670,27 @@ pub(super) fn decode_args<'f>(
             value: a[1],
             state: r.input(a[2], len(a[3]))?,
             reply: r.output(a[4], 4112)?,
+        }),
+        nr::NURITEO_ASLEEP => Syscall::NuriteoAsleep(NuriteoAsleepArgs {
+            asleep: sint(a[0]),
+        }),
+        nr::NURITEO_TASK => Syscall::NuriteoTask(NuriteoTaskArgs {
+            task: sint(a[0]),
+        }),
+        nr::NURITEO_LOCKED => Syscall::NuriteoLocked(NuriteoLockedArgs {
+            bytes: a[0],
+            more: uint(a[1]),
+        }),
+        nr::NURITEO_SET_DEADLINE => Syscall::NuriteoSetDeadline(NuriteoSetDeadlineArgs {
+            pid: sint(a[0]),
+            runtime: a[1],
+            deadline: a[2],
+            period: a[3],
+            reset: uint(a[4]),
+        }),
+        nr::NURITEO_GET_DEADLINE => Syscall::NuriteoGetDeadline(NuriteoGetDeadlineArgs {
+            pid: sint(a[0]),
+            out: r.output(a[1], 24)?,
         }),
         other => Syscall::Unimplemented(other),
     })

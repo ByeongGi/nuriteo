@@ -44,12 +44,15 @@ pub(crate) struct Interface {
     /// `IF_OPER_UP`, or `IF_OPER_UNKNOWN` as Linux says of its loopback.
     state: u8,
     mac: [u8; 6],
-    v4: Ipv4Addr,
+    pub(crate) v4: Ipv4Addr,
     v4_prefix: u8,
     v6: Ipv6Addr,
     v6_prefix: u8,
     scope: u8,
 }
+
+/// The interface that leads to the host's relay.
+pub(crate) const RELAY_INDEX: u32 = 2;
 
 pub(crate) const INTERFACES: [Interface; 2] = [
     Interface {

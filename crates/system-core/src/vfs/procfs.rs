@@ -8,8 +8,8 @@ use super::cgroupfs::CgFile;
 use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Walker};
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::identity;
-use crate::syscall::ipc;
 use crate::task::cgroup;
+use crate::task::settings::Setting;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
 use crate::task::{Cred, Life, Pid, Process, Task, TaskId};
 
@@ -34,34 +34,37 @@ pub(crate) enum ProcNode {
 enum FixedFile {
     Filesystems,
     NetDev,
-    NrOpen,
-    PipeMaxSize,
     CapLastCap,
-    Domainname,
-    Hostname,
     NgroupsMax,
     Osrelease,
     Ostype,
+    /// The bits of the random pool, which is always full.
+    Entropy,
     /// A new random UUID at every open, which the opener makes: it has the host's randomness.
     Uuid,
     Version,
-    Somaxconn,
-    PortRange,
-    PidMax,
+    /// The host name or the domain name of the UTS namespace, by its place there.
+    UtsName(usize),
+    /// Settings that can be changed, side by side.
+    Settings(&'static [Setting]),
+    /// The open files, 0, and the most there may be.
+    FileNr,
+    /// The id given last, which can be set for the next to follow.
+    NsLastPid,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
     Tainted,
-    InotifyQueue,
-    Msgmax,
-    Msgmnb,
-    Msgmni,
-    Sem,
-    Shmall,
-    Shmmax,
-    Shmmni,
     /// The objects of System V IPC, which the opener lists: it has them.
     SysvIpc(SysvIpc),
     /// The CPUs there are, as a range.
     Cpus,
+}
+
+/// What a file under `/proc/sys` that can be written changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    Settings(&'static [Setting]),
+    UtsName(usize),
+    LastPid,
 }
 
 /// The files of `/proc/sysvipc`.
@@ -73,46 +76,144 @@ pub(crate) enum SysvIpc {
 }
 
 /// The files and directories that are always there, by path; a directory has no file. Every
-/// value under `/proc/sys` is one this kernel goes by, and none can be written.
+/// value under `/proc/sys` is one this kernel goes by, and those that can be written it goes
+/// by from then on.
 const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/filesystems", Some(FixedFile::Filesystems)),
     ("/proc/net", None),
     ("/proc/net/dev", Some(FixedFile::NetDev)),
     ("/proc/sys", None),
     ("/proc/sys/fs", None),
+    (
+        "/proc/sys/fs/file-max",
+        Some(FixedFile::Settings(&[Setting::FileMax])),
+    ),
+    ("/proc/sys/fs/file-nr", Some(FixedFile::FileNr)),
     ("/proc/sys/fs/inotify", None),
     (
         "/proc/sys/fs/inotify/max_queued_events",
-        Some(FixedFile::InotifyQueue),
+        Some(FixedFile::Settings(&[Setting::InotifyEvents])),
     ),
-    ("/proc/sys/fs/nr_open", Some(FixedFile::NrOpen)),
-    ("/proc/sys/fs/pipe-max-size", Some(FixedFile::PipeMaxSize)),
+    (
+        "/proc/sys/fs/nr_open",
+        Some(FixedFile::Settings(&[Setting::NrOpen])),
+    ),
+    (
+        "/proc/sys/fs/pipe-max-size",
+        Some(FixedFile::Settings(&[Setting::PipeMaxSize])),
+    ),
+    (
+        "/proc/sys/fs/inotify/max_user_instances",
+        Some(FixedFile::Settings(&[Setting::InotifyInstances])),
+    ),
+    (
+        "/proc/sys/fs/inotify/max_user_watches",
+        Some(FixedFile::Settings(&[Setting::InotifyWatches])),
+    ),
+    (
+        "/proc/sys/fs/lease-break-time",
+        Some(FixedFile::Settings(&[Setting::LeaseBreakTime])),
+    ),
+    ("/proc/sys/fs/mqueue", None),
+    (
+        "/proc/sys/fs/mqueue/msg_default",
+        Some(FixedFile::Settings(&[Setting::MqMessagesDefault])),
+    ),
+    (
+        "/proc/sys/fs/mqueue/msg_max",
+        Some(FixedFile::Settings(&[Setting::MqMessages])),
+    ),
+    (
+        "/proc/sys/fs/mqueue/msgsize_default",
+        Some(FixedFile::Settings(&[Setting::MqSizeDefault])),
+    ),
+    (
+        "/proc/sys/fs/mqueue/msgsize_max",
+        Some(FixedFile::Settings(&[Setting::MqSize])),
+    ),
+    (
+        "/proc/sys/fs/mqueue/queues_max",
+        Some(FixedFile::Settings(&[Setting::MqQueues])),
+    ),
+    (
+        "/proc/sys/fs/pipe-user-pages-hard",
+        Some(FixedFile::Settings(&[Setting::PipePagesHard])),
+    ),
+    (
+        "/proc/sys/fs/pipe-user-pages-soft",
+        Some(FixedFile::Settings(&[Setting::PipePagesSoft])),
+    ),
     ("/proc/sys/kernel", None),
     ("/proc/sys/kernel/cap_last_cap", Some(FixedFile::CapLastCap)),
-    ("/proc/sys/kernel/domainname", Some(FixedFile::Domainname)),
-    ("/proc/sys/kernel/hostname", Some(FixedFile::Hostname)),
-    ("/proc/sys/kernel/msgmax", Some(FixedFile::Msgmax)),
-    ("/proc/sys/kernel/msgmnb", Some(FixedFile::Msgmnb)),
-    ("/proc/sys/kernel/msgmni", Some(FixedFile::Msgmni)),
+    ("/proc/sys/kernel/domainname", Some(FixedFile::UtsName(1))),
+    ("/proc/sys/kernel/hostname", Some(FixedFile::UtsName(0))),
+    (
+        "/proc/sys/kernel/msgmax",
+        Some(FixedFile::Settings(&[Setting::MsgMax])),
+    ),
+    (
+        "/proc/sys/kernel/msgmnb",
+        Some(FixedFile::Settings(&[Setting::MsgMnb])),
+    ),
+    (
+        "/proc/sys/kernel/msgmni",
+        Some(FixedFile::Settings(&[Setting::MsgMni])),
+    ),
     ("/proc/sys/kernel/ngroups_max", Some(FixedFile::NgroupsMax)),
+    ("/proc/sys/kernel/ns_last_pid", Some(FixedFile::NsLastPid)),
     ("/proc/sys/kernel/osrelease", Some(FixedFile::Osrelease)),
     ("/proc/sys/kernel/ostype", Some(FixedFile::Ostype)),
-    ("/proc/sys/kernel/pid_max", Some(FixedFile::PidMax)),
+    (
+        "/proc/sys/kernel/pid_max",
+        Some(FixedFile::Settings(&[Setting::PidMax])),
+    ),
     ("/proc/sys/kernel/random", None),
+    (
+        "/proc/sys/kernel/random/entropy_avail",
+        Some(FixedFile::Entropy),
+    ),
+    ("/proc/sys/kernel/random/poolsize", Some(FixedFile::Entropy)),
     ("/proc/sys/kernel/random/uuid", Some(FixedFile::Uuid)),
-    ("/proc/sys/kernel/sem", Some(FixedFile::Sem)),
-    ("/proc/sys/kernel/shmall", Some(FixedFile::Shmall)),
-    ("/proc/sys/kernel/shmmax", Some(FixedFile::Shmmax)),
-    ("/proc/sys/kernel/shmmni", Some(FixedFile::Shmmni)),
+    (
+        "/proc/sys/kernel/sem",
+        Some(FixedFile::Settings(&[
+            Setting::SemMsl,
+            Setting::SemMns,
+            Setting::SemOpm,
+            Setting::SemMni,
+        ])),
+    ),
+    (
+        "/proc/sys/kernel/shmall",
+        Some(FixedFile::Settings(&[Setting::ShmAll])),
+    ),
+    (
+        "/proc/sys/kernel/shmmax",
+        Some(FixedFile::Settings(&[Setting::ShmMax])),
+    ),
+    (
+        "/proc/sys/kernel/shmmni",
+        Some(FixedFile::Settings(&[Setting::ShmMni])),
+    ),
     ("/proc/sys/kernel/tainted", Some(FixedFile::Tainted)),
+    (
+        "/proc/sys/kernel/threads-max",
+        Some(FixedFile::Settings(&[Setting::ThreadsMax])),
+    ),
     ("/proc/sys/kernel/version", Some(FixedFile::Version)),
     ("/proc/sys/net", None),
     ("/proc/sys/net/core", None),
-    ("/proc/sys/net/core/somaxconn", Some(FixedFile::Somaxconn)),
+    (
+        "/proc/sys/net/core/somaxconn",
+        Some(FixedFile::Settings(&[Setting::Somaxconn])),
+    ),
     ("/proc/sys/net/ipv4", None),
     (
         "/proc/sys/net/ipv4/ip_local_port_range",
-        Some(FixedFile::PortRange),
+        Some(FixedFile::Settings(&[
+            Setting::PortFirst,
+            Setting::PortLast,
+        ])),
     ),
     ("/proc/sysvipc", None),
     ("/proc/sysvipc/msg", Some(FixedFile::SysvIpc(SysvIpc::Msg))),
@@ -127,6 +228,9 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/sys/devices/system/cpu/present", Some(FixedFile::Cpus)),
     ("/sys/fs", None),
 ];
+
+/// The size of Linux's random pool in bits.
+pub(crate) const ENTROPY_BITS: i32 = 256;
 
 /// The directory the tree of control groups is in, and its name there.
 const CGROUP_AT: (&str, &[u8]) = ("/sys/fs", b"cgroup");
@@ -229,6 +333,8 @@ pub(crate) enum PidNode {
     /// The address space, which the process's runner has: empty unless the process reads its
     /// own, when its runner says what it holds (`nuriteo_maps`).
     Maps,
+    /// `smaps`: the same, with what is known of each range.
+    Smaps,
     /// `statm`: the memory figures in pages.
     Statm,
     /// `comm`: the name of the process.
@@ -271,7 +377,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 16] = [
+const PID_ENTRIES: [(&[u8], PidNode); 17] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -283,6 +389,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 16] = [
     (b"maps", PidNode::Maps),
     (b"mounts", PidNode::Mounts),
     (b"ns", PidNode::Ns),
+    (b"smaps", PidNode::Smaps),
     (b"stat", PidNode::Stat),
     (b"statm", PidNode::Statm),
     (b"status", PidNode::Status),
@@ -367,9 +474,14 @@ impl ProcNode {
         self == Self::Info(ProcInfo::Cpuinfo)
     }
 
-    /// `/proc/<pid>/maps`.
-    pub(crate) fn maps_of(pid: Pid) -> Self {
-        Self::Pid(pid, PidNode::Maps)
+    /// `/proc/<pid>/maps`, or `smaps`.
+    pub(crate) fn maps_of(pid: Pid, detailed: bool) -> Self {
+        let node = if detailed {
+            PidNode::Smaps
+        } else {
+            PidNode::Maps
+        };
+        Self::Pid(pid, node)
     }
 
     pub(crate) fn parent(self) -> Self {
@@ -412,10 +524,31 @@ impl ProcNode {
         }
     }
 
-    /// Whether this is a setting under `/proc/sys`. The owner's mode bits hold for root too
-    /// there, and none of them lets anyone write.
+    /// Whether this is under `/proc/sys`. The mode bits hold for root too there: what has no
+    /// bit to write nobody writes, and the others only root does, whatever it is capable of.
     pub(crate) fn is_setting(self) -> bool {
         matches!(self, Self::Fixed(fixed) if fixed.path().starts_with("/proc/sys/"))
+    }
+
+    /// The process it is about.
+    pub(crate) fn process(self) -> Option<Pid> {
+        match self {
+            Self::Pid(pid, _) => Some(pid),
+            _ => None,
+        }
+    }
+
+    /// What a write to this file under `/proc/sys` changes; `None` for one that takes none.
+    pub(crate) fn changes(self) -> Option<Change> {
+        let Self::Fixed(fixed) = self else {
+            return None;
+        };
+        match fixed.file()? {
+            FixedFile::Settings(settings) => Some(Change::Settings(settings)),
+            FixedFile::UtsName(which) => Some(Change::UtsName(which)),
+            FixedFile::NsLastPid => Some(Change::LastPid),
+            _ => None,
+        }
     }
 
     pub(crate) fn name(self) -> Vec<u8> {
@@ -473,6 +606,7 @@ impl ProcNode {
                 | PidNode::Environ
                 | PidNode::Auxv
                 | PidNode::Maps
+                | PidNode::Smaps
                 | PidNode::Mounts
                 | PidNode::Stat
                 | PidNode::Statm
@@ -530,6 +664,7 @@ impl PidNode {
             Self::Mounts => 8,
             Self::Status => 9,
             Self::Maps => 10,
+            Self::Smaps => 0x103,
             Self::Auxv => 11,
             Self::Statm => 12,
             Self::Comm => 13,
@@ -584,6 +719,20 @@ impl Walker<'_> {
         Rc::clone(&reader.expect("init lives").pid_ns)
     }
 
+    /// The inode number of `node`: another for each process that has an id in turn. Its number
+    /// is above the 22 bits of the id, and in the low half too: programs keep an inode in an
+    /// `int`.
+    fn proc_ino(&self, node: ProcNode) -> u64 {
+        let generation = match node {
+            ProcNode::Pid(pid, _) => self.tasks.get(pid).map_or(0, |process| process.generation),
+            _ => 0,
+        };
+        {
+            let generation = u64::from(generation & 0x1ff);
+            node.ino() ^ (generation << 54) ^ (generation << 8)
+        }
+    }
+
     fn process(&self, pid: Pid) -> Option<&Process> {
         self.tasks.get(pid)
     }
@@ -605,6 +754,7 @@ impl Walker<'_> {
                 0o555
             }
             ProcNode::Fixed(fixed) if fixed.file().is_none() => 0o555,
+            ProcNode::Fixed(_) if node.changes().is_some() => 0o644,
             ProcNode::Fixed(_) => 0o444,
             ProcNode::Cgroup(_, file) => file.perm(),
             ProcNode::SelfLink
@@ -617,6 +767,7 @@ impl Walker<'_> {
                 _,
                 PidNode::Cmdline
                 | PidNode::Maps
+                | PidNode::Smaps
                 | PidNode::Mounts
                 | PidNode::Stat
                 | PidNode::Statm
@@ -645,7 +796,7 @@ impl Walker<'_> {
             blocks: 0,
             blksize: 1024,
             rdev: DevNumber::NONE,
-            ino: node.ino(),
+            ino: self.proc_ino(node),
             mount: self.vfs.mount_of(super::Vnode::Proc(node)),
             atime: boot,
             mtime: boot,
@@ -739,7 +890,7 @@ impl Walker<'_> {
     pub(super) fn proc_list(&self, node: ProcNode) -> Vec<DirEntry> {
         let entry = |node: ProcNode| DirEntry {
             name: node.name(),
-            ino: node.ino(),
+            ino: self.proc_ino(node),
             kind: node.kind(),
         };
         match node {
@@ -861,6 +1012,7 @@ impl Walker<'_> {
             | PidNode::Auxv
             | PidNode::Fds
             | PidNode::Maps
+            | PidNode::Smaps
             | PidNode::Mounts
             | PidNode::Stat
             | PidNode::Statm
@@ -952,6 +1104,7 @@ impl Walker<'_> {
                     | PidNode::Ns
                     | PidNode::NsLink(_)
                     | PidNode::Maps
+                    | PidNode::Smaps
                     | PidNode::Mounts => Vec::new(),
                 }
             }),
@@ -977,36 +1130,28 @@ impl Walker<'_> {
                 .flat_map(String::into_bytes)
                 .collect(),
             Some(FixedFile::NetDev) => net_dev(),
-            Some(FixedFile::NrOpen) => line(&crate::task::NR_OPEN),
-            Some(FixedFile::PipeMaxSize) => line(&crate::file::pipe::MAX_SIZE),
+            Some(FixedFile::Settings(settings)) => {
+                let values: Vec<String> = settings
+                    .iter()
+                    .map(|setting| self.tasks.setting_of(self.pid, *setting).to_string())
+                    .collect();
+                line(&values.join("	"))
+            }
+            Some(FixedFile::UtsName(which)) => {
+                name(&self.tasks.uts_of(self.pid).names.borrow()[which])
+            }
+            Some(FixedFile::FileNr) => {
+                let most = self.tasks.settings.get(Setting::FileMax);
+                line(&format!("{}	0	{most}", self.vfs.open_files()))
+            }
+            Some(FixedFile::NsLastPid) => line(&self.tasks.last_id_in(&self.viewer())),
+            Some(FixedFile::Entropy) => line(&ENTROPY_BITS),
             Some(FixedFile::CapLastCap) => line(&crate::task::caps::cap::LAST),
-            Some(FixedFile::Domainname) => name(&self.tasks.uts_of(self.pid).names.borrow()[1]),
-            Some(FixedFile::Hostname) => name(&self.tasks.uts_of(self.pid).names.borrow()[0]),
             Some(FixedFile::NgroupsMax) => line(&crate::task::Groups::MAX),
             Some(FixedFile::Osrelease) => line(&identity::RELEASE),
             Some(FixedFile::Ostype) => line(&identity::SYSNAME),
             Some(FixedFile::Version) => line(&identity::VERSION),
-            Some(FixedFile::Somaxconn) => line(&crate::socket::net::SOMAXCONN),
-            Some(FixedFile::PortRange) => {
-                let range = crate::socket::net::EPHEMERAL;
-                format!("{}\t{}\n", range.start(), range.end()).into_bytes()
-            }
-            Some(FixedFile::PidMax) => line(&crate::task::PID_MAX),
             Some(FixedFile::Tainted) => line(&0),
-            Some(FixedFile::InotifyQueue) => line(&super::watch::MAX_QUEUED),
-            Some(FixedFile::Msgmax) => line(&ipc::MSGMAX),
-            Some(FixedFile::Msgmnb) => line(&ipc::MSGMNB),
-            Some(FixedFile::Msgmni) => line(&ipc::IPCMNI),
-            Some(FixedFile::Sem) => format!(
-                "{}\t{}\t{}\t{}\n",
-                ipc::SEMMSL,
-                i64::from(ipc::IPCMNI) * i64::try_from(ipc::SEMMSL).expect("a small limit"),
-                ipc::SEMOPM,
-                ipc::IPCMNI
-            )
-            .into_bytes(),
-            Some(FixedFile::Shmall | FixedFile::Shmmax) => line(&ipc::SHMMAX),
-            Some(FixedFile::Shmmni) => line(&ipc::SHMMNI),
             Some(FixedFile::Cpus) if info.cpus <= 1 => b"0\n".to_vec(),
             Some(FixedFile::Cpus) => format!("0-{}\n", info.cpus - 1).into_bytes(),
         }
@@ -1342,9 +1487,9 @@ impl Facts<'_> {
             for (key, value) in [
                 ("VmPeak", size),
                 ("VmSize", size),
-                ("VmLck", 0),
+                ("VmLck", self.process.locked / 1024),
                 ("VmPin", 0),
-                ("VmHWM", rss),
+                ("VmHWM", rss.max(self.process.max_resident / 1024)),
                 ("VmRSS", rss),
                 ("RssAnon", rss),
                 ("RssFile", 0),

@@ -3,7 +3,9 @@
 use std::rc::Rc;
 
 use super::{CallResult, Cx, SysResult, count};
-use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open};
+use crate::abi::{
+    CachestatArgs, Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open,
+};
 use crate::file::{Device, FileKind, OpenFile};
 use crate::vfs::{Backing, FileType, Fs, Vnode};
 
@@ -15,6 +17,16 @@ pub(super) const RANDOM_CHUNK: usize = 65_536;
 /// holds file bytes dense in the kernel's memory, which a 32-bit wasm module caps at 4 GiB in
 /// all; every filesystem shares the limit so a file moves between them unchanged.
 pub(super) const MAX_FILE_BYTES: u64 = 1 << 30;
+
+/// Copies the bytes of a file that is `data` from `offset` on, and returns how many.
+fn copy_from(data: &[u8], buf: &mut [u8], offset: u64) -> usize {
+    let start = usize::try_from(offset)
+        .unwrap_or(usize::MAX)
+        .min(data.len());
+    let n = buf.len().min(data.len() - start);
+    buf[..n].copy_from_slice(&data[start..start + n]);
+    n
+}
 
 impl Cx<'_> {
     /// `read`, `readv`, `pread64`, and `preadv`: `offset` of `None` uses and advances the file
@@ -63,6 +75,12 @@ impl Cx<'_> {
     fn read_at(&mut self, file: &OpenFile, buf: &mut [u8], offset: u64) -> Result<usize, Errno> {
         let data: &[u8] = match &file.kind {
             FileKind::Regular(id) => return self.vfs.read(*id, offset, buf),
+            // What a setting is now, not what it was when the file was opened.
+            FileKind::Proc(node, _) if node.is_setting() && !node.is_uuid() => {
+                let info = self.system_info();
+                let data = self.walker().proc_content(*node, &info);
+                return Ok(copy_from(&data, buf, offset));
+            }
             FileKind::Proc(_, data) => data,
             FileKind::Device(_, Device::Null) => return Ok(0),
             FileKind::Device(_, Device::Zero | Device::Full) => {
@@ -99,12 +117,7 @@ impl Cx<'_> {
                 unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
             }
         };
-        let start = usize::try_from(offset)
-            .unwrap_or(usize::MAX)
-            .min(data.len());
-        let n = buf.len().min(data.len() - start);
-        buf[..n].copy_from_slice(&data[start..start + n]);
-        Ok(n)
+        Ok(copy_from(data, buf, offset))
     }
 
     /// Fills `buf` from the host in chunks it can serve in one call.
@@ -167,6 +180,13 @@ impl Cx<'_> {
             // take nothing.
             FileKind::Proc(crate::vfs::ProcNode::Cgroup(group, setting), _) => {
                 self.cgroup_write(group, setting, buf)?;
+                return Ok((offset + buf.len() as u64, buf.len()));
+            }
+            FileKind::Proc(node, _) if let Some(change) = node.changes() => {
+                // As Linux, only what is written at the start is a value.
+                if offset == 0 {
+                    self.change_setting(change, buf)?;
+                }
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
             FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),
@@ -375,6 +395,25 @@ impl Cx<'_> {
             IoctlRequest::Blkroget(out) if Self::loop_of(&file).is_some() => {
                 out.copy_from_slice(&1_i32.to_le_bytes());
             }
+            IoctlRequest::FsIocGetflags(out) => {
+                let flags = self.inode_flags(file.kind.vnode())?;
+                out.copy_from_slice(&flags.to_le_bytes());
+            }
+            IoctlRequest::FsIocSetflags(flags) => {
+                return self.set_inode_flags(file.kind.vnode(), int(flags).cast_unsigned());
+            }
+            IoctlRequest::FsIocFsgetxattr(out) => self.fsxattr(file.kind.vnode(), out)?,
+            IoctlRequest::FsIocFssetxattr(attr) => {
+                return self.set_fsxattr(file.kind.vnode(), attr);
+            }
+            IoctlRequest::Rndgetentcnt(out)
+                if matches!(
+                    file.kind,
+                    FileKind::Device(_, Device::Random | Device::Urandom)
+                ) =>
+            {
+                out.copy_from_slice(&crate::vfs::ENTROPY_BITS.to_le_bytes());
+            }
             IoctlRequest::PerfEventIocEnable(_) if let FileKind::Perf(counter) = &file.kind => {
                 self.perf_seen(counter).enable();
             }
@@ -428,6 +467,7 @@ impl Cx<'_> {
             | IoctlRequest::Blkgetsize(_)
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)
+            | IoctlRequest::Rndgetentcnt(_)
             | IoctlRequest::Other { .. }
             | IoctlRequest::Tcgets(_)
             | IoctlRequest::Tcsets(_)
@@ -476,6 +516,31 @@ impl Cx<'_> {
             return self.tty_ioctl(&file, request);
         }
         Ok(self.ioctl(fd, request)?)
+    }
+
+    /// `cachestat`: the pages of a range of a file, all of which are in memory. Those of the
+    /// stored filesystem that `fsync` would write are not counted apart: none is known dirty.
+    pub(super) fn cachestat(&mut self, a: CachestatArgs<'_>) -> SysResult {
+        const PAGE: u64 = 4096;
+        let file = self.file(a.fd)?;
+        if a.flags != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let attr = self.walker().attr(file.kind.vnode());
+        let pages = match file.kind {
+            FileKind::Regular(_) => attr.size.div_ceil(PAGE),
+            FileKind::Directory(_) => 0,
+            _ => return Err(Errno::EOPNOTSUPP),
+        };
+        let (off, len) = (a.off.cast_unsigned(), a.len.cast_unsigned());
+        // No length is up to the end.
+        let end = match len {
+            0 => pages,
+            len => off.saturating_add(len).div_ceil(PAGE).min(pages),
+        };
+        a.cstat.fill(0);
+        a.cstat[..8].copy_from_slice(&end.saturating_sub(off / PAGE).to_le_bytes());
+        Ok(0)
     }
 
     /// `sync_file_range`: Linux's checks, and nothing more. The call promises no durability,

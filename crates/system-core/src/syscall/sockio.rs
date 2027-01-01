@@ -5,7 +5,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, count};
-use crate::abi::{Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, open, socket as so};
+use crate::abi::{
+    Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
+};
 use crate::file::{FdEntry, OpenFile};
 use crate::socket::addr::{SockAddr, canonical, family_of, is_loopback, parse_v4, parse_v6};
 use crate::socket::conn::{self, v6};
@@ -21,6 +23,14 @@ const SCM_MAX_FD: usize = 253;
 /// The largest UDP payload over IPv4 and over IPv6.
 const UDP_MAX_V4: usize = 65_507;
 const UDP_MAX_V6: usize = 65_527;
+
+/// Bytes a TCP sender holds back at most: a segment of the loopback's.
+const HELD_MAX: usize = 65_483;
+/// How long Linux holds them (`TCP_RTO_MIN`, the time of its probe).
+const HELD_FOR: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 200_000_000,
+};
 
 /// `MSG_ERRQUEUE`, which the C library's headers give and the protocol table does not.
 const MSG_ERRQUEUE: u32 = 0x2000;
@@ -64,12 +74,16 @@ impl Cx<'_> {
                 self.stream_send(&sock, &data, fds, flags, dest, nonblock, late)
             }
             Kind::Seqpacket => self.seqpacket_send(&sock, &data, fds, flags, nonblock),
-            Kind::Dgram => self.dgram_send(&sock, &data, fds, dest, nonblock),
+            Kind::Dgram => self.dgram_send(&sock, &data, fds, dest, nonblock, flags),
         };
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
         }
-        result
+        let limit = sock.borrow().opts.sndtimeo;
+        match self.socket_wait(result, limit, Errno::EAGAIN) {
+            Err(Stop::Fail(Errno::EAGAIN)) if self.written() > 0 => Ok(count(self.written())),
+            other => other,
+        }
     }
 
     fn epipe(&mut self, flags: u32) -> Stop {
@@ -148,6 +162,17 @@ impl Cx<'_> {
                 let mut p = peer.borrow_mut();
                 let room = sock.borrow().room(&p);
                 let n = room.min(data.len() - done);
+                let more = tcp && (flags & so::MSG_MORE != 0 || sock.borrow().opts.cork);
+                if more && done + n == data.len() && p.rx.held() + n < HELD_MAX {
+                    // More is to come, which goes with this.
+                    if p.rx.held() == 0 {
+                        let until = crate::time::add(self.host.monotonic(), HELD_FOR);
+                        self.net.hold(&peer, until);
+                    }
+                    p.rx.hold(&data[done..]);
+                    return Ok(count(data.len()));
+                }
+                p.rx.release();
                 if n > 0 {
                     let from = if tcp {
                         None
@@ -242,6 +267,7 @@ impl Cx<'_> {
         fds: Vec<Rc<OpenFile>>,
         dest: Option<&[u8]>,
         nonblock: bool,
+        flags: u32,
     ) -> CallResult {
         if sock.borrow().domain == Domain::Unix {
             return self.unix_dgram_send(sock, data, fds, dest, nonblock);
@@ -253,7 +279,20 @@ impl Cx<'_> {
             let s = sock.borrow();
             (s.domain, s.opts.v6only)
         };
+        // A datagram that was begun goes where its beginning was to go.
+        let (begun_for, begun) = sock.borrow_mut().begun.take().unzip();
+        let whole: Vec<u8>;
+        let sent = data.len();
+        let data = match begun {
+            None => data,
+            Some(mut begun) => {
+                begun.extend_from_slice(data);
+                whole = begun;
+                &whole
+            }
+        };
         let dest = match dest {
+            _ if let Some(dest) = begun_for => dest,
             Some(bytes) => udp_dest(domain, bytes, v6only)?,
             None => sock
                 .borrow()
@@ -273,6 +312,10 @@ impl Cx<'_> {
         if !is_loopback(dest.ip()) {
             return Err(Errno::ENETUNREACH.into());
         }
+        if flags & so::MSG_MORE != 0 {
+            sock.borrow_mut().begun = Some((dest, data.to_vec()));
+            return Ok(count(sent));
+        }
         if !sock.borrow().bound {
             let source = match (canonical(dest).ip(), domain) {
                 (IpAddr::V4(_), Domain::Inet6) => IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
@@ -286,6 +329,7 @@ impl Cx<'_> {
                 reuseaddr: false,
                 reuseport: false,
                 uid: sock.borrow().cred.uid,
+                ports: self.ephemeral_ports(),
             };
             let port = self.net.bind(sock, request)?;
             let any = match domain {
@@ -347,7 +391,7 @@ impl Cx<'_> {
                 }
             }
         }
-        Ok(count(data.len()))
+        Ok(count(sent))
     }
 
     /// A datagram of a routing socket: the kernel reads the requests in it, and what it
@@ -528,7 +572,14 @@ impl Cx<'_> {
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
         }
-        result
+        let limit = sock.borrow().opts.rcvtimeo;
+        match self.socket_wait(result, limit, Errno::EAGAIN) {
+            Err(Stop::Fail(Errno::EAGAIN)) if self.written() > 0 => Ok(Received {
+                ret: count(self.written()),
+                ..Received::default()
+            }),
+            other => other,
+        }
     }
 
     fn stream_recv(
@@ -731,7 +782,7 @@ impl Cx<'_> {
         let fit = (control.len() - Cmsghdr::SIZE) / 4;
         let mut fds = fds.into_iter();
         let mut installed = Vec::new();
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         let cloexec = if cloexec {
             Cloexec::Close
         } else {
