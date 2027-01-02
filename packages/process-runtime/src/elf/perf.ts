@@ -97,7 +97,12 @@ export class Perf {
     const { machine } = this.#host;
     const found: bigint[] = [];
     let fp = machine.x(REG.fp);
-    while (found.length < this.#depth - 1 && fp >= BigInt(LINKS) && fp <= BigInt(Number.MAX_SAFE_INTEGER) && (fp & 7n) === 0n) {
+    while (
+      found.length < this.#depth - 1 &&
+      fp >= BigInt(LINKS) &&
+      fp <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      (fp & 7n) === 0n
+    ) {
       const at = Number(fp) - LINKS;
       if (!this.#mayRead(at)) break;
       const links = this.#host.held(at, LINKS);

@@ -909,7 +909,7 @@ function entryOf(at: Submitting, sqe: Sqe): Entry {
     case OP.SOCKET:
       return placed(call(NR.socket, [sqe.fd, off, length]), (Number(off & 0xffff_ffffn) & O.O_CLOEXEC) !== 0);
     case OP.URING_CMD:
-      return socketCommand(host, { ...sqe, fd }, call);
+      return socketCommand(host, { ...sqe, fd });
     case OP.SEND:
     case OP.SEND_ZC:
     case OP.SENDMSG:
@@ -1043,7 +1043,7 @@ function placeFiles(host: ElfHost, fd: number, { addr, length }: Sqe): Entry {
 }
 
 /** `IORING_OP_URING_CMD` of a socket: what it holds, and its options. Nothing else has any. */
-function socketCommand(host: ElfHost, sqe: Sqe, call: Calling): Entry {
+function socketCommand(host: ElfHost, sqe: Sqe): Entry {
   const [SIOCINQ, SIOCOUTQ, GETSOCKOPT, SETSOCKOPT] = [0, 1, 2, 3];
   const { fd, off, addr, opFlags, index, addr3 } = sqe;
   if (opFlags !== 0) return bad(ERRNO.EINVAL);
@@ -1067,7 +1067,11 @@ function socketCommand(host: ElfHost, sqe: Sqe, call: Calling): Entry {
     case SETSOCKOPT: {
       const value = errnoOr(() => optionValue(host, level, option, host.address(addr3), index));
       if (typeof value === "number") return done(value);
-      return framed(host, WORK.CALL, { nr: NR.setsockopt, args: [fd, level, option, input(value), value.length], outs: [] });
+      return framed(host, WORK.CALL, {
+        nr: NR.setsockopt,
+        args: [fd, level, option, input(value), value.length],
+        outs: []
+      });
     }
     default:
       return done(-ERRNO.EOPNOTSUPP);

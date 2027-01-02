@@ -1238,7 +1238,8 @@ const CALLS: Readonly<Record<string, Call>> = {
     // The kernel takes the instructions of a filter, which the struct says the number and place of.
     if (level === SOL_SOCKET && name === SO_ATTACH_FILTER) {
       const filter = length === SOCK_FPROG ? host.fields(value, SOCK_FPROG) : undefined;
-      option = filter === undefined ? new Uint8Array(0) : host.span(filter.getUint32(4, true), filter.getUint16(0, true) * 8);
+      option =
+        filter === undefined ? new Uint8Array(0) : host.span(filter.getUint32(4, true), filter.getUint16(0, true) * 8);
     }
     host.sys.setsockopt(fd, level, name, option);
     return 0;
