@@ -748,6 +748,34 @@ const ROOT_PACKAGES = {
     file: "apk-tools-2.14.15-r0.apk",
     sha256: "619244b6ae6265a41a348fef4e4080de41a723a06040121fa882c82c9af50f26"
   },
+  libevent: {
+    file: "libevent-2.1.12-r7.apk",
+    sha256: "4ee9c3461fdaced2e4ed60b686594a3897876216d860bb30403c0544bed3a114"
+  },
+  tmux: {
+    file: "tmux-3.4-r1.apk",
+    sha256: "0c34617da5e1dcc27b66f10492437b325c535795365b5e28788222b77d9e3406"
+  },
+  htop: {
+    file: "htop-3.3.0-r0.apk",
+    sha256: "15fe5a8e9a63787efb6968b05afa2c3a581927d9f90d2438dd35f2532cdf8996"
+  },
+  nano: {
+    file: "nano-8.0-r0.apk",
+    sha256: "376fc7fc6516d470577e858fe28ce7498cdb75d98f2567218dd81d0331267169"
+  },
+  bash: {
+    file: "bash-5.2.26-r0.apk",
+    sha256: "c412ae30f330ee4213b5a625aee4857e06bfe5a51ed377b1f1b4eadb2ff9bc96"
+  },
+  libutempter: {
+    file: "libutempter-1.2.1-r9.apk",
+    sha256: "472a248544f2d0bedefc9cd8811a0b03bd18842aefbbed26d632a66f2941de9b"
+  },
+  screen: {
+    file: "screen-4.9.1_git20250512-r0.apk",
+    sha256: "5a2813076e0311c79c1e032384c37253456145f1df94ba3dba92da5148ff39e6"
+  },
   libintl: {
     file: "libintl-0.22.5-r0.apk",
     sha256: "8c5fdccb7da8696f8a98900ac4879df1a19662d93b0cf93fe037aed6f59c3edb"
@@ -1013,6 +1041,21 @@ export const DEBUG_PACKAGES: readonly RootPackage[] = [
 
 /** vim with its runtime files, and the terminal descriptions it draws by. */
 export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];
+
+/** What draws whole screens besides vim: tmux, screen, htop, nano, less, and bash with readline. They also need `VIM_PACKAGES`. */
+export const SCREEN_PACKAGES: readonly RootPackage[] = [
+  "libevent",
+  "tmux",
+  "htop",
+  "nano",
+  "less",
+  "readline",
+  "bash",
+  "skalibs",
+  "utmps-libs",
+  "libutempter",
+  "screen"
+];
 
 /**
  * Language runtimes on the shell and the C library: Lua 5.4, Perl 5.38 and Python 3.12 with the
