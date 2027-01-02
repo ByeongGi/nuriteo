@@ -1922,6 +1922,62 @@ static void *compute_in_a_thread(void *unused) {
   return unused;
 }
 
+static _Atomic long latest_time, times_back;
+
+static long monotonic_now(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
+static void *reads_clock(void *unused) {
+  for (int i = 0; i < 20000; i += 1) {
+    long seen = atomic_load(&latest_time), now = monotonic_now();
+    if (now < seen) atomic_fetch_add(&times_back, 1);
+    while (seen < now && !atomic_compare_exchange_weak(&latest_time, &seen, now));
+  }
+  return unused;
+}
+
+/* The monotonic clock, which a runner may answer without the kernel: it goes forward whichever
+ * thread reads it, a sleep until some time is over by then, and another process has the same. */
+static int one_clock(void) {
+  pthread_t readers[4];
+  for (int i = 0; i < 4; i += 1) pthread_create(&readers[i], NULL, reads_clock, NULL);
+  for (int i = 0; i < 4; i += 1) pthread_join(readers[i], NULL);
+  printf("went back: %ld\n", atomic_load(&times_back));
+  int early = 0;
+  for (int i = 0; i < 50; i += 1) {
+    long until = monotonic_now() + 300000;
+    struct timespec at = {until / 1000000000, until % 1000000000};
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, NULL);
+    early += monotonic_now() < until;
+  }
+  printf("woke early: %d\n", early);
+  int there[2], back[2], wrong = 0;
+  if (pipe(there) != 0 || pipe(back) != 0) return 1;
+  fflush(stdout);
+  if (fork() == 0) {
+    close(there[1]);
+    for (long time; read(there[0], &time, sizeof time) == sizeof time;) {
+      time = monotonic_now();
+      if (write(back[1], &time, sizeof time) != sizeof time) break;
+    }
+    _exit(0);
+  }
+  close(there[0]);
+  for (int i = 0; i < 200; i += 1) {
+    long before = monotonic_now(), time = 0;
+    if (write(there[1], &before, sizeof before) != sizeof before) return 1;
+    if (read(back[0], &time, sizeof time) != sizeof time) return 1;
+    wrong += time < before || monotonic_now() < time;
+  }
+  close(there[1]);
+  wait(NULL);
+  printf("out of order between processes: %d\n", wrong);
+  return 0;
+}
+
 /* The time in the kernel apart from the rest, in all the places that tell of it. */
 static int cpu_times(void) {
   struct tms ticks;
@@ -7851,6 +7907,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "reserve") == 0) return reserve_far();
   if (strcmp(mode, "clock") == 0) return wall_clock();
   if (strcmp(mode, "cputimes") == 0) return cpu_times();
+  if (strcmp(mode, "oneclock") == 0) return one_clock();
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();
   if (strcmp(mode, "rings") == 0) return rings_more();

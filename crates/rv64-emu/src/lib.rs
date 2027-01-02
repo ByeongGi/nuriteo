@@ -438,9 +438,20 @@ impl Cpu {
                 }
             },
             0x2f => {
+                // The host's atomics are ordered among each other. With `aq` and `rl` one is for
+                // plain accesses too, and as a whole: ARM's would let a load after it go before
+                // its store.
+                let (reserves, acquires, releases) =
+                    (insn >> 27 == LR, insn & 1 << 26 != 0, insn & 1 << 25 != 0);
+                if reserves && releases {
+                    fence(SeqCst);
+                }
                 let Some(value) = self.atomic(memory, insn, a, b)? else {
                     return Ok(Step::Leave(Exit::Illegal));
                 };
+                if acquires && !reserves {
+                    fence(SeqCst);
+                }
                 self.set(rd, value);
             }
             0x07 => {

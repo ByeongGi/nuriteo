@@ -106,7 +106,13 @@ const EXPECTED: readonly (readonly [args: readonly string[], output: string])[] 
   [["protect"], "before: 11\nchild, the same: 11\nchild, changed: 12\nchild: 0\nparent: 11\n"],
   [["trace"], "before: 21\npoked: 0\nchild: 21, then 22\nchild: 0\nparent: 21\n"],
   [["twice"], "one: 30000000, two: 30004000, one: 30000000\n"],
-  [["remap"], "before: 31, after: 32\n"]
+  [["remap"], "before: 31, after: 32\n"],
+  [["beside"], "wrong: 0, sum: 2450\n"],
+  [["toggles"], "wrong: 0\n"],
+  [["patches"], "wrong: 0\n"],
+  [["fence"], "wrong: 0\n"],
+  [["threads"], "stale: 0\n"],
+  [["order"], "amoswap: 0\nlr and sc: 0\n"]
 ];
 
 const machine = await bootMachine(undefined, [], { rv64 });

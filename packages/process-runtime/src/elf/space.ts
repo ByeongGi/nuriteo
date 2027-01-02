@@ -217,8 +217,13 @@ const PAGES_PUT = 27;
 const WATCHES = 28;
 /** Whether the process ever had memory for the records of `perf_event_open` (elf/perf.ts). */
 const RECORDS = 29;
+/** The `CODE_GENERATION` at which every translation was last wrong, and how many places of `TRANSLATORS` were ever taken. */
+const CODE_GONE = 30;
+const TRANSLATORS_USED = 31;
+/** The latest monotonic time a thread was told, in two words (elf/clock.ts). */
+const LATEST = 32;
 /** Who waits on the futexes of the process's own memory (elf/waiters.ts). */
-const WAITERS = 30;
+const WAITERS = 34;
 /** More threads than a process has, and room for some that wait on many futexes at once. */
 const WAITERS_SIZE = waitersSize(2048);
 const RANGES = WAITERS + WAITERS_SIZE;
@@ -237,8 +242,29 @@ const RESERVED = USED + RANGE_LIMIT * 2;
 const LOCKED = RESERVED + RANGE_LIMIT * 2;
 /** Kept out of core dumps (`MADV_DONTDUMP`). */
 const HIDDEN = LOCKED + RANGE_LIMIT * 2;
-/** One bit a page, after the ranges: the pages code was translated from. */
-const CODE = HIDDEN + RANGE_LIMIT * 2;
+/**
+ * The last changes of code, after the ranges, for every thread's translator to catch up with:
+ * for each the count it made `CODE_GENERATION`, and its first and last page. A translator that
+ * is further behind takes it that all code changed.
+ */
+const CHANGES = HIDDEN + RANGE_LIMIT * 2;
+const CHANGE_LIMIT = 256;
+const CHANGE_WORDS = 3;
+/**
+ * For each thread that translates, a count that is odd while it is in translated code. One
+ * thread more than there is room for translates nothing.
+ */
+const TRANSLATORS = CHANGES + CHANGE_LIMIT * CHANGE_WORDS;
+const TRANSLATOR_LIMIT = 1024;
+/** One bit a page: the pages code was translated from, ever. */
+const CODE = TRANSLATORS + TRANSLATOR_LIMIT;
+
+/** Pages of code that may have changed. With `gone` the translations are wrong whatever the code is now. */
+export type CodeChange = { readonly first: number; readonly last: number; readonly gone: boolean };
+/** The last page of a change that is of all code, and of one that leaves no translation right. */
+const ALL = 0x7fff_ffff;
+const GONE = -1;
+const EVERYTHING: CodeChange = { first: 0, last: ALL, gone: false };
 
 /** Thrown inside a locked method when the result would not fit the shared state. */
 class Fragmented extends Error {}
@@ -261,6 +287,7 @@ export class Space {
   #limit: number;
   readonly #state: Int32Array;
   readonly #words: Uint32Array;
+  readonly #latest: BigInt64Array;
   /** Who waits on the futexes of the process's own memory. */
   readonly waiters: Waiters;
   /** Where the bits of the code pages end. */
@@ -286,6 +313,7 @@ export class Space {
     const buffer = state ?? new SharedArrayBuffer(this.#codeEnd * 4);
     this.#state = new Int32Array(buffer);
     this.#words = new Uint32Array(buffer);
+    this.#latest = new BigInt64Array(buffer, LATEST * 4, 1);
     this.waiters = new Waiters(() => this.#state, WAITERS, WAITERS_SIZE);
   }
 
@@ -355,7 +383,7 @@ export class Space {
 
   /** The process holds pages of the shared memory from now on: code that can reach them is translated anew. */
   noteShares(): void {
-    if (Atomics.exchange(this.#words, SHARES, 1) === 0) this.invalidateCode();
+    if (Atomics.exchange(this.#words, SHARES, 1) === 0) this.dropCode();
   }
 
   /** Where the table of the files mapped is, or 0 when none is. */
@@ -397,28 +425,86 @@ export class Space {
     Atomics.store(this.#words, WATCHES, 1);
   }
 
-  /** Moves when translated code may no longer be what the memory holds. */
+  /** A thread is about to be told the monotonic time `now`: what it is told, which is no less than any other was. */
+  noteTime(now: bigint): bigint {
+    const latest = this.#latest;
+    let seen = Atomics.load(latest, 0);
+    while (seen < now) {
+      const was = Atomics.compareExchange(latest, 0, seen, now);
+      if (was === seen) return now;
+      seen = was;
+    }
+    return seen;
+  }
+
+  forgetTime(): void {
+    Atomics.store(this.#latest, 0, 0n);
+  }
+
+  /** Moves when translated code may no longer be what the memory holds: `codeChanges` says where. */
   get codeGeneration(): number {
     return Atomics.load(this.#state, CODE_GENERATION);
   }
 
-  /** Records that code in `[start, end)` was translated. */
+  /** What changed after the generation `since` and up to `now`. */
+  codeChanges(since: number, now: number): readonly CodeChange[] {
+    const state = this.#state;
+    if (now - since > CHANGE_LIMIT) return this.#everything(since);
+    const changes: CodeChange[] = [];
+    for (let count = since + 1; count <= now; count += 1) {
+      const at = CHANGES + (count % CHANGE_LIMIT) * CHANGE_WORDS;
+      // The thread that made it so many is about to write what it was.
+      while (Atomics.load(state, at) < count);
+      const [first, last] = [Atomics.load(state, at + 1), Atomics.load(state, at + 2)];
+      if (Atomics.load(state, at) !== count) return this.#everything(since);
+      changes.push({ first, last: last === GONE ? ALL : last, gone: last === GONE });
+    }
+    return changes;
+  }
+
+  /** For a translator too far behind to know: any code changed. */
+  #everything(since: number): readonly CodeChange[] {
+    return [{ ...EVERYTHING, gone: since < Atomics.load(this.#state, CODE_GONE) }];
+  }
+
+  #changed(first: number, last: number): void {
+    const state = this.#state;
+    const count = Atomics.add(state, CODE_GENERATION, 1) + 1;
+    const at = CHANGES + (count % CHANGE_LIMIT) * CHANGE_WORDS;
+    if (last === GONE) Atomics.store(state, CODE_GONE, count);
+    Atomics.store(state, at + 1, first);
+    Atomics.store(state, at + 2, last);
+    Atomics.store(state, at, count);
+  }
+
+  /** Records that code in `[start, end)` is about to be read to be translated: before, for a change that comes meanwhile to be noticed. */
   noteCode(start: number, end: number): void {
     for (let page = Math.floor(start / PAGE); page * PAGE < end; page += 1) {
       const word = CODE + (page >>> 5);
-      if (word < this.#codeEnd) Atomics.or(this.#state, word, 1 << (page & 31));
+      const bit = 1 << (page & 31);
+      if (word < this.#codeEnd && (Atomics.load(this.#state, word) & bit) === 0) Atomics.or(this.#state, word, bit);
     }
   }
 
-  /** Makes every translation stale: the program changed code. */
+  /** The program may have changed any of its code. */
   invalidateCode(): void {
-    this.#state.fill(0, CODE, this.#codeEnd);
-    Atomics.add(this.#state, CODE_GENERATION, 1);
+    this.#changed(0, ALL);
   }
 
-  /** Makes the translations stale if any was made from a page of `[start, end)`, which is about to change. */
-  changing(start: number, end: number): void {
-    if (start >= end) return;
+  /** Translations are no longer right, whether or not the code changed. */
+  dropCode(): void {
+    this.#changed(0, GONE);
+  }
+
+  /**
+   * Has the translators look whether what they made from the pages of `[start, end)` is right
+   * still, if any was made from one, and says whether one was. Called after the change: who looks sees it.
+   */
+  changing(start: number, end: number): boolean {
+    if (start >= end) return false;
+    // What the program wrote is there for who translates from now on, before looking who did:
+    // its stores are plain ones, which a load may go ahead of.
+    Atomics.add(this.#state, CODE_GENERATION, 0);
     const [first, last] = [Math.floor(start / PAGE), Math.ceil(end / PAGE) - 1];
     for (let word = first >>> 5; word <= last >>> 5 && CODE + word < this.#codeEnd; word += 1) {
       let bits = Atomics.load(this.#state, CODE + word);
@@ -427,9 +513,48 @@ export class Space {
       if (word === first >>> 5) bits &= -1 << (first & 31);
       if (word === last >>> 5) bits &= -1 >>> (31 - (last & 31));
       if (bits !== 0) {
-        this.invalidateCode();
-        return;
+        this.#changed(first, last);
+        return true;
       }
+    }
+    return false;
+  }
+
+  /** A place for the calling thread among those that translate, or undefined when all are taken. */
+  joinTranslators(): number | undefined {
+    for (let place = 0; place < TRANSLATOR_LIMIT; place += 1) {
+      // Even and not zero: taken, and outside translated code.
+      if (Atomics.compareExchange(this.#state, TRANSLATORS + place, 0, 2) !== 0) continue;
+      for (let used = Atomics.load(this.#state, TRANSLATORS_USED); used <= place;) {
+        const was = Atomics.compareExchange(this.#state, TRANSLATORS_USED, used, place + 1);
+        if (was === used) break;
+        used = was;
+      }
+      return place;
+    }
+    return undefined;
+  }
+
+  leaveTranslators(place: number): void {
+    Atomics.store(this.#state, TRANSLATORS + place, 0);
+  }
+
+  /** The thread at `place` enters translated code, or leaves it. What changed before is to be looked for after this. */
+  passTranslated(place: number): void {
+    Atomics.add(this.#state, TRANSLATORS + place, 1);
+  }
+
+  /**
+   * Waits until no thread is still in code translated before this call. A thread leaves it at
+   * the end of its slice at the latest, and sees every change there was before it goes on, as
+   * one of Linux does after `riscv_flush_icache` interrupted its processor.
+   */
+  outrunTranslated(): void {
+    const state = this.#state;
+    for (let place = TRANSLATORS; place < TRANSLATORS + Atomics.load(state, TRANSLATORS_USED); place += 1) {
+      const count = Atomics.load(state, place);
+      if ((count & 1) === 0) continue;
+      while (Atomics.wait(state, place, count, 0.05) === "timed-out");
     }
   }
 
@@ -635,12 +760,12 @@ export class Space {
   /**
    * The program may do what `prot` (`PROT_*`) says with the pages of `[addr, addr + length)`,
    * which are mapped and, for it to say anything, not only reserved. What was translated from
-   * them is stale when they are written, or no longer run.
+   * them is looked at again: it may be written from now on, run no longer, or run once more.
    */
   protect(addr: number, length: number, prot: number): void {
     const [first, end] = [pageDown(addr) / PAGE, pageUp(addr + length) / PAGE];
     this.exclusive(() => this.#memory.rights.protect(first, end, prot));
-    if ((prot & PROT.write) !== 0 || (prot & PROT.exec) === 0) this.changing(addr, addr + length);
+    this.changing(addr, addr + length);
   }
 
   /** Puts `mark` of `KIND` on the pages of `[addr, addr + length)`, or with `on` false takes it off. */

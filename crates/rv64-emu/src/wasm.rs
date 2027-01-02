@@ -243,3 +243,27 @@ pub unsafe extern "C" fn rv_compute(cpu: *mut Cpu, insn: u32) -> u32 {
     // SAFETY: the caller's contract.
     u32::from(unsafe { &mut *cpu }.compute(insn))
 }
+
+/// A number for the page of 4 KiB at `at`, for a translator to see that code is as it was.
+/// That it is another after a change is certain when the change is within one of its 64-bit words
+/// and else as good as certain: a program that set out to find two pages with one number would
+/// have its own old code run, and nothing of another's.
+///
+/// # Safety
+///
+/// `at` is a page of the memory the emulator was made with.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_digest(at: *const u64) -> u64 {
+    const ODD: u64 = 0x9e37_79b9_7f4a_7c15;
+    // Each step can be undone, so that no two values of a word lead to one number.
+    let mix = |sum: u64, value: u64| (sum ^ value).wrapping_mul(ODD).rotate_left(29);
+    let mut lanes = [1, 2, 3, 4];
+    for word in (0..4096 / 8).step_by(lanes.len()) {
+        for (index, lane) in lanes.iter_mut().enumerate() {
+            // SAFETY: inside the page. Another thread may write it meanwhile, which a volatile
+            // read stands.
+            *lane = mix(*lane, unsafe { at.add(word + index).read_volatile() });
+        }
+    }
+    lanes.into_iter().fold(0, mix)
+}

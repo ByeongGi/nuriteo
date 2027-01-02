@@ -65,6 +65,7 @@ type Exports = {
     hot: number
   ) => number;
   readonly rv_expand: (compressed: number) => number;
+  readonly rv_digest: (at: number) => bigint;
   readonly stack: WebAssembly.Global;
 };
 
@@ -96,13 +97,14 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
   const far = farImports(emulator.arena, ARENA_PAGES);
   const { exports } = new WebAssembly.Instance(module, { env: { memory }, far });
   const { rv_init: init, rv_cpu: cpu, rv_run: run, __stack_pointer: stack } = exports;
-  const { rv_run_watched: runWatched, rv_expand: expand } = exports;
+  const { rv_run_watched: runWatched, rv_expand: expand, rv_digest: digest } = exports;
   if (
     typeof init !== "function" ||
     typeof cpu !== "function" ||
     typeof run !== "function" ||
     typeof runWatched !== "function" ||
     typeof expand !== "function" ||
+    typeof digest !== "function" ||
     typeof exports["rv_far_can"] !== "function" ||
     typeof exports["rv_far_load"] !== "function" ||
     typeof exports["rv_far_store"] !== "function" ||
@@ -120,6 +122,7 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     rv_run: run as Exports["rv_run"],
     rv_run_watched: runWatched as Exports["rv_run_watched"],
     rv_expand: expand as Exports["rv_expand"],
+    rv_digest: digest as Exports["rv_digest"],
     stack
   };
 }
@@ -360,6 +363,11 @@ export class Machine {
    */
   runWatched(budget: number, cache: number, heat: number, slots: number, hot: number): number {
     return this.#exports.rv_run_watched(this.cpu, budget, this.base + cache, this.base + heat, slots, hot);
+  }
+
+  /** A number the page `page` has for what is in it, which another content does not have. */
+  digest(page: number): bigint {
+    return this.#exports.rv_digest(this.base + page * PAGE);
   }
 
   /** The 32-bit instruction the 16-bit `compressed` stands for, or 0 when it is not one. */

@@ -225,10 +225,31 @@ function floating(): number[] {
   return [i(csr, operand, change, target(), 0x73)];
 }
 
+/** The A extension on the data, seldom not aligned: an `amo`, or `lr` and `sc` with or without a write between them. */
+function atomics(): number[] {
+  const width = pick([2, 3]);
+  const at = offset(8) & ~7;
+  const place = i(at + (below(30) === 0 ? 1 + below(7) : pick([0, 0, 4 * (3 - width)])), DATA_REG, 0, SCRATCH_REG, 0x13);
+  const order = below(4);
+  const amo = (funct5: number, from: number): number => r((funct5 << 2) | order, from, SCRATCH_REG, width, target(), 0x2f);
+  if (below(2) === 0) return [place, amo(pick([0, 1, 4, 8, 12, 16, 20, 24, 28]), reg())];
+  const between = pick([
+    [],
+    [i(imm12(), reg(), 0, target(), 0x13)],
+    [s(at, reg(), DATA_REG, pick([0, 3]), 0x23)],
+    [amo(pick([0, 1]), reg())]
+  ]);
+  // The second finds nothing reserved, and the last is not where the reservation is.
+  const again = pick([[], [amo(3, reg())]]);
+  const elsewhere = below(6) === 0 ? [i(8, SCRATCH_REG, 0, SCRATCH_REG, 0x13)] : [];
+  return [place, amo(2, 0), ...between, ...elsewhere, amo(3, reg()), ...again];
+}
+
 /** One or more instructions; `room` is how many may follow them in the program. */
 function instructions(room: number): number[] {
   if (below(4) === 0) return floating();
   if (room >= 2 && below(5) === 0) return extended();
+  if (room >= 6 && below(12) === 0) return atomics();
   const kind = below(100);
   if (kind < 22) {
     const [f7, f3] = pick(OP);
@@ -478,7 +499,7 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
       words = program();
       words.forEach((word, index) => machine.view.setUint32(code + index * 4, word, true));
       // What `riscv_flush_icache` does for a program that wrote code.
-      space.invalidateCode();
+      space.dropCode();
     }
     kinds = again ? [pick(KINDS), pick(KINDS)] : [BOTH, BOTH];
     kinds.forEach((kind, index) => place.rights.protect(first + index, first + index + 1, kind));
@@ -757,4 +778,100 @@ compare("memory of their own, holding shared pages", SHARED_PROGRAMS, OWN, trans
   space.protect(code, PAGE, PROT.read | PROT.write);
   assert.deepEqual(run(true), [EXIT.fault, code, BigInt(code)]);
   console.log("code is run only where the program may run it");
+}
+
+// Of what was translated only what changed is lost, and code that changes all the time is not
+// translated again each time.
+{
+  const { plain: jit } = translators();
+  const { stats } = jit;
+  space.protect(code, 4 * PAGE, PROT.read | PROT.write | PROT.exec);
+  // Nothing that is an instruction after any of them.
+  machine.bytes.fill(0, code, code + 4 * PAGE);
+  space.dropCode();
+  // Three functions, two of them on one page: each gives its number.
+  const functions = [code, code + 256, code + PAGE] as const;
+  const write = (at: number, number: number): void => {
+    machine.view.setUint32(at, (number << 20) | 0x513, true); // li a0, number
+    machine.view.setUint32(at + 4, 0x73, true); // ecall
+    space.changing(at, at + 8);
+  };
+  const run = (at: number): number => {
+    machine.pc = at;
+    const exit = jit.run(1 << 16);
+    assert.equal(exit, EXIT.ecall);
+    return machine.uint(10);
+  };
+  const warm = (numbers: readonly number[], turns = 300): void => {
+    for (let turn = 0; turn < turns; turn += 1)
+      functions.forEach((at, index) => assert.equal(run(at), numbers[index], `turn ${turn} of function ${index}`));
+  };
+  const since = (work: () => void): { units: number; dropped: number; flushes: number } => {
+    const { units, dropped, flushes } = stats;
+    work();
+    return { units: stats.units - units, dropped: stats.dropped - dropped, flushes: stats.flushes - flushes };
+  };
+  functions.forEach((at, index) => write(at, index + 1));
+  assert.equal(since(() => warm([1, 2, 3])).units, 3);
+
+  const change = since(() => {
+    write(functions[1], 20);
+    warm([1, 20, 3]);
+  });
+  assert.deepEqual(change, { units: 1, dropped: 1, flushes: 0 }, "only what changed is translated again");
+
+  const same = since(() => {
+    write(functions[0], 1);
+    write(code + 512, 9);
+    space.invalidateCode();
+    warm([1, 20, 3]);
+    machine.view.setUint32(code + 1024, 1, true);
+    for (let count = 0; count < 1000; count += 1) space.invalidateCode();
+    warm([1, 20, 3]);
+  });
+  assert.deepEqual(same, { units: 0, dropped: 0, flushes: 0 }, "code that is as it was stays translated");
+
+  // Written and run by turns, as programs do that never have both at once.
+  const turned = since(() => {
+    for (let turn = 0; turn < 5; turn += 1) {
+      space.protect(code, PAGE, PROT.read | PROT.write);
+      machine.pc = code;
+      assert.equal(jit.run(1 << 16), EXIT.fault, "a page that is being written is not run");
+      assert.equal(run(functions[2]), 3);
+      write(code + 1024 + turn * 8, turn);
+      space.protect(code, PAGE, PROT.read | PROT.exec);
+      warm([1, 20, 3]);
+    }
+  });
+  assert.deepEqual(turned, { units: 0, dropped: 0, flushes: 0 }, "what was translated is there again");
+  space.protect(code, PAGE, PROT.read | PROT.write);
+  assert.equal(run(functions[2]), 3);
+  write(functions[0], 10);
+  space.protect(code, PAGE, PROT.read | PROT.exec);
+  warm([10, 20, 3]);
+
+  // More changes than are remembered one by one, the one that matters first.
+  space.protect(code, PAGE, PROT.read | PROT.write | PROT.exec);
+  write(functions[1], 21);
+  for (let count = 0; count < 1000; count += 1) space.changing(functions[2], functions[2] + 4);
+  warm([10, 21, 3]);
+
+  // fence.i is for this hart alone: nobody is told of the write.
+  machine.view.setUint32(functions[2], (30 << 20) | 0x513, true);
+  machine.view.setUint32(code + 2048, 0x0000_100f, true);
+  machine.view.setUint32(code + 2052, 0x73, true);
+  run(code + 2048);
+  warm([10, 21, 30]);
+
+  const patched = since(() => {
+    for (let count = 0; count < 400; count += 1) {
+      write(functions[2], count);
+      for (let turn = 0; turn < 300; turn += 1) assert.equal(run(functions[2]), count);
+    }
+  });
+  assert.ok(patched.units < 40, `code changed 400 times was translated ${patched.units} times`);
+  const settled = since(() => warm([10, 21, 399], 256 * 66));
+  // There was one before the changes, and is one again.
+  assert.equal(settled.units, patched.dropped - patched.units, "code that changes no more is translated in the end");
+  console.log(`of translations only what changed is lost (400 changes of one place: ${patched.units} translations)`);
 }
