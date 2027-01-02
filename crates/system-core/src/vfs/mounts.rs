@@ -440,8 +440,8 @@ impl Vfs {
     }
 
     /// Notes that `id` was read, as the flags of its mount have it: never, each time, or when
-    /// it was not since it changed, or for a day. Only a filesystem in memory keeps it: on the
-    /// one of the host a read would be a change to store.
+    /// it was not since it changed, or for a day. Only a filesystem in memory or in an image
+    /// keeps it: on the one of the host a read would be a change to store.
     pub(crate) fn accessed(&mut self, id: InodeId, now: Timespec) {
         const DAY: i64 = 24 * 60 * 60;
         let mount = self.mount_ref(id.mount);
@@ -456,7 +456,7 @@ impl Vfs {
             }
             return;
         }
-        if mount.fs != Fs::Memfs(Backing::Memory)
+        if !matches!(mount.fs, Fs::Memfs(Backing::Memory) | Fs::Ext(_))
             || mount.flags & statfs::ST_NOATIME != 0
             || self.read_only(Vnode::Inode(id))
         {
@@ -1245,6 +1245,8 @@ impl Vfs {
             return;
         }
         if self.mount_ref(owner).store.is_some() {
+            // No one is left to be told that the file of its device could not be written.
+            let _ = self.end_image(owner);
             let empty = MemStore::with_root(0o755, stored_time(self.boot));
             let mount = self.mount_mut(owner);
             (mount.store, mount.image) = (Some(Store(Box::new(empty))), None);

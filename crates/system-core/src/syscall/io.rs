@@ -240,8 +240,10 @@ impl Cx<'_> {
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
             FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),
-            // A loop device shows its file and writes nothing to it.
-            FileKind::Device(_, Device::Loop(_)) => return Err(Errno::EPERM),
+            FileKind::Device(_, Device::Loop(number)) => {
+                let written = self.loop_write(number, offset, buf)?;
+                return Ok((offset + written as u64, written));
+            }
             FileKind::Device(_, Device::LoopControl | Device::Userfaultfd) => {
                 return Err(Errno::EINVAL);
             }
@@ -503,7 +505,7 @@ impl Cx<'_> {
                 return self.vfs.loop_free().map(i64::from).ok_or(Errno::ENOSPC);
             }
             IoctlRequest::LoopSetFd(backing) if let Some(number) = Self::loop_of(&file) => {
-                self.loop_set_fd(number, backing)?;
+                self.loop_set_fd(&file, number, backing)?;
             }
             IoctlRequest::LoopClrFd if let Some(number) = Self::loop_of(&file) => {
                 self.vfs.loop_detach(number)?;
@@ -515,7 +517,7 @@ impl Cx<'_> {
                 self.loop_status(number, out)?;
             }
             IoctlRequest::LoopConfigure(config) if let Some(number) = Self::loop_of(&file) => {
-                self.loop_configure(number, config)?;
+                self.loop_configure(&file, number, config)?;
             }
             IoctlRequest::Blkgetsize64(out) if let Some(number) = Self::loop_of(&file) => {
                 out.copy_from_slice(&self.loop_size(number).to_le_bytes());
@@ -524,11 +526,57 @@ impl Cx<'_> {
             IoctlRequest::Blkgetsize(out) if let Some(number) = Self::loop_of(&file) => {
                 out.copy_from_slice(&(self.loop_size(number) / 512).to_le_bytes());
             }
-            IoctlRequest::Blksszget(out) if Self::loop_of(&file).is_some() => {
-                out.copy_from_slice(&512_i32.to_le_bytes());
+            // What is read or written at once: a sector, whichever way it is asked.
+            IoctlRequest::Blksszget(out)
+            | IoctlRequest::Blkpbszget(out)
+            | IoctlRequest::Blkiomin(out)
+                if let Some(number) = Self::loop_of(&file) =>
+            {
+                out.copy_from_slice(&self.loop_sector(number).to_le_bytes()[..4]);
             }
-            IoctlRequest::Blkroget(out) if Self::loop_of(&file).is_some() => {
-                out.copy_from_slice(&1_i32.to_le_bytes());
+            IoctlRequest::Blkbszget(out) if Self::loop_of(&file).is_some() => {
+                out.copy_from_slice(&4096_i32.to_le_bytes());
+            }
+            // The size of what is held in memory, of which there is none here.
+            IoctlRequest::Blkbszset(size) if Self::loop_of(&file).is_some() => {
+                let size = int(size).cast_unsigned();
+                if !size.is_power_of_two() || !(512..=4096).contains(&size) {
+                    return Err(Errno::EINVAL);
+                }
+            }
+            IoctlRequest::Blkioopt(out)
+            | IoctlRequest::Blkalignoff(out)
+            | IoctlRequest::Blkdiscardzeroes(out)
+                if Self::loop_of(&file).is_some() =>
+            {
+                out.fill(0);
+            }
+            IoctlRequest::Blkrotational(out) if Self::loop_of(&file).is_some() => out.fill(0),
+            IoctlRequest::Blkroget(out) if let Some(number) = Self::loop_of(&file) => {
+                let sealed = !self.vfs.loop_is_written(number);
+                out.copy_from_slice(&i32::from(sealed).to_le_bytes());
+            }
+            IoctlRequest::Blkroset(on) if let Some(number) = Self::loop_of(&file) => {
+                self.loop_set_read_only(number, int(on) != 0)?;
+            }
+            // Nothing that was written is held back from the file, but what a filesystem has.
+            IoctlRequest::Blkflsbuf if Self::loop_of(&file).is_some() => self.vfs.commit()?,
+            IoctlRequest::Blkdiscard(range) | IoctlRequest::Blkzeroout(range)
+                if let Some(number) = Self::loop_of(&file) =>
+            {
+                self.loop_discard(&file, number, range)?;
+            }
+            // The size is that of the file whenever it is asked for.
+            IoctlRequest::LoopSetCapacity if let Some(number) = Self::loop_of(&file) => {
+                self.vfs.loop_device(number).ok_or(Errno::ENXIO)?;
+            }
+            // There is no cache to go around.
+            IoctlRequest::LoopSetDirectIo(_) if let Some(number) = Self::loop_of(&file) => {
+                self.vfs.loop_device(number).ok_or(Errno::ENXIO)?;
+                return Err(Errno::EINVAL);
+            }
+            IoctlRequest::LoopSetBlockSize(size) if let Some(number) = Self::loop_of(&file) => {
+                self.loop_set_sector(number, size)?;
             }
             IoctlRequest::FsIocGetflags(out) => {
                 let flags = self.inode_flags(file.kind.vnode())?;
@@ -614,6 +662,21 @@ impl Cx<'_> {
             | IoctlRequest::LoopGetStatus64(_)
             | IoctlRequest::LoopConfigure(_)
             | IoctlRequest::LoopCtlGetFree
+            | IoctlRequest::LoopSetCapacity
+            | IoctlRequest::LoopSetDirectIo(_)
+            | IoctlRequest::LoopSetBlockSize(_)
+            | IoctlRequest::Blkroset(_)
+            | IoctlRequest::Blkflsbuf
+            | IoctlRequest::Blkdiscard(_)
+            | IoctlRequest::Blkiomin(_)
+            | IoctlRequest::Blkioopt(_)
+            | IoctlRequest::Blkalignoff(_)
+            | IoctlRequest::Blkpbszget(_)
+            | IoctlRequest::Blkdiscardzeroes(_)
+            | IoctlRequest::Blkrotational(_)
+            | IoctlRequest::Blkzeroout(_)
+            | IoctlRequest::Blkbszget(_)
+            | IoctlRequest::Blkbszset(_)
             | IoctlRequest::Blkroget(_)
             | IoctlRequest::NsGetUserns
             | IoctlRequest::NsGetParent
@@ -739,6 +802,10 @@ impl Cx<'_> {
         let node = match file.kind {
             FileKind::Regular(id) => Vnode::Inode(id),
             FileKind::Directory(node @ Vnode::Inode(_)) => node,
+            FileKind::Device(_, Device::Loop(_)) => {
+                self.vfs.commit()?;
+                return Ok(0);
+            }
             FileKind::Directory(Vnode::Proc(..) | Vnode::Anon(_))
             | FileKind::Device(..)
             | FileKind::Proc(..)
@@ -778,7 +845,9 @@ impl Cx<'_> {
                 _ => Ok(0),
             };
         }
-        if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {
+        // What is on a loop device is in a file, which is to last too.
+        let on_device = self.vfs.loop_under(mount).is_some();
+        if on_device || self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {
             self.vfs.commit()?;
         }
         Ok(0)

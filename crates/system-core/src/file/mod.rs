@@ -467,6 +467,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         FileKind::UserFault(file) => closed = Closed::UserFault(Rc::clone(file)),
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         FileKind::Perf(event) => closed = Closed::Perf(Rc::clone(event)),
+        FileKind::Device(_, Device::Loop(number)) => vfs.loop_closed(*number),
         FileKind::Fuse(_, device) => device.conn().borrow_mut().device_closed(),
         // What it still runs is given up, once the call that closed it returned.
         FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),

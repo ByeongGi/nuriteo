@@ -1132,7 +1132,7 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }
 
 /** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_PERIOD", arg: Uint8Array] | ["PERF_EVENT_IOC_SET_OUTPUT", value: number] | ["PERF_EVENT_IOC_PAUSE_OUTPUT", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"] | ["NS_GET_MNTNS_ID"] | ["USERFAULTFD_IOC_NEW", value: number] | ["FUSE_DEV_IOC_CLONE", arg: Uint8Array];
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_PERIOD", arg: Uint8Array] | ["PERF_EVENT_IOC_SET_OUTPUT", value: number] | ["PERF_EVENT_IOC_PAUSE_OUTPUT", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["LOOP_SET_CAPACITY"] | ["LOOP_SET_DIRECT_IO", value: number] | ["LOOP_SET_BLOCK_SIZE", value: number] | ["BLKROSET", arg: Uint8Array] | ["BLKFLSBUF"] | ["BLKDISCARD", arg: Uint8Array] | ["BLKIOMIN"] | ["BLKIOOPT"] | ["BLKALIGNOFF"] | ["BLKPBSZGET"] | ["BLKDISCARDZEROES"] | ["BLKROTATIONAL"] | ["BLKZEROOUT", arg: Uint8Array] | ["BLKBSZGET"] | ["BLKBSZSET", arg: Uint8Array] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"] | ["NS_GET_MNTNS_ID"] | ["USERFAULTFD_IOC_NEW", value: number] | ["FUSE_DEV_IOC_CLONE", arg: Uint8Array];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -1177,6 +1177,21 @@ const IOCTL = {
   BLKGETSIZE: { request: 0x1260, dir: "out", size: 8 },
   BLKSSZGET: { request: 0x1268, dir: "out", size: 4 },
   BLKGETSIZE64: { request: 0x80081272, dir: "out", size: 8 },
+  LOOP_SET_CAPACITY: { request: 0x4c07, dir: "none", size: 0 },
+  LOOP_SET_DIRECT_IO: { request: 0x4c08, dir: "value", size: 0 },
+  LOOP_SET_BLOCK_SIZE: { request: 0x4c09, dir: "value", size: 0 },
+  BLKROSET: { request: 0x125d, dir: "in", size: 4 },
+  BLKFLSBUF: { request: 0x1261, dir: "none", size: 0 },
+  BLKDISCARD: { request: 0x1277, dir: "in", size: 16 },
+  BLKIOMIN: { request: 0x1278, dir: "out", size: 4 },
+  BLKIOOPT: { request: 0x1279, dir: "out", size: 4 },
+  BLKALIGNOFF: { request: 0x127a, dir: "out", size: 4 },
+  BLKPBSZGET: { request: 0x127b, dir: "out", size: 4 },
+  BLKDISCARDZEROES: { request: 0x127c, dir: "out", size: 4 },
+  BLKROTATIONAL: { request: 0x127e, dir: "out", size: 2 },
+  BLKZEROOUT: { request: 0x127f, dir: "in", size: 16 },
+  BLKBSZGET: { request: 0x80081270, dir: "out", size: 4 },
+  BLKBSZSET: { request: 0x40081271, dir: "in", size: 4 },
   FS_IOC_GETFLAGS: { request: 0x80086601, dir: "out", size: 4 },
   FS_IOC_SETFLAGS: { request: 0x40086602, dir: "in", size: 4 },
   FS_IOC_FSGETXATTR: { request: 0x801c581f, dir: "out", size: 28 },

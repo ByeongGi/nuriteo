@@ -1049,6 +1049,10 @@ impl Cx<'_> {
     fn install(&mut self, kind: FileKind, flags: OpenFlags, cloexec: Cloexec) -> SysResult {
         self.vfs.fuse.settled()?;
         let node = kind.vnode();
+        let on_loop = match kind {
+            FileKind::Device(_, crate::file::Device::Loop(number)) => Some(number),
+            _ => None,
+        };
         // Root goes past the limit, so that it can still raise it.
         if self.vfs.open_files() >= self.setting(Setting::FileMax)
             && !self.cred().can(crate::task::caps::cap::SYS_ADMIN)
@@ -1080,6 +1084,9 @@ impl Cx<'_> {
             .fds
             .insert_lowest(FdEntry { file, cloexec }, 0, limit)?;
         self.vfs.acquire(node);
+        if let Some(number) = on_loop {
+            self.vfs.loop_opened(number);
+        }
         Ok(i64::from(fd.as_u32()))
     }
 

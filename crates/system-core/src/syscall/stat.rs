@@ -165,6 +165,22 @@ impl Cx<'_> {
                 (base.f_blocks, used, base.f_files, files)
             }
             Fs::Fuse { .. } => return self.statfs_served(id, f_type, fsid, sealed),
+            Fs::Ext(_) if let Some(space) = self.vfs.space(id) => {
+                let size = i64::try_from(space.block).expect("at most 64 KiB");
+                return Statfs {
+                    f_type,
+                    f_bsize: size,
+                    f_blocks: space.blocks,
+                    f_bfree: space.free,
+                    f_bavail: space.available,
+                    f_files: space.inodes,
+                    f_ffree: space.free_inodes,
+                    f_fsid: fsid,
+                    f_namelen: 255,
+                    f_frsize: size,
+                    f_flags: mount.flags | sealed | ST_VALID,
+                };
+            }
             // An image is full: what it holds is all it will hold.
             Fs::Ext(_) | Fs::Squashfs => {
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);

@@ -459,7 +459,15 @@ impl Cx<'_> {
                 None => FileKind::Device(id, Device::for_number(attr.rdev)?),
             },
             (FileType::BlockDev, Vnode::Inode(id)) => {
-                FileKind::Device(id, Device::for_block(attr.rdev)?)
+                let device = Device::for_block(attr.rdev)?;
+                // To have the device alone, which a mounted filesystem has already.
+                let Device::Loop(number) = device else {
+                    return Err(Errno::ENXIO);
+                };
+                if flags.has(open::O_EXCL) && self.vfs.image_on(number).is_some() {
+                    return Err(Errno::EBUSY);
+                }
+                FileKind::Device(id, device)
             }
             (FileType::Fifo, Vnode::Inode(id)) => self.open_fifo(id, flags)?,
             (FileType::Fifo, Vnode::Anon(AnonNode::Pipe(ino))) => {

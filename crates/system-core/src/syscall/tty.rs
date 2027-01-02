@@ -418,6 +418,21 @@ impl Cx<'_> {
             | IoctlRequest::LoopGetStatus64(_)
             | IoctlRequest::LoopConfigure(_)
             | IoctlRequest::LoopCtlGetFree
+            | IoctlRequest::LoopSetCapacity
+            | IoctlRequest::LoopSetDirectIo(_)
+            | IoctlRequest::LoopSetBlockSize(_)
+            | IoctlRequest::Blkroset(_)
+            | IoctlRequest::Blkflsbuf
+            | IoctlRequest::Blkdiscard(_)
+            | IoctlRequest::Blkiomin(_)
+            | IoctlRequest::Blkioopt(_)
+            | IoctlRequest::Blkalignoff(_)
+            | IoctlRequest::Blkpbszget(_)
+            | IoctlRequest::Blkdiscardzeroes(_)
+            | IoctlRequest::Blkrotational(_)
+            | IoctlRequest::Blkzeroout(_)
+            | IoctlRequest::Blkbszget(_)
+            | IoctlRequest::Blkbszset(_)
             | IoctlRequest::Blkroget(_)
             | IoctlRequest::NsGetUserns
             | IoctlRequest::NsGetParent

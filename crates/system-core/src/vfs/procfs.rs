@@ -5,6 +5,8 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use super::cgroupfs::CgFile;
+use super::loopdev::LOOPS;
+use super::sysblock::{BlockFile, disk_name, disk_named, disk_number, disk_numbered};
 use super::{
     Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, Mount, MountId, PTS_MAJOR, Vnode,
     Walker,
@@ -39,6 +41,10 @@ pub(crate) enum ProcNode {
     /// The directory of a network interface of the reader's namespace under
     /// `/sys/class/net`, by its index, for 0; and the files in it from 1.
     Interface(u32, u8),
+    /// The directory of a loop device under `/sys/block`, and what is in it.
+    Block(u32, BlockFile),
+    /// The link to it in `/sys/dev/block`, by its number.
+    BlockLink(u32),
     /// The directory of the POSIX message queues of an IPC namespace, as `mount -t mqueue`
     /// shows it, which is no part of `/proc`.
     Queues(u64),
@@ -394,6 +400,7 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
     ("/proc/sysvipc/shm", Some(FixedFile::SysvIpc(SysvIpc::Shm))),
     (SYS, None),
+    (BLOCK_AT, None),
     ("/sys/bus", None),
     ("/sys/bus/event_source", None),
     ("/sys/bus/event_source/devices", None),
@@ -409,6 +416,8 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ),
     ("/sys/class", None),
     (NET_AT, None),
+    ("/sys/dev", None),
+    (BLOCK_LINKS_AT, None),
     ("/sys/devices", None),
     ("/sys/devices/system", None),
     ("/sys/devices/system/cpu", None),
@@ -441,6 +450,10 @@ const INTERFACE_FILES: [&str; 11] = [
     "type",
     "uevent",
 ];
+
+/// The directory of the block devices, and that of the links to them by number.
+const BLOCK_AT: &str = "/sys/block";
+const BLOCK_LINKS_AT: &str = "/sys/dev/block";
 
 const PROC: &str = "/proc";
 const SYS: &str = "/sys";
@@ -836,6 +849,11 @@ impl ProcNode {
             Self::Cgroup(group, _) => Self::Cgroup(group, CgFile::Dir),
             Self::Interface(_, 0) => Self::Fixed(Fixed::at(NET_AT).expect("it is listed")),
             Self::Interface(index, _) => Self::Interface(index, 0),
+            Self::Block(_, BlockFile::DIR) => {
+                Self::Fixed(Fixed::at(BLOCK_AT).expect("it is listed"))
+            }
+            Self::Block(number, file) => Self::Block(number, file.parent()),
+            Self::BlockLink(_) => Self::Fixed(Fixed::at(BLOCK_LINKS_AT).expect("it is listed")),
             Self::Queues(ns) | Self::Queue(ns, _) => Self::Queues(ns),
         }
     }
@@ -937,6 +955,9 @@ impl ProcNode {
             // The name of its directory is known to its namespace; see [`Walker::proc_name`].
             // A queue's name is known to the table of them; see [`Walker::proc_name`].
             Self::Interface(_, 0) | Self::Queues(_) | Self::Queue(..) => Vec::new(),
+            Self::Block(number, BlockFile::DIR) => disk_name(number).into_bytes(),
+            Self::Block(_, file) => file.name().as_bytes().to_vec(),
+            Self::BlockLink(number) => disk_number(number).into_bytes(),
             Self::Interface(_, file) => INTERFACE_FILES[usize::from(file) - 1].as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd) | PidNode::FdInfo(fd)) => fd.to_string().into_bytes(),
@@ -974,9 +995,11 @@ impl ProcNode {
             Self::Cgroup(_, file) => file.kind(),
             Self::Interface(_, 0) | Self::Queues(_) => FileType::Directory,
             Self::Interface(..) | Self::Queue(..) => FileType::Regular,
+            Self::Block(_, file) => file.kind(),
             Self::SelfLink
             | Self::ThreadSelfLink
             | Self::MountsLink
+            | Self::BlockLink(_)
             | Self::Pid(
                 _,
                 PidNode::Cwd
@@ -1036,6 +1059,8 @@ impl ProcNode {
             Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
             Self::Queues(_) => 0x1800_0000,
             Self::Queue(_, id) => 0x1800_0001 + id,
+            Self::Block(number, file) => 0x1900_0000 + (u64::from(number) << 8) + file.ordinal(),
+            Self::BlockLink(number) => 0x1a00_0000 + u64::from(number),
             Self::Interface(index, file) => 0x1000_0000 + (u64::from(index) << 8) + u64::from(file),
             Self::Cgroup(group, file) => 0x2000_0000 + (u64::from(group) << 8) + file.ordinal(),
             Self::Pid(pid, node) => {
@@ -1269,6 +1294,8 @@ impl Walker<'_> {
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
             | ProcNode::Interface(..)
+            | ProcNode::Block(..)
+            | ProcNode::BlockLink(_)
             | ProcNode::Queues(_) => Cred::ROOT,
         };
         let kind = node.kind();
@@ -1286,6 +1313,9 @@ impl Walker<'_> {
             ProcNode::Queues(_) => 0o1777,
             ProcNode::Queue(_, id) => self.queue(id).map_or(0, |(_, queue)| queue.borrow().mode),
             ProcNode::Interface(..) => 0o444,
+            ProcNode::Block(..) if node.kind() == FileType::Directory => 0o755,
+            ProcNode::Block(..) => 0o444,
+            ProcNode::BlockLink(_) => 0o777,
             ProcNode::Pid(
                 _,
                 PidNode::UidMap
@@ -1464,6 +1494,12 @@ impl Walker<'_> {
                         .find(|interface| interface.name.as_bytes() == name)?;
                     return Some(ProcNode::Interface(found.index, 0));
                 }
+                if fixed.path() == BLOCK_AT {
+                    return disk_named(name).map(|number| ProcNode::Block(number, BlockFile::DIR));
+                }
+                if fixed.path() == BLOCK_LINKS_AT {
+                    return disk_numbered(name).map(ProcNode::BlockLink);
+                }
                 Fixed::child(fixed.path(), name).map(ProcNode::Fixed)
             }
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_entry(group, name),
@@ -1474,6 +1510,12 @@ impl Walker<'_> {
                     .find(|(_, known)| known.as_bytes() == name)?;
                 Some(ProcNode::Interface(index, file))
             }
+            ProcNode::Block(number, dir) => self
+                .block_list(number, dir)
+                .into_iter()
+                .find(|entry| entry.name().as_bytes() == name)
+                .map(|entry| ProcNode::Block(number, entry)),
+            ProcNode::BlockLink(_) => None,
             ProcNode::Queues(ns) => {
                 let named = (ns, name.to_vec());
                 let queue = self.vfs.mqueues.get(&named)?;
@@ -1576,8 +1618,14 @@ impl Walker<'_> {
                         ..entry(ProcNode::Interface(interface.index, 0))
                     })
                     .collect();
+                let disk = |number| match fixed.path() {
+                    BLOCK_AT => Some(ProcNode::Block(number, BlockFile::DIR)),
+                    BLOCK_LINKS_AT => Some(ProcNode::BlockLink(number)),
+                    _ => None,
+                };
                 Fixed::children(fixed.path())
                     .map(ProcNode::Fixed)
+                    .chain((0..LOOPS).filter_map(disk))
                     .map(entry)
                     .chain(interfaces)
                     .collect()
@@ -1587,6 +1635,12 @@ impl Walker<'_> {
                 .zip(INTERFACE_FILES)
                 .map(|(file, _)| entry(ProcNode::Interface(index, file)))
                 .collect(),
+            ProcNode::Block(number, dir) => self
+                .block_list(number, dir)
+                .into_iter()
+                .map(|file| entry(ProcNode::Block(number, file)))
+                .collect(),
+            ProcNode::BlockLink(_) => Vec::new(),
             ProcNode::Queues(ns) => {
                 let queues = self.vfs.mqueues.iter().filter(|((of, _), _)| *of == ns);
                 queues
@@ -1629,11 +1683,16 @@ impl Walker<'_> {
                     })
                 }
                 ProcNode::MountsLink => Some(Ok(Link::Path(b"self/mounts".to_vec()))),
+                ProcNode::BlockLink(number) => {
+                    let to = format!("../../block/{}", disk_name(number));
+                    Some(Ok(Link::Path(to.into_bytes())))
+                }
                 ProcNode::Root
                 | ProcNode::Info(_)
                 | ProcNode::Pid(_, _)
                 | ProcNode::Fixed(_)
                 | ProcNode::Interface(..)
+                | ProcNode::Block(..)
                 | ProcNode::Queues(_)
                 | ProcNode::Queue(..)
                 | ProcNode::Cgroup(..) => None,
@@ -1889,6 +1948,8 @@ impl Walker<'_> {
                     .and_then(|(found, name)| found.attribute(name))
                     .map_or_else(Vec::new, |text| (text + "\n").into_bytes())
             }
+            ProcNode::Block(number, file) => self.block_content(number, file),
+            ProcNode::BlockLink(_) => Vec::new(),
             ProcNode::Queue(_, id) => self
                 .queue(id)
                 .map_or_else(Vec::new, |(_, queue)| queue.borrow().status(&self.reader())),

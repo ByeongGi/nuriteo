@@ -12,8 +12,10 @@ use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
 use crate::task::cgroup::ROOT;
 use crate::task::userns::UserNsRef;
+use crate::vfs::image::image_errno;
 use crate::vfs::{
-    Backing, CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vfs, Vnode,
+    Backing, CgFile, FileType, Follow, Fs, InodeId, MountId, ProcNode, ProcView, Propagation, Vfs,
+    Vnode,
 };
 use system_storage::Limits;
 
@@ -402,10 +404,18 @@ impl Cx<'_> {
         if entry.foreign {
             return Err(Errno::EPERM);
         }
-        // An image is read and not written, whatever is asked.
-        let unwritten = entry.fs.is_image() || self.vfs.is_lower_only(id);
+        // A squashfs is read and not written, whatever is asked.
+        let unwritten = entry.fs == Fs::Squashfs || self.vfs.is_lower_only(id);
         if unwritten && !asked.read_only {
             return Err(Errno::EROFS);
+        }
+        let image = matches!(entry.fs, Fs::Ext(_)).then(|| self.vfs.owner(id));
+        let device = self.vfs.loop_under(id);
+        if image.is_some()
+            && !asked.read_only
+            && !device.is_some_and(|number| self.vfs.loop_is_written(number))
+        {
+            return Err(Errno::EACCES);
         }
         let sealed = self.vfs.is_sealed(id);
         if asked.read_only && !sealed && self.written_to(id, true) {
@@ -423,6 +433,14 @@ impl Cx<'_> {
             }
         } else {
             self.check_options(asked)?;
+        }
+        if let Some(image) = image {
+            if asked.read_only {
+                self.vfs.end_image(image)?;
+            } else {
+                let now = self.now();
+                self.vfs.begin_image(image, now)?;
+            }
         }
         self.vfs.seal(id, asked.read_only);
         Ok(())
@@ -584,15 +602,11 @@ impl Cx<'_> {
         Ok(())
     }
 
-    /// A mount of the filesystem `name`, squashfs or one of ext, in the file `asked` names, read-only.
+    /// A mount of the filesystem `name`, squashfs or one of ext, in the file `asked` names.
     /// Linux mounts a block device, and a file through a loop device; here the file itself may
-    /// be named too. Its bytes are read once: what is written to the file later does not show.
+    /// be named too, which is then only read. The bytes are read once: what is written to the
+    /// file later does not show.
     fn image(&mut self, asked: &Asked, name: &'static str) -> Result<MountId, Errno> {
-        // Mounted to be written, it is refused as a write-protected device is; `mount` then
-        // asks again for it read-only.
-        if !asked.read_only {
-            return Err(Errno::EACCES);
-        }
         let source = asked.source.as_deref().ok_or(Errno::EFAULT)?;
         let source = self.resolve_at(DirFd::Cwd, source, Follow::Yes)?;
         let attr = self.walker().attr(source);
@@ -608,6 +622,16 @@ impl Cx<'_> {
             }
             _ => return Err(Errno::ENOTBLK),
         };
+        if let Some(there) = device.and_then(|number| self.vfs.image_on(number)) {
+            return self.image_again(there, asked, name);
+        }
+        // Mounted to be written, what is not is refused as a write-protected device is;
+        // `mount` then asks again for it read-only.
+        let is_ext = name != "squashfs";
+        let may_write = device.is_some_and(|number| self.vfs.loop_is_written(number));
+        if !asked.read_only && !(is_ext && may_write) {
+            return Err(Errno::EACCES);
+        }
         // The image is held whole, its holes too.
         if size > MOST_IMAGE {
             return Err(Errno::EFBIG);
@@ -619,23 +643,55 @@ impl Cx<'_> {
         bytes.resize(length, 0);
         let read = self.vfs.read(file, start, &mut bytes)?;
         bytes.truncate(read);
-        let refused = |err| match err {
-            system_storage::Error::Corrupt(_) => Errno::EUCLEAN,
-            _ => Errno::EINVAL,
-        };
-        let made = if name == "squashfs" {
-            let image = system_storage::squash::SquashImage::open(bytes).map_err(refused)?;
-            self.vfs.stored_fs(Fs::Squashfs, Box::new(image))
-        } else {
-            let image = system_storage::ext::ExtImage::open(bytes).map_err(refused)?;
+        let made = if is_ext {
+            use system_storage::ext::ExtImage;
+            let unreplayed = [&b"noload"[..], b"norecovery"];
+            let passes_over = asked
+                .options
+                .iter()
+                .any(|(name, _)| unreplayed.contains(&&name[..]));
+            let image = if passes_over && asked.read_only {
+                ExtImage::open_unreplayed(bytes)
+            } else {
+                ExtImage::open(bytes)
+            };
+            let image = image.map_err(image_errno)?;
             if !image.is_of_type(name) {
                 return Err(Errno::EINVAL);
             }
             self.vfs.stored_fs(Fs::Ext(name), Box::new(image))
+        } else {
+            let image = system_storage::squash::SquashImage::open(bytes).map_err(image_errno)?;
+            self.vfs.stored_fs(Fs::Squashfs, Box::new(image))
         };
         self.vfs.hold_image(made, held);
         self.vfs.set_loop(made, device);
+        if !asked.read_only {
+            let now = self.now();
+            self.vfs.begin_image(made, now)?;
+            self.vfs.write_images()?;
+        }
         Ok(made)
+    }
+
+    /// Another mount of the filesystem of the mount `there`, which is that of a device that is
+    /// mounted already: there is one of it, and it is read-only for all or for none.
+    fn image_again(
+        &mut self,
+        there: MountId,
+        asked: &Asked,
+        name: &'static str,
+    ) -> Result<MountId, Errno> {
+        if self.vfs.mount_entry(there).fs.name() != name
+            || self.vfs.is_sealed(there) != asked.read_only
+        {
+            return Err(Errno::EBUSY);
+        }
+        let root = Vnode::Inode(InodeId {
+            mount: there,
+            ino: system_storage::Ino::ROOT,
+        });
+        Ok(self.vfs.again(root))
     }
 
     /// `MS_BIND`: the directory or file `source` is mounted on `target` too, with `below` and
