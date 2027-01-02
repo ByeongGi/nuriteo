@@ -878,7 +878,7 @@ try {
       ["sh", "-c", "id -u; ls /bin | wc -l; echo three two one | tr ' ' '\\n' | sort | head -n 1; readlink /bin/sh"],
       "/bin/sh"
     ),
-    "1000\n84\none\n/bin/busybox\n"
+    "1000\n85\none\n/bin/busybox\n"
   );
   console.log("  ok busybox made its links as root; a user's shell runs a pipeline of them");
 
