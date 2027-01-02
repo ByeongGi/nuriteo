@@ -243,6 +243,10 @@ const ROOT_PACKAGES = {
     file: "busybox-1.36.1-r31.apk",
     sha256: "5d9a7221428193078892fd32d47bb38ad4cd45f5dacd731fe2a9def3fa48c532"
   },
+  "busybox-openrc": {
+    file: "busybox-openrc-1.36.1-r31.apk",
+    sha256: "492407f1a3292a2b61016dd5aa4e03029cd00c54f116a1a82b7a086468687163"
+  },
   "busybox-binsh": {
     file: "busybox-binsh-1.36.1-r31.apk",
     sha256: "df9004c3a65d3fd2264f9596db53cccfbe1cd99960069f66a9ff02e1d17b0353"
@@ -1049,7 +1053,7 @@ export const PODMAN_PACKAGES: readonly RootPackage[] = [
 ];
 
 /** OpenRC, the service manager Alpine boots with: `openrc`, `rc-service`, `rc-update`, `rc-status`. */
-export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];
+export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc", "busybox-openrc"];
 
 /** liburing with its headers, and the kernel's headers they include: what a program that uses io_uring is built against. */
 export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburing", "liburing-dev"];

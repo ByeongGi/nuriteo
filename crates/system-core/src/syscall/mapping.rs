@@ -76,6 +76,12 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         self.look_again(Vnode::Inode(id))?;
+        // In the memory processes share a part may be mapped twice: what the program could
+        // write through the other it still can.
+        if sharing == Sharing::ReadOnly && addr >= WINDOW && self.proc().maps.covered(addr, end) {
+            let there = self.vfs.inode_attr(id).size.saturating_sub(offset);
+            return Ok(there.min(end - addr).cast_signed());
+        }
         self.forget_mappings(addr, end);
         let (task, place) = (self.task, (addr, end - addr, offset));
         let kind = (a.kind & RUNS != 0, sharing != Sharing::Private);
@@ -97,7 +103,14 @@ impl Cx<'_> {
     /// `nuriteo_map_read`: what the file mapped at `addr` holds there, up to the end of the
     /// mapping and of the file.
     pub(super) fn map_read(&mut self, addr: i64, buf: &mut [u8]) -> SysResult {
-        let (id, offset, left) = self.behind(addr)?;
+        // A runner that fills pages for all who map them may read past its own mapping.
+        let page = addr.cast_unsigned().checked_sub(WINDOW).map(|at| at / PAGE);
+        let page = page.and_then(|page| u32::try_from(page).ok());
+        let fills = page.and_then(|page| self.ipc.arena.filling(self.pid, page));
+        let (id, offset, left) = match fills {
+            Some((id, offset, left)) if addr % PAGE.cast_signed() == 0 => (id, offset, left),
+            _ => self.behind(addr)?,
+        };
         let length = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         let buf = &mut buf[..length];
         self.vfs.fuse.about(None);

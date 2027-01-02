@@ -163,6 +163,7 @@ pub(crate) fn establish(
     client.borrow_mut().queues.wake_all(woken);
     let mut l = listener.borrow_mut();
     if let Link::Listen(queue) = &mut l.link {
+        server.borrow_mut().unaccepted = true;
         queue.ready.push_back(Rc::clone(server));
     }
     l.queues.wake_readers(woken);

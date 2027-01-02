@@ -121,7 +121,7 @@ impl Kernel {
     ///
     /// [`SeedError`] as [`Kernel::with_root`] reports it.
     pub fn with_stores(
-        host: impl Host + 'static,
+        mut host: impl Host + 'static,
         root: Box<dyn FileStore>,
         tmp: Box<dyn FileStore>,
     ) -> Result<Self, SeedError> {
@@ -132,7 +132,11 @@ impl Kernel {
         vfs.acquire(root);
         vfs.acquire(root);
         Ok(Self {
-            tasks: Tasks::new(root, host.monotonic()),
+            tasks: {
+                let mut tasks = Tasks::new(root, host.monotonic());
+                host.random(&mut tasks.boot_id);
+                tasks
+            },
             vfs,
             host: Box::new(host),
             next_id: 1,

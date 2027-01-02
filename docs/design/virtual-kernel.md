@@ -390,7 +390,7 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 
 파일의 `security.capability` 속성도 권한을 준다(`task/caps.rs`의 `FileCaps`). 세 판을 모두 읽고, 허용, 상속, 유효 표시를 Linux `cap_bprm_creds_from_file`대로 합친다. 경계 집합 밖의 것을 주려는 파일은 유효 표시가 있으면 `EPERM`으로 실행되지 않는다. 사용자 네임스페이스 안에서 쓴 속성은 그 root의 id를 담은 3판으로 남고, 그 root가 있는 네임스페이스에서만 통한다. `nosuid` 마운트와 `PR_SET_NO_NEW_PRIVS`는 이것도 막는다. 파일에 쓰거나 길이나 주인을 바꾸면 속성이 지워진다. 주변 집합(`PR_CAP_AMBIENT`)은 허용되고 상속되는 능력만 담고, 권한을 주지 않는 파일을 실행할 때 허용과 유효 집합에 더해진다. 능력을 얻은 프로세스도 `PR_GET_DUMPABLE`이 0이고 `AT_SECURE`가 1이다. `newuidmap`처럼 파일 능력으로 권한을 얻는 프로그램이 이렇게 돈다.
 
-Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). securebits가 없다.
+Linux와 다른 점은 둘이다. id와 능력은 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). securebits는 `prctl`로 정하고 읽으며 `execve`와 uid를 바꿀 때의 규칙에 든다.
 
 `HOME`은 커널이 정하지 않는다. 터미널과 Studio가 환경으로 넘기고, Node 계층은 환경에 없으면 `/etc/passwd`에서 읽는다.
 
@@ -465,6 +465,10 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - podman(`pnpm test:elf-containers`, 몇 분이 걸려 CI에는 없다): `--network=none`으로 root와, `/etc/subuid`에 범위를 받은 사용자로 `pull`(디스크의 이미지), `run`, `run -d`, `exec`, `logs`, `diff`, `inspect`, `stop`, `rm`과 `COPY`, `RUN`, `CMD`가 있는 `build`가 된다. root의 컨테이너는 제어 그룹이 있어서 `--pids-limit`과 `pause`, `unpause`도 된다. 사용자에게는 systemd가 없으면 podman이 그룹을 만들지 않는다(Linux에서도 그렇다). 저장소는 커널의 overlay를 바로 쓰고(fuse-overlayfs가 없다), conmon과 `newuidmap`, `newgidmap`이 함께 돈다.
   - 이 셋이 커널에 더 바란 것: `openat2`의 해석 제한(`RESOLVE_BENEATH`, `RESOLVE_IN_ROOT` 등, `vfs::Scope`), 파일 능력, 스레드 하나의 마운트 네임스페이스, 첫 스레드가 아닌 스레드의 `execve`, `net.ipv4.ping_group_range`(podman이 쓴다).
   - podman의 네트워크. root는 기본 네트워크(netavark의 브리지)로 컨테이너끼리 주소로 통하고, `-p`로 연 포트에 기계와 다른 컨테이너에서 닿는다. `/etc/containers/containers.conf`에 `firewall_driver = "nftables"`가 있어야 한다. 기본값은 `iptables`를 부르고 그 식은 없다. 일반 사용자는 `--network=slirp4netns`로 같은 일을 한다. 일반 사용자의 기본값인 `pasta`는 되지 않는다. `clone(CLONE_VM | CLONE_VFORK)`으로 만든 자식이 쓴 변수를 부모가 읽는데, 여기서는 자식의 메모리가 복사본이다. 컨테이너 이름으로 찾는 DNS(aardvark-dns)와 dockerd는 돌려 보지 않았다.
+- 서비스 관리자:
+  - OpenRC(`pnpm test:elf-root`): PID 네임스페이스의 1번인 busybox init이 런레벨을 차례로 올리고 syslog와 crond, 시험용 서비스를 띄운다. `rc-service`로 멈추고 다시 시작하고 `rc-status`로 본다. `poweroff`는 서비스를 내리고 네임스페이스를 끝낸다.
+  - systemd(`pnpm test:elf-systemd`, 1분쯤 걸려 CI에는 없다): Debian 13의 systemd를 고치지 않고 네임스페이스와 제어 그룹이 있는 컨테이너의 1번으로 띄운다. `multi-user.target`에 이르고 실패한 유닛이 없다. journald, dbus, logind가 돈다. `systemctl`의 `status`, `start`, `stop`, `poweroff`, `DynamicUser=`와 `MemoryMax=`가 있는 서비스, 타이머, 소켓 활성화, `systemd-run`, `busctl`, `journalctl`을 시험한다. udevd는 컨테이너 이미지가 그러듯 가려 두었다. 기계의 init으로 네임스페이스 없이 띄우는 것, 사용자 세션(`systemd --user`), networkd와 resolved, `podman run --systemd=always`는 시험하지 않았다.
+  - systemd가 커널에 더 바란 것: 보낸 쪽이 바뀌는 곳에서 끊기는 유닉스 스트림의 `SCM_CREDENTIALS`와 `SO_PASSPIDFD`, `NETLINK_KOBJECT_UEVENT`(네트워크 인터페이스의 사건만 있다), 제어 그룹의 확장 속성과 핸들, `boot_id`, securebits, 소켓과 파이프의 `fcntl` 잠금(`PrivateUsers=`와 `DynamicUser=`가 소켓을 잠근다), `pivot_root(".", ".")` 뒤의 `umount2(".")`, 여러 프로세스가 길이를 달리해 매핑하는 저널 파일([공유 메모리](shared-memory.md) 6절). `PR_SET_MDWE`는 `EINVAL`이고 systemd는 넘어간다.
 - 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `system-storage/src/squash.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 읽기 전용으로 붙인다. ext를 읽는 범위는 다음과 같다.
   - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호다. 체크섬은 검증하지 않는다.
   - squashfs는 4.0 판만 읽는다: 슈퍼블록, inode 표, 디렉터리, 조각(fragment), 저장하지 않은 0 블록, id 표, 확장 속성, 장치와 파이프와 소켓. 압축은 gzip(`flate2`의 순수 Rust 구현인 `zlib-rs`), zstd(`ruzstd`), lz4(직접 쓴 블록 해독기)다. xz, lzma, lzo로 압축한 이미지는 `EINVAL`이다: 관리되는 작은 순수 Rust 해독기가 없다. 이미지는 아무나 만든 것일 수 있으므로 길이와 위치를 모두 확인하고, 잘못된 곳은 `EIO`나 없는 파일로 보인다.
