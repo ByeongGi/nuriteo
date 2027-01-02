@@ -120,6 +120,7 @@ impl Cx<'_> {
             keys: self.me().keys.inherited(),
             sched: self.me().sched.inherited(),
             slack: self.me().slack.inherited(),
+            vectors: self.me().vectors.of_next(),
             auxv: std::rc::Rc::from([]),
             memory: None,
             name: None,
@@ -361,6 +362,7 @@ impl Cx<'_> {
             keys: self.me().keys.inherited(),
             sched: self.me().sched.inherited(),
             slack: self.me().slack.inherited(),
+            vectors: self.me().vectors,
             auxv: std::rc::Rc::clone(&parent.auxv),
             memory: parent.memory,
             // A child is named as the thread that made it.
@@ -537,6 +539,7 @@ impl Cx<'_> {
         let (mask, ns) = (me.mask, me.ns.clone());
         let (seccomp, landlock) = (me.seccomp.clone(), me.landlock.clone());
         let (sched, slack) = (me.sched.clone(), me.slack);
+        let vectors = me.vectors.of_next();
         if let Some(cred) = self.me_mut().cred.take() {
             self.proc_mut().cred = cred;
         }
@@ -566,6 +569,7 @@ impl Cx<'_> {
         (me.mask, me.ns) = (mask, ns);
         (me.seccomp, me.landlock) = (seccomp, landlock);
         (me.sched, me.slack) = (sched, slack);
+        me.vectors = vectors;
         // A new program has nothing attached, nor mapped.
         self.forget_mappings(0, u64::MAX);
         let process = self.proc_mut();

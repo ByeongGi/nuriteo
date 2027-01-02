@@ -46,8 +46,9 @@ pub(crate) mod event {
 }
 
 /// Bytes of the registers a runner gives: 32 general ones, 32 floating-point ones, the program
-/// counter, and `fcsr` with padding.
-pub(crate) const REGS: usize = 528;
+/// counter, `fcsr` with padding, whether there are vector registers, and these: `vstart`, `vl`,
+/// `vtype`, `vcsr` and 32 of 16 bytes.
+pub(crate) const REGS: usize = 528 + 8 + 4 * 8 + 512;
 /// The most bytes one request reads.
 pub(crate) const READ_MAX: usize = 1 << 16;
 /// The most bytes a runner is given to write at once: what the reply of `nuriteo_trace` has room

@@ -35,15 +35,25 @@ mod request {
     pub(super) const GET_SYSCALL_INFO: i64 = 0x420e;
 }
 
-/// The register sets there are: the general registers and the floating-point ones.
+/// The register sets there are: the general registers, the floating-point ones and the vectors.
 const NT_PRSTATUS: i64 = 1;
 const NT_PRFPREG: i64 = 2;
+const NT_RISCV_VECTOR: i64 = 0x901;
 
 /// Where a runner keeps each register, by byte: `x0` to `x31`, `f0` to `f31`, the program
-/// counter and `fcsr`.
+/// counter and `fcsr`, then whether the thread has used the vector registers, and those.
 const F: usize = 256;
 const PC: usize = 512;
 const FCSR: usize = 520;
+const VECTORS: usize = 528;
+const VSTART: usize = 536;
+const V: usize = VSTART + 4 * 8;
+/// Of [`VECTORS`], once the thread ran a vector instruction.
+const VECTORS_USED: u8 = 3;
+/// The bytes of a vector register, which `struct __riscv_v_regset_state` says before them all.
+const VLENB: u64 = 16;
+/// The bytes of that struct.
+pub(super) const VECTOR_SET: usize = 5 * 8 + 32 * 16;
 const SP: usize = 2 * 8;
 const A0: usize = 10 * 8;
 const A7: usize = 17 * 8;
@@ -534,6 +544,7 @@ impl Cx<'_> {
         let len = match set {
             NT_PRSTATUS => self.general_regs(task, out)?,
             NT_PRFPREG => self.float_regs(task, out)?,
+            NT_RISCV_VECTOR => self.vector_regs(task, out)?,
             _ => return Err(Errno::EINVAL),
         };
         Ok(super::count(len))
@@ -553,6 +564,18 @@ impl Cx<'_> {
         out[..F].copy_from_slice(&regs[F..PC]);
         out[F..F + 4].copy_from_slice(&regs[FCSR..FCSR + 4]);
         Ok(F + 8)
+    }
+
+    /// `struct __riscv_v_regset_state`, of a thread that has used them.
+    pub(super) fn vector_regs(&self, task: TaskId, out: &mut [u8]) -> Result<usize, Errno> {
+        let regs = self.regs(task)?;
+        if regs[VECTORS] != VECTORS_USED {
+            return Err(Errno::EINVAL);
+        }
+        out[..32].copy_from_slice(&regs[VSTART..V]);
+        out[32..40].copy_from_slice(&VLENB.to_le_bytes());
+        out[40..VECTOR_SET].copy_from_slice(&regs[V..]);
+        Ok(VECTOR_SET)
     }
 
     fn set_regs(&mut self, task: TaskId, set: i64, data: &[u8]) -> SysResult {
@@ -576,6 +599,15 @@ impl Cx<'_> {
                 if let Some(fcsr) = data.get(F..F + 4) {
                     regs[FCSR..FCSR + 4].copy_from_slice(fcsr);
                 }
+            }
+            NT_RISCV_VECTOR => {
+                let known = data.get(32..40) == Some(&VLENB.to_le_bytes());
+                if regs[VECTORS] != VECTORS_USED || !known {
+                    return Err(Errno::EINVAL);
+                }
+                let len = data.len().min(VECTOR_SET) - 40;
+                regs[VSTART..V].copy_from_slice(&data[..32]);
+                regs[V..V + len].copy_from_slice(&data[40..40 + len]);
             }
             _ => return Err(Errno::EINVAL),
         }

@@ -690,6 +690,7 @@ impl Cx<'_> {
             },
             sched: crate::syscall::sched::Sched::default(),
             slack: crate::task::Slack::default(),
+            vectors: crate::task::VectorControl::default(),
             auxv: Rc::from([]),
             memory: None,
             name: None,

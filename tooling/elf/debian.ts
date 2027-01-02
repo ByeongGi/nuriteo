@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { zstdDecompressSync } from "node:zlib";
 
 import { fetchChecked, tarEntries, type RootEntry } from "./toolchain.ts";
 
@@ -682,11 +683,13 @@ function arMember(archive: Uint8Array, prefix: string): { readonly name: string;
 
 /**
  * The files of a Debian package in the order it has them. A package is an `ar` archive whose
- * `data.tar` holds them, compressed with xz, which Node cannot read: the `xz` program does.
+ * `data.tar` holds them, compressed with zstd, as Ubuntu does, or with xz, which Node cannot
+ * read: the `xz` program does.
  */
 export function debEntries(deb: Uint8Array): RootEntry[] {
   const { name, bytes } = arMember(deb, "data.tar");
   if (name === "data.tar") return tarEntries(bytes);
+  if (name === "data.tar.zst") return tarEntries(zstdDecompressSync(bytes));
   if (name !== "data.tar.xz") throw new Error(`a package's files are in ${name}`);
   const ran = spawnSync("xz", ["-dc"], { input: bytes, maxBuffer: 1 << 30 });
   if (ran.status !== 0) throw new Error(`xz exited with ${ran.status}: is it installed?`);

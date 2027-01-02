@@ -17,7 +17,18 @@ export const EXIT = { budget: 0, ecall: 1, break: 2, illegal: 3, fault: 4, flush
 export const REG = { ra: 1, sp: 2, tp: 4, a0: 10, a1: 11, a2: 12, a3: 13, a4: 14, a5: 15, a7: 17 } as const;
 
 /** Offsets in the `Cpu` struct of crates/rv64-emu/src/lib.rs. */
-const CPU = { x: 0, f: 256, pc: 512, fcsr: 520, fault: 528, reservation: 536, executed: 544, size: 560 } as const;
+const CPU = {
+  x: 0,
+  f: 256,
+  pc: 512,
+  fcsr: 520,
+  fault: 528,
+  reservation: 536,
+  executed: 544,
+  vectors: 560,
+  vstart: 568,
+  size: 1112
+} as const;
 
 const WASM_PAGE = 65_536;
 const TWO_32 = 2 ** 32;
@@ -79,7 +90,8 @@ const HELPERS = {
   flagsSingle: "rv_flags_single",
   flagsToInteger: "rv_flags_to_integer",
   flagsOfInteger: "rv_flags_of_integer",
-  compute: "rv_compute"
+  compute: "rv_compute",
+  vectorMemory: "rv_vector_memory"
 } as const;
 export type Helper = keyof typeof HELPERS;
 type Helpers = Readonly<Record<Helper, WebAssembly.ExportValue>>;
@@ -289,6 +301,9 @@ export class Machine {
     if (tls !== undefined) regs.setBigUint64(CPU.x + REG.tp * 8, BigInt(tls), true);
     regs.setBigUint64(CPU.reservation, 0xffff_ffff_ffff_ffffn, true);
     regs.setBigUint64(CPU.executed, 0n, true);
+    // As after any system call nothing is promised of the vector registers, and Linux has a
+    // thread start as if it had never used them.
+    regs.setUint32(CPU.vectors, Math.min(regs.getUint32(CPU.vectors, true), VECTORS.allowed), true);
   }
 
   /**
@@ -451,6 +466,26 @@ export class Machine {
   get state(): Uint8Array {
     return new Uint8Array(this.#regs.buffer, this.cpu, CPU.fcsr + 8);
   }
+
+  /** Whether the program may run vector instructions, and whether it has (`VECTORS`). */
+  get vectors(): number {
+    return this.#registers.getUint32(CPU.vectors, true);
+  }
+
+  set vectors(value: number) {
+    this.#registers.setUint32(CPU.vectors, value, true);
+  }
+
+  /** `vstart`, `vl`, `vtype`, `vcsr` and then `v0` to `v31`, as the same bytes. */
+  get vectorState(): Uint8Array {
+    return new Uint8Array(this.#regs.buffer, this.cpu + CPU.vstart, VECTOR_STATE.size);
+  }
 }
+
+/** What `vectors` is in crates/rv64-emu. */
+export const VECTORS = { denied: 0, allowed: 1, used: 3 } as const;
+/** Where in `vectorState` the registers are, after four numbers; each has `VLENB` bytes. */
+export const VECTOR_STATE = { registers: 32, size: 544 } as const;
+export const VLENB = 16;
 
 export const CPU_STATE = { x: CPU.x, f: CPU.f, pc: CPU.pc, fcsr: CPU.fcsr, size: CPU.fcsr + 8 } as const;

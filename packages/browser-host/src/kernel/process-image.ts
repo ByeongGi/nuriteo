@@ -52,11 +52,11 @@ export function decodeProcessImage(bytes: Uint8Array): ProcessImage {
   const kind = IMAGE_KINDS[u32()];
   if (kind === undefined) throw new RangeError("process image has an unknown kind");
   const path = string();
+  const called = string();
   const argv = strings();
   const envp = strings();
   const resumes = u32() !== 0;
   const token = u32();
-  const called = string();
   if (at !== bytes.byteLength) throw new RangeError(`process image has ${bytes.byteLength - at} trailing bytes`);
-  return { path, called, argv, envp, kind, ...(resumes ? { resume: token } : {}) };
+  return { path, ...(called === "" ? {} : { called }), argv, envp, kind, ...(resumes ? { resume: token } : {}) };
 }

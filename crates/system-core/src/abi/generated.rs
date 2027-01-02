@@ -10155,7 +10155,7 @@ pub(super) fn decode_args<'f>(
             pid: sint(a[1]),
             addr: a[2],
             data: r.input(a[3], len(a[4]))?,
-            out: r.output(a[5], 512)?,
+            out: r.output(a[5], 1024)?,
         }),
         nr::SCHED_SETPARAM => Syscall::SchedSetparam(SchedSetparamArgs {
             pid: sint(a[0]),

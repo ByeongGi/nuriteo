@@ -11,6 +11,7 @@ use crate::task::settings::Setting;
 const NT_PRSTATUS: u32 = 1;
 const NT_PRFPREG: u32 = 2;
 const NT_PRPSINFO: u32 = 3;
+const NT_RISCV_VECTOR: u32 = 0x901;
 const NT_AUXV: u32 = 6;
 const NT_SIGINFO: u32 = 0x5349_4749;
 
@@ -187,6 +188,10 @@ impl Cx<'_> {
         note(notes, NT_PRSTATUS, &status);
         more(self, notes);
         note(notes, NT_PRFPREG, &floats);
+        let mut vectors = [0; super::ptrace::VECTOR_SET];
+        if self.vector_regs(task, &mut vectors).is_ok() {
+            named_note(notes, b"LINUX\0", NT_RISCV_VECTOR, &vectors);
+        }
     }
 
     /// Thread, parent, process group and session as the process knows them.
@@ -234,11 +239,17 @@ fn put(out: &mut [u8], at: usize, bytes: &[u8]) {
 
 /// Appends an ELF note of the kernel's, each part of it padded to four bytes.
 fn note(notes: &mut Vec<u8>, kind: u32, data: &[u8]) {
-    let len = u32::try_from(data.len()).expect("a note is small");
-    for word in [5, len, kind] {
+    named_note(notes, b"CORE\0", kind, data);
+}
+
+/// One of `owner`, a name with the zero that ends it.
+fn named_note(notes: &mut Vec<u8>, owner: &[u8], kind: u32, data: &[u8]) {
+    let len = |bytes: &[u8]| u32::try_from(bytes.len()).expect("a note is small");
+    for word in [len(owner), len(data), kind] {
         notes.extend(word.to_le_bytes());
     }
-    notes.extend(b"CORE\0\0\0\0");
+    notes.extend(owner);
+    notes.resize(notes.len().next_multiple_of(4), 0);
     notes.extend(data);
     notes.resize(notes.len().next_multiple_of(4), 0);
 }

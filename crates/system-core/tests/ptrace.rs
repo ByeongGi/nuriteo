@@ -198,7 +198,7 @@ fn plain(nr: u32, args: &[i64]) -> FrameBuilder {
 
 fn ptrace(request: i64, target: TaskId, addr: i64, data: &[u8]) -> FrameBuilder {
     let mut frame = plain(nr::PTRACE, &[request, number(target), addr]);
-    frame.input(3, data).arg(4, len(data.len())).output(5, 512);
+    frame.input(3, data).arg(4, len(data.len())).output(5, 1024);
     frame
 }
 
@@ -213,7 +213,7 @@ fn trace(op: i64, value: i64, state: &[u8]) -> FrameBuilder {
 
 /// The registers of a runner, with `a0` as given: `x<n>` is `n`, and the program counter 0x1000.
 fn regs(a0: u64) -> Vec<u8> {
-    let mut regs = vec![0; 528];
+    let mut regs = vec![0; 1080];
     for index in 1..32u64 {
         put(&mut regs, usize::try_from(index).expect("small"), index);
     }
@@ -263,6 +263,49 @@ fn a_traced_child_stops_at_its_exec() {
         rig.kill(first, child, 9);
         assert_eq!(rig.wait(-1), Some((child, 9)));
     }
+}
+
+#[test]
+fn a_thread_has_vector_registers_once_it_used_them() {
+    const VECTOR: i64 = 0x901;
+    let mut rig = Rig::new();
+    let child = rig.traced(SYSGOOD);
+    rig.let_go(SYSCALL, child, 0);
+    assert_eq!(rig.reply(child).expect("it goes on").0, GO);
+    assert_eq!(rig.arrive(child, ENTRY, 0, &regs(7)), None);
+    assert_eq!(rig.wait(-1), Some((child, stopped(TRAP | 0x80))));
+    let unused = ptrace(GETREGSET, child, VECTOR, &[]);
+    assert_eq!(rig.call(rig.first, &unused).0, errno(Errno::EINVAL));
+    rig.let_go(SYSCALL, child, 0);
+    assert_eq!(rig.reply(child).expect("the call is made").0, GO);
+
+    let mut used = regs(7);
+    used[528] = 3;
+    for index in 67..135u64 {
+        put(&mut used, usize::try_from(index).expect("small"), index);
+    }
+    assert_eq!(rig.arrive(child, ENTRY, 0, &used), None);
+    assert_eq!(rig.wait(-1), Some((child, stopped(TRAP | 0x80))));
+    let set = rig.get(GETREGSET, child, VECTOR);
+    assert_eq!(set.len(), 552);
+    // `vstart`, `vl`, `vtype`, `vcsr`, how long a register is, and the registers.
+    let words: Vec<u64> = (0..69).map(|index| word(&set, index)).collect();
+    assert_eq!(words[..4], [67, 68, 69, 70]);
+    assert_eq!(words[4], 16);
+    assert_eq!(words[5..], (71..135).collect::<Vec<_>>());
+
+    let mut changed = set.clone();
+    put(&mut changed, 4, 32);
+    let other = ptrace(SETREGSET, child, VECTOR, &changed);
+    assert_eq!(rig.call(rig.first, &other).0, errno(Errno::EINVAL));
+    put(&mut changed, 4, 16);
+    put(&mut changed, 68, 1);
+    let same = ptrace(SETREGSET, child, VECTOR, &changed);
+    assert_eq!(rig.call(rig.first, &same).0, 552);
+    rig.let_go(SYSCALL, child, 0);
+    let (ret, out) = rig.reply(child).expect("the call is made");
+    assert_eq!((ret, word(&out[16..], 134)), (NEW_REGS, 1));
+    assert_eq!(word(&out[16..], 133), 133);
 }
 
 #[test]

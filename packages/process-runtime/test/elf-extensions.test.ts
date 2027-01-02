@@ -77,10 +77,15 @@ const SAME: readonly (readonly [program: "probe" | "threads", args: readonly str
 /** The extensions of `PROBED` in extensions.c that are there; an instruction of each runs, and none of the others'. */
 const THERE = new Set([
   ...["zba", "zbb", "zbs", "zicboz", "zbc", "zbkb", "zbkc", "zfh", "zfhmin", "zfa", "zicond", "zimop", "zca", "zcb"],
-  ...["zcd", "zcmop", "zawrs", "zicbom", "zaamo", "zalrsc"]
+  ...["zcd", "zcmop", "zawrs", "zicbom", "zaamo", "zalrsc", "v", "zvbb"]
 ]);
-/** Bits of hwprobe with no instruction of their own: F and D, C, Zihintntl and Zihintpause. */
-const HINTS = (1n | (1n << 1n) | (1n << 29n) | (1n << 36n)).toString(16);
+/**
+ * Bits of hwprobe that extensions.c has no instruction for: F and D, C, Zihintntl and Zihintpause;
+ * and those of vectors, which are elf-vectors.test.ts's: Zvbc, Zvkb, Zvfh, Zvfhmin and the five Zve*.
+ */
+const HINTS = [0n, 1n, 29n, 36n, 18n, 19n, 30n, 31n, 37n, 38n, 39n, 40n, 41n]
+  .reduce((bits, bit) => bits | (1n << bit), 0n)
+  .toString(16);
 
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 for (const translate of [false, true]) {
@@ -125,9 +130,9 @@ for (const translate of [false, true]) {
       `${HINTS}
 blocks of 64 and 64 bytes, accesses across a boundary: 3
 cbo.zero zeroed 64 bytes
-AT_HWCAP: 112d
+AT_HWCAP: 20112d
 PR_RISCV_SET_ICACHE_FLUSH_CTX: 0, of a thing there is not: 1
-PR_RISCV_V_GET_CONTROL: 1
+PR_RISCV_V_GET_CONTROL: 0
 {"kind":"exited","code":0}
 `
     );

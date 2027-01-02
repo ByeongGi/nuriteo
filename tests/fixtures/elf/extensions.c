@@ -525,7 +525,7 @@ static const struct {
     {"zknh", 13, 0x10059513},    // sha256sum0
     {"zksed", 14, 0x30c58533},   // sm4ed
     {"zksh", 15, 0x10859513},    // sm3p0
-    {"zvbb", 17, 0x4ac58557},    // vbrev.v
+    {"zvbb", 17, 0x4ac52557},    // vbrev.v, of the shape above
     {"zfh", 27, 0x04c58553},     // fadd.h
     {"zfhmin", 28, 0xe4058553},  // fmv.x.h
     {"zfa", 32, 0xf0158553},     // fli.s
