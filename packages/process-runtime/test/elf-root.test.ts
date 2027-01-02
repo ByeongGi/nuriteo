@@ -304,8 +304,12 @@ const soon = (command: string): string =>
 /** Until a server listens on a port, without going to it. */
 const listening = (port: number): string =>
   soon(`grep -q ":${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A" /proc/net/tcp`);
-/** Answers the first who comes. When nobody does the test fails for that, and does not hang. */
-const SERVE = "timeout 60 nc -l -p";
+/**
+ * Answers the first who comes. When nobody does the test fails for that, and does not hang.
+ * `inside` enters the namespace to listen in, and not before `timeout`: busybox's leaves a process
+ * that watches the time for a second after, which would keep the namespace.
+ */
+const serve = (at: string, inside = ""): string => `timeout 60 ${inside} nc -l -p ${at}`;
 
 /** A network namespace: its loopback is down at first, and its servers are its own. */
 const OWN_NETWORK = `exec 2>&1
@@ -314,7 +318,7 @@ unshare -Urn sh -c '
   ls /sys/class/net
   nc -w 1 127.0.0.1 7000 < /dev/null 2> /dev/null || echo "loopback is down"
   ip link set lo up; ip -o -4 addr | tr -s " " | cut -d " " -f 2-4
-  (echo from inside | ${SERVE} 7000 -s 127.0.0.1) &
+  (echo from inside | ${serve("7000 -s 127.0.0.1")}) &
   ${listening(7000)}; touch /tmp/listening
   ${soon("[ -e /tmp/asked ]")}
   ${connect("127.0.0.1 7000")}; wait' &
@@ -338,7 +342,7 @@ ip link add outer type veth peer name inner
 ip link set inner netns $there
 ip addr add 10.9.0.1/24 dev outer; ip link set outer up
 nsenter -t $there -n sh -c 'ip addr add 10.9.0.2/24 dev inner; ip link set inner up; ls /sys/class/net | xargs'
-(nsenter -t $there -n sh -c 'echo over the pair | ${SERVE} 80') &
+(echo over the pair | ${serve("80", "nsenter -t $there -n")}) &
 ${connect("10.9.0.2 80")}
 kill $there; wait
 ls /sys/class/net | xargs
@@ -358,7 +362,7 @@ for at in 2:left 3:right; do n=\${at%:*}; ns=\${at#*:}
 echo "-- the bridge"
 ping() { from=$1; shift; $N $from ping -c 1 -W 1 "$@" > /tmp/said; grep -o "1 received" /tmp/said || echo "no answer"; }
 ping left 10.5.0.3; ping right fd05::2; ping left 10.5.0.9; ip -n left neigh show 10.5.0.3 | cut -d ' ' -f 1-4
-($N right sh -c 'echo over TCP | ${SERVE} 80') & ${connect("10.5.0.3 80", "$N left")}; wait
+(echo over TCP | ${serve("80", "$N right")}) & ${connect("10.5.0.3 80", "$N left")}; wait
 echo "-- another network"
 ip netns add out; ip link add v0 type veth peer name eth0 netns out; ip addr add 192.168.7.1/24 dev v0; ip link set v0 up; ip -n out addr add 192.168.7.2/24 dev eth0; ip -n out link set eth0 up
 ip -n left route get 192.168.7.2 | head -1 | cut -d ' ' -f 1-5; ping left 192.168.7.2; echo 1 > /proc/sys/net/ipv4/ip_forward
@@ -375,8 +379,8 @@ table inet fw {
 }
 R
 echo "-- rules"; ping left 192.168.7.2
-($N right sh -c 'echo by the published port | ${SERVE} 80') & ${connect("192.168.7.1 8080", "$N out")}; wait
-($N right sh -c 'echo from the host too | ${SERVE} 80') & ${connect("192.168.7.1 8080")}; wait
+(echo by the published port | ${serve("80", "$N right")}) & ${connect("192.168.7.1 8080", "$N out")}; wait
+(echo from the host too | ${serve("80", "$N right")}) & ${connect("192.168.7.1 8080")}; wait
 $N left nc -w 2 192.168.7.2 95 < /dev/null 2> /dev/null || echo refused
 nft list chain inet fw forward | grep counter | sed 's/^\\s*//; s/bytes [0-9]*/bytes N/'; nft list set inet fw shut | grep elements | xargs
 nft add rule inet fw forward jump nowhere 2>&1 | head -1
@@ -431,7 +435,7 @@ ip link add x0 type vxlan id 5 dev v0 dstport 4789 2>&1 | head -1
 echo "-- iptables"
 iptables -t nat -A OUTPUT -p tcp -d 10.6.0.1 --dport 8080 -j DNAT --to-destination 10.6.0.2:80
 iptables -A OUTPUT -p tcp -m multiport --dports 90,91 -m conntrack --ctstate NEW -m comment --comment shut -j REJECT --reject-with tcp-reset
-($N far sh -c 'echo by another port | ${SERVE} 80') & ${connect("10.6.0.1 8080")}; wait $!
+(echo by another port | ${serve("80", "$N far")}) & ${connect("10.6.0.1 8080")}; wait $!
 nc -w 2 10.6.0.2 90 < /dev/null 2> /dev/null || echo refused
 iptables-save | grep -- '^-A'; iptables -F; iptables -t nat -F
 ip link del v0; ip link show v5 2>&1; ip netns del far; ip netns del own
@@ -464,7 +468,7 @@ Device "v5" does not exist.
 const PASTA = `exec 2>&1; export PATH=/${NAMESPACE_BIN}:$PATH; mkdir /tmp/through; cd /tmp/through
 seq 1 400000 > big; md5sum < big; (printf 'HTTP/1.0 200 OK\\r\\n\\r\\n'; cat big) > page
 cat > serve <<'IN'
-while [ ! -e done ]; do ${SERVE} $1 < page > /dev/null; done
+while [ ! -e done ]; do ${serve("$1")} < page > /dev/null; done
 IN
 cat > ask <<'IN'
 n=0; until wget -q -T 5 -O got.$$ http://$1 2> /dev/null && cmp -s big got.$$; do n=$((n + 1)); [ $n -lt 100 ] || break; sleep 0.1; done; md5sum < got.$$
@@ -1417,7 +1421,7 @@ mkdir $group
 bpftool prog load /tmp/connect.o $pins/connected pinmaps $pins 2> /dev/null; echo loaded $?
 bpftool prog show name connected | sed -n 's/^[0-9]*: \\([a-z_]*\\) .*/\\1/p'
 bpftool cgroup attach $group connect4 pinned $pins/connected multi; echo attached $?
-(echo moved | ${SERVE} 2222 -s 127.0.0.1) & ${listening(2222)}
+(echo moved | ${serve("2222 -s 127.0.0.1")}) & ${listening(2222)}
 sh -c "echo 0 > $group/cgroup.procs; nc -w 10 127.0.0.1 1111 < /dev/null; nc 127.0.0.1 9 || echo refused"
 bpftool map dump pinned $pins/ports
 bpftool cgroup detach $group connect4 pinned $pins/connected; echo detached $?
