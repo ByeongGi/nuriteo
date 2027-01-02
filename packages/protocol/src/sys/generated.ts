@@ -1196,11 +1196,12 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 298 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 300 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
   io_submit(ctx_id: number, events: Uint8Array): number;
+  io_cancel(ctx_id: number, iocb: number): void;
   io_getevents(ctx_id: number, min_nr: number, size: number, timeout: Timespec | null): Uint8Array;
   setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
@@ -1426,9 +1427,9 @@ export type Sys = {
   membarrier(cmd: number, flags: number, cpu_id: number): number;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
   pidfd_send_signal(pidfd: number, sig: number, info: Siginfo | null, flags: number): void;
-  io_uring_setup(sq_entries: number, cq_entries: number, ring_addr: number, sqes_addr: number): number;
+  io_uring_setup(sq_entries: number, cq_entries: number, ring_addr: number, sqes_addr: number, setup: number): number;
   io_uring_enter(fd: number, ring_addr: number, given: Uint8Array): number;
-  io_uring_register(fd: number, opcode: number, value: number): number;
+  io_uring_register(fd: number, opcode: number, value: number, given: Uint8Array): number;
   open_tree(dirfd: number, path: Path, flags: number): number;
   move_mount(from_dirfd: number, from_path: Path, to_dirfd: number, to_path: Path, flags: number): void;
   fsopen(fsname: Path, flags: number): number;
@@ -1488,15 +1489,16 @@ export type Sys = {
   nuriteo_barrier(): void;
   nuriteo_userfault(fd: number, op: number, start: number, length: number, arg: number): number;
   nuriteo_userfault_wait(addr: number, flags: number, seen: number, inside: number): number;
+  nuriteo_next_mask(mask: bigint | null): void;
   nuriteo_keyctl_get(option: number, key: number): { readonly length: number; readonly buf: Uint8Array };
   nuriteo_key_data(data: Uint8Array): void;
   nuriteo_writefile(dirfd: number, path: Path, mode: number, buf: Uint8Array, offset: number): number;
   nuriteo_perf_map(fd: number, addr: number, length: number): void;
   nuriteo_perf_work(after: number, all: number): Uint8Array;
   nuriteo_perf_take(addr: number, tail: number, len: number): Uint8Array;
-  nuriteo_perf_sample(pc: number): void;
   nuriteo_perf_mapped(addr: number, length: number, offset: number, prot: number, path: Uint8Array): void;
   nuriteo_bpf_reply(len: number): Uint8Array;
+  nuriteo_perf_sample(pc: number): void;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -1524,6 +1526,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
         return left === undefined ? undefined : [ctx_id, left];
       }
     }
+  ),
+  io_cancel: spec<Sys["io_cancel"]>(
+    3,
+    (_room, [ctx_id, iocb]) => [ctx_id, iocb],
+    () => undefined
   ),
   io_getevents: spec<Sys["io_getevents"]>(
     4,
@@ -3149,7 +3156,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   io_uring_setup: spec<Sys["io_uring_setup"]>(
     425,
-    (_room, [sq_entries, cq_entries, ring_addr, sqes_addr]) => [sq_entries, cq_entries, ring_addr, sqes_addr],
+    (_room, [sq_entries, cq_entries, ring_addr, sqes_addr, setup]) => [sq_entries, cq_entries, ring_addr, sqes_addr, setup],
     (result) => result.value
   ),
   io_uring_enter: spec<Sys["io_uring_enter"]>(
@@ -3162,7 +3169,10 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   io_uring_register: spec<Sys["io_uring_register"]>(
     427,
-    (_room, [fd, opcode, value]) => [fd, opcode, value],
+    (room, [fd, opcode, value, given]) => {
+      const given_ = fitBytes(given, room);
+      return [fd, opcode, value, input(given_), given_.byteLength];
+    },
     (result) => result.value
   ),
   open_tree: spec<Sys["open_tree"]>(
@@ -3603,6 +3613,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [addr, flags, seen, inside]) => [addr, flags, seen, inside],
     (result) => result.value
   ),
+  nuriteo_next_mask: spec<Sys["nuriteo_next_mask"]>(
+    32810,
+    (_room, [mask]) => {
+      const mask_ = mask === null ? null : u64Bytes(mask);
+      return [mask_ === null ? 0 : input(mask_), 8];
+    },
+    () => undefined
+  ),
   nuriteo_keyctl_get: spec<Sys["nuriteo_keyctl_get"]>(
     32795,
     (_room, [option, key]) => [option, key, output(1048575), 1048575],
@@ -3650,11 +3668,6 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => written(result, 0)
   ),
-  nuriteo_perf_sample: spec<Sys["nuriteo_perf_sample"]>(
-    32810,
-    (_room, [pc]) => [pc],
-    () => undefined
-  ),
   nuriteo_perf_mapped: spec<Sys["nuriteo_perf_mapped"]>(
     32811,
     (room, [addr, length, offset, prot, path]) => {
@@ -3670,5 +3683,10 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [output(len_), len_];
     },
     (result) => written(result, 0)
+  ),
+  nuriteo_perf_sample: spec<Sys["nuriteo_perf_sample"]>(
+    32814,
+    (_room, [pc]) => [pc],
+    () => undefined
   )
 };

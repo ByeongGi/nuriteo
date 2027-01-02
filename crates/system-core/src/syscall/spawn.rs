@@ -511,11 +511,8 @@ impl Cx<'_> {
             self.sys().leave(left);
         }
         for task in self.proc().tasks.clone() {
-            for parked in self.waits.cancel_task(task) {
-                for (_, pinned) in parked.state.pins {
-                    self.sys().release(pinned);
-                }
-            }
+            self.sys().drop_calls(task);
+            self.sys().forget_rings(task);
             self.sys().leave_apart(task);
             if task != main {
                 if task != self.task {

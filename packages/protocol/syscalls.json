@@ -707,6 +707,7 @@
       "SO_SNDTIMEO": 21,
       "SO_DETACH_FILTER": 27,
       "SO_ACCEPTCONN": 30,
+      "SO_PEERNAME": 28,
       "SO_SNDBUFFORCE": 32,
       "SO_RCVBUFFORCE": 33,
       "SO_PROTOCOL": 38,
@@ -717,6 +718,7 @@
       "TCP_KEEPIDLE": 4,
       "TCP_KEEPINTVL": 5,
       "TCP_KEEPCNT": 6,
+      "TCP_USER_TIMEOUT": 18,
       "IP_TOS": 1,
       "IP_TTL": 2,
       "IPV6_V6ONLY": 26,
@@ -2263,7 +2265,7 @@
       "name": "io_submit",
       "nr": 2,
       "status": "implemented",
-      "doc": "the caller has done the operations: events are the finished struct io_event, 32 bytes each, to queue. Returns the room left; with no events it only asks",
+      "doc": "the caller has done the operations: events are the finished struct io_event, 32 bytes each, to queue. Returns the room left; with no events it only asks. One event alone whose last 32 bits are 1 is an IOCB_CMD_POLL to start: after data and obj the descriptor, one more than the eventfd to count on or 0, and the events to look for, 32 bits each. Returns 0",
       "args": [
         {
           "name": "ctx_id",
@@ -2291,13 +2293,27 @@
     {
       "name": "io_cancel",
       "nr": 3,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "ends the operation submitted from iocb, which the kernel has only of a poll: EINPROGRESS, and its event comes. Any other is over by then, EINVAL",
+      "args": [
+        {
+          "name": "ctx_id",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "iocb",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "io_getevents",
       "nr": 4,
       "status": "implemented",
-      "doc": "struct io_event, 32 bytes each, as many as fit in events; waits for min_nr of them or for the timeout, which is relative. Returns the bytes written, 32 an event",
+      "doc": "struct io_event, 32 bytes each, as many as fit in events; waits for min_nr of them or for the timeout, which is relative, under the mask of nuriteo_next_mask if the caller kept one. Returns the bytes written, 32 an event",
       "args": [
         {
           "name": "ctx_id",
@@ -8710,7 +8726,7 @@
       "name": "io_uring_setup",
       "nr": 425,
       "status": "implemented",
-      "doc": "a ring of sq_entries submissions and cq_entries completions, powers of two, whose memory the caller mapped at ring_addr and sqes_addr of the program: the kernel only remembers the addresses, for whoever uses the descriptor next. The descriptor is close-on-exec",
+      "doc": "a ring of sq_entries submissions and cq_entries completions, powers of two, whose memory the caller mapped at ring_addr and sqes_addr of the program: the kernel only remembers the addresses, for whoever uses the descriptor next. setup is the IORING_SETUP_* flags, of which the kernel goes by IORING_SETUP_R_DISABLED. The descriptor is close-on-exec",
       "args": [
         {
           "name": "sq_entries",
@@ -8730,6 +8746,11 @@
         {
           "name": "sqes_addr",
           "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "setup",
+          "type": "uint",
           "dir": "in"
         }
       ],
@@ -8772,7 +8793,7 @@
       "name": "io_uring_register",
       "nr": 427,
       "status": "implemented",
-      "doc": "IORING_REGISTER_EVENTFD (and _ASYNC) with the eventfd as value, IORING_UNREGISTER_EVENTFD; 0x100, 0x101 and 0x102 answer where the rings and the entries are mapped and how many there are. The rest is EINVAL",
+      "doc": "the IORING_REGISTER_* operations: eventfds, files with their updates, tags and range of free places, buffers, restrictions and enabling, rings of buffers with their state, and a cancel that waits for its result. given is what Linux reads from memory, laid out by the host. From 0x100 on are the host's own: where the rings are, what is registered, buffers for a group, closing or installing a registered file, and a message to another ring. The rest is EINVAL",
       "args": [
         {
           "name": "fd",
@@ -8788,6 +8809,20 @@
           "name": "value",
           "type": "long",
           "dir": "in"
+        },
+        {
+          "name": "given",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "given"
         }
       ],
       "ret": "long"
@@ -10152,7 +10187,7 @@
       "nr": 32786,
       "extension": true,
       "status": "implemented",
-      "doc": "the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 12 bytes: the operations still running, the completions left, and the size the first of them needs when out was too small for it. Returns the bytes written",
+      "doc": "the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 16 bytes: the operations still running, the completions left, the size the first of them needs when out was too small for it, and whether the host is to look for buffers the program added. Returns the bytes written",
       "args": [
         {
           "name": "fd",
@@ -10630,6 +10665,30 @@
       "ret": "count"
     },
     {
+      "name": "nuriteo_next_mask",
+      "nr": 32810,
+      "extension": true,
+      "status": "implemented",
+      "doc": "keeps a signal mask for the next io_getevents or nuriteo_uring_take of the calling thread, which has it until it returns: for io_pgetevents and io_uring_enter, whose other arguments leave no room for one",
+      "args": [
+        {
+          "name": "mask",
+          "type": "sigset",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "mask"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
       "name": "nuriteo_keyctl_get",
       "nr": 32795,
       "extension": true,
@@ -10826,21 +10885,6 @@
       "retName": "bytes"
     },
     {
-      "name": "nuriteo_perf_sample",
-      "nr": 32810,
-      "extension": true,
-      "status": "implemented",
-      "doc": "the program of the calling thread is at pc, for the events that take samples of it",
-      "args": [
-        {
-          "name": "pc",
-          "type": "long",
-          "dir": "in"
-        }
-      ],
-      "ret": "zero"
-    },
-    {
       "name": "nuriteo_perf_mapped",
       "nr": 32811,
       "extension": true,
@@ -10909,6 +10953,21 @@
       ],
       "ret": "count",
       "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_perf_sample",
+      "nr": 32814,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the program of the calling thread is at pc, for the events that take samples of it",
+      "args": [
+        {
+          "name": "pc",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }

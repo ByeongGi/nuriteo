@@ -8,18 +8,13 @@
 import { FrameError, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import type { FrameArg } from "../../../protocol/src/kernel-channel/index.ts";
 import {
-  encodeRequestInto,
-  FRAME,
-  FRAME_FIELD,
-  frameView,
   inout,
   input,
   iovecIn,
   iovecOut,
   msghdrIn,
   msghdrOut,
-  output,
-  requestLength
+  output
 } from "../../../protocol/src/kernel-channel/frame.ts";
 import type { CallResult } from "../../../protocol/src/kernel-channel/client-slot.ts";
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
@@ -68,6 +63,8 @@ import {
   userfaultRequest,
   wouldAllow
 } from "./userfault.ts";
+import { ioUringEnter, ioUringRegister, ioUringSetup, mapRing } from "./uring.ts";
+import type { Ring } from "./uring.ts";
 import { ANY_BIT } from "./waiters.ts";
 import type { Wait, Waiters } from "./waiters.ts";
 
@@ -125,7 +122,7 @@ const FUTEX_SLICE_MS = 10;
 const QUICK_WAIT_MS = 2;
 
 /** A call that fails without reaching the kernel. */
-class Fault {
+export class Fault {
   readonly errno: number;
   constructor(errno: number) {
     this.errno = errno;
@@ -137,17 +134,17 @@ const fail = (errno: number): never => {
 };
 
 /** Bytes one frame carries; buffers are cut to what is left of it. */
-const ROOM = 1 << 19;
+export const ROOM = 1 << 19;
 /** The most one call moves (`MAX_RW_COUNT`). */
 const COUNT_MAX = 0x7fff_f000;
 const PATH_MAX = 4096;
-const IOV_MAX = 1024;
-const IOVEC_SIZE = 16;
-const SIGSET_SIZE = 8;
-const SOCKADDR_ROOM = 128;
+export const IOV_MAX = 1024;
+export const IOVEC_SIZE = 16;
+export const SIGSET_SIZE = 8;
+export const SOCKADDR_ROOM = 128;
 const POLLFD_SIZE = 8;
 const RLIMIT_NOFILE = 7;
-const MSGHDR_SIZE = 56;
+export const MSGHDR_SIZE = 56;
 const UTS_FIELD = 65;
 const RUSAGE_SIZE = 144;
 /** `struct mq_attr` and `struct sigevent`. */
@@ -428,8 +425,8 @@ export const ELF_IOCTLS: readonly string[] = [
 
 /** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
 /** With "next", as many as the output after it says, which is a number. */
-type Written = "all" | "ret" | "pos" | "seq" | "next";
-type Out = {
+export type Written = "all" | "ret" | "pos" | "seq" | "next";
+export type Out = {
   readonly addr: number;
   readonly length: number;
   readonly written: Written;
@@ -456,10 +453,10 @@ type Kind =
   | { readonly inout: Size }
   | { readonly iov: "in" | "out"; readonly count: number };
 
-type Call = (host: ElfHost) => number | undefined;
+export type Call = (host: ElfHost) => number | undefined;
 
 /** A kernel call that was planned and not made: `ElfHost.plan`. */
-type Planned = { readonly nr: number; readonly args: readonly FrameArg[]; readonly outs: readonly Out[] };
+export type Planned = { readonly nr: number; readonly args: readonly FrameArg[]; readonly outs: readonly Out[] };
 /** Thrown to leave a call once the kernel call it would make is known. */
 const PLANNED = Symbol("planned");
 
@@ -502,10 +499,7 @@ export class ElfHost {
   scratch: readonly [number, number] | undefined;
 
   /** The io_urings this thread has used, by descriptor: where their memory is. */
-  readonly rings = new Map<
-    number,
-    { readonly ring: number; readonly sqes: number; readonly sq: number; readonly cq: number }
-  >();
+  readonly rings = new Map<number, Ring>();
 
   /** Set while `plan` runs a call: the kernel call it would make is kept here and not made. */
   #planned: Planned | null | undefined;
@@ -869,14 +863,24 @@ export class ElfHost {
    * io_uring entry is submitted as the call that does the same work.
    */
   plan(call: Call, args: readonly bigint[]): Planned | number {
+    return this.#instead(call, args, null);
+  }
+
+  /** What `call` returns with `args` as the arguments of the program's call, or the negative errno. */
+  perform(call: Call, args: readonly bigint[]): number {
+    const result = this.#instead(call, args, undefined);
+    return typeof result === "number" ? result : 0;
+  }
+
+  #instead(call: Call, args: readonly bigint[], planned: null | undefined): Planned | number {
     const { machine } = this;
     const saved = [0, 1, 2, 3, 4, 5].map((index) => machine.x(REG.a0 + index));
     saved.forEach((_, index) => machine.setX(REG.a0 + index, args[index] ?? 0n));
-    this.#planned = null;
+    this.#planned = planned;
     try {
       return call(this) ?? 0;
     } catch (error) {
-      if (error === PLANNED && this.#planned !== null) return this.#planned;
+      if (error === PLANNED && this.#planned) return this.#planned;
       if (error instanceof Fault) return -error.errno;
       if (error instanceof SyscallError && error.constructor === SyscallError) return -error.errno;
       throw error;
@@ -1637,7 +1641,7 @@ function splice(host: ElfHost): number {
 }
 
 /** What `call` returns, or the negative errno of the system call that failed in it. */
-function errnoOf(call: () => number): number {
+export function errnoOf(call: () => number): number {
   try {
     return call();
   } catch (error) {
@@ -1646,10 +1650,12 @@ function errnoOf(call: () => number): number {
   }
 }
 
+/** `io_pgetevents`, which the kernel's table does not have. */
+const IO_PGETEVENTS = 292;
 /** `sizeof(struct iocb)` and `sizeof(struct io_event)`. */
 const IOCB = 64;
 const IO_EVENT = 32;
-const IOCB_CMD = { PREAD: 0, PWRITE: 1, FSYNC: 2, FDSYNC: 3, NOOP: 6, PREADV: 7, PWRITEV: 8 } as const;
+const IOCB_CMD = { PREAD: 0, PWRITE: 1, FSYNC: 2, FDSYNC: 3, POLL: 5, NOOP: 6, PREADV: 7, PWRITEV: 8 } as const;
 const IOCB_FLAG_RESFD = 1;
 
 /**
@@ -1751,13 +1757,27 @@ function ioSubmit(host: ElfHost): number {
   const list = host.fields(host.ptr(2), wanted * 8);
   const events = new DataView(new ArrayBuffer(wanted * IO_EVENT));
   let done = 0;
+  /** How many of them the kernel has. */
+  let sent = 0;
   let failure = 0;
+  const queue = (): void => {
+    const bytes = new Uint8Array(events.buffer, sent * IO_EVENT, (done - sent) * IO_EVENT);
+    if (bytes.length > 0) host.invoke(NR.io_submit, [id, input(bytes), bytes.length]);
+    sent = done;
+  };
   for (; done < wanted; done += 1) {
     const at = list.getBigUint64(done * 8, true);
     let result: number;
     try {
       if (at > 0xffff_ffffn) fail(ERRNO.EFAULT);
       const iocb = host.fields(Number(at), IOCB);
+      if (iocb.getUint16(16, true) === IOCB_CMD.POLL) {
+        // The events of those before it go first.
+        queue();
+        submitPoll(host, id, at, iocb);
+        sent = done + 1;
+        continue;
+      }
       // The operations run where the call is made: one that must not wait cannot be promised.
       if ((iocb.getInt32(12, true) & ~(RWF.HIPRI | RWF.DSYNC | RWF.SYNC)) !== 0) fail(ERRNO.EOPNOTSUPP);
       // What the operation itself answers is its event's; what stops it from starting is the call's.
@@ -1783,12 +1803,35 @@ function ioSubmit(host: ElfHost): number {
       break;
     }
   }
-  if (done > 0)
-    host.invoke(NR.io_submit, [id, input(new Uint8Array(events.buffer, 0, done * IO_EVENT)), done * IO_EVENT]);
+  queue();
   return done > 0 ? done : failure;
 }
 
-/** `io_getevents(ctx, min_nr, nr, events, timeout)`. */
+/**
+ * `IOCB_CMD_POLL`: the kernel watches the file, and its event comes when one of those asked for
+ * does. What the kernel takes is an event of 32 bytes that says what to watch.
+ */
+function submitPoll(host: ElfHost, id: number | bigint, at: bigint, iocb: DataView): void {
+  const [events, rest] = [iocb.getBigUint64(24, true), [iocb.getBigUint64(32, true), iocb.getBigUint64(40, true)]];
+  if (events > 0xffffn || rest.some((value) => value !== 0n) || iocb.getInt32(12, true) !== 0) fail(ERRNO.EINVAL);
+  const poll = new DataView(new ArrayBuffer(IO_EVENT));
+  poll.setBigUint64(0, iocb.getBigUint64(0, true), true);
+  poll.setBigUint64(8, at, true);
+  poll.setInt32(16, iocb.getInt32(20, true), true);
+  poll.setUint32(20, (iocb.getUint32(56, true) & IOCB_FLAG_RESFD) !== 0 ? iocb.getInt32(60, true) + 1 : 0, true);
+  poll.setUint32(24, Number(events), true);
+  poll.setUint32(28, 1, true);
+  host.invoke(NR.io_submit, [id, input(new Uint8Array(poll.buffer)), IO_EVENT]);
+}
+
+/** Has the next wait for events made under the signal mask of `length` bytes at `addr`. */
+export function keepMask(host: ElfHost, addr: number, length: number): void {
+  if (addr === 0) return;
+  if (length !== SIGSET_SIZE) fail(ERRNO.EINVAL);
+  host.invoke(NR.nuriteo_next_mask, [input(host.span(addr, SIGSET_SIZE)), SIGSET_SIZE]);
+}
+
+/** `io_getevents(ctx, min_nr, nr, events, timeout)`, and `io_pgetevents` with a signal mask after it. */
 function ioGetevents(host: ElfHost): number {
   const [id, least, most, at, timeout] = [host.wide(0), host.long(1), host.long(2), host.ptr(3), host.ptr(4)];
   if (least < 0 || most < 0 || least > most) return -ERRNO.EINVAL;
@@ -1802,537 +1845,21 @@ function ioGetevents(host: ElfHost): number {
   return bytes / IO_EVENT;
 }
 
-/** `io_cancel`: nothing is ever in flight, so there is nothing to cancel in a context that exists. */
+function ioPgetevents(host: ElfHost): number {
+  const at = host.ptr(5);
+  if (at !== 0) {
+    // `struct __aio_sigset`: where the mask is, and its size.
+    const mask = host.fields(at, 16);
+    keepMask(host, host.address(mask.getBigUint64(0, true)), Number(mask.getBigUint64(8, true)));
+  }
+  return ioGetevents(host);
+}
+
+/** `io_cancel`: only a poll is ever in flight; the kernel knows it by its `iocb`. */
 function ioCancel(host: ElfHost): number {
-  host.span(host.ptr(1), IOCB);
-  host.invoke(NR.io_submit, [host.wide(0), input(new Uint8Array(0)), 0]);
-  return -ERRNO.EINVAL;
-}
-
-/** The layout of the memory of an io_uring, which is this host's to choose: `io_uring_setup` tells the program. */
-const URING = {
-  sqHead: 0,
-  sqTail: 4,
-  sqMask: 8,
-  sqEntries: 12,
-  sqFlags: 16,
-  sqDropped: 20,
-  cqHead: 32,
-  cqTail: 36,
-  cqMask: 40,
-  cqEntries: 44,
-  cqOverflow: 48,
-  cqFlags: 52,
-  cqes: 64
-} as const;
-const [SQE, CQE] = [64, 16];
-/** `struct io_uring_params`, and where `mmap` finds the rings and the entries. */
-const URING_PARAMS = { size: 120, sqEntries: 0, cqEntries: 4, flags: 8, features: 20, sqOff: 40, cqOff: 80 } as const;
-const [URING_OFF_SQ_RING, URING_OFF_CQ_RING, URING_OFF_SQES] = [0, 0x800_0000, 0x1000_0000];
-const URING_MAX_ENTRIES = 4096;
-const URING_SETUP = {
-  CQSIZE: 1 << 3,
-  CLAMP: 1 << 4,
-  SUBMIT_ALL: 1 << 7,
-  COOP_TASKRUN: 1 << 8,
-  TASKRUN_FLAG: 1 << 9,
-  SINGLE_ISSUER: 1 << 12,
-  DEFER_TASKRUN: 1 << 13
-} as const;
-/** `IORING_FEAT_`: one mapping for both rings, no dropped completions, entries read when submitted, the file's own position, a timeout in `io_uring_enter`, and polled files that are not tried again and again. */
-const URING_FEATURES = 1 | 2 | 4 | 8 | 32 | 256;
-const URING_ENTER = { GETEVENTS: 1, SQ_WAKEUP: 2, SQ_WAIT: 4, EXT_ARG: 8 } as const;
-/** `IORING_SQ_CQ_OVERFLOW` and `IORING_SQ_TASKRUN`: liburing enters the kernel for completions when it sees either. */
-const [URING_SQ_OVERFLOW, URING_SQ_TASKRUN] = [2, 4];
-const IOSQE = { FIXED_FILE: 1, IO_LINK: 4, IO_HARDLINK: 8, BUFFER_SELECT: 32, CQE_SKIP_SUCCESS: 64 } as const;
-const URING_OP = {
-  NOP: 0,
-  READV: 1,
-  WRITEV: 2,
-  FSYNC: 3,
-  POLL_ADD: 6,
-  POLL_REMOVE: 7,
-  SENDMSG: 9,
-  TIMEOUT: 11,
-  TIMEOUT_REMOVE: 12,
-  ACCEPT: 13,
-  ASYNC_CANCEL: 14,
-  CONNECT: 16,
-  OPENAT: 18,
-  CLOSE: 19,
-  STATX: 21,
-  READ: 22,
-  WRITE: 23,
-  SEND: 26,
-  RECV: 27,
-  SHUTDOWN: 34
-} as const;
-/** The operations `IORING_REGISTER_PROBE` reports. */
-const URING_OPS: ReadonlySet<number> = new Set(Object.values(URING_OP));
-const URING_REGISTER = {
-  EVENTFD: 4,
-  UNREGISTER_EVENTFD: 5,
-  PROBE: 8,
-  EVENTFD_ASYNC: 7,
-  WHERE_RINGS: 0x100,
-  WHERE_ENTRIES: 0x101,
-  HOW_MANY: 0x102
-} as const;
-/** The kinds of work the kernel takes an entry as, and its flags. */
-const URING_WORK = { CALL: 0, TIMEOUT: 1, POLL: 2, DONE: 3, CANCEL: 4 } as const;
-const [URING_LINK, URING_QUIET] = [1, 2];
-/** In what the kernel's `io_uring_enter` returns: completions wait, and operations still run. */
-const [URING_WAITING, URING_RUNNING] = [2 ** 32, 2 ** 33];
-const WRITTEN: readonly Written[] = ["all", "ret", "pos", "seq", "next"];
-/** One output in an entry's note: where it is in the frame's output and where it goes. */
-const NOTE_OUT = 28;
-
-/** Where an io_uring's memory is, and how many entries its rings have. */
-type Ring = { readonly ring: number; readonly sqes: number; readonly sq: number; readonly cq: number };
-
-const ringBytes = (sq: number, cq: number): number => pageUp(URING.cqes + cq * CQE + sq * 4);
-/** What the kernel is told a remembered ring is: its address, and in the bits a page-aligned address leaves free the sizes. */
-const ringToken = (ring: Ring): number => ring.ring + Math.log2(ring.sq) + Math.log2(ring.cq) * 32;
-
-/** What is known of the ring `fd` is; the kernel keeps it, for every thread that has the descriptor. */
-function ringOf(host: ElfHost, fd: number): Ring {
-  const known = host.rings.get(fd);
-  if (known !== undefined) return known;
-  const ask = (what: number): number => host.invoke(NR.io_uring_register, [fd, what, 0]);
-  const many = ask(URING_REGISTER.HOW_MANY);
-  const found = {
-    ring: ask(URING_REGISTER.WHERE_RINGS),
-    sqes: ask(URING_REGISTER.WHERE_ENTRIES),
-    sq: many % 2 ** 32,
-    cq: Math.floor(many / 2 ** 32)
-  };
-  host.rings.set(fd, found);
-  return found;
-}
-
-/** A ring call, made again with what the kernel says of `fd` when this thread's memory of it was of another ring. */
-function onRing<T>(host: ElfHost, fd: number, call: (ring: Ring) => T): T {
-  try {
-    return call(ringOf(host, fd));
-  } catch (error) {
-    if (!(error instanceof SyscallError) || error.errno !== ERRNO.ESTALE) throw error;
-    host.rings.delete(fd);
-    return call(ringOf(host, fd));
-  }
-}
-
-/**
- * `io_uring_setup(entries, params)`: the rings are memory of the program's that this host lays
- * out and reads and writes in `io_uring_enter`; the kernel holds the operations.
- */
-function ioUringSetup(host: ElfHost): number {
-  const params = host.fields(host.ptr(1), URING_PARAMS.size, RIGHT.write);
-  const flags = params.getUint32(URING_PARAMS.flags, true);
-  const known = Object.values(URING_SETUP).reduce((all, flag) => all | flag, 0);
-  if ((flags & ~known) !== 0) return -ERRNO.EINVAL;
-  for (let at = 28; at < URING_PARAMS.sqOff; at += 4) if (params.getUint32(at, true) !== 0) return -ERRNO.EINVAL;
-  const clamp = (flags & URING_SETUP.CLAMP) !== 0;
-  const size = (asked: number, most: number): number | undefined => {
-    if (asked === 0 || (asked > most && !clamp)) return undefined;
-    return 2 ** Math.ceil(Math.log2(Math.min(asked, most)));
-  };
-  const sq = size(host.uint(0), URING_MAX_ENTRIES);
-  if (sq === undefined) return -ERRNO.EINVAL;
-  const cq =
-    (flags & URING_SETUP.CQSIZE) !== 0
-      ? size(params.getUint32(URING_PARAMS.cqEntries, true), 2 * URING_MAX_ENTRIES)
-      : 2 * sq;
-  if (cq === undefined || cq < sq) return -ERRNO.EINVAL;
-  const [ringSize, sqesSize] = [ringBytes(sq, cq), pageUp(sq * SQE)];
-  const ring = host.space.map(ringSize);
-  const sqes = ring === undefined ? undefined : host.space.map(sqesSize);
-  if (ring === undefined || sqes === undefined) {
-    if (ring !== undefined) host.space.unmap(ring, ringSize);
-    return -ERRNO.ENOMEM;
-  }
-  const made = errnoOf(() => host.invoke(NR.io_uring_setup, [sq, cq, ring, sqes]));
-  if (made < 0) {
-    host.space.unmap(ring, ringSize);
-    host.space.unmap(sqes, sqesSize);
-    return made;
-  }
-  host.space.protect(ring, ringSize, PROT.read | PROT.write);
-  host.space.protect(sqes, sqesSize, PROT.read | PROT.write);
-  host.rings.set(made, { ring, sqes, sq, cq });
-  const memory = host.fields(ring, ringSize, RIGHT.write);
-  const array = URING.cqes + cq * CQE;
-  memory.setUint32(URING.sqMask, sq - 1, true);
-  memory.setUint32(URING.sqEntries, sq, true);
-  memory.setUint32(URING.cqMask, cq - 1, true);
-  memory.setUint32(URING.cqEntries, cq, true);
-  params.setUint32(URING_PARAMS.sqEntries, sq, true);
-  params.setUint32(URING_PARAMS.cqEntries, cq, true);
-  params.setUint32(URING_PARAMS.features, URING_FEATURES, true);
-  const offsets = (at: number, fields: readonly number[]): void => {
-    fields.forEach((field, index) => params.setUint32(at + index * 4, field, true));
-    params.setBigUint64(at + 32, 0n, true);
-  };
-  offsets(URING_PARAMS.sqOff, [
-    URING.sqHead,
-    URING.sqTail,
-    URING.sqMask,
-    URING.sqEntries,
-    URING.sqFlags,
-    URING.sqDropped,
-    array,
-    0
-  ]);
-  offsets(URING_PARAMS.cqOff, [
-    URING.cqHead,
-    URING.cqTail,
-    URING.cqMask,
-    URING.cqEntries,
-    URING.cqOverflow,
-    URING.cqes,
-    URING.cqFlags,
-    0
-  ]);
-  return made;
-}
-
-/**
- * `mmap` of an io_uring: the memory is there since `io_uring_setup`, and the offset says which
- * part is asked for. Undefined when `fd` is no ring.
- */
-function mapRing(host: ElfHost, fd: number, offset: number, length: number): number | undefined {
-  if (offset !== URING_OFF_SQ_RING && offset !== URING_OFF_CQ_RING && offset !== URING_OFF_SQES) return undefined;
-  host.rings.delete(fd);
-  let ring: Ring;
-  try {
-    ring = ringOf(host, fd);
-  } catch (error) {
-    if (error instanceof SyscallError && error.constructor === SyscallError) return undefined;
-    throw error;
-  }
-  if (offset === URING_OFF_SQES) return length <= pageUp(ring.sq * SQE) ? ring.sqes : -ERRNO.EINVAL;
-  return length <= ringBytes(ring.sq, ring.cq) ? ring.ring : -ERRNO.EINVAL;
-}
-
-/** One submitted entry as the kernel takes it: the work, and for a call its frame and where its outputs go. */
-type RingEntry = {
-  readonly work: number;
-  readonly argument: bigint;
-  readonly note: Uint8Array;
-  readonly frame: Uint8Array;
-};
-
-const ringDone = (result: number): RingEntry => ({
-  work: URING_WORK.DONE,
-  argument: BigInt.asUintN(64, BigInt(result)),
-  note: new Uint8Array(0),
-  frame: new Uint8Array(0)
-});
-
-/** The frame of the kernel call `planned`, with a note of where each of its outputs goes when it is done. */
-function ringCall(host: ElfHost, work: number, planned: Planned): RingEntry {
-  const args = [...planned.args];
-  for (let index = 0; index < args.length; index += 1) args[index] ??= 0;
-  const buffer = new ArrayBuffer(requestLength(args));
-  const encoded = encodeRequestInto(frameView(buffer, 0, buffer.byteLength), {
-    nr: planned.nr,
-    tid: host.process.raw.channel.task,
-    args
-  });
-  const frame = new Uint8Array(buffer);
-  const start = FRAME.headerLength + new DataView(buffer).getUint32(FRAME_FIELD.inLen, true);
-  const count = Math.min(planned.outs.length, encoded.outputs.length);
-  const note = new DataView(new ArrayBuffer(4 + count * NOTE_OUT));
-  note.setUint32(0, count, true);
-  for (let index = 0; index < count; index += 1) {
-    const [out, span, at] = [planned.outs[index], encoded.outputs[index], 4 + index * NOTE_OUT];
-    if (out === undefined || span === undefined) continue;
-    note.setUint32(at, span.offset - start, true);
-    note.setUint32(at + 4, span.length, true);
-    note.setFloat64(at + 8, out.addr, true);
-    note.setUint32(at + 16, out.length, true);
-    note.setUint32(at + 20, out.unit, true);
-    note.setUint32(at + 24, WRITTEN.indexOf(out.written), true);
-  }
-  return { work, argument: 0n, note: new Uint8Array(note.buffer), frame };
-}
-
-/** Writes what a finished frame put out to the program's memory, as the reply of the call itself would have been. */
-function ringOutputs(host: ElfHost, value: number, note: DataView, out: Uint8Array): void {
-  if (note.byteLength < 4) return;
-  let left = value;
-  for (let index = 0; index < note.getUint32(0, true); index += 1) {
-    const at = 4 + index * NOTE_OUT;
-    const bytes = out.subarray(note.getUint32(at, true), note.getUint32(at, true) + note.getUint32(at + 4, true));
-    const [addr, unit, written] = [
-      note.getFloat64(at + 8, true),
-      note.getUint32(at + 20, true),
-      WRITTEN[note.getUint32(at + 24, true)]
-    ];
-    let length = note.getUint32(at + 16, true);
-    if (written === "ret") length = Math.min(length, value * unit);
-    else if (written === "pos") length = value > 0 ? length : 0;
-    else if (written === "seq") {
-      length = Math.min(length, left);
-      left -= length;
-    }
-    try {
-      if (length > 0) host.put(addr, bytes.subarray(0, length));
-    } catch (error) {
-      // The program unmapped the buffer while the operation ran.
-      if (!(error instanceof Fault)) throw error;
-    }
-  }
-}
-
-/** The entry at `sqe` as the kernel takes it: for most operations the call that does the same, with the entry's fields as its arguments. */
-function ringEntry(host: ElfHost, sqe: DataView): RingEntry {
-  const [opcode, flags, fd] = [sqe.getUint8(0), sqe.getUint8(1), BigInt(sqe.getInt32(4, true))];
-  const [off, addr, length, opFlags] = [
-    sqe.getBigUint64(8, true),
-    sqe.getBigUint64(16, true),
-    BigInt(sqe.getUint32(24, true)),
-    BigInt(sqe.getUint32(28, true))
-  ];
-  if ((flags & IOSQE.FIXED_FILE) !== 0) return ringDone(-ERRNO.EBADF);
-  if ((flags & IOSQE.BUFFER_SELECT) !== 0) return ringDone(-ERRNO.ENOBUFS);
-  /** The file's own position, which `-1` asks for. */
-  const here = off === 0xffff_ffff_ffff_ffffn;
-  const cancel = (): RingEntry => ({
-    work: URING_WORK.CANCEL,
-    argument: addr,
-    note: new Uint8Array(0),
-    frame: new Uint8Array(0)
-  });
-  const call = (nr: number, args: readonly bigint[], work: number = URING_WORK.CALL): RingEntry => {
-    const handler = CALLS.get(nr);
-    if (handler === undefined) return ringDone(-ERRNO.EINVAL);
-    const planned = host.plan(handler, args);
-    return typeof planned === "number" ? ringDone(planned) : ringCall(host, work, planned);
-  };
-  switch (opcode) {
-    case URING_OP.NOP:
-      return ringDone(0);
-    case URING_OP.READV:
-      return here ? call(NR.readv, [fd, addr, length]) : call(NR.preadv, [fd, addr, length, off]);
-    case URING_OP.WRITEV:
-      return here ? call(NR.writev, [fd, addr, length]) : call(NR.pwritev, [fd, addr, length, off]);
-    case URING_OP.READ:
-      return here ? call(NR.read, [fd, addr, length]) : call(NR.pread64, [fd, addr, length, off]);
-    case URING_OP.WRITE:
-      return here ? call(NR.write, [fd, addr, length]) : call(NR.pwrite64, [fd, addr, length, off]);
-    case URING_OP.FSYNC:
-      return call((opFlags & 1n) !== 0n ? NR.fdatasync : NR.fsync, [fd]);
-    case URING_OP.POLL_ADD: {
-      // One `pollfd` that is this host's: the events found are the result.
-      if (length !== 0n) return ringDone(-ERRNO.EINVAL);
-      const pollfd = new DataView(new ArrayBuffer(8));
-      pollfd.setInt32(0, Number(fd), true);
-      pollfd.setUint16(4, Number(opFlags & 0xffffn), true);
-      return ringCall(host, URING_WORK.POLL, {
-        nr: NR.ppoll,
-        args: [inout(new Uint8Array(pollfd.buffer)), 1, 0, 0, SIGSET_SIZE],
-        outs: []
-      });
-    }
-    case URING_OP.POLL_REMOVE:
-    case URING_OP.TIMEOUT_REMOVE:
-      return opFlags === 0n ? cancel() : ringDone(-ERRNO.EINVAL);
-    case URING_OP.ASYNC_CANCEL:
-      return opFlags === 0n ? cancel() : ringDone(-ERRNO.EINVAL);
-    case URING_OP.TIMEOUT: {
-      // `IORING_TIMEOUT_ABS`, `_BOOTTIME` and `_REALTIME`; counting completions is not done.
-      const [ABS, BOOTTIME, REALTIME] = [1n, 4n, 8n];
-      if ((opFlags & ~(ABS | BOOTTIME | REALTIME)) !== 0n || length !== 1n) return ringDone(-ERRNO.EINVAL);
-      const clock = (opFlags & REALTIME) !== 0n ? 0n : (opFlags & BOOTTIME) !== 0n ? 7n : 1n;
-      return call(NR.clock_nanosleep, [clock, opFlags & ABS, addr, 0n], URING_WORK.TIMEOUT);
-    }
-    case URING_OP.ACCEPT:
-      return call(NR.accept4, [fd, addr, off, opFlags]);
-    case URING_OP.CONNECT:
-      return call(NR.connect, [fd, addr, off]);
-    case URING_OP.SENDMSG:
-      return call(NR.sendmsg, [fd, addr, opFlags]);
-    case URING_OP.SEND:
-      return call(NR.sendto, [fd, addr, length, opFlags, 0n, 0n]);
-    case URING_OP.RECV:
-      return call(NR.recvfrom, [fd, addr, length, opFlags, 0n, 0n]);
-    case URING_OP.SHUTDOWN:
-      return call(NR.shutdown, [fd, length]);
-    case URING_OP.OPENAT:
-      return call(NR.openat, [fd, addr, opFlags, length]);
-    case URING_OP.CLOSE:
-      return call(NR.close, [fd]);
-    case URING_OP.STATX:
-      return call(NR.statx, [fd, addr, opFlags, length, off]);
-    default:
-      return ringDone(-ERRNO.EINVAL);
-  }
-}
-
-/** The bytes of one entry for the kernel: a header of 32 bytes, the note, and the frame. */
-function ringRecord(sqe: DataView, entry: RingEntry): Uint8Array {
-  const record = new Uint8Array(32 + entry.note.byteLength + entry.frame.byteLength);
-  const view = new DataView(record.buffer);
-  const flags = sqe.getUint8(1);
-  view.setUint32(0, record.byteLength, true);
-  view.setBigUint64(4, sqe.getBigUint64(32, true), true);
-  view.setUint32(12, entry.work, true);
-  view.setBigUint64(16, entry.argument, true);
-  view.setUint32(
-    24,
-    ((flags & (IOSQE.IO_LINK | IOSQE.IO_HARDLINK)) !== 0 ? URING_LINK : 0) |
-      ((flags & IOSQE.CQE_SKIP_SUCCESS) !== 0 ? URING_QUIET : 0),
-    true
-  );
-  view.setUint32(28, entry.note.byteLength, true);
-  record.set(entry.note, 32);
-  record.set(entry.frame, 32 + entry.note.byteLength);
-  return record;
-}
-
-/** Gives the kernel up to `count` entries of the submission ring; returns how many it took and what it said of the ring then. */
-function ringSubmit(host: ElfHost, fd: number, ring: Ring, count: number): { taken: number; state: number } {
-  const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq), RIGHT.write);
-  const array = URING.cqes + ring.cq * CQE;
-  let head = memory.getUint32(URING.sqHead, true);
-  const waiting = (memory.getUint32(URING.sqTail, true) - head) >>> 0;
-  const wanted = Math.min(count, waiting, ring.sq);
-  let [taken, state] = [0, 0];
-  while (taken < wanted) {
-    // As many as a frame holds: a write carries its bytes.
-    const records: Uint8Array[] = [];
-    let size = 0;
-    while (taken + records.length < wanted) {
-      const index = memory.getUint32(array + ((head + records.length) & (ring.sq - 1)) * 4, true);
-      const sqe = host.fields(ring.sqes + (index & (ring.sq - 1)) * SQE, SQE);
-      const record = ringRecord(sqe, index < ring.sq ? ringEntry(host, sqe) : ringDone(-ERRNO.EINVAL));
-      if (records.length > 0 && size + record.byteLength > ROOM) break;
-      records.push(record);
-      size += record.byteLength;
-    }
-    const given = new Uint8Array(size);
-    records.reduce((at, record) => (given.set(record, at), at + record.byteLength), 0);
-    state = host.invoke(NR.io_uring_enter, [fd, ringToken(ring), input(given), size]);
-    taken += records.length;
-    head = (head + records.length) >>> 0;
-    memory.setUint32(URING.sqHead, head, true);
-  }
-  return { taken, state };
-}
-
-/**
- * Takes completions from the kernel into the completion ring, after waiting for `wanted` of
- * them or for `timeout`. Returns the operations still running and the completions it left.
- */
-function ringCollect(
-  host: ElfHost,
-  fd: number,
-  ring: Ring,
-  wanted: number,
-  timeout: FrameArg
-): { running: number; left: number; some: boolean } {
-  const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq), RIGHT.write);
-  let [running, left, some, size] = [0, 0, false, 1 << 16];
-  for (;;) {
-    let tail = memory.getUint32(URING.cqTail, true);
-    const room = ring.cq - ((tail - memory.getUint32(URING.cqHead, true)) >>> 0);
-    if (room <= 0) return { running, left: Math.max(left, 1), some };
-    const want = some ? 0 : Math.min(wanted, room);
-    const taken = host.take(NR.nuriteo_uring_take, [
-      fd,
-      ringToken(ring),
-      want + room * 2 ** 32,
-      output(size),
-      size,
-      some ? 0 : timeout
-    ]);
-    const view = new DataView(taken.buffer, taken.byteOffset, taken.byteLength);
-    [running, left] = [view.getUint32(0, true), view.getUint32(4, true)];
-    const needs = view.getUint32(8, true);
-    for (let at = 12; at < taken.byteLength;) {
-      const [length, result, noted] = [
-        view.getUint32(at, true),
-        view.getInt32(at + 12, true),
-        view.getUint32(at + 16, true)
-      ];
-      const note = new DataView(taken.buffer, taken.byteOffset + at + 20, noted);
-      if (result >= 0) ringOutputs(host, result, note, taken.subarray(at + 20 + noted, at + length));
-      const cqe = URING.cqes + (tail & (ring.cq - 1)) * CQE;
-      memory.setBigUint64(cqe, view.getBigUint64(at + 4, true), true);
-      memory.setInt32(cqe + 8, result, true);
-      memory.setUint32(cqe + 12, 0, true);
-      tail = (tail + 1) >>> 0;
-      some = true;
-      at += length;
-    }
-    memory.setUint32(URING.cqTail, tail, true);
-    if (needs > size) size = needs;
-    else if (left === 0 || taken.byteLength === 12) return { running, left, some };
-  }
-}
-
-/**
- * `io_uring_enter(fd, to_submit, min_complete, flags, arg, argsz)`: the entries go to the
- * kernel, and what is complete comes back to the completion ring: at every call, since no other
- * moment brings a completion here. A program that only watches the ring is told by the flag
- * liburing looks at that a call would find some.
- */
-function ioUringEnter(host: ElfHost): number {
-  const [fd, count, least, flags, arg] = [host.int(0), host.uint(1), host.uint(2), host.uint(3), host.ptr(4)];
-  if ((flags & ~(URING_ENTER.GETEVENTS | URING_ENTER.SQ_WAKEUP | URING_ENTER.SQ_WAIT | URING_ENTER.EXT_ARG)) !== 0)
-    return -ERRNO.EINVAL;
-  let timeout: FrameArg = 0;
-  if ((flags & URING_ENTER.EXT_ARG) !== 0 && arg !== 0) {
-    // `struct io_uring_getevents_arg`: a signal mask, which is not applied, and a timeout.
-    if (host.long(5) !== 24) return -ERRNO.EINVAL;
-    const at = host.address(host.fields(arg, 24).getBigUint64(16, true));
-    if (at !== 0) timeout = timespecAt(host, at);
-  }
-  return onRing(host, fd, (ring) => {
-    const memory = host.fields(ring.ring, ringBytes(ring.sq, ring.cq), RIGHT.write);
-    const { taken, state } = count > 0 ? ringSubmit(host, fd, ring, count) : { taken: 0, state: 0 };
-    const waits = (flags & URING_ENTER.GETEVENTS) !== 0;
-    let [running, left] = [state >= URING_RUNNING ? 1 : 0, 0];
-    if (waits || count === 0 || state % URING_RUNNING >= URING_WAITING) {
-      const have = (memory.getUint32(URING.cqTail, true) - memory.getUint32(URING.cqHead, true)) >>> 0;
-      try {
-        ({ running, left } = ringCollect(host, fd, ring, waits ? Math.max(least - have, 0) : 0, timeout));
-      } catch (error) {
-        // What was submitted is submitted: the wait's failure is for a call that submitted nothing.
-        if (taken === 0 || !(error instanceof SyscallError) || error.constructor !== SyscallError) throw error;
-      }
-      const now = (memory.getUint32(URING.cqTail, true) - memory.getUint32(URING.cqHead, true)) >>> 0;
-      if (waits && timeout !== 0 && taken === 0 && now < least) return -ERRNO.ETIME;
-    }
-    const told = (running > 0 || left > 0 ? URING_SQ_TASKRUN : 0) | (left > 0 ? URING_SQ_OVERFLOW : 0);
-    memory.setUint32(URING.sqFlags, told, true);
-    return taken;
-  });
-}
-
-/** `io_uring_register`: the eventfd, and the probe of which operations there are. */
-function ioUringRegister(host: ElfHost): number {
-  const [fd, opcode, arg, count] = [host.int(0), host.uint(1), host.ptr(2), host.uint(3)];
-  if (opcode === URING_REGISTER.EVENTFD || opcode === URING_REGISTER.EVENTFD_ASYNC) {
-    if (count !== 1) return -ERRNO.EINVAL;
-    return host.invoke(NR.io_uring_register, [fd, opcode, host.fields(arg, 4).getInt32(0, true)]);
-  }
-  if (opcode === URING_REGISTER.UNREGISTER_EVENTFD) return host.invoke(NR.io_uring_register, [fd, opcode, 0]);
-  // Any other is refused by the kernel, which also says when `fd` is no ring.
-  if (opcode !== URING_REGISTER.PROBE) return host.invoke(NR.io_uring_register, [fd, 0xffff, 0]);
-  host.invoke(NR.io_uring_register, [fd, URING_REGISTER.HOW_MANY, 0]);
-  // `struct io_uring_probe`: the last operation, how many follow, and for each its number and whether it is supported.
-  const last = Math.max(...URING_OPS);
-  const ops = Math.min(count, last + 1);
-  const probe = host.fields(arg, 16 + count * 8, RIGHT.write);
-  new Uint8Array(probe.buffer, probe.byteOffset, probe.byteLength).fill(0);
-  probe.setUint8(0, last);
-  probe.setUint8(1, ops);
-  for (let op = 0; op < ops; op += 1) {
-    probe.setUint8(16 + op * 8, op);
-    probe.setUint16(16 + op * 8 + 2, URING_OPS.has(op) ? 1 : 0, true);
-  }
-  return 0;
+  const at = host.ptr(1);
+  host.span(at, IOCB);
+  return host.invoke(NR.io_cancel, [host.wide(0), at]);
 }
 
 const F_GETPIPE_SZ = 1032;
@@ -3371,7 +2898,7 @@ function membarrier(host: ElfHost): number {
 }
 
 /** A timespec in memory as the bytes of one frame argument. */
-function timespecAt(host: ElfHost, addr: number): FrameArg {
+export function timespecAt(host: ElfHost, addr: number): FrameArg {
   return input(host.span(addr, 16));
 }
 
@@ -3811,41 +3338,70 @@ function recvmmsg(host: ElfHost): number {
   return received;
 }
 
-/** `recvmsg` into the guest `msghdr` at `at`. */
-function receiveOne(host: ElfHost, at: number, flags: number): number {
+/** Where a `recvmsg` puts what arrives: the guest's `msghdr`, and what of it the kernel was told. */
+export type Receiving = {
+  readonly at: number;
+  readonly name: number;
+  readonly nameRoom: number;
+  readonly spans: readonly Span[];
+  readonly control: number;
+  readonly controlRoom: number;
+};
+
+/** What the guest `msghdr` at `at` asks for, with the memory it names looked at. */
+export function receiving(host: ElfHost, at: number): Receiving {
   const { name, nameLength, spans, control, controlLength } = message(host, at);
-  const nameRoom = name === 0 ? 0 : Math.min(nameLength, SOCKADDR_ROOM);
-  const controlRoom = control === 0 ? 0 : Math.min(controlLength, PAGE);
   for (const { addr, length } of spans) host.span(addr, length, RIGHT.write);
-  const frame = msghdrOut(
+  return {
+    at,
+    name,
+    nameRoom: name === 0 ? 0 : Math.min(nameLength, SOCKADDR_ROOM),
+    spans,
+    control,
+    controlRoom: control === 0 ? 0 : Math.min(controlLength, PAGE)
+  };
+}
+
+export const receivingFrame = ({ nameRoom, spans, controlRoom }: Receiving): FrameArg =>
+  msghdrOut(
     nameRoom,
     spans.map(({ length }) => length),
     controlRoom
   );
-  return host.process.raw.invoke(NR.recvmsg, [host.int(0), frame, flags], (result) => {
-    const [header, ...rest] = result.outputs;
-    if (header === undefined) return result.value;
-    const head = new DataView(header.buffer, header.byteOffset, header.byteLength);
-    const guest = host.fields(at, MSGHDR_SIZE, RIGHT.write);
-    const gotName = head.getUint32(8, true);
-    const gotControl = Number(head.getBigUint64(40, true));
-    const nameBytes = nameRoom > 0 ? rest.shift() : undefined;
-    const controlBytes = controlRoom > 0 ? rest.pop() : undefined;
-    if (nameBytes !== undefined) host.put(name, nameBytes.subarray(0, Math.min(gotName, nameRoom)));
-    if (controlBytes !== undefined) host.put(control, controlBytes.subarray(0, Math.min(gotControl, controlRoom)));
-    let left = result.value;
-    rest.forEach((bytes, index) => {
-      const span = spans[index];
-      if (span === undefined) return;
-      const length = Math.min(span.length, left);
-      left -= length;
-      host.put(span.addr, bytes.subarray(0, length));
-    });
-    guest.setUint32(8, gotName, true);
-    guest.setBigUint64(40, BigInt(gotControl), true);
-    guest.setInt32(48, head.getInt32(48, true), true);
-    return result.value;
+
+/** Puts the outputs of a `recvmsg` of `value` bytes where `asked` says. */
+export function received(host: ElfHost, asked: Receiving, value: number, outputs: readonly Uint8Array[]): number {
+  const { at, name, nameRoom, spans, control, controlRoom } = asked;
+  const [header, ...rest] = outputs;
+  if (header === undefined) return value;
+  const head = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  const guest = host.fields(at, MSGHDR_SIZE, RIGHT.write);
+  const gotName = head.getUint32(8, true);
+  const gotControl = Number(head.getBigUint64(40, true));
+  const nameBytes = nameRoom > 0 ? rest.shift() : undefined;
+  const controlBytes = controlRoom > 0 ? rest.pop() : undefined;
+  if (nameBytes !== undefined) host.put(name, nameBytes.subarray(0, Math.min(gotName, nameRoom)));
+  if (controlBytes !== undefined) host.put(control, controlBytes.subarray(0, Math.min(gotControl, controlRoom)));
+  let left = value;
+  rest.forEach((bytes, index) => {
+    const span = spans[index];
+    if (span === undefined) return;
+    const length = Math.min(span.length, left);
+    left -= length;
+    host.put(span.addr, bytes.subarray(0, length));
   });
+  guest.setUint32(8, gotName, true);
+  guest.setBigUint64(40, BigInt(gotControl), true);
+  guest.setInt32(48, head.getInt32(48, true), true);
+  return value;
+}
+
+/** `recvmsg` into the guest `msghdr` at `at`. */
+function receiveOne(host: ElfHost, at: number, flags: number): number {
+  const asked = receiving(host, at);
+  return host.process.raw.invoke(NR.recvmsg, [host.int(0), receivingFrame(asked), flags], ({ value, outputs }) =>
+    received(host, asked, value, outputs)
+  );
 }
 
 /**
@@ -5447,7 +5003,7 @@ function schedSetattr(host: ElfHost): number {
 const CALL_NAMES: ReadonlyMap<number, string> = new Map(Object.entries(NR).map(([name, nr]) => [nr, name]));
 
 /** The calls by number. One the table lacks is `ENOSYS`, as it is for a call the kernel lacks. */
-const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
+export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.getcwd, getcwd],
   [NR.eventfd2, pass(NR.eventfd2, "u", "i")],
   [NR.timerfd_create, pass(NR.timerfd_create, "i", "i")],
@@ -5516,6 +5072,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.io_submit, ioSubmit],
   [NR.io_getevents, ioGetevents],
   [NR.io_cancel, ioCancel],
+  [IO_PGETEVENTS, ioPgetevents],
   [NR.io_uring_setup, ioUringSetup],
   [NR.io_uring_enter, ioUringEnter],
   [NR.io_uring_register, ioUringRegister],

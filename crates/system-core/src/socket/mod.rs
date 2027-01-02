@@ -161,6 +161,8 @@ pub(crate) struct Options {
     pub(crate) keepidle: u32,
     pub(crate) keepintvl: u32,
     pub(crate) keepcnt: u32,
+    /// `TCP_USER_TIMEOUT` in milliseconds.
+    pub(crate) user_timeout: u32,
     pub(crate) v6only: bool,
     pub(crate) tos: u32,
     pub(crate) ttl: u32,
@@ -189,6 +191,7 @@ impl Options {
             keepidle: 7200,
             keepintvl: 75,
             keepcnt: 9,
+            user_timeout: 0,
             v6only: false,
             tos: 0,
             ttl: 64,

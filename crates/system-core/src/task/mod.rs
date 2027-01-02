@@ -640,6 +640,10 @@ pub(crate) struct Task {
     pub(crate) committed: Option<crate::abi::Siginfo>,
     /// Where its list of robust futexes is, for `get_robust_list`.
     pub(crate) robust_list: i64,
+    /// The signal mask for its next wait that takes one from here.
+    pub(crate) next_mask: Option<u64>,
+    /// The io_urings it registered to use without a descriptor.
+    pub(crate) rings: Vec<Option<Rc<crate::file::OpenFile>>>,
     pub(crate) altstack: StackT,
     /// Whether a call of the task was cut short for the signal it has for its runner.
     pub(crate) flagged: bool,
@@ -686,6 +690,8 @@ impl Task {
             saved_mask: None,
             committed: None,
             robust_list: 0,
+            next_mask: None,
+            rings: Vec::new(),
             altstack: StackT {
                 ss_flags: sig::SS_DISABLE.cast_signed(),
                 ..StackT::default()
