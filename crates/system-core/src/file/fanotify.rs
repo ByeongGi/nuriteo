@@ -50,8 +50,6 @@ const RESPONSE: usize = 8;
 /// `FAN_NOFD`.
 pub(crate) const NO_FD: i32 = -1;
 
-/// `fanotify_max_queued_events`.
-const MAX_QUEUED: usize = 16_384;
 /// `sizeof(struct fanotify_event_metadata)`, and its version.
 const METADATA: usize = 24;
 const VERSION: u8 = 3;
@@ -147,6 +145,10 @@ pub(crate) struct Handed {
     pub(crate) pidfd: i32,
 }
 
+/// How far back in the queue an event looks for one to merge into: Linux looks at 128 of those
+/// that have the same hash.
+const MERGE_MOST: usize = 1024;
+
 #[derive(Debug)]
 pub(crate) struct Fanotify {
     pub(crate) queues: Queues,
@@ -165,12 +167,14 @@ pub(crate) struct Fanotify {
     /// Made by one without `CAP_SYS_ADMIN`: it is not told the pids of others, and marks
     /// neither mounts nor filesystems.
     pub(crate) unprivileged: bool,
-    /// `FAN_UNLIMITED_QUEUE`.
-    unlimited: bool,
+    /// The events it holds before it reports overflow; `None` with `FAN_UNLIMITED_QUEUE`.
+    most: Option<usize>,
+    /// Whether its marks count against whom it counts against: not with `FAN_UNLIMITED_MARKS`.
+    pub(crate) counts_marks: bool,
 }
 
 impl Fanotify {
-    pub(crate) fn new(id: FileId, report: u32, unprivileged: bool, unlimited: bool) -> Self {
+    pub(crate) fn new(id: FileId, report: u32, unprivileged: bool, most: Option<usize>) -> Self {
         Self {
             queues: Queues::new(id),
             events: VecDeque::new(),
@@ -180,7 +184,8 @@ impl Fanotify {
             made: 0,
             class: 0,
             unprivileged,
-            unlimited,
+            most,
+            counts_marks: true,
         }
     }
 
@@ -189,9 +194,10 @@ impl Fanotify {
         self.report & REPORT_HANDLES != 0
     }
 
-    /// Queues `event`, and says whether it is in the queue now. One about the same file by the same process as a queued one merges its
-    /// mask into it, unless one is of a directory and the other not, as Linux
-    /// `fanotify_merge` does; a full queue takes one `FAN_Q_OVERFLOW` and drops the rest.
+    /// Queues `event`, and says whether it is in the queue now. One about the same file by the
+    /// same process as one of the last queued merges its mask into it, unless one is of a
+    /// directory and the other not, as Linux `fanotify_merge` does; a full queue takes one
+    /// `FAN_Q_OVERFLOW` and drops the rest.
     pub(crate) fn push(&mut self, event: Event, wakes: &mut Vec<WaitKey>) -> bool {
         let same = |queued: &&mut Event| {
             queued.infos == event.infos
@@ -202,12 +208,12 @@ impl Fanotify {
                 && queued.mask != Q_OVERFLOW
         };
         if event.ask.is_none()
-            && let Some(queued) = self.events.iter_mut().rev().find(same)
+            && let Some(queued) = self.events.iter_mut().rev().take(MERGE_MOST).find(same)
         {
             queued.mask |= event.mask;
             return false;
         }
-        if !self.unlimited && self.events.len() >= MAX_QUEUED {
+        if self.most.is_some_and(|most| self.events.len() >= most) {
             if self
                 .events
                 .back()
@@ -427,6 +433,7 @@ mod tests {
 
     const MODIFY: u32 = 2;
     const OPEN: u32 = 0x20;
+    const MAX_QUEUED: usize = 16;
 
     fn fid(ino: u64) -> Fid {
         Fid { fsid: [7, 0], ino }
@@ -445,7 +452,7 @@ mod tests {
 
     #[test]
     fn events_about_one_file_by_one_process_merge_their_masks() {
-        let mut group = Fanotify::new(FileId(1), REPORT_FID, false, false);
+        let mut group = Fanotify::new(FileId(1), REPORT_FID, false, Some(MAX_QUEUED));
         let mut wakes = Vec::new();
         group.push(event(OPEN, 5, vec![Info::Fid(fid(3))]), &mut wakes);
         group.push(event(OPEN, 5, vec![Info::Fid(fid(4))]), &mut wakes);
@@ -463,7 +470,7 @@ mod tests {
             FileId(1),
             REPORT_FID | REPORT_DIR_FID | REPORT_NAME,
             true,
-            false,
+            Some(MAX_QUEUED),
         );
         let infos = vec![Info::DfidName(fid(2), b"name".to_vec()), Info::Fid(fid(9))];
         group.push(event(MODIFY, 5, infos), &mut Vec::new());
@@ -494,7 +501,7 @@ mod tests {
 
     #[test]
     fn a_question_is_answered_once_by_its_descriptor() {
-        let mut group = Fanotify::new(FileId(1), 0, false, false);
+        let mut group = Fanotify::new(FileId(1), 0, false, Some(MAX_QUEUED));
         let mut wakes = Vec::new();
         let asks = [7, 8, 9].map(|id| Ask::new(FileId(id)));
         for ask in &asks {
@@ -537,7 +544,7 @@ mod tests {
 
     #[test]
     fn a_full_queue_reports_one_overflow() {
-        let mut group = Fanotify::new(FileId(1), REPORT_FID, false, false);
+        let mut group = Fanotify::new(FileId(1), REPORT_FID, false, Some(MAX_QUEUED));
         let mut wakes = Vec::new();
         for ino in 0..MAX_QUEUED as u64 + 5 {
             group.push(event(OPEN, 5, vec![Info::Fid(fid(ino))]), &mut wakes);

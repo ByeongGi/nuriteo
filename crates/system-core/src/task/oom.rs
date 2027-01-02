@@ -7,6 +7,7 @@
 //! process. Memory is touched without a word to the kernel, so for as long as more is mapped
 //! than the group may use they are asked again, every [`RECOUNT_GAP`].
 
+use super::cgroup::{NANOS, from_nanos};
 use super::control::{Sys, Target};
 use super::signal::{Signal, info};
 use super::{ImageKind, Pid, TaskId};
@@ -18,6 +19,26 @@ const RECOUNT_GAP: Timespec = Timespec {
     tv_sec: 0,
     tv_nsec: 250_000_000,
 };
+
+/// The longest a process waits for what it took over `memory.high` at one time.
+const LONGEST_PENALTY: i128 = 2 * NANOS;
+/// A wait that is not worth it: Linux has none of a hundredth of a second or less.
+const LEAST_PENALTY: i128 = NANOS / 100;
+
+/// How long a process waits that took `grown` bytes more while its group used `used`, past the
+/// `high` it should stay under, as Linux `calculate_high_delay`: by the square of the part it
+/// is over, for every 64 pages.
+fn penalty(used: u64, high: u64, grown: u64) -> Option<Timespec> {
+    const PRECISION: u32 = 20;
+    const SCALE: u32 = 14;
+    const BATCH: i128 = 64 * 4096;
+    let over = i128::from(used.checked_sub(high)?) << PRECISION;
+    // So far over that the wait is the longest anyway.
+    let over = (over / i128::from(high.max(1))).min(1 << 30);
+    let wait = (over * over * NANOS) >> (PRECISION + SCALE);
+    let wait = (wait * i128::from(grown.min(1 << 30)) / BATCH).min(LONGEST_PENALTY);
+    (wait > LEAST_PENALTY).then(|| from_nanos(wait))
+}
 
 /// The CPU time in which a program may have touched so much that it is counted again.
 const WORTH_A_COUNT: Timespec = Timespec {
@@ -66,8 +87,9 @@ impl super::Tasks {
 
 impl Sys<'_> {
     /// What the group of `pid` uses has changed: counts it, and ends something where it is more
-    /// than the group may use. `counted` is whether the runner of `pid` has just counted.
-    pub(crate) fn charge(&mut self, pid: Pid, counted: bool) {
+    /// than the group may use. Where the runner of `pid` has just counted, `counted` is by how
+    /// much more the program uses than when it was counted before.
+    pub(crate) fn charge(&mut self, pid: Pid, counted: Option<u64>) {
         let Some(process) = self.tasks.live(pid) else {
             return;
         };
@@ -86,12 +108,13 @@ impl Sys<'_> {
             let now = self.host.monotonic();
             self.tasks.cgroups.recount = Some(crate::time::add(now, RECOUNT_GAP));
         }
-        if !counted {
+        let Some(grown) = counted else {
             if self.may_be_over(pid) {
                 self.send_to_count(pid);
             }
             return;
-        }
+        };
+        let mut waits: Option<Timespec> = None;
         for id in chain {
             let Some(found) = self.tasks.cgroups.get(id) else {
                 continue;
@@ -101,12 +124,21 @@ impl Sys<'_> {
             if high.is_some_and(|high| used > high) {
                 self.tasks.cgroups.count(id, |counts| counts.high += 1);
                 self.tell_group(id, CgFile::MemoryEvents);
+                waits = waits.max(penalty(used, high.unwrap_or(0), grown));
             }
             // What was only mapped by who did not count is not held against the group.
             if let Some(max) = max.filter(|max| self.counted_in(id) > *max) {
                 self.tasks.cgroups.count(id, |counts| counts.max += 1);
                 self.out_of_memory(id, max);
             }
+        }
+        // There is nothing to take back from a group that is over `memory.high`: no swap, and
+        // no files that could be read again. What is left of Linux's answer is to slow down who
+        // goes on taking more.
+        if let Some(wait) = waits {
+            let until = crate::time::add(self.host.monotonic(), wait);
+            self.tasks.cgroups.penalties.insert(pid, until);
+            self.follow_group(pid);
         }
     }
 
@@ -131,8 +163,8 @@ impl Sys<'_> {
             })
             .max_by_key(|pid| (self.tasks.badness(*pid, max), *pid));
         self.tasks.cgroups.count(id, |counts| counts.oom += 1);
+        self.tell_group(id, CgFile::MemoryEvents);
         let Some(chosen) = chosen else {
-            self.tell_group(id, CgFile::MemoryEvents);
             return;
         };
         let at = self.tasks.get(chosen).map_or(id, |process| process.cgroup);
@@ -149,6 +181,7 @@ impl Sys<'_> {
                 self.tasks
                     .cgroups
                     .count(whole, |counts| counts.oom_group_kill += 1);
+                self.tell_group(whole, CgFile::MemoryEvents);
                 let all = self.tasks.pids_under_cgroup(whole).into_iter();
                 let spared = |pid: &Pid| {
                     let process = self.tasks.get(*pid);
@@ -213,12 +246,10 @@ impl Sys<'_> {
             .map_or(mapped, |(_, then)| mapped.saturating_sub(then));
         let mut chain = self.tasks.cgroups.up_from(process.cgroup).into_iter();
         chain.any(|id| {
-            let max = self
-                .tasks
-                .cgroups
-                .get(id)
-                .and_then(|found| found.memory_max);
-            max.is_some_and(|max| grown >= max / 16 && self.tasks.cgroup_memory(id) > max)
+            let found = self.tasks.cgroups.get(id);
+            let limits = found.map(|found| [found.memory_max, found.memory_high]);
+            let least = limits.into_iter().flatten().flatten().min();
+            least.is_some_and(|least| grown >= least / 16 && self.tasks.cgroup_memory(id) > least)
         })
     }
 
@@ -263,6 +294,9 @@ impl Sys<'_> {
 
     /// Tells who watches `file` of the group `id`, and of the groups above it, that it changed.
     pub(crate) fn tell_group(&mut self, id: u32, file: CgFile) {
+        if file == CgFile::MemoryEvents {
+            self.vfs.notify_group(id, CgFile::MemoryEventsLocal);
+        }
         for at in self.tasks.cgroups.up_from(id) {
             self.vfs.notify_group(at, file);
         }

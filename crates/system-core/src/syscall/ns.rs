@@ -38,7 +38,7 @@ impl Cx<'_> {
         let shared = shared & !CLONE_FS;
         let of_all = [NsKind::Pid, NsKind::User].map(NsKind::flag);
         let apart = flags & of_all.into_iter().fold(shared, |all, flag| all | flag) != 0;
-        if apart && self.proc().tasks.len() > 1 {
+        if apart && !self.is_single() {
             return Err(Errno::EINVAL);
         }
         // The copy of the descriptors would not fit in a table that ends sooner now.
@@ -123,7 +123,7 @@ impl Cx<'_> {
         if !self.shares_place() {
             return;
         }
-        let apart = self.apart().is_some() || self.proc().tasks.len() > 1;
+        let apart = self.apart().is_some() || !self.is_single();
         let place = Rc::new(Place::clone(self.place()));
         self.vfs.acquire(place.cwd.get());
         self.vfs.acquire(place.root.get());
@@ -139,9 +139,14 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether the caller is the only thread of its process, but for those that are ending.
+    fn is_single(&self) -> bool {
+        self.tasks.staying(self.proc()).len() <= 1
+    }
+
     /// Whether the caller goes where another process or thread does.
     pub(super) fn shares_place(&self) -> bool {
-        let with_siblings = self.apart().is_none() && self.proc().tasks.len() > 1;
+        let with_siblings = self.apart().is_none() && !self.is_single();
         with_siblings || Rc::strong_count(self.place()) > 1
     }
 
@@ -271,7 +276,7 @@ impl Cx<'_> {
     /// Whether the caller, once it has `cred`, may enter `ns`: it takes `CAP_SYS_ADMIN` over
     /// the namespace and where the caller is.
     fn may_enter(&self, cred: &Cred, ns: &NsFile) -> Result<(), Errno> {
-        let single = self.proc().tasks.len() == 1;
+        let single = self.is_single();
         let alone = !self.shares_place();
         if let NsFile::User(user) = ns {
             // Not the one it is in: that would give back capabilities it gave up.

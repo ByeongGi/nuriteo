@@ -221,6 +221,9 @@ impl Kernel {
                 self.sys().follow_group(pid);
             }
         }
+        for pid in self.tasks.end_penalties(now) {
+            self.sys().follow_group(pid);
+        }
         self.sys().recount(now);
         for (target, signal, info) in signals {
             self.sys().send(target, signal, info);

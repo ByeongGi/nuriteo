@@ -6,6 +6,7 @@ use super::{Cx, SysResult, count};
 use crate::abi::clock;
 use crate::abi::signal as sig;
 use crate::abi::{ClockId, Errno, Gid, Sysinfo, Timespec, Timeval, Timezone, Tms, Utsname};
+use crate::file::bell::BellKey;
 use crate::identity;
 use crate::task::caps::cap;
 use crate::task::control::Target;
@@ -72,6 +73,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         self.me().ns.uts.names.borrow_mut()[which] = name.to_vec();
+        self.vfs.watches.ring(BellKey::Name(which));
         Ok(0)
     }
 
@@ -105,11 +107,17 @@ impl Cx<'_> {
                     }
                 }
             }
+            Change::UserLimit(setting) => {
+                let value = setting.accept(numbers(data, 1)?[0])?;
+                let ns = self.cred().user_ns;
+                ns.set_limit(setting, &self.tasks.settings, value);
+            }
             Change::UtsName(which) => {
                 let name = data.split(|byte| matches!(byte, b'\n' | 0)).next();
                 let name = name.unwrap_or_default();
                 let name = &name[..name.len().min(NAME_MAX)];
                 self.me().ns.uts.names.borrow_mut()[which] = name.to_vec();
+                self.vfs.watches.ring(BellKey::Name(which));
             }
             Change::CoreFilter(pid) => {
                 let filter = coredump::filter(data)?;
@@ -270,9 +278,15 @@ impl Cx<'_> {
         }
     }
 
-    /// The thread waits in its runner, or runs again: as a call that is parked, to `/proc`,
+    /// The thread waits in its runner (1), runs again (0), or runs no more and is about to end
+    /// (2). One that waits is as a call that is parked, to `/proc`,
     /// the CPU clock and the load averages.
-    pub(super) fn asleep(&mut self, asleep: bool) -> SysResult {
+    pub(super) fn asleep(&mut self, asleep: i32) -> SysResult {
+        if asleep == 2 {
+            self.me_mut().leaving = true;
+            return Ok(0);
+        }
+        let asleep = asleep != 0;
         let now = self.host.monotonic();
         self.tasks.count_load(now);
         self.me_mut().asleep = asleep;
