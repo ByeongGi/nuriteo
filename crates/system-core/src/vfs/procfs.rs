@@ -5,6 +5,8 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use super::cgroupfs::CgFile;
+use super::loopdev::LOOPS;
+use super::sysblock::{BlockFile, disk_name, disk_named, disk_number, disk_numbered};
 use super::{
     Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, Mount, MountId, Vnode, Walker,
 };
@@ -40,6 +42,10 @@ pub(crate) enum ProcNode {
     /// The directory of a network interface of the reader's namespace under
     /// `/sys/class/net`, by its index, for 0; and the files in it from 1.
     Interface(u32, u8),
+    /// The directory of a loop device under `/sys/block`, and what is in it.
+    Block(u32, BlockFile),
+    /// The link to it in `/sys/dev/block`, by its number.
+    BlockLink(u32),
     /// The directory of what is set for a network interface, or for all, of the reader's
     /// namespace under `/proc/sys/net/ipv4/conf`, or with `false` that of IPv6, for 0; and
     /// the files in it from 1.
@@ -315,6 +321,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::PerfSampleRate])),
     ),
     (
+        "/proc/sys/kernel/perf_event_max_stack",
+        Some(FixedFile::Settings(&[Setting::PerfStack])),
+    ),
+    (
         "/proc/sys/kernel/perf_event_mlock_kb",
         Some(FixedFile::PerfMemory),
     ),
@@ -461,6 +471,7 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
     ("/proc/sysvipc/shm", Some(FixedFile::SysvIpc(SysvIpc::Shm))),
     (SYS, None),
+    (BLOCK_AT, None),
     ("/sys/bus", None),
     ("/sys/bus/event_source", None),
     ("/sys/bus/event_source/devices", None),
@@ -476,6 +487,8 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ),
     ("/sys/class", None),
     (NET_AT, None),
+    ("/sys/dev", None),
+    (BLOCK_LINKS_AT, None),
     ("/sys/devices", None),
     ("/sys/devices/system", None),
     ("/sys/devices/system/cpu", None),
@@ -529,6 +542,10 @@ const INTERFACE_FILES: [&str; 14] = [
     "owner",
     "group",
 ];
+
+/// The directory of the block devices, and that of the links to them by number.
+const BLOCK_AT: &str = "/sys/block";
+const BLOCK_LINKS_AT: &str = "/sys/dev/block";
 
 const PROC: &str = "/proc";
 const SYS: &str = "/sys";
@@ -973,6 +990,11 @@ impl ProcNode {
             Self::Cgroup(group, _) => Self::Cgroup(group, CgFile::Dir),
             Self::Interface(_, 0) => Self::Fixed(Fixed::at(NET_AT).expect("it is listed")),
             Self::Interface(index, _) => Self::Interface(index, 0),
+            Self::Block(_, BlockFile::DIR) => {
+                Self::Fixed(Fixed::at(BLOCK_AT).expect("it is listed"))
+            }
+            Self::Block(number, file) => Self::Block(number, file.parent()),
+            Self::BlockLink(_) => Self::Fixed(Fixed::at(BLOCK_LINKS_AT).expect("it is listed")),
             Self::Conf(v4, _, 0) => {
                 let at = if v4 { CONF_V4_AT } else { CONF_V6_AT };
                 Self::Fixed(Fixed::at(at).expect("it is listed"))
@@ -1109,6 +1131,9 @@ impl ProcNode {
             Self::Conf(_, ConfOf::All, 0) => b"all".to_vec(),
             Self::Conf(_, ConfOf::Default, 0) => b"default".to_vec(),
             Self::Conf(v4, _, file) => Conf::file(v4, file).as_bytes().to_vec(),
+            Self::Block(number, BlockFile::DIR) => disk_name(number).into_bytes(),
+            Self::Block(_, file) => file.name().as_bytes().to_vec(),
+            Self::BlockLink(number) => disk_number(number).into_bytes(),
             Self::Interface(_, file) => INTERFACE_FILES[usize::from(file) - 1].as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd) | PidNode::FdInfo(fd)) => fd.to_string().into_bytes(),
@@ -1154,9 +1179,11 @@ impl ProcNode {
             Self::Interface(..) | Self::Conf(..) | Self::Queue(..) | Self::Ns(..) => {
                 FileType::Regular
             }
+            Self::Block(_, file) => file.kind(),
             Self::SelfLink
             | Self::ThreadSelfLink
             | Self::MountsLink
+            | Self::BlockLink(_)
             | Self::Pid(
                 _,
                 PidNode::Cwd
@@ -1218,6 +1245,8 @@ impl ProcNode {
             Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
             Self::Queues(_) => 0x1800_0000,
             Self::Queue(_, id) => 0x1800_0001 + id,
+            Self::Block(number, file) => 0x1900_0000 + (u64::from(number) << 8) + file.ordinal(),
+            Self::BlockLink(number) => 0x1a00_0000 + u64::from(number),
             Self::Ns(_, ino) => ino,
             Self::Conf(v4, of, file) => {
                 let of = match of {
@@ -1510,6 +1539,8 @@ impl Walker<'_> {
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
             | ProcNode::Interface(..)
+            | ProcNode::Block(..)
+            | ProcNode::BlockLink(_)
             | ProcNode::Ns(..)
             | ProcNode::Queues(_) => Cred::ROOT,
         };
@@ -1533,6 +1564,9 @@ impl Walker<'_> {
             ProcNode::Queues(_) => 0o1777,
             ProcNode::Queue(_, id) => self.queue(id).map_or(0, |(_, queue)| queue.borrow().mode),
             ProcNode::Interface(..) | ProcNode::Ns(..) => 0o444,
+            ProcNode::Block(..) if node.kind() == FileType::Directory => 0o755,
+            ProcNode::Block(..) => 0o444,
+            ProcNode::BlockLink(_) => 0o777,
             ProcNode::Pid(
                 _,
                 PidNode::UidMap
@@ -1735,6 +1769,12 @@ impl Walker<'_> {
                         .find(|interface| interface.name.as_bytes() == name)?;
                     return Some(ProcNode::Interface(found.index, 0));
                 }
+                if fixed.path() == BLOCK_AT {
+                    return disk_named(name).map(|number| ProcNode::Block(number, BlockFile::DIR));
+                }
+                if fixed.path() == BLOCK_LINKS_AT {
+                    return disk_numbered(name).map(ProcNode::BlockLink);
+                }
                 if let CONF_V4_AT | CONF_V6_AT = fixed.path() {
                     let of = match name {
                         b"all" => ConfOf::All,
@@ -1754,6 +1794,12 @@ impl Walker<'_> {
                 let (file, _) = files.find(|(_, known)| known.as_bytes() == name)?;
                 Some(ProcNode::Interface(index, file))
             }
+            ProcNode::Block(number, dir) => self
+                .block_list(number, dir)
+                .into_iter()
+                .find(|entry| entry.name().as_bytes() == name)
+                .map(|entry| ProcNode::Block(number, entry)),
+            ProcNode::BlockLink(_) => None,
             ProcNode::Queues(ns) => {
                 let named = (ns, name.to_vec());
                 let queue = self.vfs.mqueues.get(&named)?;
@@ -1882,8 +1928,14 @@ impl Walker<'_> {
                         ProcNode::Conf(v4, ConfOf::Device(interface.index), 0)
                     }))
                 }));
+                let disk = |number| match fixed.path() {
+                    BLOCK_AT => Some(ProcNode::Block(number, BlockFile::DIR)),
+                    BLOCK_LINKS_AT => Some(ProcNode::BlockLink(number)),
+                    _ => None,
+                };
                 Fixed::children(fixed.path())
                     .map(ProcNode::Fixed)
+                    .chain((0..LOOPS).filter_map(disk))
                     .map(entry)
                     .chain(all)
                     .collect()
@@ -1894,6 +1946,12 @@ impl Walker<'_> {
                 .into_iter()
                 .map(|(file, _)| entry(ProcNode::Interface(index, file)))
                 .collect(),
+            ProcNode::Block(number, dir) => self
+                .block_list(number, dir)
+                .into_iter()
+                .map(|file| entry(ProcNode::Block(number, file)))
+                .collect(),
+            ProcNode::BlockLink(_) => Vec::new(),
             ProcNode::Conf(v4, of, 0) => conf_files(v4)
                 .map(|file| entry(ProcNode::Conf(v4, of, file)))
                 .collect(),
@@ -1943,11 +2001,16 @@ impl Walker<'_> {
                     })
                 }
                 ProcNode::MountsLink => Some(Ok(Link::Path(b"self/mounts".to_vec()))),
+                ProcNode::BlockLink(number) => {
+                    let to = format!("../../block/{}", disk_name(number));
+                    Some(Ok(Link::Path(to.into_bytes())))
+                }
                 ProcNode::Root
                 | ProcNode::Info(_)
                 | ProcNode::Pid(_, _)
                 | ProcNode::Fixed(_)
                 | ProcNode::Interface(..)
+                | ProcNode::Block(..)
                 | ProcNode::Conf(..)
                 | ProcNode::Queues(_)
                 | ProcNode::Queue(..)
@@ -2230,6 +2293,8 @@ impl Walker<'_> {
                     .and_then(|(found, name)| found.attribute(name))
                     .map_or_else(Vec::new, |text| (text + "\n").into_bytes())
             }
+            ProcNode::Block(number, file) => self.block_content(number, file),
+            ProcNode::BlockLink(_) => Vec::new(),
             ProcNode::Conf(v4, of, file) if file > 0 => self.conf(v4, of, file),
             ProcNode::Queue(_, id) => self
                 .queue(id)
@@ -2293,9 +2358,13 @@ impl Walker<'_> {
                 .into_iter()
                 .chain([Fs::Cgroup2, Fs::Devtmpfs, Fs::Sockfs])
                 .chain([Fs::Bpf, Fs::Pipefs, Fs::Mqueue, Fs::Overlay])
+                .chain([Fs::Fuse { blk: false }])
                 .map(|fs| format!("nodev\t{}\n", fs.name()))
                 // The types that are on a block device.
-                .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
+                .chain(
+                    ["ext3", "ext2", "ext4", "squashfs", "fuseblk"]
+                        .map(|name| format!("\t{name}\n")),
+                )
                 .flat_map(String::into_bytes)
                 .collect(),
             Some(FixedFile::NetDev) => net_dev(&self.tasks.spaces_of(self.pid).net),
@@ -2845,7 +2914,7 @@ impl Walker<'_> {
                     target: escaped(&target),
                     options,
                     spreads,
-                    fstype: mount.fs.name(),
+                    fstype: self.vfs.fstype_of(id),
                     source: escaped(&mount.source),
                     of_all: sealed.to_owned() + &self.proc_options(id) + &self.tmpfs_options(id),
                 })
@@ -2925,6 +2994,9 @@ impl Walker<'_> {
         }
         if let Some(overlay) = self.vfs.overlay(id) {
             out.push_str(&overlay.shown);
+        }
+        if let Some(fuse) = self.vfs.fuse_of(id) {
+            out.push_str(&fuse.conn.borrow().shown(&self.cred.user_ns));
         }
         if self.vfs.mount_ref(id).fs == super::Fs::Cgroup2 && self.tasks.cgroups.ns_delegate {
             out.push_str(",nsdelegate");
@@ -3017,7 +3089,7 @@ struct MountLine {
     options: String,
     /// The optional fields, each after a space.
     spreads: String,
-    fstype: &'static str,
+    fstype: String,
     source: String,
     /// The options of the filesystem, which every mount of it has.
     of_all: String,

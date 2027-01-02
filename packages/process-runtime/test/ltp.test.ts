@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { LTP_BIN, NOT_BUILT, ltpHelpers, ltpTests } from "../../../tooling/elf/ltp.ts";
 import type { LtpTest } from "../../../tooling/elf/ltp.ts";
-import { alpineRoot } from "../../../tooling/elf/toolchain.ts";
+import { alpineRoot, E2FS_PACKAGES } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import type { RootEntry } from "./harness.ts";
 import { asRoot, bootMachine, drain, installRoot, shutdown, spawn, wait } from "./harness.ts";
@@ -40,8 +40,9 @@ const ENV = [
   `LTPROOT=${LTPROOT}`,
   `KCONFIG_PATH=${LTPROOT}/kconfig`,
   "LTP_COLORIZE_OUTPUT=n",
-  // No filesystem is written on a device here: what a test wants on one is a tmpfs.
-  "LTP_DEV_FS_TYPE=tmpfs",
+  // What a test wants on a device that LTP makes for it (a file on a loop device) is ext4; one that
+  // asks for every filesystem there is runs on ext2, ext3, ext4 and a tmpfs.
+  "LTP_DEV_FS_TYPE=ext4",
   // Tests that repeat something for a set time do it for a hundredth of that.
   "LTP_RUNTIME_MUL=0.01"
 ];
@@ -102,7 +103,7 @@ user:x:1000:
 nogroup:x:65534:
 `;
 const base: readonly RootEntry[] = [
-  ...alpineRoot(["musl", "busybox", "busybox-binsh"]),
+  ...alpineRoot(["musl", "busybox", "busybox-binsh", ...E2FS_PACKAGES, "e2fsprogs-extra"]),
   dir("opt"),
   dir("opt/ltp"),
   dir("opt/ltp/testcases"),

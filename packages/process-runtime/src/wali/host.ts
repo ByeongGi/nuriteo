@@ -80,6 +80,10 @@ const PATH_MAX = 4096;
  */
 const ENV_PATH = "/dev/null/wali-env";
 const SIGSET_SIZE = 8;
+/** `SOL_SOCKET`, `SO_ATTACH_FILTER`, and the size of a `struct sock_fprog` with a pointer of 32 bits. */
+const SOL_SOCKET = 1;
+const SO_ATTACH_FILTER = 26;
+const SOCK_FPROG = 8;
 const STAT_SIZE = 144;
 const TIMESPEC_SIZE = 16;
 const RUSAGE_SIZE = 144;
@@ -1230,7 +1234,14 @@ const CALLS: Readonly<Record<string, Call>> = {
     return received.buf.byteLength;
   },
   setsockopt(host, [fd = 0, level = 0, name = 0, value = 0, length = 0]) {
-    host.sys.setsockopt(fd, level, name, host.span(value, length >>> 0));
+    let option = host.span(value, length >>> 0);
+    // The kernel takes the instructions of a filter, which the struct says the number and place of.
+    if (level === SOL_SOCKET && name === SO_ATTACH_FILTER) {
+      const filter = length === SOCK_FPROG ? host.fields(value, SOCK_FPROG) : undefined;
+      option =
+        filter === undefined ? new Uint8Array(0) : host.span(filter.getUint32(4, true), filter.getUint16(0, true) * 8);
+    }
+    host.sys.setsockopt(fd, level, name, option);
     return 0;
   },
   getsockopt(host, [fd = 0, level = 0, name = 0, value = 0, lengthPtr = 0]) {

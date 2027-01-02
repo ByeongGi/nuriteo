@@ -7,6 +7,7 @@ use crate::abi::{Errno, Fd, NuriteoMappedArgs, fcntl, inotify};
 use crate::file::{FileKind, OpenFile};
 use crate::task::Pid;
 use crate::task::mappings::Sharing;
+use crate::vfs::fuse::{Handle, fopen};
 use crate::vfs::{InodeId, Vnode};
 
 /// What `nuriteo_mapped` takes for the kind of a mapping.
@@ -70,12 +71,18 @@ impl Cx<'_> {
         if a.fd != BEHIND && a.kind & RUNS != 0 && flags & crate::abi::statfs::ST_NOEXEC != 0 {
             return Err(Errno::EPERM);
         }
+        // What is always read from the server is not shared as memory.
+        let direct = |handle: &Rc<Handle>| handle.has(fopen::DIRECT_IO);
+        if sharing != Sharing::Private && file.fuse.as_ref().is_some_and(direct) {
+            return Err(Errno::ENODEV);
+        }
         // One that was mapped before it was sealed can still be moved.
         let sealed = fcntl::F_SEAL_WRITE | fcntl::F_SEAL_FUTURE_WRITE;
         let seals = self.vfs.seals.get(&self.vfs.canon(id)).copied();
         if a.fd != BEHIND && sharing == Sharing::Writable && seals.unwrap_or(0) & sealed != 0 {
             return Err(Errno::EPERM);
         }
+        self.look_again(Vnode::Inode(id))?;
         // In the memory processes share a part may be mapped twice: what the program could
         // write through the other it still can.
         if sharing == Sharing::ReadOnly && addr >= WINDOW && self.proc().maps.covered(addr, end) {
@@ -113,6 +120,7 @@ impl Cx<'_> {
         };
         let length = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         let buf = &mut buf[..length];
+        self.vfs.fuse.about(None);
         self.vfs.read(id, offset, buf).map(count)
     }
 
@@ -248,9 +256,15 @@ impl Cx<'_> {
         let now = self.now();
         let before = self.vfs.inode_attr(id).size;
         self.vfs.truncate(id, length, now)?;
-        if length >= before {
-            return Ok(());
+        // Of a file that is served the size may be another by now, and was told before.
+        if length < before || self.vfs.fuse_of(id.mount).is_some() {
+            self.shorten_maps(id, length);
         }
+        Ok(())
+    }
+
+    /// The file `id` is `length` bytes long: who has it mapped loses what is past that.
+    pub(super) fn shorten_maps(&mut self, id: InodeId, length: u64) {
         let file = self.vfs.canon(id);
         self.ipc.arena.shorten(file, length);
         let vfs = &*self.vfs;
@@ -263,7 +277,6 @@ impl Cx<'_> {
         for pid in told {
             self.sys().settle(pid);
         }
-        Ok(())
     }
 
     /// Whether any program may write to `file` through a mapping.

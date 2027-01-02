@@ -26,6 +26,9 @@ fn short(value: u32) -> i16 {
 
 impl Cx<'_> {
     pub(super) fn close(&mut self, fd: Fd) -> SysResult {
+        if let Some(done) = self.close_served(fd) {
+            return done;
+        }
         let entry = self.proc_mut().fds.remove(fd)?;
         self.close_entry(entry);
         Ok(0)
@@ -33,12 +36,17 @@ impl Cx<'_> {
 
     /// Closes a descriptor of the calling process: the process's record locks on the file go
     /// with it, whichever descriptor took them.
-    fn close_entry(&mut self, entry: FdEntry) {
-        let node = self.vfs.canon_node(entry.file.kind.vnode());
+    pub(super) fn close_entry(&mut self, entry: FdEntry) {
+        self.drop_record_locks(&entry.file);
+        self.tell_closed(&entry.file);
+        self.release(entry);
+    }
+
+    pub(super) fn drop_record_locks(&mut self, file: &OpenFile) {
+        let node = self.vfs.canon_node(file.kind.vnode());
         if self.vfs.locks.release(node, self.pid) {
             self.woken.push(WaitKey::Lock(node));
         }
-        self.release(entry);
     }
 
     /// `flock`: the description's lock on the whole file.
@@ -93,6 +101,9 @@ impl Cx<'_> {
             FileKind::Directory(_) => return Err(Errno::EISDIR),
             _ => return Err(Errno::ENODEV),
         };
+        if file.fuse.is_some() {
+            return self.allocate_served(&file, id, mode, offset, len);
+        }
         let zero = match mode {
             0 | KEEP_SIZE => false,
             ZERO_RANGE => true,
@@ -178,6 +189,7 @@ impl Cx<'_> {
             Ok(seek::SEEK_SET) => 0,
             Ok(seek::SEEK_CUR) => i64::try_from(file.offset.get()).expect("offsets fit in i64"),
             Ok(seek::SEEK_END) => {
+                self.look_again(file.kind.vnode())?;
                 let size = self.walker().attr(file.kind.vnode()).size;
                 i64::try_from(size).expect("sizes fit in i64")
             }
@@ -291,6 +303,9 @@ impl Cx<'_> {
         let FileKind::Directory(dir) = file.kind else {
             return Err(Errno::ENOTDIR);
         };
+        if let Some(handle) = &file.fuse {
+            return self.served_entries(&file, handle, dir, out);
+        }
         let walker = self.walker();
         let ended = match dir {
             Vnode::Proc(_, node) => node
@@ -361,6 +376,7 @@ impl Cx<'_> {
         }
         self.resize(id, length)?;
         self.drop_file_privilege(id);
+        self.vfs.fuse.settled()?;
         self.vfs
             .notify_path(Vnode::Inode(id), crate::abi::inotify::IN_MODIFY);
         Ok(0)
@@ -375,6 +391,7 @@ impl Cx<'_> {
         if !walker.permits(node, MAY_EXEC) {
             return Err(Errno::EACCES);
         }
+        self.ask_access(node, MAY_EXEC)?;
         self.set_cwd(node);
         Ok(0)
     }
@@ -396,16 +413,21 @@ impl Cx<'_> {
     }
 
     pub(super) fn dup(&mut self, fd: Fd) -> SysResult {
-        self.dup_from(fd, 0, Cloexec::Keep)
+        self.dup_from(fd, None, Cloexec::Keep)
     }
 
-    fn dup_from(&mut self, fd: Fd, min: u32, cloexec: Cloexec) -> SysResult {
+    fn dup_from(&mut self, fd: Fd, min: Option<u32>, cloexec: Cloexec) -> SysResult {
         let file = self.file_raw(fd)?;
         let limit = self.fd_limit();
-        let new = self
-            .proc_mut()
-            .fds
-            .insert_lowest(FdEntry { file, cloexec }, min, limit)?;
+        // What `F_DUPFD` says of a lowest one past the limit; `dup` has none and is `EMFILE`.
+        if min.is_some_and(|min| u64::from(min) >= limit) {
+            return Err(Errno::EINVAL);
+        }
+        let new = self.proc_mut().fds.insert_lowest(
+            FdEntry { file, cloexec },
+            min.unwrap_or(0),
+            limit,
+        )?;
         Ok(i64::from(new.as_u32()))
     }
 
@@ -522,7 +544,7 @@ impl Cx<'_> {
             return Err(Errno::EBADF);
         }
         match cmd {
-            FcntlCmd::DupFd { min, cloexec } => self.dup_from(fd, min, cloexec),
+            FcntlCmd::DupFd { min, cloexec } => self.dup_from(fd, Some(min), cloexec),
             FcntlCmd::GetFd => Ok(match self.proc().fds.get(fd)?.cloexec {
                 Cloexec::Close => i64::from(fcntl::FD_CLOEXEC),
                 Cloexec::Keep => 0,

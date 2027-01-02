@@ -140,6 +140,11 @@ impl Watches {
         self.instances.push((by, Rc::downgrade(inotify)));
     }
 
+    /// Whether `node` itself is watched, by whichever way.
+    pub(super) fn is_marked(&self, node: Vnode) -> bool {
+        self.marks.contains_key(&node) || self.fan.has_node(node)
+    }
+
     /// Whether who `charge` is may have one more watch.
     pub(crate) fn has_room(&mut self, charge: &Charge, system: &Settings) -> bool {
         // An instance watches a node once: counting is for where that is not enough to know.
@@ -407,6 +412,28 @@ impl Vfs {
             self.deliver(node, inotify::IN_DELETE_SELF, 0, None, false);
             while self.watches.marks.contains_key(&node) {
                 self.drop_mark(node, 0);
+            }
+        }
+    }
+
+    /// The filesystem of `owner` is unmounted, and what watched its files is told.
+    pub(super) fn unmounted(&mut self, owner: MountId) {
+        let all = self.watches.marks.keys().copied();
+        let nodes: Vec<Vnode> = all
+            .filter(|node| matches!(node, Vnode::Inode(id) if id.mount == owner))
+            .collect();
+        for node in nodes {
+            for mark in self.watches.marks.remove(&node).unwrap_or_default() {
+                // Every watch has it, whatever it asked for.
+                for mask in [inotify::IN_UNMOUNT, inotify::IN_IGNORED] {
+                    let event = Event {
+                        wd: mark.wd,
+                        mask,
+                        cookie: 0,
+                        name: None,
+                    };
+                    self.watches.send(&mark.owner, event);
+                }
             }
         }
     }

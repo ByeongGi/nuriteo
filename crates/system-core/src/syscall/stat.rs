@@ -39,6 +39,7 @@ impl Cx<'_> {
             a.flags.has(at::AT_EMPTY_PATH),
             follow_unless(a.flags.has(at::AT_SYMLINK_NOFOLLOW)),
         )?;
+        self.look_at(node, false)?;
         self.stat_node(node).encode(a.statbuf);
         Ok(0)
     }
@@ -51,6 +52,7 @@ impl Cx<'_> {
             None => return Err(Errno::EFAULT),
             Some(path) => self.resolve_or_empty(a.dirfd, path.as_bytes(), empty_path, follow)?,
         };
+        self.look_at(node, a.flags.has(at::AT_STATX_FORCE_SYNC))?;
         let attr = self.walker().attr_with_blocks(node);
         let mount = self.vfs.mount_entry(attr.mount);
         let stored =
@@ -77,6 +79,9 @@ impl Cx<'_> {
                 statx::STATX_ATTR_APPEND | statx::STATX_ATTR_IMMUTABLE | statx::STATX_ATTR_NODUMP,
             );
         }
+        if matches!(mount.fs, Fs::Ext(_)) {
+            attributes_mask |= EXT_ATTRIBUTES;
+        }
         let mut attributes = if mount.root == node {
             u64::from(statx::STATX_ATTR_MOUNT_ROOT)
         } else {
@@ -84,7 +89,8 @@ impl Cx<'_> {
         };
         // `STATX_ATTR_*` are the inode flags of the same names.
         attributes |= u64::from(
-            self.inode_flags(node).unwrap_or(0) & (flag::IMMUTABLE | flag::APPEND | flag::NODUMP),
+            self.inode_flags(node).unwrap_or(0)
+                & (flag::IMMUTABLE | flag::APPEND | flag::NODUMP | COMPRESSED),
         );
         let stamp = |time: Timespec| {
             (
@@ -162,6 +168,23 @@ impl Cx<'_> {
                 let (used, files) = (base.f_blocks - base.f_bfree, base.f_files - base.f_ffree);
                 (base.f_blocks, used, base.f_files, files)
             }
+            Fs::Fuse { .. } => return self.statfs_served(id, f_type, fsid, sealed),
+            Fs::Ext(_) if let Some(space) = self.vfs.space(id) => {
+                let size = i64::try_from(space.block).expect("at most 64 KiB");
+                return Statfs {
+                    f_type,
+                    f_bsize: size,
+                    f_blocks: space.blocks,
+                    f_bfree: space.free,
+                    f_bavail: space.available,
+                    f_files: space.inodes,
+                    f_ffree: space.free_inodes,
+                    f_fsid: fsid,
+                    f_namelen: 255,
+                    f_frsize: size,
+                    f_flags: mount.flags | sealed | ST_VALID,
+                };
+            }
             // An image is full: what it holds is all it will hold.
             Fs::Ext(_) | Fs::Squashfs => {
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
@@ -224,7 +247,8 @@ impl Cx<'_> {
         let now = self.now();
         let cred = self.fs_cred();
         let meta = self.meta(node)?;
-        if !cred.owns(meta.uid) {
+        let left = self.is_left_to_server(node);
+        if !cred.owns(meta.uid) && !left {
             return Err(Errno::EPERM);
         }
         // A file sealed with F_SEAL_EXEC keeps its execute bits as they are.
@@ -237,13 +261,14 @@ impl Cx<'_> {
         }
         // A file is not given to run as a group its owner is not in.
         let foreign = !cred.in_group(meta.gid) && !cred.can_over(meta.uid, meta.gid, cap::FSETID);
-        let perm = if foreign {
+        let perm = if foreign && !left {
             mode.bits() & !mode::S_ISGID
         } else {
             mode.bits()
         };
         self.copy_up(node)?;
         self.set_meta(node, perm, None, None, now);
+        self.vfs.fuse.settled()?;
         self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)
     }
@@ -259,8 +284,9 @@ impl Cx<'_> {
         let cred = self.fs_cred();
         let meta = self.meta(node)?;
         // Root gives a file to anyone; an owner keeps it and moves it among its own groups.
-        let root = cred.can_over(meta.uid, meta.gid, cap::CHOWN);
-        let is_owner = cred.owns(meta.uid);
+        let left = self.is_left_to_server(node);
+        let root = left || cred.can_over(meta.uid, meta.gid, cap::CHOWN);
+        let is_owner = left || cred.owns(meta.uid);
         if owner.is_some_and(|uid| !root && (!is_owner || uid != meta.uid)) {
             return Err(Errno::EPERM);
         }
@@ -284,6 +310,7 @@ impl Cx<'_> {
             self.drop_file_caps(node);
         }
         self.set_meta(node, perm, owner, group, now);
+        self.vfs.fuse.settled()?;
         if owner.is_some() || group.is_some() {
             self.vfs.notify_path(node, inotify::IN_ATTRIB);
         }
@@ -309,6 +336,7 @@ impl Cx<'_> {
         }
         let (uid, gid, perm, dir) = match node {
             Vnode::Inode(id) => {
+                self.require_admitted(node)?;
                 let attr = self.vfs.inode_attr(id);
                 (attr.uid, attr.gid, attr.perm, attr.is_dir())
             }
@@ -383,8 +411,12 @@ impl Cx<'_> {
     ) {
         match node {
             Vnode::Inode(id) => {
+                // A server is told of what changes, and of nothing else.
+                let same = (uid.is_some() || gid.is_some())
+                    && self.vfs.fuse_of(id.mount).is_some()
+                    && self.vfs.inode_attr(id).perm == perm;
                 let set = crate::storage::SetAttr {
-                    perm: Some(perm),
+                    perm: (!same).then_some(perm),
                     uid,
                     gid,
                     ..crate::storage::SetAttr::default()
@@ -424,6 +456,10 @@ impl Cx<'_> {
     }
 }
 
+/// `STATX_ATTR_COMPRESSED` and `STATX_ATTR_ENCRYPTED`, which ext2 and ext4 list.
+const EXT_ATTRIBUTES: u64 = COMPRESSED as u64 | 0x800;
+/// Nothing is compressed by ext4 either: the flag is kept and shown.
+const COMPRESSED: u32 = 0x4;
 /// `STATX_ATTR_AUTOMOUNT`, which Linux lists in every attributes mask.
 const AUTOMOUNT: u64 = 0x1000;
 /// `STATX_ATTR_DAX`, which Linux lists in every attributes mask.

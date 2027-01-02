@@ -150,6 +150,14 @@ fn sampling(kind: u32, config: u64, bits: u64, period: u64, sample: u64) -> Vec<
     attr
 }
 
+/// A clock whose samples have a place and a chain of up to `depth` calls.
+fn chained(depth: u16, bits: u64) -> Vec<u8> {
+    let mut attr = sampling(SOFTWARE, TASK_CLOCK, bits, 1_000_000, 1 | 1 << 5);
+    attr.resize(112, 0);
+    attr[108..110].copy_from_slice(&depth.to_le_bytes());
+    attr
+}
+
 /// Threads of a riscv64 program whose instructions the test counts.
 struct Rig {
     kernel: Kernel,
@@ -209,10 +217,10 @@ impl Rig {
 
     fn work(&mut self, task: TaskId) -> Vec<u64> {
         let mut frame = FrameBuilder::new(nr::NURITEO_PERF_WORK, 1);
-        frame.arg(0, 0).arg(1, 0).output(2, 48);
+        frame.arg(0, 0).arg(1, 0).output(2, 56);
         let (ret, out) = call(&mut self.kernel, task, &frame);
         assert_eq!(ret, 0);
-        words(&out[..48])
+        words(&out[..56])
     }
 
     /// The records for the memory at `addr`, each with its type and the words after its header.
@@ -282,9 +290,10 @@ fn what_is_not_counted_here_is_refused_as_linux_refuses_it() {
     refused(&clock, 0, 0, 0, 4, Errno::EOPNOTSUPP);
     refused(&attr(SOFTWARE, 1, 32, 0), 0, -1, -1, 0, Errno::EINVAL);
     refused(&attr(SOFTWARE, 1, 0, 1 << 50), 0, -1, -1, 0, Errno::EINVAL);
-    // A call chain; a switch, which the kernel does not see the place of.
-    let chain = sampling(SOFTWARE, TASK_CLOCK, 0, 1000, 1 << 5);
-    refused(&chain, 0, -1, -1, 0, Errno::EOPNOTSUPP);
+    // Registers; a switch, which the kernel does not see the place of.
+    let registers = sampling(SOFTWARE, TASK_CLOCK, 0, 1000, 1 << 12);
+    refused(&registers, 0, -1, -1, 0, Errno::EOPNOTSUPP);
+    refused(&chained(128, 0), 0, -1, -1, 0, Errno::EOVERFLOW);
     let switch = sampling(SOFTWARE, CONTEXT_SWITCHES, 0, 1, 1);
     refused(&switch, 0, -1, -1, 0, Errno::EOPNOTSUPP);
     // More samples a second than `perf_event_max_sample_rate`.
@@ -453,6 +462,32 @@ fn samples_and_records_wait_for_the_memory_of_the_program() {
     let gone = [-1, ADDR, 3 * PAGE, 0, 0, 0];
     assert_eq!(rig.ret(rig.main, nr::NURITEO_MAPPED, &gone), 0);
     assert_eq!(rig.work(rig.main)[..4], [0; 4]);
+}
+
+#[test]
+fn a_sample_has_the_calls_the_program_is_in() {
+    const ADDR: i64 = 0x10_0000;
+    const USER: u64 = (-512_i64).cast_unsigned();
+    const NOT_OF_THE_PROGRAM: u64 = 1 << 22;
+    let sampled = |depth: u16, bits: u64, calls: &[u64]| {
+        let mut rig = Rig::new();
+        let fd = rig.event(&chained(depth, bits), 0, -1, -1, 0);
+        assert!(fd >= 0, "{fd}");
+        rig.ret(rig.main, nr::NURITEO_PERF_MAP, &[fd, ADDR, 9 * PAGE]);
+        let depth = rig.work(rig.main)[6];
+        rig.clock.advance(1_500_000);
+        let calls: Vec<u8> = calls.iter().flat_map(|call| call.to_le_bytes()).collect();
+        let mut frame = FrameBuilder::new(nr::NURITEO_PERF_SAMPLE, 1);
+        frame.arg(0, 7).input(1, &calls).arg(2, len(calls.len()));
+        assert_eq!(call(&mut rig.kernel, rig.main, &frame).0, 0);
+        let mut records = rig.take(ADDR, 0);
+        (depth, records.remove(0).1)
+    };
+    assert_eq!(sampled(0, 0, &[8, 9]), (127, vec![7, 4, USER, 7, 8, 9]));
+    // No more than were asked for, whatever the runner says.
+    assert_eq!(sampled(2, 0, &[8, 9]), (2, vec![7, 3, USER, 7, 8]));
+    assert_eq!(sampled(1, 0, &[8]), (1, vec![7, 2, USER, 7]));
+    assert_eq!(sampled(0, NOT_OF_THE_PROGRAM, &[8]), (0, vec![7, 0]));
 }
 
 #[test]

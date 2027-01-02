@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use super::classic::{About, Classic};
 use super::insn::{atomic, class, compute, compute_32, holds, mode, op, sign_extended};
 use super::scalar::Scalar;
 use super::{Env, Kind, Map, Program, Request, Shape, hook, run, sha1};
@@ -36,7 +37,7 @@ fn call(id: i32) -> [u8; 8] {
 
 fn map(kind: u32, key: u32, value: u32, entries: u32) -> Rc<Map> {
     let shape = Shape::new(kind, [key, value, entries, 0], [0; 16]).expect("a map");
-    Rc::new(Map::new(7, shape, 2))
+    Rc::new(Map::new(7, shape, 2, None))
 }
 
 fn load(kind: Kind, insns: &[[u8; 8]], map: Option<&Rc<Map>>) -> Result<Program, (Errno, String)> {
@@ -847,4 +848,235 @@ fn running_checks_again() {
         faults += usize::from(go(&program, b"some bytes").is_err());
     }
     assert!(faults > 1000, "{faults}");
+}
+
+#[test]
+fn a_map_that_is_full_forgets_what_was_used_longest_ago() {
+    for kind in [9, 10] {
+        let map = map(kind, 4, 8, 3);
+        let long = map.outside();
+        let put = |key: u32, flags| {
+            let value = vec![key as u8; long];
+            map.write(&key.to_le_bytes(), &value, flags, None)
+        };
+        let has = |key: u32| map.read(&key.to_le_bytes()).is_ok();
+        for key in 1..=3 {
+            put(key, 0).expect("there is room");
+        }
+        // A program used the first, and a process that looks uses nothing.
+        assert!(map.find(&1_u32.to_le_bytes(), 0).is_some());
+        assert!(has(2));
+        assert_eq!(put(4, 2), Err(Errno::ENOENT));
+        assert!(has(2), "what is not added takes no room");
+        put(4, 1).expect("another goes");
+        assert_eq!([1, 2, 3, 4].map(has), [true, false, true, true]);
+        put(3, 2).expect("it is there");
+        put(5, 0).expect("another goes");
+        assert_eq!([1, 3, 4, 5].map(has), [false, true, true, true]);
+        map.remove(&3_u32.to_le_bytes()).expect("it is there");
+        put(6, 0).expect("there is room");
+        assert_eq!([4, 5, 6].map(has), [true; 3]);
+    }
+}
+
+#[test]
+fn the_longest_prefix_of_an_address_is_found() {
+    let shape = |key, value, flags| Shape::new(11, [key, value, 4, flags], [0; 16]);
+    for (key, value, flags) in [(8, 4, 0), (4, 4, 1), (261, 4, 1), (8, 0, 1)] {
+        let refused = shape(key, value, flags).expect_err("refused");
+        assert_eq!(refused, Errno::EINVAL, "{key} {value} {flags}");
+    }
+    let map = Map::new(1, shape(8, 4, 1).expect("a trie"), 1, None);
+    let key = |length: u32, address: [u8; 4]| [length.to_le_bytes(), address].concat();
+    let put = |length, address, value: u32| {
+        map.write(&key(length, address), &value.to_le_bytes(), 0, None)
+    };
+    let get = |length, address| {
+        let found = map.read(&key(length, address)).ok()?;
+        Some(u32::from_le_bytes(found.try_into().expect("four bytes")))
+    };
+    assert_eq!(get(32, [10, 1, 2, 3]), None);
+    put(8, [10, 9, 9, 9], 1).expect("the rest of the address is not looked at");
+    put(15, [10, 2, 0, 0], 2).expect("a prefix within a byte");
+    put(32, [10, 2, 0, 1], 3).expect("a whole address");
+    assert_eq!(put(33, [0; 4], 0), Err(Errno::EINVAL));
+    assert_eq!(get(32, [10, 1, 2, 3]), Some(1));
+    assert_eq!(get(32, [10, 3, 0, 1]), Some(2));
+    assert_eq!(get(32, [10, 2, 0, 1]), Some(3));
+    assert_eq!(get(24, [10, 2, 0, 1]), Some(2), "no longer than is asked");
+    assert_eq!(get(32, [11, 0, 0, 1]), None);
+    put(0, [1; 4], 9).expect("everything");
+    assert_eq!(get(32, [11, 0, 0, 1]), Some(9));
+    assert_eq!(put(9, [0; 4], 0), Err(Errno::ENOSPC));
+    put(8, [10, 0, 0, 0], 7).expect("it is there");
+    assert_eq!(get(32, [10, 1, 2, 3]), Some(7));
+    map.remove(&key(8, [10, 5, 5, 5])).expect("it is there");
+    assert_eq!(map.remove(&key(8, [10, 0, 0, 0])), Err(Errno::ENOENT));
+    assert_eq!(get(32, [10, 1, 2, 3]), Some(9));
+}
+
+#[test]
+fn a_map_of_maps_gives_a_program_one_to_look_in() {
+    let inner = Shape::new(2, [4, 8, 2, 0], [0; 16]).expect("an array");
+    for kind in [12, 13] {
+        let shape = Shape::new(kind, [4, 4, 2, 0], [0; 16]).expect("a map of maps");
+        let outer = Rc::new(Map::new(7, shape, 2, Some(inner)));
+        // r0 = 5; r6 = &key; outer[0]; if none exit; its [0]; if none exit; r0 = the value
+        let key = [insn(0x62, 10, 0, -4, 0), copy(2, 10), add(2, -4)];
+        let none = |over| [insn(0x55, 0, 0, 2, 0), mov(0, 5), over];
+        let program = [
+            &key[..],
+            &MAP_R1,
+            &[call(1)],
+            &none(EXIT),
+            &[copy(1, 0), copy(2, 10), add(2, -4), call(1)],
+            &none(EXIT),
+            &[insn(0x79, 0, 0, 0, 0), EXIT],
+        ]
+        .concat();
+        let found = filter(&program, Some(&outer)).expect("a program");
+        assert_eq!(go(&found, b""), Ok(5));
+        let small = map(2, 4, 8, 1);
+        let put = |map: &Rc<Map>| outer.put(&[0; 4], Rc::clone(map), 0);
+        assert_eq!(put(&small), Err(Errno::EINVAL), "of another length");
+        let one = map(2, 4, 8, 2);
+        one.write(&[0; 4], &77_u64.to_le_bytes(), 0, None)
+            .expect("there");
+        put(&one).expect("alike");
+        assert_eq!(go(&found, b""), Ok(77));
+        assert_eq!(outer.read(&[0; 4]), Ok(7_u32.to_le_bytes().to_vec()));
+        outer.remove(&[0; 4]).expect("it is there");
+        assert_eq!(go(&found, b""), Ok(5));
+
+        // What may not be there is not used, and no program changes which maps there are.
+        let unchecked = [
+            &key[..],
+            &MAP_R1,
+            &[call(1), copy(1, 0), copy(2, 10), add(2, -4), call(1)],
+            &[mov(0, 0), EXIT],
+        ]
+        .concat();
+        assert_eq!(refused(&unchecked, Some(&outer)), Errno::EACCES);
+        let past = [
+            &program[..program.len() - 2],
+            &[insn(0x79, 0, 0, 8, 0), EXIT],
+        ]
+        .concat();
+        assert_eq!(refused(&past, Some(&outer)), Errno::EACCES);
+        let changes = [&key[..], &MAP_R1, &[call(3), mov(0, 0), EXIT]].concat();
+        assert_eq!(refused(&changes, Some(&outer)), Errno::EINVAL);
+    }
+}
+
+/// `struct sock_filter`.
+fn old(code: u16, yes: u8, no: u8, k: u32) -> [u8; 8] {
+    let ([c0, c1], [k0, k1, k2, k3]) = (code.to_le_bytes(), k.to_le_bytes());
+    [c0, c1, yes, no, k0, k1, k2, k3]
+}
+
+const ABOUT: About = About {
+    protocol: 0x0800,
+    interface: None,
+    cpu: 3,
+    random: 9,
+};
+
+#[test]
+fn a_classic_filter_reads_a_packet() {
+    let run = |insns: &[[u8; 8]], packet: &[u8]| {
+        let filter = Classic::new(&insns.concat()).expect("a filter");
+        filter.run(packet, &ABOUT)
+    };
+    let (ret_a, ret) = (old(0x16, 0, 0, 0), |k| old(0x06, 0, 0, k));
+    let packet = [0x45, 1, 2, 3, 4, 5, 6, 7];
+    assert_eq!(run(&[ret(7)], &packet), 7);
+    assert_eq!(run(&[old(0x20, 0, 0, 1), ret_a], &packet), 0x0102_0304);
+    assert_eq!(run(&[old(0x28, 0, 0, 1), ret_a], &packet), 0x0102);
+    assert_eq!(run(&[old(0x30, 0, 0, 7), ret_a], &packet), 7);
+    // From past the end there is nothing, and the program is over.
+    assert_eq!(run(&[old(0x20, 0, 0, 5), ret(1)], &packet), 0);
+    assert_eq!(run(&[old(0x80, 0, 0, 0), ret_a], &packet), 8);
+    // The length of a header, and a load as far in as that.
+    let header = [old(0xb1, 0, 0, 0), old(0x87, 0, 0, 0), ret_a];
+    assert_eq!(run(&header, &packet), 20);
+    let further = [old(0x01, 0, 0, 2), old(0x50, 0, 0, 3), ret_a];
+    assert_eq!(run(&further, &packet), 5);
+    let compares = [
+        old(0x30, 0, 0, 0),
+        old(0x54, 0, 0, 0xf0),
+        old(0x15, 0, 1, 0x40),
+        ret(11),
+        ret(12),
+    ];
+    assert_eq!(run(&compares, &packet), 11);
+    assert_eq!(run(&compares, &[0x60]), 12);
+    // What is known of the packet.
+    for (what, is) in [(0, 0x0800), (4, 0), (36, 3), (56, 9)] {
+        let asks = [old(0x20, 0, 0, 0xffff_f000 + what), ret_a];
+        assert_eq!(run(&asks, &packet), is, "{what}");
+    }
+    assert_eq!(run(&[old(0x20, 0, 0, 0xffff_f008), ret(1)], &packet), 0);
+    // A division by an X of 0 ends it too.
+    assert_eq!(run(&[old(0x3c, 0, 0, 0), ret(1)], &packet), 0);
+}
+
+#[test]
+fn a_classic_filter_linux_would_not_take_is_refused() {
+    let ret = old(0x06, 0, 0, 1);
+    for (insns, what) in [
+        (vec![], "nothing"),
+        (vec![old(0, 0, 0, 0)], "no return"),
+        (vec![old(0x05, 0, 0, 1), ret], "a jump out"),
+        (vec![old(0x05, 0, 0, u32::MAX), ret], "a jump back"),
+        (vec![old(0x15, 0, 1, 0), ret], "a branch out"),
+        (vec![old(0x34, 0, 0, 0), ret], "a division by 0"),
+        (vec![old(0x64, 0, 0, 32), ret], "a long shift"),
+        (vec![old(0x60, 0, 0, 1), ret], "a slot nothing wrote"),
+        (vec![old(0x02, 0, 0, 16), ret], "a slot there is not"),
+        (vec![old(0x18, 0, 0, 0), ret], "an instruction of eBPF"),
+        (vec![old(0x0e, 0, 0, 0)], "a return of X"),
+        (vec![old(0x20, 0, 0, 0xffff_f040), ret], "what is not known"),
+        (vec![ret; 4097], "too long"),
+    ] {
+        assert_eq!(Classic::new(&insns.concat()), Err(Errno::EINVAL), "{what}");
+    }
+    let headers = [old(0x20, 0, 0, (-0x10_0000_i32).cast_unsigned()), ret];
+    assert_eq!(Classic::new(&headers.concat()), Err(Errno::EOPNOTSUPP));
+}
+
+#[test]
+fn a_malformed_classic_filter_does_no_wrong() {
+    let mut dice = Dice(11);
+    let codes = [
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0c, 0x15, 0x16, 0x1d, 0x20, 0x25, 0x28,
+        0x30, 0x34, 0x35, 0x3c, 0x40, 0x45, 0x48, 0x50, 0x60, 0x61, 0x64, 0x6c, 0x74, 0x80, 0x81,
+        0x84, 0x87, 0x94, 0x9c, 0xa4, 0xb1,
+    ];
+    let mut taken = 0;
+    for _ in 0..50_000 {
+        let length = 1 + dice.below(12);
+        let mut insns: Vec<[u8; 8]> = (0..length)
+            .map(|_| {
+                let code = if dice.below(40) == 0 {
+                    dice.next() as u16
+                } else {
+                    dice.of(&codes)
+                };
+                let k = match dice.below(4) {
+                    0 => dice.next() as u32,
+                    1 => 0xffff_f000 + dice.below(70) as u32,
+                    _ => dice.below(20) as u32,
+                };
+                old(code, dice.below(4) as u8, dice.below(4) as u8, k)
+            })
+            .collect();
+        insns.push(old(0x16, 0, 0, 0));
+        let Ok(filter) = Classic::new(&insns.concat()) else {
+            continue;
+        };
+        taken += 1;
+        let packet = vec![dice.next() as u8; dice.below(24)];
+        filter.run(&packet, &ABOUT);
+    }
+    assert!(taken > 1000, "{taken}");
 }

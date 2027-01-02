@@ -77,6 +77,7 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/ptmx", 5, 2),
     Seed::Device("/dev/loop-control", 10, 237),
     Seed::Device("/dev/userfaultfd", 10, 126),
+    Seed::Device("/dev/fuse", 10, 229),
     Seed::Dir("/dev/net", 0o755, Cred::ROOT),
     Seed::Device("/dev/net/tun", 10, 200),
     Seed::Block("/dev/loop0", 7, 0),
@@ -181,11 +182,12 @@ fn place(
             vfs.create(dir, name, kind, 0o777, &Cred::ROOT, now)?;
         }
         // What says which loop device is free is root's to ask, as the devices are, and so is
-        // what gives a userfaultfd for system calls too.
+        // what gives a userfaultfd for system calls too. Anyone may serve files.
         (Seed::Device(_, major @ 10, minor), None) => {
             let kind = Kind::CharDev(DevNumber { major, minor });
             let perm = match minor {
                 126 => 0o600,
+                229 => 0o666,
                 // As udev has it: what anyone may do with it, the interface it is given says.
                 200 => 0o666,
                 _ => 0o660,

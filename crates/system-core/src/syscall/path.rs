@@ -21,10 +21,16 @@ use crate::task::caps::cap;
 use crate::task::landlock::access;
 use crate::vfs::{
     AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
-    MAY_WRITE, Vfs, Vnode, flag,
+    MAY_WRITE, Vfs, Vnode, flag, fuse,
 };
 
 use crate::wait::WaitKey;
+
+/// The number of `/dev/fuse`.
+const FUSE: DevNumber = DevNumber {
+    major: 10,
+    minor: 229,
+};
 
 impl Cx<'_> {
     pub(super) fn openat(&mut self, a: OpenatArgs<'_>) -> SysResult {
@@ -113,8 +119,14 @@ impl Cx<'_> {
                     self.landlock(parent.dir, None, access::MAKE_REG)?;
                     walker.require_dir_writable(parent.dir)?;
                     let dir = Vfs::stored(parent.dir)?;
-                    let perm = a.mode.bits() & !self.place().umask.get().bits();
+                    let perm = self.masked(a.mode.bits());
                     let name = name.to_vec();
+                    self.vfs.fuse.settled()?;
+                    let bits = flags.bits();
+                    if let Some((id, handle)) = self.vfs.create_served(dir, &name, bits, perm)? {
+                        self.served = Some(handle);
+                        break (Vnode::Inode(id), Some(parent.dir), true);
+                    }
                     let now = self.now();
                     let id = self.vfs.create(dir, name, Kind::File, perm, &cred, now)?;
                     break (Vnode::Inode(id), Some(parent.dir), true);
@@ -447,6 +459,11 @@ impl Cx<'_> {
                 });
                 FileKind::Proc(at, proc, file)
             }
+            (FileType::CharDev, Vnode::Inode(id)) if attr.rdev == FUSE => {
+                let (hub, number) = (Rc::clone(&self.vfs.fuse), self.new_file_id());
+                let (users, pids) = (self.cred().user_ns, Rc::clone(&self.proc().pid_ns));
+                FileKind::Fuse(id, Rc::new(fuse::Device::open(&hub, number, users, pids)))
+            }
             (FileType::CharDev, Vnode::Inode(id))
                 if (attr.rdev.major, attr.rdev.minor) == crate::inet::tun::DEVICE =>
             {
@@ -457,7 +474,15 @@ impl Cx<'_> {
                 None => FileKind::Device(id, Device::for_number(attr.rdev)?),
             },
             (FileType::BlockDev, Vnode::Inode(id)) => {
-                FileKind::Device(id, Device::for_block(attr.rdev)?)
+                let device = Device::for_block(attr.rdev)?;
+                // To have the device alone, which a mounted filesystem has already.
+                let Device::Loop(number) = device else {
+                    return Err(Errno::ENXIO);
+                };
+                if flags.has(open::O_EXCL) && self.vfs.image_on(number).is_some() {
+                    return Err(Errno::EBUSY);
+                }
+                FileKind::Device(id, device)
             }
             (FileType::Fifo, Vnode::Inode(id)) => self.open_fifo(id, flags)?,
             (FileType::Fifo, Vnode::Anon(AnonNode::Pipe(ino))) => {
@@ -484,6 +509,7 @@ impl Cx<'_> {
                 unreachable!("/proc has no devices; symlinks and anon nodes returned above")
             }
         };
+        self.open_served(node, flags, truncate)?;
         let fd = self.install(kind, kept, cloexec)?;
         if let Vnode::Inode(id) = node
             && writes
@@ -503,8 +529,12 @@ impl Cx<'_> {
             self.vfs.notify_opened(node, inotify::IN_OPEN | run);
         }
         if let (true, Vnode::Inode(id)) = (truncate, node) {
-            self.resize(id, 0)?;
-            self.drop_file_privilege(id);
+            if self.vfs.fuse_of(id.mount).is_some() {
+                self.shorten_maps(id, 0);
+            } else {
+                self.resize(id, 0)?;
+                self.drop_file_privilege(id);
+            }
             self.vfs.notify_path(node, inotify::IN_MODIFY);
         }
         Ok(fd)
@@ -523,8 +553,18 @@ impl Cx<'_> {
         let fd = crate::abi::Fd::from_raw(fd);
         let result = self.fstat(fd, a.statbuf).and_then(|_| {
             let mut total = 0;
+            let file = self.file(fd)?;
             while total < a.buf.len() {
-                let n = self.readv(fd, &mut [&mut a.buf[total..]], None)?;
+                let left = &mut a.buf[total..];
+                // Where it reads is not kept with the file, which is opened each time the call
+                // runs.
+                let n = match (&file.fuse, &file.kind) {
+                    (Some(_), FileKind::Regular(id)) => {
+                        let read = self.vfs.read(*id, total as u64, left)?;
+                        count(read)
+                    }
+                    _ => self.readv(fd, &mut [left], None)?,
+                };
                 if n == 0 {
                     break;
                 }
@@ -532,7 +572,7 @@ impl Cx<'_> {
             }
             Ok(count(total))
         });
-        self.close(fd)?;
+        self.close_opened(fd)?;
         result
     }
 
@@ -551,7 +591,7 @@ impl Cx<'_> {
         })?;
         let fd = Fd::from_raw(fd);
         let result = self.writev(fd, &[a.buf], Some(a.offset));
-        self.close(fd)?;
+        self.close_opened(fd)?;
         result
     }
 
@@ -576,7 +616,7 @@ impl Cx<'_> {
         self.landlock(parent.dir, None, access::MAKE_DIR)?;
         walker.require_dir_writable(parent.dir)?;
         let dir = Vfs::stored(parent.dir)?;
-        let perm = a.mode.bits() & 0o1777 & !self.place().umask.get().bits();
+        let perm = self.masked(a.mode.bits() & 0o1777);
         let name = name.to_vec();
         let now = self.now();
         self.vfs.create(dir, name, Kind::Dir, perm, &cred, now)?;
@@ -792,7 +832,7 @@ impl Cx<'_> {
             _ => {}
         }
         let dir = Vfs::stored(parent.dir)?;
-        let perm = a.mode & 0o7777 & !self.place().umask.get().bits();
+        let perm = self.masked(a.mode & 0o7777);
         let name = name.to_vec();
         let now = self.now();
         let id = self.vfs.create(dir, name, kind, perm, &cred, now)?;
@@ -983,6 +1023,16 @@ impl Cx<'_> {
         if leaves && self.vfs.overlay(old_dir.mount).is_some() {
             return Err(Errno::EINVAL);
         }
+        if self.vfs.fuse_of(old_dir.mount).is_some() {
+            if leaves {
+                return Err(Errno::EINVAL);
+            }
+            /// `RENAME_NOREPLACE`.
+            const NOREPLACE: u32 = 1;
+            let noreplace = matches!(a.flags, RenameFlags::NoReplace(_));
+            let flags = if noreplace { NOREPLACE } else { 0 };
+            self.vfs.fuse.rename_with(flags);
+        }
         let (old_name, new_name) = (old_name.to_vec(), new_name.to_vec());
         let now = self.now();
         let cred = self.fs_cred();
@@ -1133,6 +1183,10 @@ impl Cx<'_> {
         if !has(at::AT_EACCESS) {
             *self.cred_mut() = cred.real();
         }
+        let real = self.fs_cred();
+        if !self.vfs.fuse.idle() {
+            self.vfs.fuse.act_as(real.uid, real.gid);
+        }
         let allowed = self
             .resolve_or_empty(
                 dirfd,
@@ -1152,6 +1206,7 @@ impl Cx<'_> {
                 if !self.walker().permits(node, mode.bits()) {
                     return Err(Errno::EACCES);
                 }
+                self.ask_access(node, mode.bits())?;
                 let attr = self.walker().attr(node);
                 self.group_lets_open(attr.kind, attr.rdev, mode.bits())?;
                 Ok(0)
@@ -1230,7 +1285,9 @@ impl Cx<'_> {
                 .require_unflagged(node, flag::IMMUTABLE | against)?;
         }
         let walker = self.walker();
-        let owner = self.fs_cred().owns(walker.attr(node).uid);
+        self.require_admitted(node)?;
+        let left = self.is_left_to_server(node);
+        let owner = left || self.fs_cred().owns(walker.attr(node).uid);
         match times {
             Some(_) if !owner => return Err(Errno::EPERM),
             None if !owner && !walker.permits(node, MAY_WRITE) => return Err(Errno::EACCES),
@@ -1258,6 +1315,7 @@ impl Cx<'_> {
         };
         self.vfs.copy_up(id, now)?;
         self.vfs.set_attr(id, set, now);
+        self.vfs.fuse.settled()?;
         let mask = match (atime.is_some(), mtime.is_some()) {
             (true, true) => inotify::IN_ATTRIB,
             (true, false) => inotify::IN_ACCESS,
@@ -1276,6 +1334,7 @@ impl Cx<'_> {
         if !walker.permits(node, MAY_EXEC) {
             return Err(Errno::EACCES);
         }
+        self.ask_access(node, MAY_EXEC)?;
         self.set_cwd(node);
         Ok(0)
     }
@@ -1291,6 +1350,7 @@ impl Cx<'_> {
         if !walker.permits(node, MAY_EXEC) {
             return Err(Errno::EACCES);
         }
+        self.ask_access(node, MAY_EXEC)?;
         if !self.cred().can_here(cap::SYS_CHROOT) {
             return Err(Errno::EPERM);
         }

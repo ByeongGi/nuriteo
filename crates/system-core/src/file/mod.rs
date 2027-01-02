@@ -23,7 +23,9 @@ use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
 use crate::bpf::Object;
 use crate::socket::SocketRef;
 use crate::vfs::fanwatch::Scope;
-use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, MountId, ProcNode, Vfs, Vnode, watch};
+use crate::vfs::{
+    AnonClass, AnonNode, DevNumber, InodeId, MountId, ProcNode, Vfs, Vnode, fuse, watch,
+};
 use crate::wait::{Queues, WaitKey};
 use epoll::Epoll;
 use eventfd::EventFd;
@@ -117,6 +119,8 @@ pub(crate) enum FileKind {
     /// A namespace, opened through `/proc/<pid>/ns`.
     Ns(crate::task::ns::NsFile),
     Socket(SocketRef),
+    /// `/dev/fuse`: the end of a filesystem's server.
+    Fuse(InodeId, Rc<fuse::Device>),
     /// `/dev/net/tun`, and the interface it is attached to.
     Tun(InodeId, crate::inet::tun::TunRef),
     /// A pty master, opened through the `/dev/ptmx` inode.
@@ -131,6 +135,7 @@ impl FileKind {
         match self {
             Self::Regular(id)
             | Self::Device(id, _)
+            | Self::Fuse(id, _)
             | Self::Tun(id, _)
             | Self::PtyMaster(_, id)
             | Self::PtySlave(_, id, _) => Vnode::Inode(*id),
@@ -188,6 +193,7 @@ impl FileKind {
             Self::Ring(ring) => ring.borrow().poll(),
             Self::Perf(event) => event.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
+            Self::Fuse(_, device) => device.conn().borrow().poll(),
             Self::Tun(_, tun) => tun.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _, opened) => pty.borrow().slave_poll(*opened),
@@ -275,6 +281,7 @@ impl FileKind {
             Self::Ring(ring) => Some(ring.borrow().queues),
             Self::Perf(event) => Some(event.borrow().queues),
             Self::Socket(sock) => Some(sock.borrow().queues),
+            Self::Fuse(_, device) => Some(device.conn().borrow().queues),
             Self::Tun(_, tun) => Some(tun.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
@@ -315,6 +322,7 @@ impl FileKind {
                 | Self::Perf(_)
                 | Self::Ring(_)
                 | Self::Socket(_)
+                | Self::Fuse(..)
                 | Self::Tun(..)
                 | Self::PtyMaster(..)
                 | Self::PtySlave(..)
@@ -346,6 +354,8 @@ pub(crate) struct OpenFile {
     pub(crate) opener: Option<Box<Opener>>,
     /// It was given to a fanotify group with an event: what is done to it is no event.
     pub(crate) quiet: bool,
+    /// For a file of a filesystem a program serves, what its server calls the open file.
+    pub(crate) fuse: Option<Rc<fuse::Handle>>,
     pub(crate) kind: FileKind,
 }
 
@@ -364,6 +374,11 @@ impl OpenFile {
             let nonblocking = self.flags.get().has(open::O_NONBLOCK);
             file.borrow().nonblocking.set(nonblocking);
         }
+    }
+
+    /// Whether it has a position; see [`FileKind::seekable`].
+    pub(crate) fn seekable(&self) -> bool {
+        self.kind.seekable() && self.fuse.as_ref().is_none_or(|handle| handle.seekable())
     }
 
     /// How the description may be accessed; an `O_PATH` descriptor allows neither.
@@ -464,6 +479,8 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         FileKind::Tun(_, tun) => tun.borrow_mut().close(),
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         FileKind::Perf(event) => closed = Closed::Perf(Rc::clone(event)),
+        FileKind::Device(_, Device::Loop(number)) => vfs.loop_closed(*number),
+        FileKind::Fuse(_, device) => device.conn().borrow_mut().device_closed(),
         // What it still runs is given up, once the call that closed it returned.
         FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),
         FileKind::FsContext(context) => match context.borrow().phase {
@@ -565,9 +582,6 @@ impl FdTable {
 
     /// Places `entry` at the lowest free descriptor not below `min` and below `limit`.
     pub(crate) fn insert_lowest(&self, entry: FdEntry, min: u32, limit: u64) -> Result<Fd, Errno> {
-        if u64::from(min) >= limit {
-            return Err(Errno::EINVAL);
-        }
         let start = usize::try_from(min).expect("u32 fits in usize");
         let free = {
             let slots = self.slots.borrow();

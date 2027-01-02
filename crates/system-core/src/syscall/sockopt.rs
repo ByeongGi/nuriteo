@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use super::{Cx, SysResult};
 use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
+use crate::bpf::classic::Classic;
 use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
-use crate::socket::filter::{Filter, Reader};
+use crate::socket::filter::Reader;
 use crate::socket::netif::{NetNs, RELAY_INDEX};
 use crate::socket::{
     Domain, IP_PKTINFO, IP_RECVERR, IPV6_RECVERR, IPV6_TCLASS, Kind, Link, MAX_BUF, Phase,
@@ -160,7 +161,7 @@ impl Cx<'_> {
     /// `SO_DETACH_BPF`, which is `SO_DETACH_FILTER`, and `SO_LOCK_FILTER`.
     fn change_filter(&self, sock: &SocketRef, name: u32, value: &[u8]) -> SysResult {
         if name == SO_ATTACH_FILTER {
-            let filter = Reader::Classic(Rc::new(Filter::new(value)?));
+            let filter = Reader::Classic(Rc::new(Classic::new(value)?));
             return attach(&mut sock.borrow_mut(), filter);
         }
         let value = int(value)?;

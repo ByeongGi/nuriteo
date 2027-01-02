@@ -44,10 +44,17 @@ fn code(err: &Error) -> i32 {
         Error::IsDir => -21,
         Error::Invalid => -22,
         Error::NoSpace => -28,
+        Error::TooLarge => -27,
+        Error::ReadOnly => -30,
+        Error::TooManyLinks => -31,
         Error::NameTooLong => -36,
         Error::NotEmpty => -39,
+        Error::Unsupported => -95,
+        Error::Unreplayed => -117,
         Error::Corrupt(_) => -1000,
         Error::Version { .. } => -1001,
+        // Only a store served over FUSE answers so, which this is not.
+        Error::Server(errno) => -errno,
     }
 }
 

@@ -208,9 +208,15 @@ impl Cx<'_> {
         if flags & !CLOEXEC != 0 {
             return Err(Errno::EINVAL);
         }
-        if !super::mount::TYPES.contains(&name) {
+        if !super::mount::is_type(name) {
             return Err(Errno::ENODEV);
         }
+        // By whom it is served is a parameter of its own here.
+        let name = match super::fuse::type_of(name) {
+            Some((true, _)) => &b"fuseblk"[..],
+            Some((false, _)) => b"fuse",
+            None => name,
+        };
         let asked = Asked {
             fstype: name.to_vec(),
             ..Asked::default()
@@ -236,7 +242,7 @@ impl Cx<'_> {
         }
         let id = self.vfs.mount_of(node);
         let asked = Asked {
-            fstype: self.vfs.mount_entry(id).fs.name().as_bytes().to_vec(),
+            fstype: self.vfs.fstype_of(id).into_bytes(),
             read_only: self.vfs.is_sealed(id),
             ..Asked::default()
         };
@@ -293,7 +299,17 @@ impl Cx<'_> {
                     self.file_raw(Fd::new(aux.cast_unsigned()))?;
                 }
                 let text = (cmd == FSCONFIG_SET_STRING).then_some(value).flatten();
-                let plain = matches!(cmd, FSCONFIG_SET_STRING | FSCONFIG_SET_FLAG);
+                // The device of a served filesystem may be told as the descriptor it is.
+                let number = aux.to_string();
+                let device = cmd == FSCONFIG_SET_FD
+                    && key == b"fd"
+                    && super::fuse::type_of(&context.asked.fstype).is_some();
+                let text = if device {
+                    Some(number.as_bytes())
+                } else {
+                    text
+                };
+                let plain = device || matches!(cmd, FSCONFIG_SET_STRING | FSCONFIG_SET_FLAG);
                 self.parameter(&mut context, key, text, plain)
             }
             _ => unreachable!("a parameter has a name"),
@@ -332,11 +348,14 @@ impl Cx<'_> {
                     options: vec![(key.to_vec(), value.unwrap_or_default().to_vec())],
                     ..Asked::default()
                 };
+                // A served filesystem stays as it was mounted.
+                let fixed = matches!(context.phase, Phase::Picked(_))
+                    && super::fuse::type_of(&one.fstype).is_some();
                 let options = context.asked.options.iter().chain(&one.options);
                 let bytes: usize = options
                     .map(|(key, value)| key.len() + value.len() + 2)
                     .sum();
-                if !plain || self.check_options(&one).is_err() || bytes > PARAMETERS_MAX {
+                if fixed || !plain || self.check_options(&one).is_err() || bytes > PARAMETERS_MAX {
                     let key = String::from_utf8_lossy(key);
                     return Err(context.refuse(&format!("Unknown parameter '{key}'")));
                 }

@@ -37,6 +37,24 @@
     "ioctl.BLKGETSIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKSSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKGETSIZE64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.LOOP_CHANGE_FD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKRASET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKRAGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.LOOP_SET_CAPACITY": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.LOOP_SET_DIRECT_IO": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.LOOP_SET_BLOCK_SIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKROSET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKFLSBUF": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKDISCARD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKIOMIN": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKIOOPT": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKALIGNOFF": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKPBSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKDISCARDZEROES": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKROTATIONAL": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKZEROOUT": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKBSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKBSZSET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
     "ioctl.FS_IOC_GETFLAGS": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
     "ioctl.FS_IOC_SETFLAGS": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
     "ioctl.FS_IOC_FSGETXATTR": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
@@ -65,7 +83,8 @@
     "ioctl.TUNSETOFFLOAD": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.SIOCADDRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.SIOCDELRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
-    "ioctl.SIOCSIFHWADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's"
+    "ioctl.SIOCSIFHWADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.FUSE_DEV_IOC_CLONE": "libc does not define it; the value is linux/fuse.h's"
   },
   "frame": {
     "magic": "CCON",
@@ -470,6 +489,24 @@
       "BLKGETSIZE": 4704,
       "BLKSSZGET": 4712,
       "BLKGETSIZE64": 2148012658,
+      "LOOP_CHANGE_FD": 19462,
+      "BLKRASET": 4706,
+      "BLKRAGET": 4707,
+      "LOOP_SET_CAPACITY": 19463,
+      "LOOP_SET_DIRECT_IO": 19464,
+      "LOOP_SET_BLOCK_SIZE": 19465,
+      "BLKROSET": 4701,
+      "BLKFLSBUF": 4705,
+      "BLKDISCARD": 4727,
+      "BLKIOMIN": 4728,
+      "BLKIOOPT": 4729,
+      "BLKALIGNOFF": 4730,
+      "BLKPBSZGET": 4731,
+      "BLKDISCARDZEROES": 4732,
+      "BLKROTATIONAL": 4734,
+      "BLKZEROOUT": 4735,
+      "BLKBSZGET": 2148012656,
+      "BLKBSZSET": 1074270833,
       "FS_IOC_GETFLAGS": 2148034049,
       "FS_IOC_SETFLAGS": 1074292226,
       "FS_IOC_FSGETXATTR": 2149341215,
@@ -496,7 +533,8 @@
       "SIOCDELRT": 35084,
       "SIOCSIFHWADDR": 35108,
       "SIOCGSTAMP": 35078,
-      "SIOCGSTAMPNS": 35079
+      "SIOCGSTAMPNS": 35079,
+      "FUSE_DEV_IOC_CLONE": 2147804416
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -794,6 +832,7 @@
       "SHUT_WR": 1,
       "SHUT_RDWR": 2,
       "SO_LOCK_FILTER": 44,
+      "SO_ATTACH_FILTER": 26,
       "SO_ATTACH_BPF": 50
     },
     "inotify": {
@@ -3427,6 +3466,100 @@
               },
               "written": "all"
             },
+            "LOOP_CHANGE_FD": {
+              "dir": "value"
+            },
+            "BLKRASET": {
+              "dir": "value"
+            },
+            "BLKRAGET": {
+              "dir": "out",
+              "size": {
+                "fixed": 8
+              },
+              "written": "all"
+            },
+            "LOOP_SET_CAPACITY": null,
+            "LOOP_SET_DIRECT_IO": {
+              "dir": "value"
+            },
+            "LOOP_SET_BLOCK_SIZE": {
+              "dir": "value"
+            },
+            "BLKROSET": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "BLKFLSBUF": null,
+            "BLKDISCARD": {
+              "dir": "in",
+              "size": {
+                "fixed": 16
+              }
+            },
+            "BLKIOMIN": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKIOOPT": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKALIGNOFF": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKPBSZGET": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKDISCARDZEROES": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKROTATIONAL": {
+              "dir": "out",
+              "size": {
+                "fixed": 2
+              },
+              "written": "all"
+            },
+            "BLKZEROOUT": {
+              "dir": "in",
+              "size": {
+                "fixed": 16
+              }
+            },
+            "BLKBSZGET": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKBSZSET": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
             "FS_IOC_GETFLAGS": {
               "dir": "out",
               "size": {
@@ -3543,6 +3676,12 @@
                 "fixed": 16
               },
               "written": "all"
+            },
+            "FUSE_DEV_IOC_CLONE": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
             }
           }
         },
@@ -7775,6 +7914,7 @@
       "name": "setsockopt",
       "nr": 208,
       "status": "implemented",
+      "doc": "for SO_ATTACH_FILTER optval is the instructions of the filter, which the struct sock_fprog of the program points to",
       "args": [
         {
           "name": "fd",
@@ -8209,7 +8349,7 @@
       "name": "perf_event_open",
       "nr": 241,
       "status": "implemented",
-      "doc": "Counters and samples of threads. PERF_TYPE_SOFTWARE: CPU_CLOCK and TASK_CLOCK count the nanoseconds a thread ran and CONTEXT_SWITCHES the times it parked; page faults, migrations and the rest stay at zero, as nothing of the kind happens here, and BPF_OUTPUT is ENOENT. PERF_TYPE_HARDWARE: INSTRUCTIONS counts the instructions of the program the emulator ran and CPU_CYCLES the same, as rdcycle does; every other type and event is ENOENT, as on a machine whose processor lacks it. Groups, every read format, inherit, enable_on_exec, a processor, pid -1 (with CAP_PERFMON, or perf_event_paranoid below 1) and PERF_FLAG_FD_OUTPUT work; PERF_FLAG_PID_CGROUP is EOPNOTSUPP. The clocks and INSTRUCTIONS take samples of IP, TID, TIME, ADDR, READ, ID, CPU, PERIOD, STREAM_ID and IDENTIFIER, no closer than 10 microseconds or 10000 instructions, and with MMAP, MMAP2, COMM, TASK records; call chains, registers, stacks and the like are EOPNOTSUPP. Here attr is the bytes of the struct perf_event_attr and len their length",
+      "doc": "Counters and samples of threads. PERF_TYPE_SOFTWARE: CPU_CLOCK and TASK_CLOCK count the nanoseconds a thread ran and CONTEXT_SWITCHES the times it parked; page faults, migrations and the rest stay at zero, as nothing of the kind happens here, and BPF_OUTPUT is ENOENT. PERF_TYPE_HARDWARE: INSTRUCTIONS counts the instructions of the program the emulator ran and CPU_CYCLES the same, as rdcycle does; every other type and event is ENOENT, as on a machine whose processor lacks it. Groups, every read format, inherit, enable_on_exec, a processor, pid -1 (with CAP_PERFMON, or perf_event_paranoid below 1) and PERF_FLAG_FD_OUTPUT work; PERF_FLAG_PID_CGROUP is EOPNOTSUPP. The clocks and INSTRUCTIONS take samples of IP, TID, TIME, ADDR, READ, CALLCHAIN (by the frame pointers of the program), ID, CPU, PERIOD, STREAM_ID and IDENTIFIER, no closer than 10 microseconds or 10000 instructions, and with MMAP, MMAP2, COMM, TASK records; registers, stacks and the like are EOPNOTSUPP. Here attr is the bytes of the struct perf_event_attr and len their length",
       "args": [
         {
           "name": "attr",
@@ -8805,7 +8945,7 @@
       "name": "bpf",
       "nr": 280,
       "status": "implemented",
-      "doc": "Programs are verified, then run by an interpreter: SOCKET_FILTER (SO_ATTACH_BPF on sockets for datagrams and Unix sockets), CGROUP_DEVICE, CGROUP_SOCK (creation) and CGROUP_SOCK_ADDR (bind, connect, and sendmsg of UDP). CGROUP_SKB is loaded and attached nowhere (EOPNOTSUPP). Maps are HASH, ARRAY, PERCPU_HASH and PERCPU_ARRAY. Every other type of program and map, BTF, links, batches and iterators are EINVAL, as in a kernel built without them; unprivileged users get EPERM. The commands on programs, maps and files of a bpf filesystem that crates/system-core/src/syscall/bpf.rs lists; EINVAL for the others. data is the first 160 bytes of union bpf_attr and after them what it points to: for BPF_PROG_LOAD 128 bytes of the licence and the instructions, for the commands on an element of a map the key and the value, for BPF_PROG_TEST_RUN the packet, for BPF_OBJ_PIN and BPF_OBJ_GET the path. What goes back besides a number is got with nuriteo_bpf_reply. For the commands on an element an index of 1 asks how long a key is, and above the low 16 bits how long the value. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another. The commands that look for the next id return it",
+      "doc": "Programs are verified, then run by an interpreter: SOCKET_FILTER (SO_ATTACH_BPF on sockets for datagrams and Unix sockets), CGROUP_DEVICE, CGROUP_SOCK (creation) and CGROUP_SOCK_ADDR (bind, connect, and sendmsg of UDP). CGROUP_SKB is loaded and attached nowhere (EOPNOTSUPP). Maps are HASH, ARRAY, PERCPU_HASH, PERCPU_ARRAY, LRU_HASH, LRU_PERCPU_HASH, LPM_TRIE, ARRAY_OF_MAPS and HASH_OF_MAPS. Every other type of program and map, BTF, links, batches and iterators are EINVAL, as in a kernel built without them; unprivileged users get EPERM. The commands on programs, maps and files of a bpf filesystem that crates/system-core/src/syscall/bpf.rs lists; EINVAL for the others. data is the first 160 bytes of union bpf_attr and after them what it points to: for BPF_PROG_LOAD 128 bytes of the licence and the instructions, for the commands on an element of a map the key and the value, for BPF_PROG_TEST_RUN the packet, for BPF_OBJ_PIN and BPF_OBJ_GET the path. What goes back besides a number is got with nuriteo_bpf_reply. For the commands on an element an index of 1 asks how long a key is, and above the low 16 bits how long the value. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another. The commands that look for the next id return it",
       "args": [
         {
           "name": "cmd",
@@ -11152,7 +11292,7 @@
       "nr": 32808,
       "extension": true,
       "status": "implemented",
-      "doc": "what the caller's runner does for perf_event_open, as six 64-bit numbers: how many nanoseconds and how many instructions apart it calls nuriteo_perf_sample (0 is never), and the address, the bytes for records and the head of the first memory for records above the address after that the kernel has something for, or with all not 0 of the first there is. The address is 0 when there is none. The last is 1 when an event asks for the files a new program has mapped, which nuriteo_perf_mapped gives",
+      "doc": "what the caller's runner does for perf_event_open, as seven 64-bit numbers: how many nanoseconds and how many instructions apart it calls nuriteo_perf_sample (0 is never), and the address, the bytes for records and the head of the first memory for records above the address after that the kernel has something for, or with all not 0 of the first there is. The address is 0 when there is none. The sixth is 1 when an event asks for the files a new program has mapped, which nuriteo_perf_mapped gives. The last is how many calls a sample has at most, the place the program is at being one; 0 when none are wanted",
       "args": [
         {
           "name": "after",
@@ -11169,7 +11309,7 @@
           "type": "bytes",
           "dir": "out",
           "size": {
-            "fixed": 48
+            "fixed": 56
           },
           "written": "all"
         }
@@ -11287,11 +11427,24 @@
       "nr": 32814,
       "extension": true,
       "status": "implemented",
-      "doc": "the program of the calling thread is at pc, for the events that take samples of it",
+      "doc": "the program of the calling thread is at pc, for the events that take samples of it. calls is where the calls it is in return to, the last that was made first, as 64-bit addresses, and no more of them than nuriteo_perf_work asks for",
       "args": [
         {
           "name": "pc",
           "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "calls",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "uint",
           "dir": "in"
         }
       ],

@@ -131,6 +131,8 @@ pub(crate) enum WaitKey {
     Ipc(i32),
     /// The key with this number was made, or the helper that was to make it ended.
     Key(i32),
+    /// The server of a filesystem answered the request with this number.
+    Fuse(u64),
 }
 
 /// The two wait queues of a pollable object, with the count of wakeups each has seen.
@@ -203,6 +205,8 @@ pub(crate) struct CallState {
     /// The helper that makes it was started for this call, which waits for the end of it too.
     /// Linux lets nothing interrupt that.
     pub(crate) helped: bool,
+    /// What it asked the servers of filesystems.
+    pub(crate) fuse: Option<Box<crate::vfs::fuse::Log>>,
 }
 
 impl CallState {
@@ -221,13 +225,21 @@ impl CallState {
             permits: None,
             key: None,
             helped: false,
+            fuse: None,
         }
     }
 
-    /// Whether the call waits for the answer of a fanotify group, or for a helper of the
-    /// kernel. Linux lets only a kill end that.
+    /// Whether the call waits for the answer of a fanotify group or of the server of a
+    /// filesystem, or for a helper of the kernel. Linux lets only a kill end that.
     pub(crate) fn awaits_permit(&self) -> bool {
-        self.helped || (self.permits.as_ref()).is_some_and(|permits| permits.is_waiting())
+        self.helped
+            || (self.permits.as_ref()).is_some_and(|permits| permits.is_waiting())
+            || self.awaits_server()
+    }
+
+    /// Whether the call waits for the server of a filesystem.
+    pub(crate) fn awaits_server(&self) -> bool {
+        self.fuse.as_ref().is_some_and(|log| log.is_waiting())
     }
 }
 
@@ -412,19 +424,33 @@ impl WaitQueues {
     }
 
     /// Marks every call waiting on `key` runnable and lets every epoll instance put the items
-    /// the wakeup concerns on its ready list.
+    /// the wakeup concerns on its ready list. Of the instances that watch the file with
+    /// `EPOLLEXCLUSIVE` only the first that someone waits for is woken, as on Linux.
     pub(crate) fn fire(&mut self, key: WaitKey) {
         if let Some(tickets) = self.waiters.get(&key) {
             self.runnable.extend(tickets.iter().copied());
         }
         if matches!(key, WaitKey::Readable(_) | WaitKey::Writable(_)) {
+            let mut exclusive: Vec<(u64, FileId)> = Vec::new();
             self.epolls.retain(|epoll| {
                 let Some(epoll) = epoll.upgrade() else {
                     return false;
                 };
-                epoll.borrow_mut().join(key);
+                let mut epoll = epoll.borrow_mut();
+                let id = epoll.queues.id;
+                exclusive.extend(epoll.join(key).map(|added| (added, id)));
                 true
             });
+            exclusive.sort_unstable();
+            for (_, epoll) in exclusive {
+                // Who was woken already and has yet to run waits no more.
+                let waiting = self.waiters.get(&WaitKey::Readable(epoll));
+                let waiting = waiting.filter(|tickets| !tickets.is_subset(&self.runnable));
+                if let Some(tickets) = waiting {
+                    self.runnable.extend(tickets.iter().copied());
+                    break;
+                }
+            }
         }
     }
 

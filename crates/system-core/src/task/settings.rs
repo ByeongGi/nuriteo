@@ -62,6 +62,8 @@ pub(crate) enum Setting {
     /// most samples a second.
     PerfParanoid,
     PerfSampleRate,
+    /// The most calls a sample has.
+    PerfStack,
     /// The keys and their bytes of a user who is not root, and of root.
     KeysMax,
     KeysBytes,
@@ -134,6 +136,8 @@ impl Setting {
             // `-1` is [`u64::MAX`], which a write gives by itself.
             Self::PerfParanoid => (1, 0, INT),
             Self::PerfSampleRate => (10_000, 1, 100_000),
+            // Linux lets root have 655,360, of which its records hold 8,000.
+            Self::PerfStack => (127, 0, 1024),
             Self::KeysMax => (200, 1, INT),
             Self::KeysBytes => (20_000, 1, INT),
             Self::KeysRootMax => (1_000_000, 1, INT),

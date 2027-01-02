@@ -12,8 +12,8 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 ```
 
 - **빌드.** 고정한 릴리스(20260930)를 받아 sha256을 확인하고 zig의 C 컴파일러로 riscv64 musl 정적 프로그램을 만든다. LTP의 make는 쓰지 않는다. `configure`가 만드는 `config.h`는 한 번 만들어 `tooling/elf/ltp-config.h`로 두었고, 만든 방법이 그 파일의 머리에 있다.
-- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`, `runtest/controllers`, `runtest/pty`)에서 `testcases/kernel/syscalls`, `testcases/kernel/containers`, `testcases/kernel/pty` 아래의 것, 그리고 `testcases/kernel/controllers`의 `cgroup`과 `memcg`에 있는 C 프로그램을 모두 고른다. 나머지 제어 그룹 테스트는 cgroup v1의 셸 스크립트다. 컨테이너 테스트 가운데 네트워크 네임스페이스의 셸 스크립트(`netns_breakns`, `netns_comm`, `netns_sysfs`)는 LTP의 셸 라이브러리가 있어야 해서 뺐다. 그 안에서 하는 일(네임스페이스 사이의 `ping`, `setns`)은 `test:elf-root`가 `ip`와 `ping`으로 본다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
-- **환경.** 테스트마다 기계를 새로 부팅한다. 앞 테스트가 남긴 것이 뒤 테스트에 닿지 않는다. LTP가 요구하는 대로 모두 root로 돌리고, 사용자 권한이 필요한 테스트는 스스로 `nobody`가 된다. 루트에는 Alpine의 busybox, `/etc/passwd`와 `/etc/group`, 커널에 있는 기능을 적은 `ltp-kconfig`가 있다. 네트워크 네임스페이스의 테스트에는 iproute2의 `ip`도 준다. 장치에 파일 시스템을 만들어 붙이는 테스트에는 LTP의 설정(`LTP_DEV_FS_TYPE`)으로 `mkfs`가 필요 없는 tmpfs를 준다. 장치에 쓸 수 있는 파일 시스템이 없기 때문이다.
+- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`, `runtest/controllers`, `runtest/pty`)에서 `testcases/kernel/syscalls`, `testcases/kernel/containers`, `testcases/kernel/pty` 아래의 것, 그리고 `testcases/kernel/controllers`의 `cgroup`과 `memcg`에 있는 C 프로그램을 모두 고른다. 나머지 제어 그룹 테스트는 cgroup v1의 셸 스크립트다. 컨테이너 테스트 가운데 네트워크 네임스페이스의 셸 스크립트(`netns_breakns`, `netns_comm`, `netns_sysfs`)는 LTP의 셸 라이브러리와 `ping`이 있어야 해서 뺐다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
+- **환경.** 테스트마다 기계를 새로 부팅한다. 앞 테스트가 남긴 것이 뒤 테스트에 닿지 않는다. LTP가 요구하는 대로 모두 root로 돌리고, 사용자 권한이 필요한 테스트는 스스로 `nobody`가 된다. 루트에는 Alpine의 busybox, `/etc/passwd`와 `/etc/group`, 커널에 있는 기능을 적은 `ltp-kconfig`가 있다. 네트워크 네임스페이스의 테스트에는 iproute2의 `ip`도 준다. 장치에 파일 시스템을 만들어 붙이는 테스트에는 LTP의 설정(`LTP_DEV_FS_TYPE`)으로 ext4를 준다. LTP가 파일을 loop 장치에 걸고 루트에 있는 e2fsprogs의 `mkfs.ext4`로 만든다. 있는 파일 시스템마다 도는 테스트는 ext2, ext3, ext4, tmpfs에서 한 번씩 돈다.
 - **결과.** LTP의 종료 코드로 정한다. 0은 통과, 32(`TCONF`)만 있으면 해당 없음, 나머지는 실패다. 테스트마다 출력과 끝난 방식은 `target/ltp-results.json`에 남는다.
 - **골라 돌리기.** `LTP=<정규식>`은 이름이 맞는 것만 돌리고 출력을 보이며 목록과 견주지 않는다. `LTP_SHARD=1/4`는 네 개마다 하나를 돌리고 견준다. `LTP_MACHINES`는 한꺼번에 돌리는 기계 수다.
 
@@ -31,51 +31,52 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1439 |
 | 빌드한 것 | 1436 |
-| 통과 | 1165 |
-| 해당 없음 | 193 |
-| 실패 | 60 |
-| 견주지 않음 | 18 |
+| 통과 | 1187 |
+| 해당 없음 | 171 |
+| 실패 | 57 |
+| 견주지 않음 | 21 |
 
-해당 없는 것을 빼면 1243개 가운데 1165개(93%)가 통과한다.
+해당 없는 것을 빼면 1265개 가운데 1187개(94%)가 통과한다.
 
 ### 3.1 실패
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
 | 24 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
-| 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 5 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
-| 3 | `device-tmpfs` | 장치의 파일 시스템으로 준 tmpfs가 장치에 아무것도 남기지 않는다. 다시 붙이면 비어 있고, 같은 것을 두 번 붙일 수 있고, 블록의 크기가 `/tmp`와 같다 |
+| 4 | `swap` | 스왑이 없다. 이 테스트는 그보다 먼저 스왑 파일의 블록이 어디인지 `FS_IOC_FIEMAP`으로 묻다가 멈춘다 |
+| 3 | `page-cache` | 제어 그룹의 메모리는 프로그램이 쓴 페이지만 센다. 읽고 쓴 파일의 내용은 어느 그룹의 것도 아니다 |
 | 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
-| 1 | `epoll` | `EPOLLEXCLUSIVE`가 하나씩 깨우지 않는다 |
-| 1 | `endless-counters` | 프로세서의 카운터가 모자랄 때까지 하나에 1초씩 연다. 여기서는 모자라지 않아 40초를 넘긴다 |
-| 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
-| 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
-| 1 | `mount-expiry` | `umount2(MNT_EXPIRE)`가 표시를 남기지 않아 몇 번을 불러도 `EAGAIN`이다 |
-| 1 | `copy-range` | 실행기의 `copy_file_range`가 덧붙이기로 연 파일, 바꿀 수 없는 파일, 겹치는 범위를 거절하지 않는다 |
-| 1 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)가 없다 |
-| 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
-| 1 | `modules` | 커널 모듈을 올린다 |
+| 2 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)와 `FS_IOC_FIEMAP`(파일의 내용이 장치의 어디에 있는지 알리는 것)이 없다 |
 | 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
-| 1 | `page-cache` | 제어 그룹의 메모리는 프로그램이 쓴 페이지만 센다. 읽고 쓴 파일의 내용은 어느 그룹의 것도 아니다 |
+| 1 | `copy-range` | 실행기의 `copy_file_range`가 덧붙이기로 연 파일, 바꿀 수 없는 파일, 겹치는 범위를 거절하지 않는다 |
+| 1 | `modules` | 커널 모듈을 올린다 |
+| 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
+| 1 | `file-pages` | 파일을 매핑한 것은 한 번에 매핑한 만큼이다. 옮겨도 된다고 하지 않으면 `mremap`이 늘리지 못한다 |
+| 1 | `shared-writes` | 공유 매핑에 쓴 것은 `msync`에서 파일로 가고, 그 전에는 더럽다고 보이지 않는다 |
+| 1 | `endless-counters` | 프로세서의 카운터가 모자랄 때까지 하나에 1초씩 연다. 여기서는 모자라지 않아 40초를 넘긴다 |
+| 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
 | 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
+| 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
+| 1 | `encryption` | 암호화하는 파일 시스템이 없다. 그렇게 만든 ext4 이미지는 붙지 않는다 |
+| 1 | `mount-expiry` | `umount2(MNT_EXPIRE)`가 표시를 남기지 않아 몇 번을 불러도 `EAGAIN`이다 |
 
 ### 3.2 해당 없음
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 1 | `na-calls` | 없는 시스템 콜이다 |
-| 35 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
-| 33 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
+| 42 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
-| 44 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
+| 33 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 27 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
-| 7 | `na-swap` | 스왑이 없다 |
-| 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |
+| 20 | `na-filesystems` | xfs, btrfs, hugetlbfs가 있어야 하거나 `/tmp`가 tmpfs가 아니어야 한다 |
+| 4 | `na-tools` | 루트에 없는 프로그램을 부른다 |
+| 3 | `na-swap` | 스왑이 없다 |
 | 2 | `na-settings` | 없는 `/proc/sys` 값을 읽는다 |
+| 1 | `na-calls` | 없는 시스템 콜이다 |
 
-견주지 않는 18개 가운데 열둘은 대기가 얼마나 늦게 끝나는지나 두 시각이 얼마나 떨어졌는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄운다. 셋(`timerfd04`, `waitpid10`, `sendmsg02`)은 `fork`한 프로세스가 정해진 시간 안에 끝나야 하는데 여기서는 그때마다 워커를 띄운다. 하나(`timer_settime01`)는 50ms마다 울리는 타이머를 두 번만 받고 지우는데, 그 사이 50ms를 멈추면 세 번째 시그널을 다음 타이머의 것으로 센다. 하나(`fanotify05`)는 파일 16385개를 만들고 여는 데 40초를 주는데, 한가한 기계에서 10초쯤 걸린다.
+견주지 않는 21개 가운데 열둘은 대기가 얼마나 늦게 끝나는지나 두 시각이 얼마나 떨어졌는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄운다. 셋(`timerfd04`, `waitpid10`, `sendmsg02`)은 `fork`한 프로세스가 정해진 시간 안에 끝나야 하는데 여기서는 그때마다 워커를 띄운다. 하나(`timer_settime01`)는 50ms마다 울리는 타이머를 두 번만 받고 지우는데, 그 사이 50ms를 멈추면 세 번째 시그널을 다음 타이머의 것으로 센다. 하나(`fanotify05`)는 파일 16385개를 만들고 여는 데 40초를 주는데, 한가한 기계에서 10초쯤 걸린다. 셋(`fanotify13`, `landlock04`, `writev03`)은 ext2, ext3, ext4, tmpfs에서 차례로 돌아 바쁜 기계에서 40초를 넘긴다.
 
 ## 4. 찾아서 고친 것
 

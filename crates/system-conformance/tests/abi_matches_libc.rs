@@ -929,6 +929,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::socket::SHUT_WR, libc::SHUT_WR as u32, "SHUT_WR");
     assert_eq!(abi::socket::SHUT_RDWR, libc::SHUT_RDWR as u32, "SHUT_RDWR");
     assert_eq!(abi::socket::SO_LOCK_FILTER, libc::SO_LOCK_FILTER as u32, "SO_LOCK_FILTER");
+    assert_eq!(abi::socket::SO_ATTACH_FILTER, libc::SO_ATTACH_FILTER as u32, "SO_ATTACH_FILTER");
     assert_eq!(abi::socket::SO_ATTACH_BPF, libc::SO_ATTACH_BPF as u32, "SO_ATTACH_BPF");
     assert_eq!(abi::inotify::IN_ACCESS, libc::IN_ACCESS as u32, "IN_ACCESS");
     assert_eq!(abi::inotify::IN_MODIFY, libc::IN_MODIFY as u32, "IN_MODIFY");

@@ -262,7 +262,7 @@ impl Stack<'_> {
                 ip.tos,
                 self.host.now(),
             );
-            self.give(&mut s, &[], record);
+            self.give(&mut s, device, &[], record);
         }
     }
 
@@ -307,7 +307,7 @@ impl Stack<'_> {
                 ip.tos,
                 self.host.now(),
             );
-            self.give(&mut s, &[], record);
+            self.give(&mut s, device, &[], record);
         }
         any
     }

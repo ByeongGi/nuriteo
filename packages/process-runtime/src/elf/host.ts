@@ -375,6 +375,7 @@ const IOCTL_SHAPES = [
   ["TIOCSCTTY", "value", 0],
   ["TIOCNOTTY", "none", 0],
   ["USERFAULTFD_IOC_NEW", "value", 0],
+  ["FUSE_DEV_IOC_CLONE", "in", 4],
   ["TIOCGPTPEER", "value", 0],
   ["TCSBRKP", "value", 0],
   ["TIOCSBRK", "none", 0],
@@ -413,6 +414,24 @@ const IOCTL_SHAPES = [
   ["BLKGETSIZE", "out", 8],
   ["BLKSSZGET", "out", 4],
   ["BLKGETSIZE64", "out", 8],
+  ["LOOP_CHANGE_FD", "value", 0],
+  ["BLKRASET", "value", 0],
+  ["BLKRAGET", "out", 8],
+  ["LOOP_SET_CAPACITY", "none", 0],
+  ["LOOP_SET_DIRECT_IO", "value", 0],
+  ["LOOP_SET_BLOCK_SIZE", "value", 0],
+  ["BLKROSET", "in", 4],
+  ["BLKFLSBUF", "none", 0],
+  ["BLKDISCARD", "in", 16],
+  ["BLKIOMIN", "out", 4],
+  ["BLKIOOPT", "out", 4],
+  ["BLKALIGNOFF", "out", 4],
+  ["BLKPBSZGET", "out", 4],
+  ["BLKDISCARDZEROES", "out", 4],
+  ["BLKROTATIONAL", "out", 2],
+  ["BLKZEROOUT", "in", 16],
+  ["BLKBSZGET", "out", 4],
+  ["BLKBSZSET", "in", 4],
   ["NS_GET_USERNS", "none", 0],
   ["NS_GET_PARENT", "none", 0],
   ["NS_GET_NSTYPE", "none", 0],
@@ -1736,17 +1755,11 @@ function copyFileRange(host: ElfHost): number {
   return done;
 }
 
+/** The number of `/dev/fuse`, 10:229. */
+const DEV_FUSE = 0xae5n;
+
 /** `SPLICE_F_MOVE`, `NONBLOCK`, `MORE` and `GIFT`. */
 const SPLICE_FLAGS = 0xf;
-
-/** Whether a read of `fd` has an answer now: bytes, or that there will be none. */
-function ready(host: ElfHost, fd: number): boolean {
-  const entry = new Uint8Array(POLLFD_SIZE);
-  const fields = new DataView(entry.buffer);
-  fields.setInt32(0, fd, true);
-  fields.setInt16(4, POLLIN, true);
-  return host.invoke(NR.ppoll, [inout(entry), 1, input(new Uint8Array(16)), 0, SIGSET_SIZE]) > 0;
-}
 
 /** Whether `fd` is a pipe: only a pipe has a size to ask for. */
 const isPipe = (host: ElfHost, fd: number): boolean => errnoOf(() => host.invoke(NR.fcntl, [fd, F_GETPIPE_SZ, 0])) >= 0;
@@ -1764,17 +1777,26 @@ function splice(host: ElfHost): number {
   if ((fromPipe && sourceAt !== 0) || (toPipe && targetAt !== 0)) return -ERRNO.ESPIPE;
   if (!fromPipe && !toPipe) return -ERRNO.EINVAL;
   if (fromPipe && toPipe) return host.invoke(NR.nuriteo_pipe_splice, [source, target, host.count(4), host.uint(5)]);
+  const other = host.sys.fstat(fromPipe ? target : source);
   // An epoll, an eventfd and their like have no type and are not spliced: known before either end is waited for.
-  if ((host.sys.fstat(fromPipe ? target : source).st_mode & S_IFMT) === 0) return -ERRNO.EINVAL;
+  if ((other.st_mode & S_IFMT) === 0) return -ERRNO.EINVAL;
   // What is appended to has no place of its own to splice to.
   if (!toPipe && (host.descriptor(target) & O.O_APPEND) !== 0) return -ERRNO.EINVAL;
   const from: End = { fd: source, at: sourceAt === 0 ? undefined : offsetAt(host, sourceAt) };
   const to: End = { fd: target, at: targetAt === 0 ? undefined : offsetAt(host, targetAt) };
-  // An empty pipe that may still be written to is waited for, unless the call says not to.
-  if (fromPipe && (host.uint(5) & SPLICE_F_NONBLOCK) !== 0 && !ready(host, source)) return -ERRNO.EAGAIN;
+  let count = host.count(4);
+  const nonblock = (host.uint(5) & SPLICE_F_NONBLOCK) !== 0;
+  if (fromPipe && nonblock && !readable(host, source)) return -ERRNO.EAGAIN;
+  if (toPipe) {
+    // What fits is moved and the rest is not waited for; only a full pipe is.
+    const room = host.invoke(NR.fcntl, [target, F_GETPIPE_SZ, 0]) - held(host, target);
+    if (room <= 0 && nonblock) return -ERRNO.EAGAIN;
+    count = Math.min(count, room > 0 ? room : PAGE);
+  }
   let done: number;
   try {
-    done = move(host, from, to, host.count(4), false);
+    done =
+      fromPipe && other.st_rdev === DEV_FUSE ? answer(host, source, target, count) : move(host, from, to, count, false);
   } catch (error) {
     // A directory is no file to splice from, whatever `read` says of it.
     if (error instanceof SyscallError && error.errno === ERRNO.EISDIR) return -ERRNO.EINVAL;
@@ -2043,6 +2065,31 @@ function vmsplice(host: ElfHost): number {
     filled += part.length;
   }
   return host.invoke(NR.write, [fd, input(data.subarray(0, filled)), filled]);
+}
+
+/** Whether a read of `fd` would not wait. */
+function readable(host: ElfHost, fd: number): boolean {
+  const pollfd = new DataView(new ArrayBuffer(POLLFD_SIZE));
+  pollfd.setInt32(0, fd, true);
+  pollfd.setInt16(4, POLLIN, true);
+  const now = input(new Uint8Array(16));
+  return host.invoke(NR.ppoll, [inout(new Uint8Array(pollfd.buffer)), 1, now, 0, SIGSET_SIZE]) > 0;
+}
+
+/**
+ * Passes an answer a server put in a pipe to `/dev/fuse`, which takes it in one piece. What
+ * `vmsplice` puts in a pipe on Linux is still the memory of the program, and libfuse counts on
+ * it: where a file ended early it corrects the length in the header that is in the pipe already.
+ * Here that was copied, so a length that is too much is made what there is.
+ */
+function answer(host: ElfHost, source: number, device: number, count: number): number {
+  const bytes = host.take(NR.read, [source, output(Math.min(count, ROOM)), Math.min(count, ROOM)]);
+  if (bytes.byteLength === 0) return 0;
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.byteLength >= 16 && header.getUint32(0, true) > bytes.byteLength) {
+    header.setUint32(0, bytes.byteLength, true);
+  }
+  return host.invoke(NR.write, [device, input(bytes), bytes.byteLength]);
 }
 
 /** How many bytes the pipe `fd` holds. */
@@ -3932,18 +3979,27 @@ function seccomp(host: ElfHost, operation: number, flags: number, addr: number):
   return result;
 }
 
-/** `setsockopt`: of `SO_ATTACH_FILTER` the kernel takes the instructions of the `struct sock_fprog`. */
+/** The numbers of `SO_ATTACH_FILTER` and of `struct sock_fprog`, as `SECCOMP_MAX_PROGRAM`. */
 const SO_ATTACH_FILTER = 26;
 const SOCK_FPROG = 16;
-const passOption = pass(NR.setsockopt, "i", "i", "i", data(4), "u");
-function setsockopt(host: ElfHost): ReturnType<Call> {
-  if (host.int(1) !== SOL_SOCKET || host.int(2) !== SO_ATTACH_FILTER) return passOption(host);
-  if (host.uint(4) !== SOCK_FPROG) return -ERRNO.EINVAL;
-  const program = host.fields(host.ptr(3), SOCK_FPROG);
-  const length = program.getUint16(0, true);
-  if (length === 0 || length > SECCOMP_MAX_PROGRAM) return -ERRNO.EINVAL;
-  const filter = host.span(host.address(program.getBigUint64(8, true)), length * 8);
-  return host.invoke(NR.setsockopt, [host.int(0), SOL_SOCKET, SO_ATTACH_FILTER, input(filter), filter.length]);
+
+/**
+ * The value of an option a program sets, as the kernel takes it: of a filter the instructions,
+ * which the program's struct points to, and none for a struct that is no filter.
+ */
+export function optionValue(host: ElfHost, level: number, name: number, addr: number, length: number): Uint8Array {
+  if (level !== SOL_SOCKET || name !== SO_ATTACH_FILTER) return host.span(addr, length);
+  const none = new Uint8Array(0);
+  if (length !== SOCK_FPROG) return none;
+  const program = host.fields(addr, SOCK_FPROG);
+  const [count, insns] = [program.getUint16(0, true), program.getBigUint64(8, true)];
+  return count <= SECCOMP_MAX_PROGRAM && insns !== 0n ? host.span(host.address(insns), count * 8) : none;
+}
+
+function setsockopt(host: ElfHost): number {
+  const [fd, level, name] = [host.int(0), host.int(1), host.int(2)];
+  const value = optionValue(host, level, name, host.ptr(3), host.uint(4));
+  return host.invoke(NR.setsockopt, [fd, level, name, input(value), value.length]);
 }
 
 /** `PERF_ATTR_SIZE_VER0`, the shortest `struct perf_event_attr`, and the longest taken. */

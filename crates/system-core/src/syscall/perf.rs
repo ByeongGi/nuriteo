@@ -56,7 +56,7 @@ impl Cx<'_> {
         if flags & !(FLAG_FD_NO_GROUP | FLAG_FD_OUTPUT | FLAG_PID_CGROUP | FLAG_FD_CLOEXEC) != 0 {
             return Err(Errno::EINVAL);
         }
-        let attr = Attr::parse(attr)?;
+        let mut attr = Attr::parse(attr)?;
         let trusted = self.cred().can(cap::PERFMON) || self.cred().can(cap::SYS_ADMIN);
         // `-1`, which lets everyone do all, is kept as the highest number.
         let paranoid = self.setting(Setting::PerfParanoid).cast_signed();
@@ -113,6 +113,15 @@ impl Cx<'_> {
                 || clock_of(&of.attr) != clock_of(&attr)
             {
                 return Err(Errno::EINVAL);
+            }
+        }
+        if attr.sample & sample::CALLCHAIN != 0 {
+            let most = self.setting(Setting::PerfStack);
+            if u64::from(attr.depth) > most {
+                return Err(Errno::EOVERFLOW);
+            }
+            if attr.depth == 0 {
+                attr.depth = u16::try_from(most).unwrap_or(u16::MAX);
             }
         }
         let id = self.new_file_id();
@@ -356,6 +365,7 @@ impl Cx<'_> {
             size,
             head,
             u64::from(maps),
+            plan.depth,
         ];
         for (out, word) in out.chunks_exact_mut(8).zip(words) {
             out.copy_from_slice(&word.to_le_bytes());

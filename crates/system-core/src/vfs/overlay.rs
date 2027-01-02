@@ -19,7 +19,7 @@ use system_storage::{Ino, Seek, SetAttr};
 
 use super::{
     Attr, DevNumber, DirEntry, FileType, Fs, InodeId, Kind, MAY_EXEC, MAY_WRITE, MountId, Vfs,
-    Vnode, index, stored_time,
+    Vnode, flag, index, stored_time,
 };
 use crate::abi::{Errno, Timespec, inotify};
 use crate::task::Cred;
@@ -1053,7 +1053,11 @@ impl Vfs {
         if attr.is_dir() || attr.nlink == 1 {
             self.mark_origin(overlay, real, lower);
         }
-        self.set_flags(real, self.flags(lower));
+        let own = self.flags(real);
+        let flags = own & !flag::COMMON | self.flags(lower) & flag::COMMON;
+        if flags != own {
+            self.set_flags(real, flags, now)?;
+        }
         self.set_attr(real, times_of(attr), now);
         Ok(real)
     }

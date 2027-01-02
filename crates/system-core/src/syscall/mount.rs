@@ -15,8 +15,10 @@ use crate::task::ns::NsFile;
 use crate::task::settings::Setting;
 use crate::task::userns::UserNsRef;
 use crate::vfs::AnonNode;
+use crate::vfs::image::image_errno;
 use crate::vfs::{
-    Backing, CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vfs, Vnode,
+    Backing, CgFile, FileType, Follow, Fs, InodeId, MountId, ProcNode, ProcView, Propagation, Vfs,
+    Vnode,
 };
 use system_storage::Limits;
 
@@ -72,6 +74,12 @@ pub(super) const TYPES: [&[u8]; 14] = [
     b"devpts",
     b"overlay",
 ];
+
+/// Whether there is a filesystem of the type `name` to be mounted. That of a served one may say
+/// by whom, after a dot.
+pub(super) fn is_type(name: &[u8]) -> bool {
+    TYPES.contains(&name) || super::fuse::type_of(name).is_some()
+}
 
 /// The mode of the root of a `bpf` filesystem.
 fn bpf_options(asked: &Asked) -> Result<u32, Errno> {
@@ -274,15 +282,14 @@ impl Cx<'_> {
         // What is mounted on the root of the caller does not show in its path.
         let target = self.vfs.cross(target);
         self.require_here(target)?;
-        if !self.walker().attr(target).is_dir() {
+        // The root of a served filesystem may be a file.
+        let fstype = a.fstype.as_ref().ok_or(Errno::EINVAL)?.as_bytes();
+        let served = super::fuse::type_of(fstype).is_some();
+        if !served && !self.walker().attr(target).is_dir() {
             return Err(Errno::ENOTDIR);
         }
         let mut asked = Asked {
-            fstype: a
-                .fstype
-                .as_ref()
-                .map_or(&b""[..], |name| name.as_bytes())
-                .to_vec(),
+            fstype: fstype.to_vec(),
             source: a.source.as_ref().map(|source| source.as_bytes().to_vec()),
             options: Vec::new(),
             read_only: flags & MS_RDONLY != 0,
@@ -290,8 +297,12 @@ impl Cx<'_> {
         add_options(&mut asked, data);
         let kept = mount_flags(flags);
         let made = self.make_filesystem(&asked, kept)?;
-        let fs = self.vfs.mount_entry(made).fs;
-        if let Err(errno) = self.may_show(fs, kept) {
+        let entry = self.vfs.mount_entry(made);
+        let (fs, root) = (entry.fs, entry.root);
+        let may = self
+            .may_show(fs, kept)
+            .and_then(|()| self.require_alike(root, target));
+        if let Err(errno) = may {
             self.vfs.discard(made);
             return Err(errno);
         }
@@ -409,10 +420,18 @@ impl Cx<'_> {
         if entry.foreign {
             return Err(Errno::EPERM);
         }
-        // An image is read and not written, whatever is asked.
-        let unwritten = entry.fs.is_image() || self.vfs.is_lower_only(id);
+        // A squashfs is read and not written, whatever is asked.
+        let unwritten = entry.fs == Fs::Squashfs || self.vfs.is_lower_only(id);
         if unwritten && !asked.read_only {
             return Err(Errno::EROFS);
+        }
+        let image = matches!(entry.fs, Fs::Ext(_)).then(|| self.vfs.owner(id));
+        let device = self.vfs.loop_under(id);
+        if image.is_some()
+            && !asked.read_only
+            && !device.is_some_and(|number| self.vfs.loop_is_written(number))
+        {
+            return Err(Errno::EACCES);
         }
         let sealed = self.vfs.is_sealed(id);
         if asked.read_only && !sealed && self.written_to(id, true) {
@@ -431,6 +450,14 @@ impl Cx<'_> {
         } else {
             self.check_options(asked)?;
         }
+        if let Some(image) = image {
+            if asked.read_only {
+                self.vfs.end_image(image)?;
+            } else {
+                let now = self.now();
+                self.vfs.begin_image(image, now)?;
+            }
+        }
         self.vfs.seal(id, asked.read_only);
         Ok(())
     }
@@ -442,6 +469,7 @@ impl Cx<'_> {
             b"bpf" => bpf_options(asked).map(|_| ()),
             b"proc" => self.proc_view(ProcView::default(), asked).map(|_| ()),
             b"overlay" => super::overlay::check(asked),
+            name if super::fuse::type_of(name).is_some() => self.served_options(asked).map(|_| ()),
             _ => Ok(()),
         }
     }
@@ -506,9 +534,13 @@ impl Cx<'_> {
                 };
                 self.vfs.again(Vnode::Inode(root))
             }
+            name if super::fuse::type_of(name).is_some() => self.served_filesystem(asked)?,
             _ => return Err(Errno::ENODEV),
         };
         let source = asked.source.as_deref().unwrap_or(b"none");
+        // A device anyone could make up is none.
+        let made_up = self.vfs.fuse_of(made).is_some() && !self.cred().user_ns.is_boot();
+        let flags = flags | if made_up { statfs::ST_NODEV } else { 0 };
         self.vfs.describe(made, source, flags);
         // The one there is stays as it is, whoever mounts it again.
         let first = self.vfs.owner(made) == made;
@@ -565,6 +597,7 @@ impl Cx<'_> {
             b"cgroup2" => spaces.cgroup.owner.clone(),
             b"mqueue" => spaces.ipc.owner.clone(),
             b"ext2" | b"ext3" | b"ext4" | b"squashfs" | b"devtmpfs" | b"bpf" => UserNsRef::BOOT,
+            name if super::fuse::type_of(name).is_some_and(|(blk, _)| blk) => UserNsRef::BOOT,
             _ => return Ok(()),
         };
         if self.cred().can_in(&of, cap::SYS_ADMIN) {
@@ -585,16 +618,12 @@ impl Cx<'_> {
         Ok(())
     }
 
-    /// A mount of the filesystem `name`, squashfs or one of ext, in the file `asked` names, read-only.
+    /// A mount of the filesystem `name`, squashfs or one of ext, in the file `asked` names.
     /// Linux mounts a block device, and a file through a loop device; here the file itself may
-    /// be named too. Its bytes are read once: what is written to the file later does not show.
+    /// be named too, which is then only read. The bytes are read once: what is written to the
+    /// file later does not show.
     fn image(&mut self, asked: &Asked, name: &'static str) -> Result<MountId, Errno> {
-        // Mounted to be written, it is refused as a write-protected device is; `mount` then
-        // asks again for it read-only.
-        if !asked.read_only {
-            return Err(Errno::EACCES);
-        }
-        let source = asked.source.as_deref().ok_or(Errno::EFAULT)?;
+        let source = asked.source.as_deref().ok_or(Errno::EINVAL)?;
         let source = self.resolve_at(DirFd::Cwd, source, Follow::Yes)?;
         let attr = self.walker().attr(source);
         // A loop device is the file it has; one with none has no filesystem.
@@ -609,6 +638,16 @@ impl Cx<'_> {
             }
             _ => return Err(Errno::ENOTBLK),
         };
+        if let Some(there) = device.and_then(|number| self.vfs.image_on(number)) {
+            return self.image_again(there, asked, name);
+        }
+        // Mounted to be written, what is not is refused as a write-protected device is;
+        // `mount` then asks again for it read-only.
+        let is_ext = name != "squashfs";
+        let may_write = device.is_some_and(|number| self.vfs.loop_is_written(number));
+        if !asked.read_only && !(is_ext && may_write) {
+            return Err(Errno::EACCES);
+        }
         // The image is held whole, its holes too.
         if size > MOST_IMAGE {
             return Err(Errno::EFBIG);
@@ -620,23 +659,55 @@ impl Cx<'_> {
         bytes.resize(length, 0);
         let read = self.vfs.read(file, start, &mut bytes)?;
         bytes.truncate(read);
-        let refused = |err| match err {
-            system_storage::Error::Corrupt(_) => Errno::EUCLEAN,
-            _ => Errno::EINVAL,
-        };
-        let made = if name == "squashfs" {
-            let image = system_storage::squash::SquashImage::open(bytes).map_err(refused)?;
-            self.vfs.stored_fs(Fs::Squashfs, Box::new(image))
-        } else {
-            let image = system_storage::ext::ExtImage::open(bytes).map_err(refused)?;
+        let made = if is_ext {
+            use system_storage::ext::ExtImage;
+            let unreplayed = [&b"noload"[..], b"norecovery"];
+            let passes_over = asked
+                .options
+                .iter()
+                .any(|(name, _)| unreplayed.contains(&&name[..]));
+            let image = if passes_over && asked.read_only {
+                ExtImage::open_unreplayed(bytes)
+            } else {
+                ExtImage::open(bytes)
+            };
+            let image = image.map_err(image_errno)?;
             if !image.is_of_type(name) {
                 return Err(Errno::EINVAL);
             }
             self.vfs.stored_fs(Fs::Ext(name), Box::new(image))
+        } else {
+            let image = system_storage::squash::SquashImage::open(bytes).map_err(image_errno)?;
+            self.vfs.stored_fs(Fs::Squashfs, Box::new(image))
         };
         self.vfs.hold_image(made, held);
         self.vfs.set_loop(made, device);
+        if !asked.read_only {
+            let now = self.now();
+            self.vfs.begin_image(made, now)?;
+            self.vfs.write_images()?;
+        }
         Ok(made)
+    }
+
+    /// Another mount of the filesystem of the mount `there`, which is that of a device that is
+    /// mounted already: there is one of it, and it is read-only for all or for none.
+    fn image_again(
+        &mut self,
+        there: MountId,
+        asked: &Asked,
+        name: &'static str,
+    ) -> Result<MountId, Errno> {
+        if self.vfs.mount_entry(there).fs.name() != name
+            || self.vfs.is_sealed(there) != asked.read_only
+        {
+            return Err(Errno::EBUSY);
+        }
+        let root = Vnode::Inode(InodeId {
+            mount: there,
+            ino: system_storage::Ino::ROOT,
+        });
+        Ok(self.vfs.again(root))
     }
 
     /// `MS_BIND`: the directory or file `source` is mounted on `target` too, with `below` and
@@ -761,6 +832,12 @@ impl Cx<'_> {
             };
             self.reseal(id, &asked)?;
             return Ok(0);
+        }
+        // Forced, a server that does not answer is given up, whatever comes of the rest.
+        if flags & MNT_FORCE != 0
+            && let Some(fuse) = self.vfs.fuse_of(self.vfs.mount_of(root))
+        {
+            fuse.conn.borrow_mut().abort();
         }
         self.vfs.unmount(root, lazy)?;
         Ok(0)
