@@ -530,6 +530,14 @@ impl Cpu {
         Some(old)
     }
 
+    /// Accrues exception flags. Until the hart looks at its flags none are, as those of ordinary
+    /// operations are not found out.
+    pub(crate) const fn raise(&mut self, flags: u64) {
+        if self.fcsr & PRECISE != 0 {
+            self.fcsr |= flags;
+        }
+    }
+
     /// The A extension; the value for `rd`, or `None` for an encoding it does not have.
     fn atomic(
         &mut self,
@@ -706,7 +714,7 @@ impl Cpu {
             let x = format.read(x) ^ if negate_product { sign } else { 0 };
             let z = format.read(z) ^ if negate_addend { sign } else { 0 };
             let (value, flags) = format.fused(x, format.read(y), z, mode, true);
-            self.fcsr |= flags;
+            self.raise(flags);
             self.f[field(7)] = format.boxed(value);
             return true;
         }
@@ -722,7 +730,7 @@ impl Cpu {
                 if negate_addend { -double(z) } else { double(z) },
             );
             if precise {
-                self.fcsr |= quick::fused(x, y, z);
+                self.raise(quick::fused(x, y, z));
             }
             bits_double(fused::fused(x, y, z))
         } else {
@@ -736,7 +744,7 @@ impl Cpu {
                 if negate_addend { -single(z) } else { single(z) },
             );
             if precise {
-                self.fcsr |= quick::fused_single(x, y, z);
+                self.raise(quick::fused_single(x, y, z));
             }
             box_single(fused::fused_single(x, y, z))
         };
@@ -788,23 +796,23 @@ impl Cpu {
                 } else {
                     f64::from(single(x))
                 };
-                self.fcsr |= quick::to_integer(value, rs2 as u32, rm);
+                self.raise(quick::to_integer(value, rs2 as u32, rm));
                 return true;
             }
             0x68 => {
-                self.fcsr |= quick::of_integer(integer, rs2 as u32, f7 & 1 != 0);
+                self.raise(quick::of_integer(integer, rs2 as u32, f7 & 1 != 0));
                 return true;
             }
             _ => return true,
         };
         let result = self.f[rd];
         // A conversion is of the other format than its result.
-        self.fcsr |= match (of, f7 & 1 != 0) {
+        self.raise(match (of, f7 & 1 != 0) {
             (Operation::Convert, false) => quick::narrow(double(x), single(result)),
             (Operation::Convert, true) => quick::signals_single(single(x), single(x)),
             (_, true) => quick::flags(of, double(x), double(y), double(result)),
             (_, false) => quick::flags_single(of, single(x), single(y), single(result)),
-        };
+        });
         true
     }
 
@@ -863,7 +871,7 @@ impl Cpu {
                 if !self.float_host(insn, rd, rs1, rs2, f3, f7) {
                     return false;
                 }
-                self.fcsr |= format.signals(x, y);
+                self.raise(format.signals(x, y));
                 return true;
             }
             0x50 => {
@@ -871,7 +879,7 @@ impl Cpu {
                     return false;
                 }
                 let (value, flags) = format.compare(x, y, f3);
-                self.fcsr |= flags;
+                self.raise(flags);
                 self.set(rd, u64::from(value));
                 return true;
             }
@@ -880,13 +888,13 @@ impl Cpu {
                     return false;
                 };
                 let (value, flags) = format.to_integer(x, kind, mode);
-                self.fcsr |= flags;
+                self.raise(flags);
                 self.set(rd, value);
                 return true;
             }
             _ => return self.float_host(insn, rd, rs1, rs2, f3, f7),
         };
-        self.fcsr |= flags;
+        self.raise(flags);
         self.f[rd] = if wide { value } else { box_bits(value as u32) };
         true
     }
