@@ -28,6 +28,8 @@ pub(crate) enum SockAddr {
         port: u32,
         groups: u32,
     },
+    /// A `sockaddr_ll`: an interface, and an address on its link.
+    Link(super::link::LinkAddr),
 }
 
 impl SockAddr {
@@ -73,6 +75,7 @@ impl SockAddr {
                 &groups.to_le_bytes(),
             ]
             .concat(),
+            Self::Link(addr) => addr.write(),
             Self::Unix(name) => {
                 let mut bytes = vec![0; SockaddrUn::SIZE];
                 SockaddrUn {
@@ -98,7 +101,7 @@ impl SockAddr {
     pub(crate) fn inet(&self) -> Option<SocketAddr> {
         match self {
             Self::Inet(addr) => Some(*addr),
-            Self::Unix(_) | Self::Netlink { .. } => None,
+            Self::Unix(_) | Self::Netlink { .. } | Self::Link(_) => None,
         }
     }
 }

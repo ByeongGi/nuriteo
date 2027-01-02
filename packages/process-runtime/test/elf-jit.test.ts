@@ -26,7 +26,7 @@ import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { ARENA_PAGES, compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import type { ElfHost } from "../src/elf/host.ts";
 import { Jit } from "../src/elf/jit.ts";
-import { CPU_STATE, EXIT, Machine } from "../src/elf/machine.ts";
+import { CPU_STATE, EXIT, Machine, VECTOR_STATE, VECTORS } from "../src/elf/machine.ts";
 import { KIND, PROT } from "../src/elf/rights.ts";
 import type { Rights } from "../src/elf/rights.ts";
 import { PAGE, Space } from "../src/elf/space.ts";
@@ -345,9 +345,119 @@ function instructions(room: number): number[] {
   return [i(1, reg(), 0, target(), 0x13)];
 }
 
+/** OP-V: `funct6`, no mask or the one in `v0`, the two sources, `funct3` and the destination. */
+const v = (funct6: number, all: number, vs2: number, vs1: number, f3: number, vd: number): number =>
+  r((funct6 << 1) | all, vs2, vs1, f3, vd, 0x57);
+/** The operations of OPIVV, OPIVX and OPIVI on one width by `funct6`, with the forms there are, as in crates/rv64-emu. */
+const V_INTEGER: readonly (readonly [number, readonly number[]])[] = [
+  ...[0x00, 0x09, 0x0a, 0x0b, 0x25, 0x28, 0x29, 0x20, 0x21, 0x2a, 0x2b].map((op) => [op, [0, 3, 4]] as const),
+  ...[0x02, 0x04, 0x05, 0x06, 0x07, 0x01, 0x22, 0x23, 0x27, 0x15].map((op) => [op, [0, 4]] as const),
+  [0x03, [3, 4]]
+];
+const V_COMPARE: readonly (readonly [number, readonly number[]])[] = [
+  ...[0x18, 0x19, 0x1c, 0x1d].map((op) => [op, [0, 3, 4]] as const),
+  ...[0x1a, 0x1b].map((op) => [op, [0, 4]] as const),
+  ...[0x1e, 0x1f].map((op) => [op, [3, 4]] as const)
+];
+
+/** A shape, and then instructions that mostly may run with it; now and then those without one before them. */
+function vectors(room: number): number[] {
+  const sew = below(4);
+  const lmul = pick([0, 0, 0, 1, 2, 3, -1, -2, -3].filter((lmul) => sew <= 3 + lmul));
+  const vtype = (lmul & 7) | (sew << 3) | (below(4) << 6);
+  const group = (by = lmul): number => below(32) & -(by > 0 ? 1 << by : 1);
+  const set = pick([
+    [i(vtype, 0, 7, 7, 0x57)],
+    [i(vtype, 0, 7, 7, 0x57)],
+    [i(vtype, reg(), 7, target(), 0x57)],
+    [i(0xc00 | vtype, below(32), 7, target(), 0x57)],
+    [i(vtype, 0, 0, SCRATCH_REG, 0x13), r(0x40, SCRATCH_REG, 0, 7, target(), 0x57)]
+  ]);
+  const made = below(6) === 0 ? [] : [...set];
+  for (let count = 1 + below(6); count > 0 && made.length + 4 < room; count -= 1) {
+    const all = below(8) === 0 ? 0 : 1;
+    const to = all === 1 ? group() : group() || (lmul > 0 ? 8 : 1);
+    const second = (kind: number): number => (kind === 3 ? below(32) : kind === 4 ? reg() : group());
+    const kind = below(20);
+    if (kind < 6) {
+      const [op, forms] = pick(V_INTEGER);
+      const form = pick(forms);
+      made.push(v(op, all, group(), second(form), form, to));
+    } else if (kind < 8) {
+      const [op, forms] = pick(V_COMPARE);
+      const form = pick(forms);
+      // To a register before or after its sources' groups, or the first of one.
+      made.push(
+        v(op, all, 8 + (group() & 7), form === 0 ? 16 + (group() & 7) : second(form), form, pick([0, 1, 2, 31]))
+      );
+      if (below(2) === 0) made.push(v(0x10, all, pick([0, 1, 2, 31]), pick([0x10, 0x11]), 2, target()));
+    } else if (kind < 9)
+      made.push(pick([v(0x17, 1, 0, group(), 0, to), v(0x17, 1, 0, reg(), 4, to), v(0x17, 1, 0, below(32), 3, to)]));
+    else if (kind < 10)
+      made.push(
+        pick([v(0x10, 1, below(32), 0, 2, target()), v(0x10, 1, 0, reg(), 6, below(32)), v(0x14, all, 0, 0x11, 2, to)])
+      );
+    else if (kind < 12) {
+      const form = pick([2, 6]);
+      made.push(
+        v(pick([0x25, 0x29, 0x2b, 0x2d, 0x2f, 0x24, 0x20]), all, group(), form === 2 ? group() : reg(), form, to)
+      );
+    } else if (kind < 15 && sew > 1) {
+      const form = pick([1, 5]);
+      const op = pick([0x00, 0x02, 0x24, 0x20, 0x04, 0x08, ...[0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f]]);
+      if (below(5) === 0)
+        made.push(
+          v(
+            pick([0x18, 0x19, 0x1b, 0x1c]),
+            all,
+            8 + (group() & 7),
+            form === 1 ? 16 + (group() & 7) : reg(),
+            form,
+            pick([0, 31])
+          )
+        );
+      else if (below(6) === 0) made.push(pick([v(0x17, 1, 0, reg(), 5, to), v(0x10, 1, group(), 0, 1, reg())]));
+      else made.push(v(op, all, group(), form === 1 ? group() : reg(), form, to));
+    } else if (kind < 18) {
+      const width = below(3) === 0 ? below(4) : sew;
+      const by = lmul + width - sew;
+      if (by < -3 || by > 3) continue;
+      const how = below(8) === 0 ? 8 : pick([0, 0, 0, 16]);
+      const store = how !== 16 && below(2) === 0;
+      const data = all === 1 ? group(by) : group(by) || (by > 0 ? 8 : 1);
+      // Seldom over the end of the space, where the first fault is none but of the first element.
+      const edge = below(16) === 0 && how === 16;
+      const place = edge
+        ? i(-below(64), END_REG, 0, SCRATCH_REG, 0x13)
+        : i(below(DATA_BYTES - 200), DATA_REG, 0, SCRATCH_REG, 0x13);
+      const field = width === 0 && how !== 8 ? 0 : store && how === 8 ? 0 : width === 0 ? 0 : width + 4;
+      made.push(place, r(how === 8 ? 1 : all, how, SCRATCH_REG, field, data, store ? 0x27 : 0x07));
+    } else if (kind < 19) made.push(i(pick([0xc20, 0xc21, 0xc22]), 0, 2, target(), 0x73));
+    else {
+      // Whole registers, a sum of all elements, and seldom anything of these.
+      const any = below(40) === 0 ? [v(below(64), all, group(), group(), below(7), to)] : [];
+      made.push(
+        ...pick([
+          [v(0x27, 1, below(4) * 8, pick([0, 1, 3, 7]), 3, below(4) * 8)],
+          [v(0x00, 1, group(), below(32), 2, below(32))],
+          any
+        ])
+      );
+    }
+  }
+  return made.map((word) => word >>> 0);
+}
+
+/** Whether programs have vector instructions, and are compared by those registers too. */
+let vectorized = false;
+
 function program(): number[] {
-  const body: number[] = [];
-  while (body.length < LENGTH) body.push(...instructions(LENGTH - body.length - 2));
+  // A shape of its own first, for what comes before the first `vsetvli`.
+  const body: number[] = vectorized ? [i(pick([0, 8, 16, 24]), 0, 7, 7, 0x57)] : [];
+  while (body.length < LENGTH) {
+    const room = LENGTH - body.length - 2;
+    body.push(...(vectorized && room > 6 && below(3) > 0 ? vectors(room) : instructions(room)));
+  }
   return [
     i(ROUNDS, 0, 0, COUNT_REG, 0x13),
     ...body,
@@ -469,13 +579,16 @@ type Outcome = {
   /** Of a fault, its address. */
   readonly fault: bigint;
   readonly state: Uint8Array;
+  readonly vectors: Uint8Array;
   readonly data: Uint8Array;
   readonly edge: Uint8Array;
 };
 
 function outcome(place: Place, start: Uint8Array, memory: Uint8Array, run: () => number): Outcome {
   const [at, edge] = [place.data - place.origin - PAGE / 2, place.end - place.origin - EDGE_BYTES];
-  machine.state.set(start);
+  machine.state.set(start.subarray(0, CPU_STATE.size));
+  machine.vectors = VECTORS.allowed;
+  machine.vectorState.set(start.subarray(CPU_STATE.size));
   place.bytes().set(memory, at);
   place.bytes().set(memory.subarray(0, EDGE_BYTES), edge);
   let exit: number = EXIT.budget;
@@ -484,6 +597,7 @@ function outcome(place: Place, start: Uint8Array, memory: Uint8Array, run: () =>
     exit,
     fault: exit === EXIT.fault ? machine.fault : 0n,
     state: machine.state.slice(),
+    vectors: machine.vectorState.slice(),
     data: place.bytes().slice(at, at + REACHED_BYTES),
     edge: place.bytes().slice(edge, edge + EDGE_BYTES)
   };
@@ -510,7 +624,7 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
     }
     kinds = again ? [pick(KINDS), pick(KINDS)] : [BOTH, BOTH];
     kinds.forEach((kind, index) => place.rights.protect(first + index, first + index + 1, kind));
-    const start = new Uint8Array(CPU_STATE.size);
+    const start = new Uint8Array(CPU_STATE.size + VECTOR_STATE.size);
     const fields = new DataView(start.buffer);
     for (let index = 1; index < 32; index += 1)
       fields.setBigUint64(CPU_STATE.x + index * 8, BigInt.asUintN(64, bits()), true);
@@ -533,6 +647,17 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
     const mode = below(8) === 0 ? 1 + below(4) : 0;
     const precise = below(3) === 0 ? 1n << 32n : 0n;
     fields.setBigUint64(CPU_STATE.fcsr, BigInt(below(32) | (mode << 5)) | precise, true);
+    if (vectorized) {
+      const at = CPU_STATE.size + VECTOR_STATE.registers;
+      for (let index = at; index < start.length; index += 8) {
+        const kind = below(4);
+        if (kind === 0) fields.setFloat64(index, pick(DOUBLES), true);
+        else if (kind === 1) for (const half of [0, 4]) fields.setFloat32(index + half, pick(SINGLES), true);
+        else fields.setBigUint64(index, BigInt.asUintN(64, bits()), true);
+      }
+      // No shape yet.
+      fields.setBigUint64(CPU_STATE.size + 16, 1n << 63n, true);
+    }
     const memory = Uint8Array.from({ length: REACHED_BYTES }, () => below(256));
 
     const expected = outcome(place, start, memory, () => machine.run(1 << 16));
@@ -561,6 +686,11 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
               : "fcsr";
       assert.equal(view(actual.state), view(expected.state), `program ${count}: ${name} differs\n${listing()}`);
     }
+    for (let index = 0; index < VECTOR_STATE.size; index += 8) {
+      const view = (state: Uint8Array): string => new DataView(state.buffer).getBigUint64(index, true).toString(16);
+      const name = index < 32 ? ["vstart", "vl", "vtype", "vcsr"][index / 8] : `v${(index - 32) >> 4}`;
+      assert.equal(view(actual.vectors), view(expected.vectors), `program ${count}: ${name} differs\n${listing()}`);
+    }
     assert.deepEqual(actual.data, expected.data, `program ${count}: the memory differs\n${listing()}`);
     assert.deepEqual(actual.edge, expected.edge, `program ${count}: the end of the memory differs\n${listing()}`);
   }
@@ -568,7 +698,8 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
   const units = plain.stats.units + merging.stats.units;
   const flushes = plain.stats.flushes + merging.stats.flushes;
   assert.ok(units >= programs / 2, `only ${units} units were translated`);
-  assert.ok(merging.stats.merges > programs / 20, `only ${merging.stats.merges} merges`);
+  // Programs with vectors branch less, so that one unit mostly has the whole loop.
+  assert.ok(vectorized || merging.stats.merges > programs / 20, `only ${merging.stats.merges} merges`);
   assert.ok((exits.get(EXIT.ecall) ?? 0) > programs / 4, "too few programs ran to their end");
   assert.ok((exits.get(EXIT.fault) ?? 0) > 0, "no program faulted");
   assert.ok(refused > programs / 4, `only ${refused} programs met a page they may not use`);
@@ -587,6 +718,11 @@ compare("shared memory", SHARED_PROGRAMS, SHARED, translators(true));
 compare("shared memory, through calls", SHARED_PROGRAMS, SHARED, translators(false));
 // Own memory again, by code that could reach the other.
 compare("memory of their own, holding shared pages", SHARED_PROGRAMS, OWN, translators(true));
+
+vectorized = true;
+compare("memory of their own, with vectors", PROGRAMS, OWN, translators());
+compare("shared memory, with vectors", SHARED_PROGRAMS / 2, SHARED, translators(true));
+vectorized = false;
 
 // The fused operations on a product and an addend that nearly cancel, where all that is left is
 // what a product rounded by itself would have lost, by the engine's instruction and by the call.

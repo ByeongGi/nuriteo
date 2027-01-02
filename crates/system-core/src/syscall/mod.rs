@@ -28,6 +28,7 @@ mod mount;
 mod mqueue;
 mod ns;
 mod overlay;
+mod packet;
 mod path;
 mod perf;
 mod pipe;
@@ -49,9 +50,10 @@ mod tty;
 mod tundev;
 mod uring;
 mod userfault;
+pub(crate) mod vfork;
 mod xattr;
 
-pub(crate) use sockio::{filtered, udp_header};
+pub(crate) use sockio::{filtered, filtered_frame, udp_header};
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -180,9 +182,16 @@ fn route(cx: &mut Cx<'_>, call: Syscall<'_>) -> CallResult {
         Syscall::Membarrier(a) => cx.membarrier(&a),
         Syscall::NuriteoBarrier => cx.own_barrier(),
         Syscall::NuriteoUserfaultWait(a) => cx.userfault_wait(&a),
+        Syscall::NuriteoVforkGive(a) => cx.vfork_give(a.data),
+        Syscall::NuriteoVforkWait(a) => {
+            let child = cx.pid_in(a.pid.cast_unsigned());
+            cx.vfork_wait(Pid::new(child), a.data)
+        }
         Syscall::NuriteoUserfault(a) => cx.userfault(&a),
         Syscall::NuriteoUserfaultAsk(a) => cx.userfault_ask(a.fd, a.request, a.data, a.reply),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
+        Syscall::NuriteoSplice(a) => cx.splice(&a),
+        Syscall::NuriteoPipeRoom(a) => cx.pipe_room(a.fd, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::Msgrcv(a) => cx.msgrcv(a),
@@ -570,6 +579,9 @@ impl Cx<'_> {
             Syscall::NuriteoPerfMap(a) => cx.perf_map(a.fd, a.addr, a.length),
             Syscall::NuriteoPerfWork(a) => cx.perf_work(a.after, a.all != 0, a.work),
             Syscall::NuriteoPerfTake(a) => cx.perf_take(a.addr, a.tail, a.records),
+            Syscall::NuriteoPacketMap(a) => cx.packet_map(a.fd, a.addr, a.length),
+            Syscall::NuriteoPacketWork(a) => cx.packet_work(a.after, a.work),
+            Syscall::NuriteoPacketTake(a) => cx.packet_take(a.addr, a.slot, a.unread != 0, a.frame),
             Syscall::NuriteoPerfMapped(a) => {
                 let task = cx.task;
                 let place = [a.addr, a.length, a.offset].map(i64::cast_unsigned);
@@ -698,7 +710,11 @@ impl Cx<'_> {
             | Syscall::Membarrier(_)
             | Syscall::NuriteoBarrier
             | Syscall::NuriteoUserfaultWait(_)
+            | Syscall::NuriteoVforkGive(_)
+            | Syscall::NuriteoVforkWait(_)
             | Syscall::Tee(_)
+            | Syscall::NuriteoSplice(_)
+            | Syscall::NuriteoPipeRoom(_)
             | Syscall::MqTimedsend(_)
             | Syscall::MqTimedreceive(_)
             | Syscall::Msgrcv(_)

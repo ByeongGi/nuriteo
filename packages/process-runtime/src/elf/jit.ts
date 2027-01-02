@@ -38,6 +38,7 @@ import { RIGHT } from "./rights.ts";
 import type { Tables } from "./rights.ts";
 import { PAGE } from "./space.ts";
 import type { Space } from "./space.ts";
+import { isVector, isVectorAccess, Vectors } from "./vector.ts";
 import { WINDOW, WINDOW_SIZE } from "./window.ts";
 
 /**
@@ -153,7 +154,8 @@ const HELPERS: Readonly<Record<Helper, readonly [takes: readonly number[], gives
   flagsSingle: [[I32, F32, F32, F32], I32],
   flagsToInteger: [[F64, I32, I32], I32],
   flagsOfInteger: [[I64, I32, I32], I32],
-  compute: [[I32, I32], I32]
+  compute: [[I32, I32], I32],
+  vectorMemory: [[I32, I32], I32]
 };
 /** `Operation` of crates/rv64-emu/src/quick.rs. */
 const OPERATION = { add: 0, subtract: 1, multiply: 2, divide: 3, root: 4, quiet: 5, ordered: 6, convert: 7 } as const;
@@ -280,8 +282,17 @@ const immJ = (insn: number): number =>
 
 type Kind = "plain" | "branch" | "jal" | "jalr" | "ecall" | "interpret";
 
+/** The registers of the other kinds an instruction the emulator runs reads and writes, and whether it raises exception flags. */
+type Touches = {
+  readonly x?: readonly number[];
+  readonly f?: readonly number[];
+  readonly setsX?: number;
+  readonly setsF?: number;
+  readonly flags?: boolean;
+};
+
 /** The code of one unit: the function's body, written block by block. */
-class Unit {
+export class Unit {
   readonly code = new Bytes();
   /** Open `if`s around the instruction being written, inside its block. */
   depth = 0;
@@ -321,6 +332,7 @@ class Unit {
 
   /** Whether the engine's `relaxed_madd` rounds once. */
   readonly #ownFused: boolean;
+  readonly vectors = new Vectors(this);
 
   constructor(
     starts: ReadonlyMap<number, number>,
@@ -411,6 +423,7 @@ class Unit {
     this.index = index;
     this.depth = 0;
     this.#narrow = 0;
+    this.vectors.start();
   }
 
   /** Pushes register `x<reg>`. */
@@ -827,24 +840,80 @@ class Unit {
     reads: readonly number[],
     integer: { readonly reads: boolean; readonly writes: boolean }
   ): this {
-    const { insn } = at;
-    for (const reg of reads)
+    const d = rd(at.insn);
+    return this.emulate(at, "compute", {
+      x: integer.reads ? [rs1(at.insn)] : [],
+      f: reads,
+      flags: true,
+      ...(integer.writes ? { setsX: d } : { setsF: d })
+    });
+  }
+
+  /**
+   * Has the emulator's function `name` run an instruction of this unit: with the registers it
+   * reads in the `Cpu`, and out of there what it writes. Left to the interpreter when it cannot.
+   */
+  emulate(at: { readonly pc: number; readonly insn: number }, name: "compute" | "vectorMemory", does: Touches): this {
+    for (const reg of does.f ?? [])
       this.double(reg)
         .set(L.fa)
         .get(L.cpu)
         .get(L.fa)
         .memory(0x39, CPU.f + reg * 8);
-    if (integer.reads)
+    for (const reg of does.x ?? [])
       this.get(L.cpu)
-        .x(rs1(insn))
-        .memory(0x37, CPU.x + rs1(insn) * 8);
-    if (this.precise) this.get(L.cpu).get(this.flag).memory(0x36, CPU.fcsr);
-    this.get(L.cpu).const32(insn).call("compute");
+        .x(reg)
+        .memory(0x37, CPU.x + reg * 8);
+    const flags = this.precise && does.flags === true;
+    if (flags) this.get(L.cpu).get(this.flag).memory(0x36, CPU.fcsr);
+    this.get(L.cpu).const32(at.insn).call(name);
     this.op(0x45).if().leaveAt(at.pc, LEFT.interpret).end();
-    if (this.precise) this.get(L.cpu).memory(0x28, CPU.fcsr).set(this.flag);
-    this.get(L.cpu);
-    if (integer.writes) return this.memory(0x29, CPU.x + rd(insn) * 8).setX(rd(insn));
-    return this.memory(0x2b, CPU.f + rd(insn) * 8).setExact(rd(insn));
+    if (flags) this.get(L.cpu).memory(0x28, CPU.fcsr).set(this.flag);
+    const { setsX, setsF } = does;
+    if (setsX !== undefined)
+      this.get(L.cpu)
+        .memory(0x29, CPU.x + setsX * 8)
+        .setX(setsX);
+    if (setsF !== undefined)
+      this.get(L.cpu)
+        .memory(0x2b, CPU.f + setsF * 8)
+        .setExact(setsF);
+    return this;
+  }
+
+  /** Leaves for the interpreter to run the instruction at `pc`. */
+  interpretAt(pc: number): this {
+    return this.leaveAt(pc, LEFT.interpret);
+  }
+
+  /** A local of its own for the writer of some kind of instruction. */
+  local(type: number): number {
+    return this.#more(type);
+  }
+
+  /** A local of 64 bits that means nothing from one instruction to the next. */
+  get scratch(): number {
+    return L.t1;
+  }
+
+  /** Whether the engine has a fused product of its own. */
+  get fusesItself(): boolean {
+    return this.#ownFused;
+  }
+
+  /** Has `f<reg>` in the locals a read of it takes it from, for code of which not all runs. */
+  ready(reg: number, wide: boolean): void {
+    this.settle(reg);
+    if (!wide) this.single(reg).op(0x1a);
+  }
+
+  /**
+   * Puts the address in register `base` in its local, and goes `out` blocks out when the program
+   * may read or write the `span` bytes there, in memory of its own.
+   */
+  reachable(base: number, span: number, writes: boolean, out: number): void {
+    this.x(base).set(L.addr);
+    this.#may(this.tables.own, writes, span, out);
   }
 
   /** Pops 64 bits into `f<reg>`: a boxed single or a double, which a local keeps as they are whatever NaN they are. */
@@ -1222,6 +1291,10 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
   const b = rs2(insn);
   const kind = f3(insn);
   const high = f7(insn);
+  if (isVector(insn)) {
+    unit?.vectors.write(at);
+    return true;
+  }
   switch (opcode(insn)) {
     case 0x37:
       unit?.const64((insn & ~0xfff) | 0).setX(d);
@@ -1548,6 +1621,10 @@ function constant(index: number, wide: boolean): bigint {
 function status(unit: Unit | undefined, at: { readonly pc: number; readonly insn: number }, precise: boolean): boolean {
   const { pc, insn } = at;
   const [d, a, kind, csr] = [rd(insn), rs1(insn), f3(insn), insn >>> 20];
+  if (kind === 2 && a === 0 && csr >= 0xc20 && csr <= 0xc22) {
+    unit?.vectors.read(at, csr);
+    return true;
+  }
   if ((kind & 3) === 0 || csr < 1 || csr > 3 || (csr !== 2 && !precise)) return false;
   if (unit === undefined) return true;
   const old = (): Unit => (csr === 2 ? unit.const64(0) : unit.get(unit.flag).op(0xad));
@@ -1825,7 +1902,7 @@ function groupsOf(instructions: readonly Instruction[]): {
     const { pc, insn } = instructions[place] as Instruction;
     const code = opcode(insn);
     const stores = code === 0x23 || code === 0x27;
-    if (stores || code === 0x03 || code === 0x07) {
+    if ((stores || code === 0x03 || code === 0x07) && !isVectorAccess(insn)) {
       const base = rs1(insn);
       const offset = stores ? immS(insn) : immI(insn);
       const value = values[base] ?? base;

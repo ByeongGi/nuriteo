@@ -74,6 +74,7 @@ fn scripts_resolve_to_their_interpreter_and_the_host_starts_the_image() {
         started[0].1,
         ProcessImage {
             path: b"/tmp/env".to_vec(),
+            called: b"/tmp/script".to_vec(),
             argv: [&b"/tmp/env"[..], b"node --flag", b"/tmp/script", b"arg"]
                 .map(<[u8]>::to_vec)
                 .to_vec(),
@@ -355,6 +356,7 @@ fn an_exec_keeps_the_pid_and_swaps_the_runner() {
         *image,
         ProcessImage {
             path: b"/bin/builtin".to_vec(),
+            called: b"/bin/builtin".to_vec(),
             argv: vec![b"builtin".to_vec(), b"arg".to_vec()],
             envp: vec![b"A=1".to_vec()],
             kind: ImageKind::Script,

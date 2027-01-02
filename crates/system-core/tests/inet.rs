@@ -10,8 +10,12 @@ mod fuzz;
 mod held;
 #[path = "inet/limits.rs"]
 mod limits;
+#[path = "inet/links.rs"]
+mod links;
 #[path = "inet/nft.rs"]
 mod nft;
+#[path = "inet/tables.rs"]
+mod tables;
 
 use common::{Session, call, errno, len};
 use system_core::abi::{Errno, FrameBuilder, nr, open, socket as so};

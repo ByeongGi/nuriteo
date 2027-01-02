@@ -9,6 +9,7 @@ use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
 use crate::bpf::classic::Classic;
 use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
 use crate::socket::filter::Reader;
+use crate::socket::link;
 use crate::socket::netif::{NetNs, RELAY_INDEX};
 use crate::socket::{
     Domain, IP_PKTINFO, IP_RECVERR, IPV6_RECVERR, IPV6_TCLASS, Kind, Link, MAX_BUF, Phase,
@@ -46,7 +47,9 @@ const IPV6_CHECKSUM: u32 = 7;
 const SOL_NETLINK: i32 = 270;
 const NETLINK_ADD_MEMBERSHIP: u32 = 1;
 const NETLINK_DROP_MEMBERSHIP: u32 = 2;
+const TCP_INFO: u32 = 11;
 const NETLINK_EXT_ACK: u32 = 11;
+const NETLINK_GET_STRICT_CHK: u32 = 12;
 
 /// Option levels as `setsockopt` and `getsockopt` route them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +76,7 @@ fn level(raw: i32) -> Level {
 /// layer, whose `setsockopt` says `ENOPROTOOPT` and whose IPv4 `getsockopt` says
 /// `EOPNOTSUPP`.
 fn protocol_level(sock: &Socket, level: Level, get: bool) -> Result<(), Errno> {
-    if matches!(sock.domain, Domain::Unix | Domain::Netlink) {
+    if matches!(sock.domain, Domain::Unix | Domain::Netlink | Domain::Packet) {
         return Err(Errno::EOPNOTSUPP);
     }
     let fits = match level {
@@ -164,6 +167,11 @@ impl Cx<'_> {
         let forced = self.cred().can(cap::NET_ADMIN);
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
+        if let Some(mut tap) = s.tap.take_if(|_| level_raw == link::SOL_PACKET) {
+            let done = tap.set(name, value, |index| s.ns.device(index).is_some());
+            s.tap = Some(tap);
+            return done.map(|()| 0);
+        }
         if let Some(done) = of_messages(&mut s, level_raw, name, value) {
             return done.map(|()| 0);
         }
@@ -302,6 +310,14 @@ impl Cx<'_> {
                     (Level::Tcp, so::TCP_KEEPIDLE) => opts.keepidle = ranged(value, 32_767)?,
                     (Level::Tcp, so::TCP_KEEPINTVL) => opts.keepintvl = ranged(value, 32_767)?,
                     (Level::Tcp, so::TCP_KEEPCNT) => opts.keepcnt = ranged(value, 127)?,
+                    (Level::Tcp, so::TCP_MAXSEG) => {
+                        // Kept and told: segments are cut by the link and by what the other asks.
+                        let value = u32::try_from(value).map_err(|_| Errno::EINVAL)?;
+                        if value != 0 && !(88..=32_767).contains(&value) {
+                            return Err(Errno::EINVAL);
+                        }
+                        opts.maxseg = value;
+                    }
                     (Level::Tcp, so::TCP_USER_TIMEOUT) => {
                         opts.user_timeout = u32::try_from(value).map_err(|_| Errno::EINVAL)?;
                     }
@@ -357,6 +373,9 @@ impl Cx<'_> {
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
         let bytes: Vec<u8> = match level(level_raw) {
+            _ if level_raw == link::SOL_PACKET && s.tap.is_some() => {
+                s.tap.as_deref_mut().ok_or(Errno::EINVAL)?.get(name)?
+            }
             Level::Socket => match name {
                 so::SO_LINGER => {
                     let mut bytes = vec![0; Linger::SIZE];
@@ -428,6 +447,10 @@ impl Cx<'_> {
                     value.to_le_bytes().to_vec()
                 }
             },
+            Level::Tcp if name == TCP_INFO => {
+                protocol_level(&s, Level::Tcp, true)?;
+                tcp_info(&s)
+            }
             protocol => {
                 protocol_level(&s, protocol, true)?;
                 let connected = matches!(s.link, Link::Peer(_) | Link::Remote(_));
@@ -439,6 +462,9 @@ impl Cx<'_> {
                     (Level::Tcp, so::TCP_KEEPCNT) => s.opts.keepcnt.cast_signed(),
                     (Level::Tcp, so::TCP_USER_TIMEOUT) => s.opts.user_timeout.cast_signed(),
                     (Level::Tcp, so::TCP_MAXSEG) if connected => MSS_LOOPBACK,
+                    (Level::Tcp, so::TCP_MAXSEG) if s.opts.maxseg != 0 => {
+                        s.opts.maxseg.cast_signed()
+                    }
                     (Level::Tcp, so::TCP_MAXSEG) => MSS_UNCONNECTED,
                     (Level::Ip, so::IP_TOS) => s.opts.tos.cast_signed(),
                     (Level::Ip, so::IP_TTL) => s.opts.ttl.cast_signed(),
@@ -468,6 +494,53 @@ impl Cx<'_> {
         out.put_min(&bytes);
         Ok(0)
     }
+}
+
+/// `struct tcp_info` as it was at first, which is what every kernel has of it: the state, and for
+/// the rest what Linux says of a connection over the loopback on which nothing is lost. Nobody
+/// here counts the segments of a connection between two sockets, as there are none. The fields
+/// that came later are left out, by which a program knows that it is not told them.
+fn tcp_info(s: &Socket) -> Vec<u8> {
+    const SIZE: usize = 104;
+    const TIMEOUT: u32 = 200_000;
+    const ROUND_TRIP: u32 = 50;
+    let (fin_sent, fin_came) = (
+        s.shutdown & crate::socket::SEND_SHUTDOWN != 0,
+        s.shutdown & crate::socket::RCV_SHUTDOWN != 0,
+    );
+    let state = match &s.link {
+        Link::Listen(_) => 10,
+        Link::Pending(_) => 2,
+        Link::Closed => 7,
+        _ if fin_sent && fin_came => 7,
+        _ if fin_sent => 5,
+        _ if fin_came => 8,
+        _ => 1,
+    };
+    let connected = matches!(s.link, Link::Peer(_) | Link::Remote(_));
+    let mss = if connected {
+        MSS_LOOPBACK
+    } else {
+        MSS_UNCONNECTED
+    };
+    let mut bytes = vec![0; SIZE];
+    bytes[0] = state;
+    let mut put = |at: usize, value: u32| bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    put(8, TIMEOUT);
+    put(16, mss.cast_unsigned());
+    put(20, mss.cast_unsigned());
+    put(60, if connected { 65_535 } else { 0 });
+    if connected {
+        put(68, ROUND_TRIP);
+        put(72, ROUND_TRIP / 2);
+    }
+    // The threshold, the window, the segment offered, and how far out of order one may come.
+    put(76, 0x7fff_ffff);
+    put(80, 10);
+    put(84, mss.cast_unsigned());
+    put(88, 3);
+    put(96, s.opts.rcvbuf);
+    bytes
 }
 
 /// Which ICMP messages a raw socket does not want; `None` for another option.
@@ -516,6 +589,10 @@ fn netlink_option(s: &mut Socket, name: u32, value: &[u8], able: bool) -> Result
         }
         // That more may be said of an error than its number: nothing more is.
         NETLINK_EXT_ACK => Ok(()),
+        NETLINK_GET_STRICT_CHK => {
+            s.strict = value != 0;
+            Ok(())
+        }
         _ => Err(Errno::ENOPROTOOPT),
     }
 }

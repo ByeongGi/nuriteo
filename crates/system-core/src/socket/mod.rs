@@ -10,6 +10,7 @@
 pub(crate) mod addr;
 pub(crate) mod conn;
 pub(crate) mod filter;
+pub(crate) mod link;
 pub(crate) mod net;
 pub(crate) mod netif;
 pub(crate) mod netlink;
@@ -56,6 +57,8 @@ pub(crate) enum Domain {
     Inet6,
     /// A routing socket: `AF_NETLINK` with `NETLINK_ROUTE`.
     Netlink,
+    /// What goes over the links: `AF_PACKET`.
+    Packet,
 }
 
 impl Domain {
@@ -65,6 +68,7 @@ impl Domain {
             Self::Inet => socket::AF_INET,
             Self::Inet6 => socket::AF_INET6,
             Self::Netlink => socket::AF_NETLINK,
+            Self::Packet => link::AF_PACKET,
         }
     }
 }
@@ -178,6 +182,8 @@ pub(crate) struct Options {
     pub(crate) keepcnt: u32,
     /// `TCP_USER_TIMEOUT` in milliseconds.
     pub(crate) user_timeout: u32,
+    /// `TCP_MAXSEG`, 0 when none was asked for.
+    pub(crate) maxseg: u32,
     pub(crate) v6only: bool,
     pub(crate) tos: u32,
     pub(crate) ttl: u32,
@@ -227,6 +233,7 @@ impl Options {
             keepintvl: 75,
             keepcnt: 9,
             user_timeout: 0,
+            maxseg: 0,
             v6only: false,
             tos: 0,
             ttl: 64,
@@ -305,6 +312,11 @@ pub(crate) struct Socket {
     pub(crate) filter_locked: bool,
     /// It waits in the queue of a listener: nobody had it yet to ask who sends to it.
     pub(crate) unaccepted: bool,
+    /// Of `AF_PACKET`, what it hears.
+    pub(crate) tap: Option<Box<link::Tap>>,
+    /// Of `AF_NETLINK`, whether what asks for all there is says which of it
+    /// (`NETLINK_GET_STRICT_CHK`).
+    pub(crate) strict: bool,
 }
 
 impl Socket {
@@ -346,6 +358,8 @@ impl Socket {
             filter: None,
             filter_locked: false,
             unaccepted: false,
+            tap: None,
+            strict: false,
         }
     }
 
@@ -364,6 +378,16 @@ impl Socket {
         }
     }
 
+    /// The time of a message, if this socket asked for that.
+    pub(crate) fn time_told(&self, now: Timespec) -> Vec<Told> {
+        if !self.opts.tell_time {
+            return Vec::new();
+        }
+        let micros = now.tv_nsec / 1000;
+        let time = [now.tv_sec.to_le_bytes(), micros.to_le_bytes()].concat();
+        vec![(socket::SOL_SOCKET, SO_TIMESTAMP, time)]
+    }
+
     /// The control messages this socket asked for with what came to `to` by the interface
     /// `index`.
     pub(crate) fn told_of(
@@ -379,11 +403,7 @@ impl Socket {
         let v4 = to.is_ipv4();
         let word = |value: u8| i32::from(value).to_le_bytes().to_vec();
         let mut all = Vec::new();
-        if opts.tell_time {
-            let micros = now.tv_nsec / 1000;
-            let time = [now.tv_sec.to_le_bytes(), micros.to_le_bytes()].concat();
-            all.push((socket::SOL_SOCKET, SO_TIMESTAMP, time));
-        }
+        all.extend(self.time_told(now));
         if opts.tell_place {
             all.push(match to {
                 std::net::IpAddr::V4(to) => {
@@ -420,13 +440,18 @@ impl Socket {
         self.rx.room() < (self.opts.rcvbuf as usize).min(ROOM_MAX)
     }
 
+    /// Whether there is room for a message of `length` bytes.
+    pub(crate) fn takes(&self, length: usize) -> bool {
+        self.rx.room() + length <= (self.opts.rcvbuf as usize).min(ROOM_MAX)
+    }
+
     /// Takes a message if there is room for it; with none it is lost.
     pub(crate) fn take_record(
         &mut self,
         record: queue::Record,
         woken: &mut Vec<crate::wait::WaitKey>,
     ) {
-        if self.rx.room() + record.data.len() <= (self.opts.rcvbuf as usize).min(ROOM_MAX) {
+        if self.takes(record.data.len()) {
             self.rx.push(record);
             self.queues.wake_readers(woken);
         }
@@ -514,6 +539,10 @@ impl Socket {
         }
         if self.shutdown == SHUTDOWN_MASK {
             mask |= epoll::EPOLLHUP;
+        }
+        // A frame in the memory of a program is there to be read as one in the queue is.
+        if self.tap.as_deref().is_some_and(|tap| tap.unread) {
+            mask |= epoll::EPOLLIN | epoll::EPOLLRDNORM;
         }
         mask | self.readable() | epoll::EPOLLOUT | epoll::EPOLLWRNORM | epoll::EPOLLWRBAND
     }

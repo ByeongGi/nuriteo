@@ -23,6 +23,8 @@ pub(crate) struct Record {
     pub(crate) by: Option<Ucred>,
     /// What else the receiver asked to be told of it.
     pub(crate) told: Vec<super::Told>,
+    /// Bytes there were after these that a filter cut off, which a reader can be told.
+    pub(crate) cut: usize,
     /// Of an answer of the kernel for which the socket has no room: what it takes of what
     /// there is for such.
     pub(crate) share: Option<super::room::Share>,
@@ -37,6 +39,7 @@ impl Record {
             fds,
             by: None,
             told: Vec::new(),
+            cut: 0,
             share: None,
         }
     }

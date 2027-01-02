@@ -27,6 +27,8 @@ mod fused;
 mod memory;
 mod quick;
 mod soft;
+mod vector;
+mod vector_float;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -41,6 +43,7 @@ use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, fence};
 use float::{bits_double, box_bits, box_single, double, single};
 use quick::Operation;
 use soft::{DOUBLE, HALF, Round, SINGLE};
+use vector::Refused;
 
 /// Set in [`Cpu::fcsr`] above the register's eight bits once the program has written it or
 /// read the flags: from then on the hart's arithmetic is that of `soft`, which raises them.
@@ -102,6 +105,19 @@ pub struct Cpu {
     pub executed: u64,
     /// What `lr` read at [`Cpu::reservation`], sign-extended as `rd` got it.
     pub reserved: u64,
+    /// Whether the vector instructions are there: 0 in a program that was denied them, where they
+    /// are illegal ones, 1 when they are, and 3 once one ran.
+    pub vectors: u64,
+    /// The index of the element a vector instruction starts with.
+    pub vstart: u64,
+    /// How many elements they work on.
+    pub vl: u64,
+    /// The width of the elements and the registers of a group, as `vsetvl` takes them.
+    pub vtype: u64,
+    /// `vxsat` in the lowest bit, `vxrm` above it.
+    pub vcsr: u64,
+    /// `v0` to `v31`, two words each.
+    pub v: [u64; 64],
 }
 
 /// The expansion of every 16-bit instruction, so decoding one is a load.
@@ -160,6 +176,12 @@ impl Cpu {
             reservation: NO_RESERVATION,
             executed: 0,
             reserved: 0,
+            vectors: 1,
+            vstart: 0,
+            vl: 0,
+            vtype: vector::ILL,
+            vcsr: 0,
+            v: [0; 64],
         }
     }
 
@@ -454,6 +476,18 @@ impl Cpu {
                 }
                 self.set(rd, value);
             }
+            0x57 | 0x07 | 0x27 if insn & 0x7f == 0x57 || matches!(f3, 0 | 5..=7) => {
+                let ran = if insn & 0x7f == 0x57 {
+                    self.vector(insn)
+                } else {
+                    self.vector_memory(memory, insn, insn & 0x20 != 0)
+                };
+                match ran {
+                    Ok(()) => {}
+                    Err(Refused::Illegal) => return Ok(Step::Leave(Exit::Illegal)),
+                    Err(Refused::Fault(addr)) => return Err(Fault(addr)),
+                }
+            }
             0x07 => {
                 let addr = a.wrapping_add(imm_i);
                 self.f[rd] = match f3 {
@@ -495,6 +529,7 @@ impl Cpu {
     pub fn compute(&mut self, insn: u32) -> bool {
         let field = |at: u32| ((insn >> at) & 31) as usize;
         match insn & 0x7f {
+            0x57 => self.vector(insn).is_ok(),
             0x43 | 0x47 | 0x4b | 0x4f => self.multiply_add(insn),
             0x53 => {
                 let (f3, f7) = ((insn >> 12) & 7, insn >> 25);
@@ -513,7 +548,7 @@ impl Cpu {
             3 => self.fcsr & 0xff,
             // cycle, time and instret all count instructions.
             0xc00..=0xc02 => self.executed,
-            _ => return None,
+            _ => self.vector_csr(csr)?,
         };
         // A program that looks at the flags, or sets them or the rounding mode, gets them
         // right from here on. Reading the rounding mode alone asks for nothing.
@@ -535,10 +570,18 @@ impl Cpu {
             2 if (old | new) & 7 == 0 => return Some(old),
             2 => self.fcsr = (self.fcsr & !0xe0) | ((new & 7) << 5),
             3 => self.fcsr = new & 0xff,
-            _ => return None,
+            _ => {
+                self.set_vector_csr(csr, new)?;
+                return Some(old);
+            }
         }
         self.fcsr |= PRECISE;
         Some(old)
+    }
+
+    /// Whether the hart looked at its exception flags, so that they have to be right.
+    const fn raises(&self) -> bool {
+        self.fcsr & PRECISE != 0
     }
 
     /// Accrues exception flags. Until the hart looks at its flags none are, as those of ordinary

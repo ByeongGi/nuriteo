@@ -53,6 +53,7 @@ busybox echo from busybox
 busybox sh -c 'echo $((1+2)) | busybox cat'
 echo "--- the loader"
 ldd /usr/bin/bash | sed 's/ (0x.*//; s/^[[:space:]]*//' | sort
+ln -s /usr/bin/env called && LD_SHOW_AUXV=1 ./called true | grep EXECFN | tr -s ' ' | head -1; rm called
 echo "--- the name service switch"
 getent passwd user | cut -d: -f1,3
 getent group user | cut -d: -f1
@@ -84,6 +85,7 @@ from busybox
 /lib/ld-linux-riscv64-lp64d.so.1
 libc.so.6 => /lib/riscv64-linux-gnu/libc.so.6
 libtinfo.so.6 => /lib/riscv64-linux-gnu/libtinfo.so.6
+AT_EXECFN: ./called
 --- the name service switch
 user:1000
 user

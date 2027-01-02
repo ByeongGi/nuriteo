@@ -8,7 +8,7 @@ import { rightOfFault } from "./elf/userfault.ts";
 import { Orphaned, resume } from "./elf/fork.ts";
 import { RUNNER_THREAD } from "../../browser-host/src/kernel/worker-runner.ts";
 import { emulatorOf } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { adoptLimits, ELF_THREAD, ElfHost, STACK_SIZE } from "./elf/host.ts";
+import { adoptLimits, ELF_THREAD, ElfHost, learnVectors, SIGNAL_FRAME, STACK_SIZE } from "./elf/host.ts";
 import type { ElfThread } from "./elf/host.ts";
 import { load, NotRunnable } from "./elf/image.ts";
 import { RUNNER_KEEP } from "../../browser-host/src/kernel/code-keeper.ts";
@@ -74,10 +74,11 @@ const AUX = {
   clktck: 17,
   secure: 23,
   random: 25,
-  execfn: 31
+  execfn: 31,
+  minsigstksz: 51
 } as const;
-/** The `AT_HWCAP` of RV64GC: one bit per extension letter. */
-const HWCAP = [..."imafdc"].reduce((bits, letter) => bits | (1 << (letter.charCodeAt(0) - 97)), 0);
+/** The `AT_HWCAP` of RV64GCV: one bit per extension letter. */
+const HWCAP = [..."imafdcv"].reduce((bits, letter) => bits | (1 << (letter.charCodeAt(0) - 97)), 0);
 const PLATFORM = "riscv64";
 
 const encoder = new TextEncoder();
@@ -165,6 +166,7 @@ function startStack(
     [AUX.secure, uid !== euid || gid !== egid || gained ? 1 : 0],
     [AUX.random, random],
     [AUX.execfn, execfn],
+    [AUX.minsigstksz, SIGNAL_FRAME],
     [AUX.null, 0]
   ];
   const words = [args.length, ...args, 0, ...vars, 0, ...aux.flat()];
@@ -235,6 +237,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   if (thread === undefined) adoptLimits(host);
   // The seccomp mode a process inherits: its calls are screened from the first.
   if (thread === undefined && sys.prctl(PR_GET_SECCOMP, 0, 0, 0, 0) !== 0) space.screened = true;
+  if (thread === undefined) learnVectors(host);
   if (thread === undefined && image.envp.includes(TRANSLATOR_REPORT)) space.report = true;
   if (thread === undefined && image.envp.includes(CALL_REPORT)) space.reportCalls = true;
   const run = (): never =>
@@ -308,7 +311,10 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   }
   // A page is left above what is there: the last page of a mapping takes accesses a closer look
   // (elf/rights.ts), and the first frames of a program are among those it uses most.
-  machine.setNumber(REG.sp, startStack(machine, stackTop - PAGE, image.argv, image.envp, loaded, sys, image.path));
+  machine.setNumber(
+    REG.sp,
+    startStack(machine, stackTop - PAGE, image.argv, image.envp, loaded, sys, image.called ?? image.path)
+  );
   [loaded.program, loaded.interpreter].forEach((parts, index) => {
     const path = files[index];
     if (path === undefined) return;

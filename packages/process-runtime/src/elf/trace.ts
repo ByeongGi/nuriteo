@@ -12,6 +12,7 @@ import { writeCore } from "./core.ts";
 import { changedFiles } from "./files.ts";
 import { mapsOf, openMaps, pagesOf } from "./host.ts";
 import type { ElfHost } from "./host.ts";
+import { CPU_STATE, type Machine, VECTOR_STATE } from "./machine.ts";
 import { RIGHT } from "./rights.ts";
 import { PAGE } from "./space.ts";
 import { serveUserfault } from "./userfault.ts";
@@ -20,7 +21,7 @@ import { inWindow } from "./window.ts";
 const { open: O } = SYSCALL_FLAGS;
 
 /** Where the thread is, as `nuriteo_trace` takes it. */
-export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4 } as const;
+export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4, forked: 9 } as const;
 const SERVED = 5;
 const DUMPED = 6;
 /** The thread is in the middle of a call, where it does no more than what is asked for the memory; and its answer. */
@@ -40,7 +41,8 @@ const NEXT = {
 } as const;
 /** The reply: an address and a length, and then registers or the bytes to write. */
 const REPLY = { size: 4176, length: 8, data: 16 } as const;
-const REGISTERS = 528;
+/** Those of every thread, whether it may use and has used the vector registers, and these. */
+const REGISTERS = CPU_STATE.size + 8 + VECTOR_STATE.size;
 
 /**
  * What a call that was cut short returns for the thread to stop or to run a handler, as inside
@@ -60,6 +62,19 @@ export function cutShort(nr: number, how: number): never {
   throw new SyscallError(nr, how);
 }
 
+function registersOf(machine: Machine): Uint8Array {
+  const bytes = new Uint8Array(REGISTERS);
+  bytes.set(machine.state);
+  bytes[CPU_STATE.size] = machine.vectors;
+  bytes.set(machine.vectorState, CPU_STATE.size + 8);
+  return bytes;
+}
+
+function setRegisters(machine: Machine, bytes: Uint8Array): void {
+  machine.state.set(bytes.subarray(0, CPU_STATE.size));
+  machine.vectorState.set(bytes.subarray(CPU_STATE.size + 8, REGISTERS));
+}
+
 export class Tracing {
   readonly #host: ElfHost;
   /** Whether the kernel is to be told of each point. */
@@ -73,7 +88,7 @@ export class Tracing {
   at(point: number, value = 0): void {
     const host = this.#host;
     const { machine } = host;
-    let answer = this.#tell(point, value, machine.state.slice(0, REGISTERS));
+    let answer = this.#tell(point, value, registersOf(machine));
     for (;;) {
       answer = this.#served(answer, SERVED);
       const { next, data } = answer;
@@ -81,7 +96,7 @@ export class Tracing {
         // The process ends when it is written, and the call does not return.
         answer = this.#tell(DUMPED, writeCore(this.#host) ? 1 : 0, new Uint8Array(0));
       } else {
-        if ((next & NEXT.registers) !== 0) machine.state.set(data.subarray(0, REGISTERS));
+        if ((next & NEXT.registers) !== 0) setRegisters(machine, data);
         if ((next & NEXT.untraced) !== 0) this.active = false;
         return;
       }
@@ -185,7 +200,7 @@ const REQUEST = {
 const SIGINFO = 128;
 const IOVEC = 16;
 /** Room for what a request gives back, the largest being a register set. */
-const RESULT = 512;
+const RESULT = 1024;
 
 /** `ptrace`: what the fourth argument points to becomes bytes, and what comes back is written there. */
 export function ptrace(host: ElfHost): number {

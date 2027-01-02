@@ -85,6 +85,11 @@ impl Pipe {
         self.slots * PAGE
     }
 
+    /// The bytes a write is sure to have room for.
+    pub(crate) fn room(&self) -> usize {
+        self.slots.saturating_sub(self.bufs.len()) * PAGE
+    }
+
     /// Readiness of one end as epoll bits, as Linux `pipe_poll` reports it.
     pub(crate) fn poll(&self, end: End) -> u32 {
         match end {
