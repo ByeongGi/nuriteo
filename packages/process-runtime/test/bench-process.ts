@@ -28,11 +28,20 @@ export type Process = {
   readonly stack: number;
 };
 
-/** Compiles `tests/fixtures/elf/<name>.c`, which starts at `bench`; `extended` for a processor with all extensions. */
-export function benchProgram(name: string, extended = false): Uint8Array {
-  const out = `${ROOT}target/elf-fixtures/${name}${extended ? "-extended" : ""}`;
+/**
+ * Compiles `tests/fixtures/elf/<name>.c`, which starts at `bench`; `extended` for a processor
+ * with all extensions, and `flags` besides.
+ */
+export function benchProgram(name: string, extended = false, flags: readonly string[] = []): Uint8Array {
+  const out = `${ROOT}target/elf-fixtures/${name}${extended ? "-extended" : ""}${flags.join("")}`;
   compileRiscv([`${ROOT}tests/fixtures/elf/${name}.c`], out, {
-    flags: ["-O2", "-Wl,--image-base=0x100000", "-Wl,--entry=bench", ...(extended ? [`-mcpu=${EXTENDED_CPU}`] : [])]
+    flags: [
+      "-O2",
+      "-Wl,--image-base=0x100000",
+      "-Wl,--entry=bench",
+      ...(extended ? [`-mcpu=${EXTENDED_CPU}`] : []),
+      ...flags
+    ]
   });
   return new Uint8Array(fs.readFileSync(out));
 }

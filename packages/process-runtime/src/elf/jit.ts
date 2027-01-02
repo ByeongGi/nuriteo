@@ -147,8 +147,8 @@ const L = {
   wb: 43,
   slot: 44,
   fa: 45,
-  /** And from here one for each group of accesses in a block that may be to shared memory. */
-  near: 46
+  /** And from here those a unit asks for: float registers, and the groups of accesses (`Unit.#more`). */
+  more: 46
 } as const;
 
 /** Bytes of a module being written. */
@@ -255,14 +255,26 @@ class Unit {
   readonly base: number;
   touched = 0;
   written = 0;
+  /** The same of the float registers, whose local each gets when the unit first has one. */
+  floats = 0;
+  floatsWritten = 0;
+  readonly #float: number[] = [];
+  readonly #near: number[] = [];
+  /** Whether the unit calls the emulator's `rv_fused`. */
+  fuses = false;
+  /** The types of the locals from `L.more` on. */
+  readonly more: number[] = [];
   readonly reach: Reach;
   /** Where the rights of the process's own pages and of the window's are in the memory. */
   readonly tables: Machine["tables"];
-  /** The access of the instruction being written, when it is one, and how many groups a block has at most. */
+  /** The access of the instruction being written, when it is one. */
   here: Access | undefined;
-  groups = 0;
 
-  constructor(starts: ReadonlyMap<number, number>, machine: Machine, reach: Reach) {
+  /** Whether `f64x2.relaxed_madd` rounds once. */
+  readonly #ownFused: boolean;
+
+  constructor(starts: ReadonlyMap<number, number>, machine: Machine, reach: Reach, ownFused: boolean) {
+    this.#ownFused = ownFused;
     this.starts = starts;
     this.base = machine.base;
     this.reach = reach;
@@ -299,6 +311,20 @@ class Unit {
   const32(value: number): this {
     this.code.byte(0x41).signed(value | 0);
     return this;
+  }
+
+  #more(type: number): number {
+    return L.more + this.more.push(type) - 1;
+  }
+
+  /** The local that says whether group `index` of a block is in the process's own memory. */
+  #isNear(index: number): number {
+    return (this.#near[index] ??= this.#more(I32));
+  }
+
+  /** The local of `f<reg>`. */
+  float(reg: number): number {
+    return (this.#float[reg] ??= this.#more(F64));
   }
 
   /** Pushes register `x<reg>`. */
@@ -423,7 +449,7 @@ class Unit {
       near();
       return this;
     }
-    this.get(L.near + group.index).if();
+    this.get(this.#isNear(group.index)).if();
     near();
     this.else();
     far();
@@ -445,9 +471,9 @@ class Unit {
     this.set(L.addr);
     if (this.reach === "none") this.#may(own, group.writes, span);
     else {
-      this.const32(1).set(L.near + group.index);
+      this.const32(1).set(this.#isNear(group.index));
       this.#may(own, group.writes, span);
-      this.const32(0).set(L.near + group.index);
+      this.const32(0).set(this.#isNear(group.index));
       if (this.reach === "memory") {
         this.get(L.addr).const64(WINDOW).op(0x7d).set(L.addr);
         // The tables of the window are as long as it is, and an index is of 32 bits whatever the address.
@@ -539,18 +565,51 @@ class Unit {
 
   /** Pushes float register `f<reg>` as its 64 bits. */
   f(reg: number): this {
-    return this.get(L.cpu).memory(0x29, CPU.f + reg * 8);
+    return this.double(reg).op(0xbd);
   }
 
   double(reg: number): this {
-    return this.get(L.cpu).memory(0x2b, CPU.f + reg * 8);
+    this.floats |= 1 << reg;
+    return this.get(this.float(reg));
   }
 
-  /** Pops an f64 into `f<reg>`, any NaN as the canonical one; `before` pushed the address. */
+  /**
+   * Pushes `f<a> * f<b> + f<c>` rounded once, with the signs of the product and of the addend
+   * turned as the two say: by the engine's own instruction where it does that (see `hasFused`).
+   */
+  fused(a: number, b: number, c: number, product: boolean, addend: boolean): this {
+    const own = this.#ownFused;
+    const operand = (reg: number, negative: boolean): void => {
+      this.double(reg);
+      if (negative) this.op(0x9a);
+      if (own) this.op(0xfd, 0x14);
+    };
+    operand(a, product);
+    operand(b, false);
+    operand(c, addend);
+    // f64x2.relaxed_madd, and its first lane.
+    if (own) return this.op(0xfd, 0x87, 0x02, 0xfd, 0x21, 0);
+    this.fuses = true;
+    // After the functions of `FAR`, when the unit has them.
+    return this.op(0x10, this.reach === "calls" ? 3 : 0);
+  }
+
+  /** Pops 64 bits into `f<reg>`: a boxed single or a double, which a local keeps as they are whatever NaN they are. */
+  setF(reg: number): this {
+    return this.op(0xbf).setExact(reg);
+  }
+
+  /** Pops an f64 into `f<reg>` as it is. */
+  setExact(reg: number): this {
+    this.floats |= 1 << reg;
+    this.floatsWritten |= 1 << reg;
+    return this.set(this.float(reg));
+  }
+
+  /** Pops an f64 into `f<reg>`, any NaN as the canonical one. */
   setDouble(reg: number): this {
-    this.set(L.fa);
-    this.get(L.cpu).const64(0x7ff8_0000_0000_0000n).get(L.fa).op(0xbd).get(L.fa).get(L.fa).op(0x62).op(0x1b);
-    return this.memory(0x37, CPU.f + reg * 8);
+    this.tee(L.fa).op(0x44, 0, 0, 0, 0, 0, 0, 0xf8, 0x7f);
+    return this.get(L.fa).get(L.fa).op(0x61, 0x1b).setExact(reg);
   }
 }
 
@@ -1056,19 +1115,15 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
       unit.access(
         at,
         () => {
-          const { offset } = unit.get(L.cpu).near();
-          if (kind === 2) unit.memory(0x35, offset).const64(BOX).op(0x84);
-          else unit.memory(0x29, offset);
-          unit.memory(0x37, CPU.f + d * 8);
+          const { offset } = unit.near();
+          if (kind === 2) unit.memory(0x35, offset).const64(BOX).op(0x84).setF(d);
+          else unit.memory(0x2b, offset).setExact(d);
         },
         () => {
           // A single is loaded as 32 bits with no sign and boxed, a double as it is.
-          unit
-            .place()
-            .get(L.cpu)
-            .farLoad(kind === 2 ? 6 : 3);
+          unit.place().farLoad(kind === 2 ? 6 : 3);
           if (kind === 2) unit.const64(BOX).op(0x84);
-          unit.memory(0x37, CPU.f + d * 8);
+          unit.setF(d);
         }
       );
       return true;
@@ -1080,10 +1135,23 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
         at,
         () => {
           const { offset } = unit.near();
-          unit.f(b).memory(kind === 2 ? 0x3e : 0x37, offset);
+          if (kind === 2) unit.f(b).memory(0x3e, offset);
+          else unit.double(b).memory(0x39, offset);
         },
         () => unit.place().farStore(kind, () => unit.f(b))
       );
+      return true;
+    }
+    // fmadd.d, fmsub.d, fnmsub.d and fnmadd.d: the product's and the addend's signs.
+    case 0x43:
+    case 0x47:
+    case 0x4b:
+    case 0x4f: {
+      if ((high & 3) !== 1 || (kind !== 0 && kind !== 7)) return false;
+      if (unit === undefined) return true;
+      const code = opcode(insn);
+      const [product, addend] = [code === 0x4b || code === 0x4f, code === 0x47 || code === 0x4f];
+      unit.fused(a, b, insn >>> 27, product, addend).setDouble(d);
       return true;
     }
     case 0x53:
@@ -1142,14 +1210,13 @@ function float(unit: Unit | undefined, d: number, a: number, b: number, kind: nu
       if (kind > 2) return false;
       if (unit === undefined) return true;
       const sign = -(2n ** 63n);
-      unit.get(L.cpu);
       if (kind === 2) unit.f(a).f(b).const64(sign).op(0x83).op(0x85);
       else {
         unit.f(a).const64(~sign).op(0x83).f(b);
         if (kind === 1) unit.const64(-1).op(0x85);
         unit.const64(sign).op(0x83).op(0x84);
       }
-      unit.memory(0x37, CPU.f + d * 8);
+      unit.setF(d);
       return true;
     }
     // fminm and fmaxm, which are WebAssembly's own.
@@ -1181,11 +1248,11 @@ function float(unit: Unit | undefined, d: number, a: number, b: number, kind: nu
       // A 64-bit integer may not fit a double, and then the mode matters.
       if (b > 3 || (b > 1 && !nearest)) return false;
       if (unit === undefined) return true;
-      unit.get(L.cpu).x(a);
+      unit.x(a);
       if (b === 0) unit.op(0xa7, 0xb7);
       else if (b === 1) unit.op(0xa7, 0xb8);
       else unit.op(b === 2 ? 0xb9 : 0xba);
-      unit.memory(0x39, CPU.f + d * 8);
+      unit.setExact(d);
       return true;
     }
     case 0x61: {
@@ -1207,17 +1274,11 @@ function float(unit: Unit | undefined, d: number, a: number, b: number, kind: nu
       return true;
     case 0x79:
       if (kind === 0 && b === 1) {
-        unit
-          ?.get(L.cpu)
-          .const64(constant(a, true))
-          .memory(0x37, CPU.f + d * 8);
+        unit?.const64(constant(a, true)).setF(d);
         return true;
       }
       if (kind !== 0 || b !== 0) return false;
-      unit
-        ?.get(L.cpu)
-        .x(a)
-        .memory(0x37, CPU.f + d * 8);
+      unit?.x(a).setF(d);
       return true;
     case 0x70:
       if (kind !== 0 || b !== 0) return false;
@@ -1225,21 +1286,11 @@ function float(unit: Unit | undefined, d: number, a: number, b: number, kind: nu
       return true;
     case 0x78:
       if (kind === 0 && b === 1) {
-        unit
-          ?.get(L.cpu)
-          .const64(constant(a, false))
-          .memory(0x37, CPU.f + d * 8);
+        unit?.const64(constant(a, false)).setF(d);
         return true;
       }
       if (kind !== 0 || b !== 0) return false;
-      unit
-        ?.get(L.cpu)
-        .x(a)
-        .const64(0xffff_ffff)
-        .op(0x83)
-        .const64(BOX)
-        .op(0x84)
-        .memory(0x37, CPU.f + d * 8);
+      unit?.x(a).const64(0xffff_ffff).op(0x83).const64(BOX).op(0x84).setF(d);
       return true;
     default:
       return false;
@@ -1397,6 +1448,28 @@ function hasTailCalls(): boolean {
   return WebAssembly.validate(new Uint8Array(body));
 }
 
+/**
+ * Whether the engine's `f64x2.relaxed_madd` is a fused multiply-add. WebAssembly lets it be that
+ * or a multiplication and an addition, as the processor has it, and fixes which for as long as
+ * the program runs: one product whose lowest bit only the first keeps tells.
+ */
+function hasFused(): boolean {
+  const body = new Bytes().u32(0);
+  for (const local of [0, 1, 2]) body.byte(0x20).u32(local).byte(0xfd, 0x14);
+  body.byte(0xfd, 0x87, 0x02, 0xfd, 0x21, 0, 0x0b);
+  const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+  module.section(1, new Bytes().u32(1).byte(0x60).u32(3).byte(F64, F64, F64).u32(1).byte(F64));
+  module.section(3, new Bytes().u32(1).u32(0));
+  module.section(7, new Bytes().u32(1).name("f").byte(0x00).u32(0));
+  module.section(10, new Bytes().u32(1).u32(body.length).append(body));
+  const bytes = module.take();
+  if (!WebAssembly.validate(bytes)) return false;
+  const { f } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+  const near = 1 + 2 ** -52;
+  // (1 + e)^2 - (1 + 2e) is e^2, which a product of its own would have rounded away.
+  return (f as (x: number, y: number, z: number) => number)(near, near, -(1 + 2 ** -51)) === 2 ** -104;
+}
+
 /** Whether the engine lets a function use two memories. */
 function hasTwoMemories(): boolean {
   const memory = [0x03, 1, 1];
@@ -1439,6 +1512,8 @@ export class Jit {
   readonly #chain: boolean;
   /** How units reach shared memory, once the process holds some. */
   readonly #reach: Reach;
+  /** Whether units multiply and add with the engine's own instruction. */
+  readonly #fused: boolean;
   readonly #table: WebAssembly.Table;
   /** Where the lookup table is in the guest's address space. */
   readonly #cache: number;
@@ -1477,7 +1552,12 @@ export class Jit {
   static create(
     host: ElfHost,
     maxPages: number,
-    options: { readonly samplePeriod?: number; readonly patience?: number; readonly twoMemories?: boolean } = {}
+    options: {
+      readonly samplePeriod?: number;
+      readonly patience?: number;
+      readonly twoMemories?: boolean;
+      readonly fused?: boolean;
+    } = {}
   ): Jit | undefined {
     const cache = host.space.map(SCRATCH_BYTES);
     if (cache === undefined) return undefined;
@@ -1489,7 +1569,8 @@ export class Jit {
       cache,
       options.samplePeriod ?? SAMPLE_PERIOD,
       options.patience ?? 1,
-      options.twoMemories ?? hasTwoMemories()
+      options.twoMemories ?? hasTwoMemories(),
+      options.fused ?? hasFused()
     );
   }
 
@@ -1500,8 +1581,10 @@ export class Jit {
     cache: number,
     period: number,
     patience: number,
-    twoMemories: boolean
+    twoMemories: boolean,
+    fused: boolean
   ) {
+    this.#fused = fused;
     this.#machine = machine;
     this.#space = space;
     this.#maxPages = maxPages;
@@ -1848,13 +1931,12 @@ export class Jit {
     const seed = blocks[0]?.start ?? 0;
     const { base, arena } = this.#machine;
     const starts = new Map(blocks.map((block, index) => [block.start, index]));
-    const unit = new Unit(starts, this.#machine, this.#space.shares ? this.#reach : "none");
+    const unit = new Unit(starts, this.#machine, this.#space.shares ? this.#reach : "none", this.#fused);
     const slot = this.#free.pop() ?? this.#units++;
     blocks.forEach((block, index) => {
       unit.index = index;
       unit.depth = 0;
-      const { accesses, count } = groupsOf(block.instructions);
-      unit.groups = Math.max(unit.groups, count);
+      const { accesses } = groupsOf(block.instructions);
       // The end of this block's wrapper: its code starts here.
       unit.op(0x0b);
       unit.get(L.count).const32(block.instructions.length).op(0x6a).set(L.count);
@@ -1905,6 +1987,7 @@ export class Jit {
           m: this.#machine.memory,
           t: this.#table,
           ...(unit.reach === "calls" ? this.#machine.far : {}),
+          ...(unit.fuses ? { fused: this.#machine.fused } : {}),
           ...(unit.reach === "memory" && arena !== undefined ? { a: arena } : {})
         }
       });
@@ -1924,9 +2007,17 @@ export class Jit {
   /** The module around a unit's code: the registers in, the dispatch, and the registers out. */
   #assemble(unit: Unit, count: number, slot: number): Uint8Array<ArrayBuffer> {
     const body = new Bytes();
-    // Locals: 31 registers and 6 temporaries of 64 bits, 5 of 32 bits, one double, and the groups'.
-    const groups = unit.reach === "none" ? 0 : unit.groups;
-    body.u32(4).u32(37).byte(I64).u32(5).byte(I32).u32(1).byte(F64).u32(groups).byte(I32);
+    // Locals: 31 registers and 6 temporaries of 64 bits, 5 of 32 bits, one double, and those the unit asked for.
+    const { more } = unit;
+    body
+      .u32(3 + more.length)
+      .u32(37)
+      .byte(I64)
+      .u32(5)
+      .byte(I32)
+      .u32(1)
+      .byte(F64);
+    for (const type of more) body.u32(1).byte(type);
     const registers = [...Array.from({ length: 31 }, (_, index) => index + 1)].filter(
       (reg) => (unit.touched & (1 << reg)) !== 0
     );
@@ -1938,6 +2029,17 @@ export class Jit {
         .u32(CPU.x + reg * 8)
         .byte(0x21)
         .u32(L.x + reg);
+    const floats = [...Array.from({ length: 32 }, (_, index) => index)].filter(
+      (reg) => (unit.floats & (1 << reg)) !== 0
+    );
+    for (const reg of floats)
+      body
+        .byte(0x20)
+        .u32(L.cpu)
+        .byte(0x2b, 0)
+        .u32(CPU.f + reg * 8)
+        .byte(0x21)
+        .u32(unit.float(reg));
     // block $exit, loop $dispatch, one block per entry, and the table of entries.
     body.byte(0x02, VOID, 0x03, VOID);
     for (let index = 0; index <= count; index += 1) body.byte(0x02, VOID);
@@ -1967,6 +2069,14 @@ export class Jit {
         .u32(L.x + reg)
         .byte(0x37, 0)
         .u32(CPU.x + reg * 8);
+    for (const reg of floats.filter((reg) => (unit.floatsWritten & (1 << reg)) !== 0))
+      body
+        .byte(0x20)
+        .u32(L.cpu)
+        .byte(0x20)
+        .u32(unit.float(reg))
+        .byte(0x39, 0)
+        .u32(CPU.f + reg * 8);
     body.byte(0x20).u32(L.cpu).byte(0x20).u32(L.pc).byte(0x37, 0).u32(CPU.pc);
     body.byte(0x20).u32(L.cpu).byte(0x20).u32(L.cpu).byte(0x29, 0).u32(CPU.executed);
     body.byte(0x20).u32(L.count).byte(0xad, 0x7c, 0x37, 0).u32(CPU.executed);
@@ -2011,13 +2121,13 @@ export class Jit {
     const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
     const calls = unit.reach === "calls";
     const types = new Bytes()
-      .u32(calls ? 4 : 1)
+      .u32((calls ? 4 : 1) + (unit.fuses ? 1 : 0))
       .byte(0x60)
       .u32(3)
       .byte(I32, I32, I32)
       .u32(1)
       .byte(I32);
-    const imports = new Bytes().u32(calls ? 5 : unit.reach === "memory" ? 3 : 2);
+    const imports = new Bytes().u32((calls ? 5 : unit.reach === "memory" ? 3 : 2) + (unit.fuses ? 1 : 0));
     if (calls) {
       // The emulator's `rv_far_can`, `rv_far_load` and `rv_far_store`, as functions 0 to 2 (`FAR`).
       types.byte(0x60).u32(3).byte(I64, I32, I32).u32(1).byte(I32);
@@ -2030,6 +2140,14 @@ export class Jit {
           .byte(0x00)
           .u32(index + 1)
       );
+    }
+    if (unit.fuses) {
+      types.byte(0x60).u32(3).byte(F64, F64, F64).u32(1).byte(F64);
+      imports
+        .name("e")
+        .name("fused")
+        .byte(0x00)
+        .u32(calls ? 4 : 1);
     }
     module.section(1, types);
     imports.name("e").name("m").byte(0x02, 0x03).u32(1).u32(this.#maxPages);
@@ -2044,7 +2162,7 @@ export class Jit {
         .u32(1)
         .name("f")
         .byte(0x00)
-        .u32(calls ? 3 : 0)
+        .u32((calls ? 3 : 0) + (unit.fuses ? 1 : 0))
     );
     module.section(10, new Bytes().u32(1).u32(body.length).append(body));
     return module.take();
