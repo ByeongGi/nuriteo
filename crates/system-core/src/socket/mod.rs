@@ -192,6 +192,9 @@ pub(crate) struct Options {
     pub(crate) linger2: i32,
     pub(crate) defer_accept: u32,
     pub(crate) window_clamp: u32,
+    /// The program chose the size of the send buffer (`SOCK_SNDBUF_LOCK`), which the sockets
+    /// a listener gives are to know as well.
+    pub(crate) sndbuf_locked: bool,
     pub(crate) maxseg: u32,
     pub(crate) syncnt: u32,
     /// `TCP_INQ`: a read says what is left.
@@ -288,6 +291,7 @@ impl Options {
             linger2: 60,
             defer_accept: 0,
             window_clamp: 0,
+            sndbuf_locked: false,
             maxseg: 0,
             syncnt: 6,
             tell_left: false,
@@ -364,8 +368,6 @@ pub(crate) struct Socket {
     /// `bind` named the address (`SOCK_BINDADDR_LOCK`), and the port.
     pub(crate) addr_locked: bool,
     pub(crate) port_asked: bool,
-    /// The program chose the size of the send buffer (`SOCK_SNDBUF_LOCK`).
-    pub(crate) sndbuf_locked: bool,
     /// What it sent as datagrams and nobody read, in the bytes that takes (`sk_wmem_alloc`).
     pub(crate) unread: Rc<std::cell::Cell<usize>>,
     /// When the last message that was read had come (`sk_stamp`).
@@ -422,7 +424,6 @@ impl Socket {
             addr_locked: false,
             stamp: None,
             port_asked: false,
-            sndbuf_locked: false,
             unread: Rc::default(),
             groups: Vec::new(),
             begun: None,

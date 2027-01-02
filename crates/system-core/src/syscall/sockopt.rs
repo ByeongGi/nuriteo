@@ -325,7 +325,7 @@ impl Cx<'_> {
                     _ => return Err(Errno::ENOPROTOOPT),
                 }
                 if matches!(name, so::SO_SNDBUF | so::SO_SNDBUFFORCE) {
-                    s.sndbuf_locked = true;
+                    s.opts.sndbuf_locked = true;
                     s.queues.wake_writers(self.woken);
                 }
                 Ok(0)

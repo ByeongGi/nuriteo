@@ -43,7 +43,7 @@ pub(crate) fn join(client: &SocketRef, server: &SocketRef) {
         super::addr::UnixAddr::Unnamed,
     )));
     for side in [&mut *c, &mut *s] {
-        if side.tcp() && !side.sndbuf_locked {
+        if side.tcp() && !side.opts.sndbuf_locked {
             side.opts.sndbuf = super::TCP_SNDBUF_CONNECTED;
         }
     }
