@@ -106,6 +106,7 @@
 #include <linux/userfaultfd.h>
 #include <stddef.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 
 static volatile sig_atomic_t fired, code, value, alarms, from_thread;
 
@@ -7732,6 +7733,110 @@ static int holes(void) {
   unlink(path);
   return 0;
 }
+
+static int lent_global = 1;
+
+/* A child of vfork has the memory of its parent, which waits for it: programs leave there what
+ * became of their exec. */
+__attribute__((noinline)) static void lend_memory(volatile int *heap, volatile char *page) {
+  pid_t pid = vfork();
+  if (pid == 0) {
+    lent_global = 2;
+    heap[70000] = 3;
+    page[9000] = 'm';
+    _exit(7);
+  }
+  int status = 0;
+  waitpid(pid, &status, 0);
+  printf("the child left %d, %d, %c and %d\n", lent_global, heap[70000], page[9000], WEXITSTATUS(status));
+}
+
+__attribute__((noinline)) static void lend_to_exec(void) {
+  static volatile int failed;
+  pid_t pid = vfork();
+  if (pid == 0) {
+    execl("/nonexistent", "nonexistent", (char *)NULL);
+    failed = errno;
+    _exit(1);
+  }
+  waitpid(pid, NULL, 0);
+  printf("an exec that failed: %s\n", failed == ENOENT ? "ENOENT" : "other");
+}
+
+/* What is between the ends of a connection and a pipe, none of which may be lost where one of
+ * them has no room. */
+static void between_ends(void) {
+  int ends[2], sides[2];
+  pipe2(ends, O_NONBLOCK);
+  socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sides);
+  static unsigned char out[4096], in[65536];
+  unsigned long sent = 0, came = 0, wrong = 0, asked = 0;
+  while (came < 1000000) {
+    for (;;) {
+      for (size_t at = 0; at < sizeof out; at++) out[at] = (unsigned char)((sent + at) % 251);
+      ssize_t some = write(ends[1], out, 1000000 - sent < sizeof out ? 1000000 - sent : sizeof out);
+      if (some <= 0) break;
+      sent += (unsigned long)some;
+    }
+    while (splice(ends[0], NULL, sides[0], NULL, 50000, SPLICE_F_NONBLOCK) > 0) {
+    }
+    asked += errno == EAGAIN;
+    ssize_t some = read(sides[1], in, 30001);
+    for (ssize_t at = 0; at < some; at++) wrong += in[at] != (came + (unsigned long)at) % 251;
+    if (some > 0) came += (unsigned long)some;
+  }
+  printf("through a pipe and a socket: %lu, %lu wrong, %s\n", came, wrong, asked > 0 ? "with waits" : "at once");
+  int narrow[2];
+  pipe2(narrow, O_NONBLOCK);
+  fcntl(narrow[1], F_SETPIPE_SZ, 4096);
+  write(narrow[1], out, 4096);
+  read(narrow[0], in, 4000);
+  write(sides[0], "more", 4);
+  ssize_t none = splice(sides[1], NULL, narrow[1], NULL, 4, SPLICE_F_NONBLOCK);
+  printf("to a page read in part: %s, ", none == -1 && errno == EAGAIN ? "EAGAIN" : "other");
+  printf("and %zd are left\n", recv(sides[1], in, 9, 0));
+}
+
+static void of_a_connection(void) {
+  int listener = socket(AF_INET, SOCK_STREAM, 0), one = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  socklen_t length = sizeof at;
+  bind(listener, (struct sockaddr *)&at, sizeof at);
+  listen(listener, 1);
+  getsockname(listener, (struct sockaddr *)&at, &length);
+  int size = 87;
+  int refused = setsockopt(one, IPPROTO_TCP, TCP_MAXSEG, &size, sizeof size);
+  printf("a segment of 87: %s, ", refused == -1 && errno == EINVAL ? "EINVAL" : "other");
+  size = 1000;
+  printf("of 1000: %d\n", setsockopt(one, IPPROTO_TCP, TCP_MAXSEG, &size, sizeof size));
+  connect(one, (struct sockaddr *)&at, sizeof at);
+  int other = accept(listener, NULL, NULL);
+  send(other, "0123456789", 10, 0);
+  char buf[16] = "";
+  ssize_t dropped = recv(one, NULL, 4, MSG_TRUNC);
+  printf("dropped %zd, ", dropped);
+  ssize_t some = recv(one, buf, sizeof buf, 0);
+  printf("then %zd \"%s\"\n", some, buf);
+  unsigned char info[104];
+  length = sizeof info;
+  int told = getsockopt(one, IPPROTO_TCP, TCP_INFO, info, &length);
+  printf("TCP_INFO %d, state %d, ", told, info[0]);
+  length = sizeof info;
+  getsockopt(listener, IPPROTO_TCP, TCP_INFO, info, &length);
+  printf("who listens %d\n", info[0]);
+}
+
+static int lent(void) {
+  int *heap = malloc(100000 * sizeof *heap);
+  char *page = mmap(NULL, 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  for (int at = 0; at < 100000; at++) heap[at] = at;
+  lend_memory(heap, page);
+  lend_to_exec();
+  between_ends();
+  of_a_connection();
+  return 0;
+}
+
 #endif
 
 int main(int argc, char **argv) {
@@ -7848,6 +7953,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();
   if (strcmp(mode, "farmem") == 0) return reach_far();
+  if (strcmp(mode, "lent") == 0) return lent();
   if (strcmp(mode, "reserve") == 0) return reserve_far();
   if (strcmp(mode, "clock") == 0) return wall_clock();
   if (strcmp(mode, "cputimes") == 0) return cpu_times();

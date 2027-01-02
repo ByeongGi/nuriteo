@@ -862,7 +862,10 @@ impl Sys<'_> {
             self.perf_ended(task);
             self.tasks.remove_task(task, now);
         }
+        self.vfork_over(pid);
+        self.vfork_left(pid);
         self.perf_unmapped(pid, 0, u64::MAX);
+        self.net.unmapped(pid, 0, u64::MAX);
         self.tasks.leave_cpu(pid, now);
         if let Some(group) = self.tasks.get(pid).map(|process| process.cgroup) {
             self.group_changed(group);

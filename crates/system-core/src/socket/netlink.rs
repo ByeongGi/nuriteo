@@ -20,6 +20,8 @@ pub(crate) const NLM_F_CREATE: u16 = 0x400;
 pub(crate) const NLM_F_APPEND: u16 = 0x800;
 /// `NLM_F_ROOT | NLM_F_MATCH`: either asks for all there is.
 pub(crate) const NLM_F_DUMP: u16 = 0x300;
+/// Of an answer: it has only what was asked for, and there may be more.
+pub(crate) const NLM_F_DUMP_FILTERED: u16 = 0x20;
 
 /// The bits of an attribute's type that say how its value is laid out.
 pub(crate) const NLA_TYPE: u16 = 0x3fff;

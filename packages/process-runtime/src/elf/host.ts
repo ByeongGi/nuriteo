@@ -23,7 +23,9 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { dirty, fork, type ChildAsked } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
+import { bringFrames, mapFrames } from "./packet.ts";
 import { Perf, mapRecords } from "./perf.ts";
+import { awaitVfork, type Borrowed } from "./vfork.ts";
 import { MAPPED, changedFiles, filesOf, forgetFiles, noteFile, pathOf, tellMapped } from "./files.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { GUARD, KIND, PROT, RIGHT } from "./rights.ts";
@@ -413,7 +415,10 @@ const IOCTL_SHAPES = [
   ["TUNSETOFFLOAD", "value", 0],
   ["SIOCSIFHWADDR", "in", 40],
   ["SIOCADDRT", "in", 120],
-  ["SIOCDELRT", "in", 120]
+  ["SIOCDELRT", "in", 120],
+  // Of a socket of IPv6; that of another names its interface as `NETDEVICE` does.
+  ["SIOCSIFADDR", "in", 24],
+  ["SIOCDIFADDR", "in", 24]
 ] as const;
 
 const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none"; readonly size: number }> = new Map(
@@ -448,6 +453,13 @@ const NETDEVICES: ReadonlySet<number> = new Set(Object.values(NETDEVICE));
  * a `struct sockaddr_in` has the IPv4 address after it.
  */
 const IFREQ = { size: 40, name: 16, address: 20 } as const;
+const SIOCETHTOOL = 0x8946;
+const SIOCDEVPRIVATE = 0x89f0;
+const ETHTOOL_GLINK = 0xa;
+/** In the first byte of the flags of an interface. */
+const IFF_RUNNING = 0x40;
+const SOL_PACKET = 263;
+const PACKET_HDRLEN = 11;
 /** `struct ifconf`: the bytes of room, and after padding the address of the room. */
 const IFCONF = { size: 16, length: 0, buffer: 8 } as const;
 /** `struct rtentry`, and where the address of the name of the interface is in it. */
@@ -580,6 +592,9 @@ export class ElfHost {
     this.#altstack = { ...stack };
   }
 
+  /** What the child of a `vfork` that shares its memory has for its parent (elf/vfork.ts). */
+  borrowed: Borrowed | undefined;
+
   /** What `clone` gives the child besides a copy: 0 from the call, and the stack, thread pointer and tid it asked for. */
   cloneChild({ flags, stack, tls, ctid }: Cloned, tid: number): void {
     const { machine } = this;
@@ -600,6 +615,7 @@ export class ElfHost {
    */
   exit(code: number): never {
     this.#leaveRobust();
+    this.borrowed?.give();
     syncAllShared(this);
     // Who joins this thread goes on before the kernel sees its end, and may ask for what takes
     // a process of one thread.
@@ -1674,6 +1690,13 @@ const SPLICE_FLAGS = 0xf;
 /** Whether `fd` is a pipe: only a pipe has a size to ask for. */
 const isPipe = (host: ElfHost, fd: number): boolean => errnoOf(() => host.invoke(NR.fcntl, [fd, F_GETPIPE_SZ, 0])) >= 0;
 
+/** Has the kernel write up to `count` bytes of what the pipe `source` holds to an end. */
+function emptied(host: ElfHost, source: number, to: End, count: number): number {
+  const done = host.invoke(NR.nuriteo_splice, [source, to.fd, to.at ?? -1, count, host.uint(5)]);
+  if (to.at !== undefined) to.at += done;
+  return done;
+}
+
 /**
  * `splice(in, off_in, out, off_out, len, flags)`: one end is a pipe, which has no offset.
  * The bytes are copied, not moved by page, which a program cannot tell.
@@ -1695,17 +1718,19 @@ function splice(host: ElfHost): number {
   const to: End = { fd: target, at: targetAt === 0 ? undefined : offsetAt(host, targetAt) };
   let count = host.count(4);
   const nonblock = (host.uint(5) & SPLICE_F_NONBLOCK) !== 0;
-  if (fromPipe && nonblock && !readable(host, source)) return -ERRNO.EAGAIN;
+  const answers = fromPipe && other.st_rdev === DEV_FUSE;
+  if (answers && nonblock && !readable(host, source)) return -ERRNO.EAGAIN;
   if (toPipe) {
     // What fits is moved and the rest is not waited for; only a full pipe is.
-    const room = host.invoke(NR.fcntl, [target, F_GETPIPE_SZ, 0]) - held(host, target);
-    if (room <= 0 && nonblock) return -ERRNO.EAGAIN;
-    count = Math.min(count, room > 0 ? room : PAGE);
+    count = Math.min(count, host.invoke(NR.nuriteo_pipe_room, [target, host.uint(5)]));
   }
   let done: number;
   try {
-    done =
-      fromPipe && other.st_rdev === DEV_FUSE ? answer(host, source, target, count) : move(host, from, to, count, false);
+    done = answers
+      ? answer(host, source, target, count)
+      : fromPipe
+        ? emptied(host, from.fd, to, count)
+        : move(host, from, to, count, false);
   } catch (error) {
     // A directory is no file to splice from, whatever `read` says of it.
     if (error instanceof SyscallError && error.errno === ERRNO.EISDIR) return -ERRNO.EINVAL;
@@ -1960,12 +1985,11 @@ function vmsplice(host: ElfHost): number {
     return pass(NR.readv, "i", { iov: "out", count: 2 }, "i")(host) ?? 0;
   }
   // What fits is written and the rest is not waited for; only a full pipe is.
-  const room = host.invoke(NR.fcntl, [fd, F_GETPIPE_SZ, 0]) - held(host, fd);
-  if (room <= 0 && nonblock) return -ERRNO.EAGAIN;
+  const room = host.invoke(NR.nuriteo_pipe_room, [fd, host.uint(3)]);
   const count = host.count(2);
   if (count > IOV_MAX) return -ERRNO.EINVAL;
   const vectors = host.fields(host.ptr(1), count * IOVEC_SIZE);
-  const data = new Uint8Array(room > 0 ? Math.min(room, ROOM) : PAGE);
+  const data = new Uint8Array(Math.min(room, ROOM));
   let filled = 0;
   for (let at = 0; at < count && filled < data.length; at += 1) {
     const [base, length] = [low(vectors, at * IOVEC_SIZE), low(vectors, at * IOVEC_SIZE + 8)];
@@ -2041,6 +2065,7 @@ function sized(
 }
 
 const SOL_SOCKET = 1;
+const SO_DOMAIN = 39;
 const SO_ACCEPTCONN = 30;
 
 /** `call` on a socket: what is wrong with the descriptor is told before what is wrong with the memory. */
@@ -2060,6 +2085,14 @@ function socketFirst(call: Call): Call {
       throw error;
     }
   };
+}
+
+/** The option `getsockopt` asks for. `PACKET_HDRLEN` is asked about a version, which is where the answer goes. */
+function optionName(host: ElfHost): number {
+  const [level, name] = [host.int(1), host.int(2)];
+  if (level !== SOL_PACKET || name !== PACKET_HDRLEN) return name;
+  const version = host.fields(host.ptr(3), 4).getUint32(0, true);
+  return name | (Math.min(version, 0x7fff) << 16);
 }
 
 /** `accept4`'s flags come after the address. */
@@ -2096,6 +2129,21 @@ function fcntl(host: ElfHost): number {
   if (cmd === F_SETFL) return host.invoke(NR.fcntl, [fd, cmd, openFlagsIn(host.int(2))]);
   const result = host.invoke(NR.fcntl, [fd, cmd, host.wide(2)]);
   return cmd === F_GETFL ? openFlagsOut(result) : result;
+}
+
+/** Whether `fd` is a socket of IPv6. */
+function ofV6(host: ElfHost, fd: number): boolean {
+  const args = [fd, SOL_SOCKET, SO_DOMAIN, output(4), inout(new Uint8Array([4, 0, 0, 0]))];
+  try {
+    return host.process.raw.invoke(
+      NR.getsockopt,
+      args,
+      ({ outputs: [bytes] }) => bytes?.[0] === SYSCALL_FLAGS.socket.AF_INET6
+    );
+  } catch (error) {
+    if (error instanceof SyscallError) return false;
+    throw error;
+  }
 }
 
 /** A `SIOCGIF` or `SIOCSIF` request: `nuriteo_netdevice` with the interface the `ifreq` names. */
@@ -2153,6 +2201,30 @@ function changeRoute(host: ElfHost, fd: number, request: number): number {
     entry.set(index ?? [], RTENTRY.device);
   }
   return host.invoke(NR.ioctl, [fd, request, input(entry)]);
+}
+
+/** The flags of the interface that the `ifreq` of a request names. */
+function interfaceFlags(host: ElfHost, fd: number): number {
+  const name = host.span(host.ptr(2), IFREQ.name).slice();
+  name[IFREQ.name - 1] = 0;
+  return host.process.raw.invoke(
+    NR.nuriteo_netdevice,
+    [fd, NETDEVICE.SIOCGIFFLAGS, input(name.subarray(0, name.indexOf(0) + 1)), 0, output(IFREQ.size), IFREQ.size],
+    ({ outputs: [answer] }) => answer?.[IFREQ.name] ?? 0
+  );
+}
+
+/**
+ * `SIOCETHTOOL`: whether there is a carrier, and nothing else of the hardware there is none of.
+ * The structure of the request is where the `ifreq` says, and begins with what is asked.
+ */
+function ethtool(host: ElfHost, fd: number): number {
+  const ifreq = host.fields(host.ptr(2), IFREQ.size);
+  const flags = interfaceFlags(host, fd);
+  const asked = Number(ifreq.getBigUint64(IFREQ.name, true));
+  if (host.fields(asked, 4).getUint32(0, true) !== ETHTOOL_GLINK) return -ERRNO.EOPNOTSUPP;
+  host.fields(asked, 8, RIGHT.write).setUint32(4, (flags & IFF_RUNNING) === 0 ? 0 : 1, true);
+  return 0;
 }
 
 /** `TUNSETIFF`: the kernel takes the name that is asked for, and then says the one it gave. */
@@ -2247,12 +2319,19 @@ function termio(host: ElfHost, fd: number, request: number): number {
 
 function ioctl(host: ElfHost): number {
   const [fd, request] = [host.int(0), host.uint(1)];
-  if (NETDEVICES.has(request)) return netdevice(host, fd, request);
+  const v6 = request === IOCTL.SIOCSIFADDR && ofV6(host, fd);
+  if (NETDEVICES.has(request) && !v6) return netdevice(host, fd, request);
   if (TERMIOS.has(request)) return termio(host, fd, request);
   if (request === LOOP_STATUS.set || request === LOOP_STATUS.get) return loopStatus(host, fd, request);
   if (request === PAGEMAP_SCAN) return scanPages(host, fd, host.ptr(2));
   if (USERFAULT_IOCTLS.has(request)) return userfaultRequest(host, fd, request, host.ptr(2));
   if (request === IOCTL.TUNSETIFF >>> 0) return attachTun(host, fd);
+  if (request === SIOCETHTOOL) return ethtool(host, fd);
+  if (request >= SIOCDEVPRIVATE && request < SIOCDEVPRIVATE + 16) {
+    // What the driver of an interface has for itself, if there is one: those here have nothing.
+    interfaceFlags(host, fd);
+    return -ERRNO.EOPNOTSUPP;
+  }
   if (request === IOCTL.SIOCADDRT || request === IOCTL.SIOCDELRT) return changeRoute(host, fd, request);
   const shape = IOCTLS.get(request);
   if (shape === undefined) {
@@ -2592,7 +2671,8 @@ function mapMemory(host: ElfHost): number {
     if (ring !== undefined) return ring;
   }
   if (access === O.O_RDWR && !fixed && sharing && offset === 0) {
-    const records = mapRecords(host, fd, length, prot & PROT.all);
+    const kept = prot & PROT.all;
+    const records = mapRecords(host, fd, length, kept) ?? mapFrames(host, fd, length, kept);
     if (records !== undefined) return records;
   }
   // A memfd sealed against writing is not mapped shared for writing either.
@@ -3328,15 +3408,20 @@ function ppoll(host: ElfHost): number | undefined {
     const limit = host.filled(NR.prlimit64, [0, RLIMIT_NOFILE, 0, output(16)]);
     if (BigInt(count) > new DataView(limit.buffer).getBigUint64(0, true)) return -ERRNO.EINVAL;
   }
-  host.perf.look();
   return pollAll(host);
 }
 
-/** A call that waits for descriptors, before which the kernel learns what was read of the memory for records. */
+/**
+ * A call that waits for descriptors: before it the kernel learns what was read of the memory for
+ * records, and before and after it frames are brought to theirs.
+ */
 function looked(call: Call): Call {
   return (host) => {
     host.perf.look();
-    return call(host);
+    bringFrames(host);
+    const result = call(host);
+    bringFrames(host);
+    return result;
   };
 }
 
@@ -3344,7 +3429,6 @@ function looked(call: Call): Call {
 function pselect(host: ElfHost): number {
   const count = host.int(0);
   if (count < 0 || count > FD_SETSIZE) return -ERRNO.EINVAL;
-  host.perf.look();
   const sets = [host.ptr(1), host.ptr(2), host.ptr(3)];
   const events = [POLLIN, POLLOUT, POLLPRI];
   const width = Math.ceil(count / 64) * 8;
@@ -3460,6 +3544,7 @@ const refused = (error: unknown): boolean => error instanceof SyscallError && er
 
 /** A guest `mmsghdr`: a `msghdr`, then the length of what was sent or received. */
 const MMSGHDR_SIZE = 64;
+const MSG_TRUNC = 0x20;
 const MSG_DONTWAIT = 0x40;
 const MSG_WAITFORONE = 0x10000;
 /** Linux's `UIO_MAXIOV`, the most messages one call takes. */
@@ -4322,11 +4407,10 @@ function uname(host: ElfHost): number {
   return result;
 }
 
-/** The real, effective and saved ids, which are all one here. */
 /**
  * `clone` as a thread or as a fork. A forked child gets a copy of the memory even when the
- * caller asked to share it for a `vfork`: a parent that looks for what the child wrote does not
- * find it, which the `posix_spawn` and `vfork` of musl and glibc do not need.
+ * caller asked to share it for a `vfork`, and its parent is then given what the child wrote
+ * (elf/vfork.ts).
  */
 function clone(host: ElfHost): number {
   const flags = host.uint(0);
@@ -4384,6 +4468,11 @@ function cloneWith(host: ElfHost, request: CloneRequest): number {
   const pid = fork(host, host.sys, { ...request, ctid: (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid });
   if (pid > 0 && (flags & CLONE_PARENT_SETTID) !== 0) host.tell(ptid, pid);
   if (pid > 0 && (flags & CLONE_PIDFD) !== 0) host.tell(pidfd, host.invoke(NR.pidfd_open, [pid, 0]));
+  if (pid > 0 && (flags & CLONE_VFORK) !== 0) {
+    // Whoever traces both hears of the child before it ends.
+    if (host.tracing.active) host.tracing.at(POINT.forked);
+    awaitVfork(host, pid);
+  }
   return pid;
 }
 
@@ -4664,11 +4753,10 @@ function strings(host: ElfHost, at: number): string[] {
 /** `execve`: on success the kernel replaces this runner, and the call never returns. */
 function execve(host: ElfHost): number {
   const path = host.cstring(host.ptr(0)).slice(0, -1);
+  const [argv, envp] = [argumentsOf(host, host.ptr(1)), strings(host, host.ptr(2))];
   syncAllShared(host);
-  return host.sys.nuriteo_exec(AT.AT_FDCWD, path, {
-    argv: argumentsOf(host, host.ptr(1)),
-    envp: strings(host, host.ptr(2))
-  });
+  host.borrowed?.give();
+  return host.sys.nuriteo_exec(AT.AT_FDCWD, path, { argv, envp });
 }
 
 const AT_EMPTY_PATH = 0x1000;
@@ -4698,6 +4786,7 @@ function execveat(host: ElfHost): number {
   }
   const [argv, envp] = [argumentsOf(host, host.ptr(2)), strings(host, host.ptr(3))];
   syncAllShared(host);
+  host.borrowed?.give();
   return host.sys.nuriteo_exec(from, path, { argv, envp });
 }
 
@@ -5475,8 +5564,8 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       pass(NR.writev, "i", { iov: "in", count: 2 }, "i")
     )
   ],
-  [NR.pselect6, pselect],
-  [NR.ppoll, ppoll],
+  [NR.pselect6, looked(pselect)],
+  [NR.ppoll, looked(ppoll)],
   [NR.readlinkat, pass(NR.readlinkat, "i", "path", buffer(3), "u")],
   [NR.newfstatat, pass(NR.newfstatat, "i", "path", { out: 128 }, "i")],
   [NR.fstat, pass(NR.fstat, "i", { out: 128 })],
@@ -5492,6 +5581,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     (host) => {
       if (host.space.report) host.sys.write(2, new TextEncoder().encode(`translator: ${host.space.merges} merges\n`));
       syncAllShared(host);
+      host.borrowed?.give();
       return host.process.exitGroup(host.int(0));
     }
   ],
@@ -5742,7 +5832,12 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     sized(NR.recvfrom, 4, (host, room) => {
       const [addr, asked] = [host.ptr(1), Math.min(host.count(2), room)];
       const length = host.reach(addr, asked, RIGHT.write);
-      if (length === 0 && asked > 0) return fail(ERRNO.EFAULT);
+      if (length === 0 && asked > 0) {
+        // Of a stream that is to drop what came, no more is asked than how much.
+        const drops = (host.uint(3) & MSG_TRUNC) !== 0 && isStream(host, host.int(0));
+        if (!drops) return fail(ERRNO.EFAULT);
+        return { args: [host.int(0), output(asked), asked, host.uint(3)], outs: [] };
+      }
       return {
         args: [host.int(0), output(length), length, host.uint(3)],
         outs: [{ addr, length, written: "ret", unit: 1 }]
@@ -5750,7 +5845,10 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     })
   ],
   [NR.setsockopt, setsockopt],
-  [NR.getsockopt, sized(NR.getsockopt, 3, (host) => ({ args: [host.int(0), host.int(1), host.int(2)], outs: [] }))],
+  [
+    NR.getsockopt,
+    sized(NR.getsockopt, 3, (host) => ({ args: [host.int(0), host.int(1), optionName(host)], outs: [] }))
+  ],
   [NR.shutdown, pass(NR.shutdown, "i", "i")],
   [NR.sendmsg, socketFirst(sendmsg)],
   [NR.recvmsg, socketFirst(recvmsg)],

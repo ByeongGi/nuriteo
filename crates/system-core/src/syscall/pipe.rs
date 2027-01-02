@@ -4,12 +4,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Errno, Fd, OpenFlags, PipeFlags, epoll, open};
+use crate::abi::{Errno, Fd, NuriteoSpliceArgs, OpenFlags, PipeFlags, epoll, open};
 use crate::file::pipe::{DEFAULT_SLOTS, FEW_SLOTS, PAGE, Pipe};
 use crate::file::{FileKind, OpenFile};
 use crate::task::caps::cap;
 use crate::task::settings::Setting;
 use crate::wait::{Resume, WaitKey};
+
+const SPLICE_F_NONBLOCK: u32 = 2;
 
 impl Cx<'_> {
     /// The buffers of every pipe of the caller's user; 0 for root, whom no limit holds.
@@ -257,7 +259,6 @@ impl Cx<'_> {
     /// `tee`: copies up to `len` bytes of what the pipe `source` holds into the pipe `target`.
     /// The bytes stay in `source`. Linux shares the pages; a program sees the same.
     pub(super) fn tee(&mut self, source: Fd, target: Fd, len: i64, flags: u32) -> CallResult {
-        const SPLICE_F_NONBLOCK: u32 = 2;
         const SPLICE_F_ALL: u32 = 0xf;
         if flags & !SPLICE_F_ALL != 0 {
             return Err(Errno::EINVAL.into());
@@ -322,6 +323,80 @@ impl Cx<'_> {
         inode.mtime = now;
         inode.ctime = now;
         Ok(count(copied))
+    }
+
+    /// `nuriteo_pipe_room`: what the pipe takes at once, for who reads something to put there.
+    pub(super) fn pipe_room(&mut self, fd: Fd, flags: u32) -> CallResult {
+        let file = self.file(fd)?;
+        let (FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe)) = &file.kind else {
+            return Err(Errno::EBADF.into());
+        };
+        let pipe = pipe.borrow();
+        if pipe.readers == 0 {
+            return Ok(count(pipe.capacity()));
+        }
+        if !pipe.is_full() {
+            return Ok(count(pipe.room()));
+        }
+        if flags & SPLICE_F_NONBLOCK != 0 || file.flags.get().has(open::O_NONBLOCK) {
+            return Err(Errno::EAGAIN.into());
+        }
+        let key = WaitKey::Writable(pipe.queues.id);
+        drop(pipe);
+        self.pin(fd, &file);
+        Err(Stop::Block(vec![key]))
+    }
+
+    /// `nuriteo_splice`: what the pipe `source` holds goes to `target`. It leaves the pipe when
+    /// `target` has taken it, so none is lost where that takes less.
+    pub(super) fn splice(&mut self, a: &NuriteoSpliceArgs) -> CallResult {
+        let file = self.file(a.source)?;
+        let (FileKind::PipeRead(pipe, _) | FileKind::PipeBoth(pipe)) = &file.kind else {
+            return Err(Errno::EINVAL.into());
+        };
+        // What comes out of a pipe does not go back into it.
+        if let FileKind::PipeWrite(to) | FileKind::PipeBoth(to) = &self.file(a.target)?.kind
+            && Rc::ptr_eq(pipe, to)
+        {
+            return Err(Errno::EINVAL.into());
+        }
+        let asked = a.flags & SPLICE_F_NONBLOCK != 0;
+        let data = {
+            let pipe = pipe.borrow();
+            if pipe.is_empty() && pipe.writers == 0 {
+                return Ok(0);
+            }
+            if pipe.is_empty() {
+                if asked || file.flags.get().has(open::O_NONBLOCK) {
+                    return Err(Errno::EAGAIN.into());
+                }
+                let key = WaitKey::Readable(pipe.queues.id);
+                drop(pipe);
+                self.pin(a.source, &file);
+                return Err(Stop::Block(vec![key]));
+            }
+            pipe.peek(usize::try_from(a.length).unwrap_or(0))
+        };
+        let wrote = if a.offset >= 0 {
+            self.writev(a.target, &[&data], Some(a.offset))
+                .map_err(Stop::from)
+        } else {
+            self.write_blocking(a.target, &[&data])
+        };
+        let done = match wrote {
+            Ok(done) => usize::try_from(done).unwrap_or(0),
+            // Part of it is there: that is what is told, and the rest stays in the pipe.
+            Err(Stop::Block(keys)) => match self.written() {
+                0 if asked => return Err(Errno::EAGAIN.into()),
+                0 => return Err(Stop::Block(keys)),
+                done => done,
+            },
+            Err(stop) => return Err(stop),
+        };
+        let mut pipe = pipe.borrow_mut();
+        pipe.read(done);
+        pipe.queues.wake_writers(self.woken);
+        Ok(count(done))
     }
 
     /// `FIONREAD` on a pipe: unread bytes.

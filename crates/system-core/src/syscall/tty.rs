@@ -567,6 +567,8 @@ impl Cx<'_> {
             | IoctlRequest::Siocsifhwaddr(_)
             | IoctlRequest::Siocaddrt(_)
             | IoctlRequest::Siocdelrt(_)
+            | IoctlRequest::Siocsifaddr(_)
+            | IoctlRequest::Siocdifaddr(_)
             | IoctlRequest::Blkroget(_)
             | IoctlRequest::NsGetUserns
             | IoctlRequest::NsGetParent

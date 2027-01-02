@@ -20,6 +20,7 @@ use crate::inet::fib::{self, Fib, Flow, Hop, Prefix, TABLE_LOCAL, TABLE_MAIN};
 use crate::inet::nft::Ruleset;
 use crate::inet::packet::Mac;
 use crate::inet::tun::TunRef;
+use crate::inet::upper::{Upper, UpperKind};
 use crate::inet::{Neighbour, Reassembly, track};
 use crate::task::userns::UserNsRef;
 use crate::vfs::NsKind;
@@ -77,6 +78,8 @@ pub(crate) enum Link {
     Bridge(Rc<Bridge>),
     /// A program that reads what is sent there.
     Tun(Rc<Tap>),
+    /// Another interface, on top of which it is.
+    Upper(Rc<Upper>),
 }
 
 pub(crate) const IFF_TUN: u16 = 0x0001;
@@ -385,10 +388,11 @@ impl Interface {
         matches!(self.link, Link::Loopback)
     }
 
-    /// The other end of a pair, where there is one.
+    /// The other end of a pair, where there is one, or the interface below.
     pub(crate) fn peer(&self) -> Option<(Rc<NetNs>, u32)> {
         match &self.link {
             Link::Veth(pair, which) => pair.end(1 - which),
+            Link::Upper(upper) => upper.lower(),
             _ => None,
         }
     }
@@ -396,10 +400,16 @@ impl Interface {
     /// Whether what goes over it are Ethernet frames, to addresses that are asked for.
     pub(crate) fn ethernet(&self) -> bool {
         match &self.link {
-            Link::Veth(..) | Link::Bridge(_) => true,
+            Link::Veth(..) | Link::Bridge(_) | Link::Upper(_) => true,
             Link::Tun(tap) => tap.ethernet,
             Link::Loopback | Link::Relay | Link::Dummy => false,
         }
+    }
+
+    /// Whether what goes over it has a header of Ethernet for who looks: all but the packets
+    /// of a tunnel.
+    pub(crate) fn framed(&self) -> bool {
+        self.hardware() != ARPHRD_NONE
     }
 
     /// Whether what it leads to is there: for an end of a pair, that the other end is up. Of a
@@ -410,6 +420,11 @@ impl Interface {
             Link::Veth(..) => self
                 .peer()
                 .is_some_and(|(ns, index)| ns.with(index, |other| other.up) == Some(true)),
+            // That one is not below this one, so this comes to an end.
+            Link::Upper(_) => self.peer().is_some_and(|(ns, index)| {
+                let lower = ns.device(index);
+                lower.is_some_and(|lower| lower.up && ns.carrier(&lower))
+            }),
             _ => true,
         }
     }
@@ -419,7 +434,7 @@ impl Interface {
             Link::Loopback => IFF_LOOPBACK,
             Link::Dummy => IFF_BROADCAST | IFF_NOARP,
             Link::Tun(ref tap) if !tap.ethernet => IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST,
-            Link::Relay | Link::Veth(..) | Link::Bridge(_) | Link::Tun(_) => {
+            Link::Relay | Link::Veth(..) | Link::Bridge(_) | Link::Tun(_) | Link::Upper(_) => {
                 IFF_BROADCAST | IFF_MULTICAST
             }
         };
@@ -434,7 +449,7 @@ impl Interface {
     pub(super) fn state(&self) -> u8 {
         match (self.up, self.carrier()) {
             (false, _) => OPER_DOWN,
-            (true, false) if !matches!(self.link, Link::Veth(..)) => OPER_DOWN,
+            (true, false) if !matches!(self.link, Link::Veth(..) | Link::Upper(_)) => OPER_DOWN,
             (true, false) => OPER_LOWER_DOWN,
             // Linux does not say of these that they are up.
             (true, true) if matches!(self.link, Link::Loopback | Link::Dummy | Link::Tun(_)) => {
@@ -468,7 +483,7 @@ impl Interface {
     fn own_link_local(&self) -> Option<Address> {
         let has = matches!(
             self.link,
-            Link::Veth(..) | Link::Bridge(_) | Link::Dummy | Link::Tun(_)
+            Link::Veth(..) | Link::Bridge(_) | Link::Dummy | Link::Tun(_) | Link::Upper(_)
         );
         if !has || self.hardware() != ARPHRD_ETHER || self.conf.disable_v6 {
             return None;
@@ -596,6 +611,8 @@ pub(crate) struct NetNs {
     /// The first and the last group that may have a socket of ICMP messages: none at first.
     pub(crate) ping_groups: Cell<(u32, u32)>,
     devices: RefCell<Vec<Interface>>,
+    /// What is on top of them, in whichever namespace.
+    uppers: RefCell<Vec<Weak<Upper>>>,
     last_index: Cell<u32>,
     pub(crate) fib: RefCell<Fib>,
     /// By interface and address.
@@ -669,6 +686,7 @@ impl NetNs {
             owner,
             ping_groups: Cell::new((1, 0)),
             devices: RefCell::new(vec![Interface::new("lo", 1, Link::Loopback)]),
+            uppers: RefCell::default(),
             last_index: Cell::new(1),
             fib: RefCell::default(),
             neighbours: RefCell::default(),
@@ -707,8 +725,9 @@ impl NetNs {
     /// The ports of a bridge.
     pub(crate) fn ports(&self, bridge: u32) -> Vec<Interface> {
         // An end of a pair whose other end is gone is none.
-        let there =
-            |port: &Interface| !matches!(port.link, Link::Veth(..)) || port.peer().is_some();
+        let there = |port: &Interface| {
+            !matches!(port.link, Link::Veth(..) | Link::Upper(_)) || port.peer().is_some()
+        };
         let devices = self.devices.borrow();
         let ports = devices.iter().filter(|port| port.master == Some(bridge));
         ports.filter(|port| there(port)).cloned().collect()
@@ -726,8 +745,9 @@ impl NetNs {
 
     /// The interfaces there are now. An end of a pair goes with the namespace of the other.
     pub(crate) fn interfaces(&self) -> Vec<Interface> {
-        let gone =
-            |device: &Interface| matches!(device.link, Link::Veth(..)) && device.peer().is_none();
+        let gone = |device: &Interface| {
+            matches!(device.link, Link::Veth(..) | Link::Upper(_)) && device.peer().is_none()
+        };
         let all = self.devices.borrow().clone();
         if all.iter().any(gone) {
             self.devices.borrow_mut().retain(|device| !gone(device));
@@ -1065,6 +1085,10 @@ impl NetNs {
             if port.hardware() != ARPHRD_ETHER || matches!(port.link, Link::Relay | Link::Dummy) {
                 return Err(Errno::EINVAL);
             }
+            let macvlan = |upper: &Upper| matches!(upper.kind, UpperKind::Macvlan(_));
+            if self.uppers(index).iter().any(|(upper, ..)| macvlan(upper)) {
+                return Err(Errno::EBUSY);
+            }
         }
         let master = master.filter(|master| *master != 0);
         let was = self.change(index, |device| {
@@ -1247,10 +1271,64 @@ impl NetNs {
         Ok(())
     }
 
+    /// Whether any interface here has others on top of it.
+    pub(crate) fn has_uppers(&self) -> bool {
+        !self.uppers.borrow().is_empty()
+    }
+
+    /// The interfaces on top of the one numbered `index`, each with the namespace it is in.
+    pub(crate) fn uppers(&self, index: u32) -> Vec<(Rc<Upper>, Rc<Self>, Interface)> {
+        let all: Vec<_> = {
+            let uppers = self.uppers.borrow();
+            let all = uppers.iter().filter_map(Weak::upgrade);
+            all.filter(|upper| upper.is_on(index)).collect()
+        };
+        let place = |upper: Rc<Upper>| {
+            let (ns, own) = upper.place()?;
+            let device = ns.device(own)?;
+            Some((upper, ns, device))
+        };
+        all.into_iter().filter_map(place).collect()
+    }
+
+    /// Adds the interface `upper` to `home`, on top of one of this namespace.
+    pub(super) fn add_upper(
+        &self,
+        home: &Rc<Self>,
+        name: Option<&str>,
+        upper: &Rc<Upper>,
+        lower: &Interface,
+    ) -> Result<u32, Errno> {
+        let vlan = matches!(upper.kind, UpperKind::Vlan(_));
+        let prefix = if vlan { "vlan" } else { "macvlan" };
+        let index = home.add(name, prefix, Link::Upper(Rc::clone(upper)))?;
+        upper.put(home, index);
+        home.change(index, |device| {
+            device.mtu = lower.mtu;
+            // A VLAN is the same machine on the link.
+            if vlan {
+                device.mac = lower.mac;
+            }
+        })?;
+        let mut uppers = self.uppers.borrow_mut();
+        uppers.retain(|known| known.strong_count() > 0);
+        uppers.push(Rc::downgrade(upper));
+        Ok(index)
+    }
+
+    /// Takes away what is on top of an interface that goes.
+    fn drop_uppers(&self, index: u32) {
+        for (_, ns, upper) in self.uppers(index) {
+            ns.drop_device(upper.index);
+        }
+    }
+
     fn drop_device(&self, index: u32) {
+        self.drop_uppers(index);
         let _ = self.set_master(index, None);
         let mut devices = self.devices.borrow_mut();
         devices.retain(|device| device.index != index);
+        (self.uppers.borrow_mut()).retain(|known| known.strong_count() > 0);
         for port in devices.iter_mut().filter(|port| port.master == Some(index)) {
             port.master = None;
         }
@@ -1280,6 +1358,7 @@ impl NetNs {
             return Err(Errno::ENOMEM);
         }
         self.set_master(index, None)?;
+        self.drop_uppers(index);
         let mut devices = self.devices.borrow_mut();
         let at = devices.iter().position(|device| device.index == index);
         let mut device = devices.remove(at.expect("it was found"));
@@ -1295,6 +1374,9 @@ impl NetNs {
         to.last_index.set(to.last_index.get().max(device.index));
         if let Link::Veth(pair, which) = &device.link {
             pair.put(*which, to, device.index);
+        }
+        if let Link::Upper(upper) = &device.link {
+            upper.put(to, device.index);
         }
         if let Link::Tun(tap) = &device.link
             && let Some(file) = tap.file()

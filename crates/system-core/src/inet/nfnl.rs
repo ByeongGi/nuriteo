@@ -3,8 +3,8 @@
 //! none: each is done to a copy of the tables, which takes their place at the end.
 //!
 //! Of the families there are `ip`, `ip6` and `inet`; the others may have tables, but no chain
-//! at a hook. Sets whose elements expire, named objects, flow tables and the modules of
-//! iptables are refused as by a kernel without them.
+//! at a hook. Sets whose elements expire, named objects and flow tables are refused as by a
+//! kernel without them. The rules of `iptables-nft` have its modules in them ([`super::xt`]).
 //!
 //! What a program can have the kernel keep here and go through is bounded: the things of each
 //! kind, the room of all, and the steps of a packet through chains that call chains.
@@ -17,6 +17,7 @@ use super::nft::{
     Kind, Part, Place, Rule, Ruleset, SET_ANONYMOUS, SET_INTERVAL, SET_MAP, Set, Table, number,
     text,
 };
+use super::xt;
 use crate::abi::Errno;
 use crate::socket::netif::NetNs;
 use crate::socket::netlink::{
@@ -34,6 +35,8 @@ const BATCH_END: u16 = 0x11;
 const BATCH_GENID: u16 = 1;
 /// `NFNL_SUBSYS_NFTABLES`, the upper half of the type of a message.
 const NFTABLES: u16 = 10 << 8;
+/// `NFNL_SUBSYS_NFT_COMPAT`, which has one request: `NFNL_MSG_COMPAT_GET`.
+const COMPAT: u16 = 11 << 8;
 /// Bytes of `struct nfgenmsg`.
 const NFGENMSG: usize = 4;
 /// `NFT_DATA_VERDICT`: the type of the data of a map to verdicts.
@@ -692,7 +695,7 @@ impl Batch {
         // What it takes to tell of them all, which goes into one attribute.
         let mut size = 0;
         for (_, one) in raw {
-            let one = nft::expression(one, &chains, &sets)?;
+            let one = nft::expression(one, family, &chains, &sets)?;
             size += one.raw.len() + one.name.len() + 64;
             let table = &self.rules.tables[at];
             if let Some(name) = one.set() {
@@ -712,10 +715,7 @@ impl Batch {
         if size > VALUE_MAX {
             return Err(Errno::EMSGSIZE);
         }
-        // What came as a module of iptables has more in it than is read here.
-        if value_of(found, 5).is_some() {
-            return Err(Errno::EOPNOTSUPP);
-        }
+        // The protocol a rule with modules of iptables is for is in an expression of it too.
         let handle = value_of(found, 3).map(wide_of).transpose()?;
         let near = value_of(found, 6).map(wide_of).transpose()?;
         let table = &mut self.rules.tables[at];
@@ -1296,6 +1296,7 @@ pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Answ
                         }),
                         _ => Ok(()),
                     },
+                    COMPAT => compat(family, &found, asked).map(|told| answers.push(told)),
                     _ if kind & 0xff00 != NFTABLES => Err(Errno::EINVAL),
                     _ if is_read(kind) => {
                         let multi = if dump { NLM_F_MULTI } else { 0 };
@@ -1344,6 +1345,19 @@ pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Answ
         }
     }
     answers
+}
+
+/// Which revision there is of a module of iptables.
+fn compat(family: u8, found: &Found<'_>, asked: Asked) -> Result<Vec<u8>, Errno> {
+    let name = text(value_of(found, 1).ok_or(Errno::EINVAL)?)?;
+    let revision = number(value_of(found, 2).ok_or(Errno::EINVAL)?)?;
+    let target = number(value_of(found, 3).ok_or(Errno::EINVAL)?)?;
+    let newest = xt::newest(family, &name, revision, target != 0)?;
+    let mut body = vec![family, 0, 0, 0];
+    string(&mut body, 1, &name);
+    word(&mut body, 2, newest);
+    word(&mut body, 3, target);
+    Ok(message(COMPAT, 0, asked, &body))
 }
 
 fn is_read(kind: u16) -> bool {

@@ -16,6 +16,7 @@ use crate::socket::addr::{
     SockAddr, UnixAddr, UnixTarget, canonical, family_of, parse_unix, parse_v4, parse_v6,
 };
 use crate::socket::conn::{self, proto, v6};
+use crate::socket::link::{self, LinkAddr};
 use crate::socket::net::{BindRequest, ConnId, Proto};
 use crate::socket::netif::{self, NetNs, RELAY_V4, RELAY_V6, Route, Wish};
 use crate::socket::{
@@ -132,6 +133,7 @@ impl Cx<'_> {
             so::AF_INET => Domain::Inet,
             so::AF_INET6 => Domain::Inet6,
             so::AF_NETLINK => Domain::Netlink,
+            link::AF_PACKET => Domain::Packet,
             _ => return Err(Errno::EAFNOSUPPORT),
         };
         if base > 10 {
@@ -150,6 +152,12 @@ impl Cx<'_> {
                 so::SOCK_RAW | so::SOCK_DGRAM => Err(Errno::EPROTONOSUPPORT),
                 _ => Err(Errno::ESOCKTNOSUPPORT),
             };
+        }
+        if domain == Domain::Packet {
+            // The protocol is in the order of the network, and of 16 bits.
+            let [a, b, ..] = protocol.to_le_bytes();
+            let protocol = u16::from_be_bytes([a, b]).into();
+            return Ok((domain, link::kind(base)?, protocol, flags));
         }
         if domain == Domain::Unix {
             if protocol != 0 && protocol != so::AF_UNIX {
@@ -200,7 +208,7 @@ impl Cx<'_> {
             }
         }
         let (domain, kind, protocol, flags) = Self::socket_args(domain, ty, protocol)?;
-        if kind == Kind::Raw {
+        if kind == Kind::Raw || domain == Domain::Packet {
             let ns = Rc::clone(&self.me().ns.net);
             if !self.cred().can_in(&ns.owner, cap::NET_RAW) {
                 return Err(Errno::EPERM);
@@ -223,6 +231,9 @@ impl Cx<'_> {
             // Its port is the process, as Linux names the first such socket of one.
             let port = self.net.add_netlink(&sock, self.pid.as_u32());
             sock.borrow_mut().local = Some(SockAddr::Netlink { port, groups: 0 });
+        } else if domain == Domain::Packet {
+            sock.borrow_mut().tap = Some(Box::new(link::Tap::of(protocol)));
+            self.net.add_tap(&sock);
         } else if domain != Domain::Unix && portless(&sock.borrow()) {
             // A raw one with the last protocol is for sending whole packets.
             sock.borrow_mut().opts.whole = kind == Kind::Raw && protocol == IPPROTO_RAW;
@@ -268,6 +279,7 @@ impl Cx<'_> {
         let domain = sock.borrow().domain;
         match domain {
             Domain::Unix => self.bind_unix(&sock, addr),
+            Domain::Packet => self.bind_link(&sock, addr),
             Domain::Netlink => {
                 // A port of its own choosing, or the one it has.
                 let SockAddr::Netlink { port, groups } = netlink_addr(addr)? else {
@@ -493,7 +505,7 @@ impl Cx<'_> {
             } else {
                 let any = match domain {
                     Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-                    Domain::Inet | Domain::Unix | Domain::Netlink => {
+                    Domain::Inet | Domain::Unix | Domain::Netlink | Domain::Packet => {
                         IpAddr::V4(Ipv4Addr::UNSPECIFIED)
                     }
                 };
@@ -544,6 +556,9 @@ impl Cx<'_> {
             let s = sock.borrow();
             (s.domain, s.kind)
         };
+        if domain == Domain::Packet {
+            return Err(Stop::Fail(Errno::EOPNOTSUPP));
+        }
         if domain == Domain::Netlink {
             sock.borrow_mut().remote = Some(netlink_addr(addr)?);
             return Ok(0);
@@ -564,7 +579,7 @@ impl Cx<'_> {
         // The connection goes on being made when the time is up, and the errno says whether
         // this call began it or one before. A Unix socket that found no room began none.
         let late = match domain {
-            Domain::Unix | Domain::Netlink => Errno::EAGAIN,
+            Domain::Unix | Domain::Netlink | Domain::Packet => Errno::EAGAIN,
             Domain::Inet | Domain::Inet6 if self.state.resume == Resume::Connecting => {
                 Errno::EINPROGRESS
             }
@@ -1121,7 +1136,7 @@ impl Cx<'_> {
             _ => return Err(Errno::EINVAL),
         };
         let domain = sock.borrow().domain;
-        if domain == Domain::Netlink {
+        if matches!(domain, Domain::Netlink | Domain::Packet) {
             return Err(Errno::EOPNOTSUPP);
         }
         if domain == Domain::Unix {
@@ -1331,6 +1346,7 @@ fn unbound(domain: Domain) -> SockAddr {
     match domain {
         Domain::Unix => SockAddr::Unix(UnixAddr::Unnamed),
         Domain::Netlink => SockAddr::Netlink { port: 0, groups: 0 },
+        Domain::Packet => SockAddr::Link(LinkAddr::default()),
         Domain::Inet => SockAddr::Inet(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
         Domain::Inet6 => SockAddr::Inet(SocketAddr::V6(SocketAddrV6::new(
             Ipv6Addr::UNSPECIFIED,
@@ -1364,7 +1380,9 @@ fn bind_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, E
             }
             SocketAddr::V6(addr)
         }
-        Domain::Unix | Domain::Netlink => unreachable!("these sockets bind by name"),
+        Domain::Unix | Domain::Netlink | Domain::Packet => {
+            unreachable!("these sockets bind by name")
+        }
     };
     Ok(addr)
 }
@@ -1394,7 +1412,9 @@ fn connect_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr
             }
             Ok(SocketAddr::V6(addr))
         }
-        Domain::Unix | Domain::Netlink => unreachable!("these sockets connect by name"),
+        Domain::Unix | Domain::Netlink | Domain::Packet => {
+            unreachable!("these sockets connect by name")
+        }
     }
 }
 

@@ -337,6 +337,11 @@ impl Trace {
         self.desks.get(&task)
     }
 
+    /// Whether something is asked for the memory of `task`.
+    pub(crate) fn has_mail(&self, task: TaskId) -> bool {
+        self.desk(task).is_some_and(|desk| !desk.mail.is_empty())
+    }
+
     pub(crate) fn is_traced(&self, task: TaskId) -> bool {
         !self.is_idle() && self.tracee(task).is_some()
     }
@@ -568,6 +573,8 @@ impl Sys<'_> {
                 }
             }
             4 => desk.cloning = u32::try_from(value & 0xffff_ffff).ok(),
+            // It made a child it waits for: what there is to say of that is said before.
+            9 => {}
             _ => desk.steps.push_back(Step::Signals),
         }
     }
@@ -975,11 +982,6 @@ impl Sys<'_> {
         if options & asked != 0 {
             desk.steps.push_back(Step::Event { event, message });
         }
-        // The child does not share the memory of its parent, so the parent need not wait.
-        if event == event::VFORK && options & option::VFORK_DONE != 0 {
-            let event = event::VFORK_DONE;
-            desk.steps.push_back(Step::Event { event, message });
-        }
         if options & asked == 0 {
             return;
         }
@@ -994,6 +996,40 @@ impl Sys<'_> {
             let sent = info(Signal::STOP, sig::SI_USER.cast_signed(), 0, 0);
             let entry = self.tasks.task_mut(made).expect("just made");
             entry.pending.push(Signal::STOP, sent);
+        }
+    }
+
+    /// The parent `task` no longer waits for `child`, which it made with `CLONE_VFORK`.
+    pub(crate) fn vfork_done(&mut self, task: TaskId, child: Pid) {
+        let Some(desk) = self.tasks.trace.desk_mut(task) else {
+            return;
+        };
+        let asked = |tracee: &Tracee| tracee.options & option::VFORK_DONE != 0;
+        if desk.tracee.as_ref().is_some_and(asked) {
+            let message = (u64::from(child.as_u32()), true);
+            let event = event::VFORK_DONE;
+            desk.steps.push_back(Step::Event { event, message });
+        }
+    }
+
+    /// The child `pid` of a `vfork` has run another program, or ended: its parent goes on.
+    pub(crate) fn vfork_over(&mut self, pid: Pid) {
+        let lent = self.tasks.get_mut(pid).and_then(|it| it.lent.take());
+        if lent.is_some() {
+            self.waits.fire(WaitKey::Lent(pid));
+        }
+    }
+
+    /// `pid` ended, which its children need not wait for.
+    pub(crate) fn vfork_left(&mut self, pid: Pid) {
+        let of = |process: &crate::task::Process| {
+            let lent = process.lent.as_ref();
+            lent.is_some_and(|lent| lent.by == pid)
+                .then_some(process.pid)
+        };
+        let children: Vec<Pid> = self.tasks.processes().filter_map(of).collect();
+        for child in children {
+            self.vfork_over(child);
         }
     }
 

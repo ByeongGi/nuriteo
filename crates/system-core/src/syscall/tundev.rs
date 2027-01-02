@@ -10,6 +10,7 @@ use crate::abi::{Errno, Fd, open};
 use crate::file::OpenFile;
 use crate::inet::packet;
 use crate::inet::tun::{Put, Tun, TunRef};
+use crate::socket::Domain;
 use crate::socket::netif::{self, IFF_NO_PI, IFF_TAP, IFF_TUN, Link, Tap};
 use crate::socket::rtnl;
 use crate::task::caps::cap;
@@ -221,8 +222,9 @@ impl Cx<'_> {
         }
     }
 
-    /// `SIOCSIFHWADDR`, and `SIOCADDRT` and `SIOCDELRT`, of any socket. In the `struct rtentry`
-    /// of the last two the index of the interface is where a program has the address of its
+    /// `SIOCSIFHWADDR`, and `SIOCADDRT` and `SIOCDELRT`, of any socket, and `SIOCSIFADDR` and
+    /// `SIOCDIFADDR` of one of IPv6, which name an address in a structure of their own. In the `struct rtentry`
+    /// of the routes the index of the interface is where a program has the address of its
     /// name.
     pub(super) fn netdevice_by(&mut self, fd: Fd, what: Netdevice<'_>) -> Result<(), Errno> {
         let (_, sock) = self.socket_of(fd).map_err(|errno| match errno {
@@ -241,6 +243,10 @@ impl Cx<'_> {
                 let mac = ifreq[NAME + 2..NAME + 8].try_into().expect("six bytes");
                 netif::set_mac_by_request(&ns, &device, family, mac)?;
             }
+            Netdevice::Address(..) if sock.borrow().domain != Domain::Inet6 => {
+                return Err(Errno::ENOTTY);
+            }
+            Netdevice::Address(add, entry) => rtnl::address_by_request(&ns, add, entry)?,
             Netdevice::Route(add, entry) => rtnl::route_by_request(&ns, add, entry)?,
         }
         self.tell_news(before);
@@ -251,6 +257,8 @@ impl Cx<'_> {
 /// A request of `ioctl` with a structure of its own.
 pub(super) enum Netdevice<'a> {
     Mac(&'a [u8]),
+    /// Whether the address is added, and the `struct in6_ifreq`.
+    Address(bool, &'a [u8]),
     /// Whether the route is added, and the `struct rtentry`.
     Route(bool, &'a [u8]),
 }
