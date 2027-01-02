@@ -14,9 +14,13 @@
  * the process's own memory, and then two processes see each other's changes only through the
  * file.
  *
- * What Linux does that this does not: what another process writes to the file with `write`
- * shows in a mapping already made only after `msync` with `MS_INVALIDATE`, and a process killed
- * by a signal writes nothing back, so what was stored to a mapping is lost when every process
+ * What is written to the file with `write` shows in a mapping already made at the next system
+ * call of who has it, and a call that reads or writes the file first brings there what the
+ * caller itself stored to mappings of those bytes.
+ *
+ * What Linux does that this does not: a process that does not map the file reads what another
+ * stored to a mapping only after `msync` or `munmap`, and a process killed by a signal writes
+ * nothing back, so what was stored to a mapping is lost when every process
  * that had it was killed.
  *
  * The table of mappings is in a page of the guest's memory that the program was not told of,

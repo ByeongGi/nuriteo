@@ -190,7 +190,7 @@ u32 in_len  u32 out_len       // 헤더 뒤에 붙는 바이트 길이
 - pid 1은 커널 안의 초기 태스크다. 워커가 없고 고아를 거둔다.
 - 실행기가 사라진 프로세스(워커가 죽은 경우)는 `SIGKILL`로 죽은 것으로 처리한다.
 - 현재 디렉터리는 경로가 아니라 inode 참조다. 디렉터리가 옮겨지거나 지워져도 Linux와 같이 동작한다.
-- 스케줄링 호출은 값을 지키고 돌려줄 뿐 실행 순서를 바꾸지 않는다. 워커를 돌리는 것은 호스트의 스케줄러이기 때문이다. nice 값은 프로세스에, 정책과 우선순위와 CPU 친화성은 태스크에 둔다. 거절은 Linux와 같다. 사용자는 nice 값을 `RLIMIT_NICE`가 허락하는 데까지만 낮추고, 실시간 정책은 root만 쓰며, `SCHED_DEADLINE`은 요청한 시간의 합이 CPU의 95%를 넘으면 `EBUSY`이고(보장하지는 않는다), 없는 CPU만 고른 친화성은 `EINVAL`이다. `getcpu`는 친화성이 허락하는 첫 CPU를 답한다(`syscall/sched.rs`).
+- 스케줄링 호출은 값을 지키고 돌려줄 뿐 실행 순서를 바꾸지 않는다. 워커를 돌리는 것은 호스트의 스케줄러이기 때문이다. nice 값과 정책, 우선순위, CPU 친화성은 모두 태스크의 것이다. 거절은 Linux와 같다. 사용자는 nice 값을 `RLIMIT_NICE`가 허락하는 데까지만 낮추고, 실시간 정책은 root만 쓰며, `SCHED_DEADLINE`은 요청한 시간의 합이 CPU의 95%를 넘으면 `EBUSY`이고(보장하지는 않는다), 없는 CPU만 고른 친화성은 `EINVAL`이다. `getcpu`는 친화성이 허락하는 첫 CPU를 답한다(`syscall/sched.rs`).
 - 자원 한도(`prlimit64`)는 자기 것과 같은 사용자의 프로세스 것을 보고 바꾼다. 하드 한도를 올리는 것은 root뿐이다.
 
 ### 6.2 디스크립터
@@ -418,7 +418,7 @@ Linux와 다른 점은 둘이다. id와 능력은 스레드가 아니라 프로�
   - 판정: `ALLOW`와 `LOG`는 호출을 한다. `ERRNO`는 호출 없이 그 errno를 돌려준다. `TRAP`은 호출 없이 스레드에 `SIGSYS`를 보낸다(`si_code`는 `SYS_SECCOMP`, `si_syscall`, `si_arch`, `si_call_addr`, `si_errno`). 막거나 무시해도 피할 수 없다. `KILL_THREAD`는 스레드를, `KILL_PROCESS`와 모르는 판정은 프로세스를 `SIGSYS`로 끝낸다. `TRACE`와 `USER_NOTIF`는 추적자가 없을 때처럼 `ENOSYS`다.
   - `SECCOMP_FILTER_FLAG_TSYNC`는 프로세스의 모든 스레드에 건다. 호출한 스레드에 없는 필터를 가진 스레드가 있으면 아무것도 바꾸지 않고 그 스레드의 id를 돌려준다. 알림 받는 디스크립터(`NEW_LISTENER`)는 없다(`EINVAL`).
   - 판정은 호출을 하는 쪽에서 묻는다. 프로그램의 호출 번호와 인자를 그대로 가진 것은 실행기이기 때문이다. 실행기는 프로세스에 모드가 걸려 있으면 호출마다 `nuriteo_seccomp`로 `seccomp_data`를 가져와 답대로 한다. 모드가 없는 프로세스는 묻지 않으므로 드는 것이 없다. 실행기는 프로그램이 건드릴 수 없는 호스트 코드여서 이 물음을 건너뛸 길이 프로그램에 없다.
-- I/O 우선순위(`ioprio_get`, `ioprio_set`, `syscall/sched.rs`): nice 값처럼 간직하고 알려 줄 뿐 I/O에는 영향이 없다. 프로세스마다 하나이고(Linux는 스레드마다) 자식이 물려받는다. 실시간 클래스는 `CAP_SYS_ADMIN`이나 `CAP_SYS_NICE`가 있어야 한다. 여럿을 물으면 Linux `ioprio_best`처럼 가장 좋은 것을 준다.
+- I/O 우선순위(`ioprio_get`, `ioprio_set`, `syscall/sched.rs`): nice 값처럼 간직하고 알려 줄 뿐 I/O에는 영향이 없다. 스레드마다 하나이고 자식이 물려받는다. 실시간 클래스는 `CAP_SYS_ADMIN`이나 `CAP_SYS_NICE`가 있어야 한다. 여럿을 물으면 Linux `ioprio_best`처럼 가장 좋은 것을 준다.
 - 네임스페이스(`task/ns.rs`, `task/userns.rs`, `syscall/ns.rs`): Linux의 여덟 가지(UTS, IPC, 마운트, PID, 사용자, 네트워크, cgroup, 시간)를 모두 만들 수 있다. `unshare(1)`, `nsenter(1)`, `ip`와 고치지 않은 bubblewrap이 이 위에서 컨테이너를 만든다(`elf-root.test.ts`). 마운트 네임스페이스는 마운트 절에 있다.
   - Linux처럼 스레드마다 네임스페이스가 있다. 사용자와 PID 네임스페이스는 프로세스의 것이라 스레드가 여럿이면 `unshare`와 `setns`가 `EINVAL`이다. 마운트 네임스페이스와 루트, 작업 디렉터리, umask는 스레드 하나가 떼어 나갈 수 있다(`unshare(CLONE_FS)`, `unshare(CLONE_NEWNS)`, `Task::apart`). 떼어 나간 스레드는 `/proc/<pid>/task/<tid>`의 `cwd`, `root`, `mounts`, `mountinfo`, `ns`에 제 것이 보이고, 그 스레드가 `execve`하면 프로세스의 것이 된다. Go로 쓴 런타임이 스레드 하나만 옮겨 일을 시킨다. 스레드가 만든 스레드와 프로세스는 같은 곳에서 시작한다. `/proc/sys/kernel/hostname`은 읽는 프로세스의 첫 스레드 것을 보인다.
   - 새 네임스페이스는 사용자 네임스페이스를 빼고 `CAP_SYS_ADMIN`이 있어야 만든다. `CLONE_NEWUSER`를 함께 주면 사용자 네임스페이스가 먼저 생기므로 권한 없는 사용자도 나머지를 만든다. `unshare(CLONE_NEWUTS)`는 지금 이름을 그대로 가진 새 네임스페이스로 옮긴다. `unshare(CLONE_NEWIPC)`는 빈 네임스페이스로 옮긴다. 키와 id는 그 안에서만 통하고, id는 네임스페이스가 달라도 겹치지 않는다(Linux는 네임스페이스마다 따로 센다). 스레드도 열린 파일도 남지 않은 IPC 네임스페이스는 끝나고, 그 안의 큐와 세마포어는 없어지며 공유 메모리는 붙어 있는 프로세스가 뗄 때 없어진다. `CLONE_FILES`와 `CLONE_FS`는 다른 프로세스와 나누던 디스크립터 표와 위치를 떼어 복사본을 갖게 한다. 이 둘과 스레드가 나눠 쓰는 것의 플래그는 스레드가 여럿이면 `EINVAL`이다. Linux는 스레드가 여럿이어도 디스크립터 표와 작업 디렉터리를 떼어 주지만 여기서는 그 둘이 프로세스의 것이다. `CLONE_SYSVSEM`은 받기만 하고 `SEM_UNDO`를 되돌리지 않는다.
@@ -458,7 +458,7 @@ Linux와 다른 점은 둘이다. id와 능력은 스레드가 아니라 프로�
   - `cgroup.events`, `memory.events`, `pids.events`가 바뀌면 inotify의 `IN_MODIFY`로 안다. 그룹을 만들고 지우는 것은 부모 디렉터리의 `IN_CREATE`와 `IN_DELETE`다. `poll`은 Linux의 kernfs를 따른다: 언제나 읽을 수 있고, 바뀐 뒤 처음부터 다시 읽을 때까지 `POLLPRI`와 `POLLERR`가 더 선다.
   - 없는 것: `io`, `cpuset`, `hugetlb`, `rdma`, `misc` 컨트롤러, 압력 정보(`*.pressure`), `memory.reclaim`, `cpu.max.burst`, `cpu.idle`, `cgroup.threads`에 쓰기, v1 계층.
   - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다.
-  - `cgroup.freeze`에 1을 쓰면 그 그룹과 아래 그룹의 프로세스가 멈춘다(`Process.frozen`). 멈춘 신호(`SIGSTOP`)를 받은 프로세스와 같은 자리에서 기다리되 부모에게 알리지 않고 `SIGCONT`로 풀리지 않는다. 얼어 있는 그룹으로 옮겨 온 프로세스도 멈추고, `SIGKILL`은 듣는다. `cgroup.kill`에 1을 쓰면 그 아래가 모두 `SIGKILL`로 끝난다.
+  - `cgroup.freeze`에 1을 쓰면 그 그룹과 아래 그룹의 프로세스가 멈춘다(`Process.frozen`). 멈춘 신호(`SIGSTOP`)를 받은 프로세스와 같은 자리에서 기다리되 부모에게 알리지 않고 `SIGCONT`로 풀리지 않는다. 얼어 있는 그룹으로 옮겨 온 프로세스와 거기서 태어난 프로세스도 멈추고, `SIGKILL`은 듣는다. `cgroup.kill`에 1을 쓰면 그 아래가 모두 `SIGKILL`로 끝난다.
   - 그룹이 쓸 수 있는 장치와 소켓이 갈 수 있는 주소는 `bpf`로 붙인 프로그램이 정한다([eBPF](#617-ebpf)). 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때, 소켓을 만들거나 `bind`, `connect`, UDP `sendmsg`를 할 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`가 있다.
 - 컨테이너 런타임: Alpine의 crun 1.17, runc 1.1.14, podman 5.2.5를 고치지 않고 돌린다. 이미지는 시험이 만든 두 층의 OCI 이미지이고(지운 파일, 가린 디렉터리, 바뀐 파일이 있다), 루트는 overlay다.
   - crun(`elf-root.test.ts`): root로는 위의 제어 그룹과 장치 프로그램까지 만든다. 일반 사용자로는 사용자 네임스페이스 안에서 돌고, 넘겨받은 그룹이 있으면 그 아래에 그룹을 만들어 제한과 `pause`, `resume`까지 된다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. 컨테이너마다 세션 키링을 만든다.
@@ -533,6 +533,7 @@ Linux와 다른 점은 둘이다. id와 능력은 스레드가 아니라 프로�
 - Landlock: 스레드가 자기 파일 접근에 거는 제한이다(`task/landlock.rs`, `syscall/landlock.rs`). ABI 3까지, 곧 파일 접근 권한 열다섯 가지(`REFER`와 `TRUNCATE` 포함)를 말한다. 네트워크 규칙, 장치 `ioctl` 권한, scope는 없다.
   - `landlock_create_ruleset`은 다룰 접근을 적은 ruleset 디스크립터를 만든다. `landlock_add_rule`은 디스크립터가 가리키는 파일이나 디렉터리와 그 아래에 접근을 허락하는 규칙을 더한다. `landlock_restrict_self`는 ruleset을 호출한 스레드의 도메인에 한 겹으로 얹는다. `no_new_privs`나 `CAP_SYS_ADMIN`이 있어야 하고(`EPERM`), 열여섯 겹까지다(`E2BIG`). 도메인은 스레드가 만드는 스레드와 프로세스가 물려받고 `execve`를 넘어 남으며, 풀 수 없다.
   - 판정은 겹마다 한다. 겹이 다루는 접근은 파일 자신이나 그 위 디렉터리 어딘가의 규칙이 허락해야 하고, 모든 겹이 허락해야 접근이 된다. 다루지 않는 접근은 그 겹이 막지 않는다. 위로 올라갈 때는 마운트 지점을 넘어 올라간다. 파일은 이름으로 찾은 디렉터리에 있는 것으로 본다(`Walker::locate`). 심볼릭 링크는 따라간 끝의 자리로 본다.
+  - 도메인이 있는 스레드는 마운트를 바꾸지 못하고(`EPERM`), 자기 도메인이나 그 아래에 있지 않은 프로세스를 추적하지도 그 메모리를 읽지도 못한다. 경로가 틀린 것은 그보다 먼저 알린다.
   - 묻는 곳은 Linux의 훅과 같다. 열 때 읽기·쓰기·목록·`O_TRUNC`, 실행할 때 `EXECUTE`, 만들 때(`open(O_CREAT)`, `mkdir`, `mknod`, `symlink`, 유닉스 소켓 `bind`) 부모 디렉터리의 `MAKE_*`, 지울 때 `REMOVE_*`를 묻는다. 막히면 `EACCES`다. `O_PATH`, `stat`, `chdir`, `chmod` 같은 것은 묻지 않는다. 파이프나 소켓처럼 계층에 없는 파일도 묻지 않는다.
   - 다른 디렉터리로 옮기거나 링크하는 것은 두 디렉터리 모두에 `REFER`가 있어야 한다. `REFER`는 다루지 않는 겹도 막는다. 옮긴 자리에서 어느 겹이 원래 자리보다 더 많이 허락하게 되어도 안 된다. 이 둘은 `EXDEV`이고, 만들기나 지우기 권한이 없으면 `EACCES`가 먼저다.
   - 이미 연 디스크립터는 하던 일을 계속한다. `ftruncate`만은 열 때 `TRUNCATE`가 막혀 있었으면 그 디스크립터로도 막힌다.
@@ -654,7 +655,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - riscv64가 아닌 프로그램(내장 명령, Node, WASI)은 추적할 수 없다(`EPERM`).
 - 추적자는 스레드가 아니라 프로세스다. 한 프로세스의 어느 스레드나 요청할 수 있다.
 - 끊겼다 이어진 `nanosleep`은 `restart_syscall`이 아니라 제 이름으로 보인다. `epoll_pwait`처럼 Linux에서 `EINTR`이 되는 호출도 다시 한다.
-- `vfork`의 부모는 자식을 기다리지 않으므로 `VFORK_DONE`이 바로 온다.
+- `vfork`의 부모는 자식이 `execve`를 하거나 끝날 때까지 기다린다. `VFORK_DONE`은 그때 온다.
 
 검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`, `coredump.rs`), 픽스처(`threads ptrace`와 `threads breakpoint`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`)와 `gdb`(중단점, `bt`, 변수를 읽고 바꾸기, `next`, `step`, `finish`, 다른 스레드가 바꾸는 변수의 `watch`, 도는 프로세스에 `-p`, 코어 덤프의 `bt`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
 
@@ -1367,7 +1368,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 - **환경을 고정하고 어긋나면 거부한다.** 사용자 1000:1000과 보조 그룹 없음, tmpfs 위의 작업 디렉터리, 기본값의 `net.core.{r,w}mem_{default,max}`(212992)와 `net.unix.max_dgram_qlen`(10)이다. Linux 쪽 실행기는 이 중 하나라도 다르면 대조를 거부한다(`crates/system-conformance/src/linux.rs`). 개발자와 CI가 같은 `crates/system-conformance/reference.sh`로 고정된 컨테이너(`rust:1.97.1-slim-bookworm`, podman이나 docker) 안에서 돌린다. `net.core` 값은 네트워크 네임스페이스가 호스트 값을 그대로 보이므로 CI가 호스트에서 되돌린다. 컨테이너 없이 GitHub arm64 러너에서 돌리면 ext4, 다른 uid, 보조 그룹, 늘린 소켓 버퍼 때문에 120곳이 어긋났다.
 - **대조하지 않는 것을 적어 둔다.** 깨울 수 있는 RTC가 없는 기기에서 `CLOCK_REALTIME_ALARM`의 `clock_nanosleep`은 `EOPNOTSUPP`이고 이 커널에서는 `CAP_WAKE_ALARM`이 있으면 되므로 대조하지 않는다. `kill(-1)`처럼 대조 실행이 보낼 수 없는 호출은 커널 단위 시험이 맡는다. 전송, 워커 간 경쟁, JS 실행기는 이 대조 밖이다.
 
-Linux Test Project의 시스템 콜, 컨테이너, 제어 그룹 테스트 1420개도 돌린다(`pnpm test:ltp`). 결과와 규칙은 [Linux Test Project](ltp.md)에 있다.
+Linux Test Project의 시스템 콜, 컨테이너, 제어 그룹 테스트 1420개도 돌린다(`pnpm test:ltp`). 결과와 규칙은 [Linux Test Project](ltp.md)에 있다. gVisor가 자기 커널을 Linux와 견주려고 쓴 시스템 콜 테스트 260개 프로그램은 손으로 돌린다(`pnpm test:gvisor`, [gVisor의 시스템 콜 테스트](gvisor.md)).
 
 셸과 코어 유틸리티도 Linux와 대조한다. `packages/process-runtime/test/conformance/generate.ts`가 `debian:bookworm-slim`의 dash, bash, GNU 도구에서 기대값을 기록하고, 시험이 커널 위의 결과와 비교한다.
 

@@ -1155,3 +1155,15 @@ fn damaged_answers_harm_nobody() {
         }
     }
 }
+
+#[test]
+fn a_descriptor_shows_what_the_server_says_now() {
+    let mut machine = Machine::new(simple());
+    let root = machine.open("/tmp/m", 0x20_0000);
+    assert!(root >= 0, "{root}");
+    let before = machine.server.count(GETATTR);
+    let mut fstat = FrameBuilder::new(nr::FSTAT, 1);
+    fstat.arg(0, root).output(1, 128);
+    assert_eq!(machine.run(&fstat).0, 0);
+    assert_eq!(machine.server.count(GETATTR) - before, 1);
+}

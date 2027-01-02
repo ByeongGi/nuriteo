@@ -294,6 +294,7 @@ impl Cx<'_> {
 
     pub(super) fn fstat(&mut self, fd: Fd, out: &mut [u8]) -> SysResult {
         let node = self.file_raw(fd)?.kind.vnode();
+        self.look_at(node, false)?;
         self.stat_node(node).encode(out);
         Ok(0)
     }
