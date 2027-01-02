@@ -8,7 +8,8 @@ use std::rc::Rc;
 use super::{Cx, SysResult, count};
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, open};
 use crate::bpf::attached::{ALLOW_MULTI, ALLOW_OVERRIDE, REPLACE, access};
-use crate::bpf::{Env, Kind, Map, Object, Program, Request, Shape, flag, hook, run, skb};
+use crate::bpf::classic::{About, Classic};
+use crate::bpf::{Env, Kind, Map, MapKind, Object, Program, Request, Shape, flag, hook, run, skb};
 use crate::file::FileKind;
 use crate::host::Host;
 use crate::task::caps::cap;
@@ -98,14 +99,40 @@ fn is_gpl(license: &[u8]) -> bool {
     )
 }
 
+/// What says which packets a socket gets, and how much of them.
+#[derive(Debug, Clone)]
+pub(crate) enum Filter {
+    /// `SO_ATTACH_BPF`.
+    Program(Rc<Program>),
+    /// `SO_ATTACH_FILTER`.
+    Classic(Rc<Classic>),
+}
+
 /// What a filter of a socket says of `packet`: how much of it is kept, or `None` for nothing.
+/// `interface` is the index and the type of the one it came by.
 pub(crate) fn filtered(
     host: &mut dyn Host,
-    program: &Program,
+    filter: &Filter,
     packet: &[u8],
     protocol: u16,
+    interface: Option<(u32, u32)>,
     cpu: u32,
 ) -> Option<usize> {
+    let program = match filter {
+        Filter::Program(program) => program,
+        Filter::Classic(classic) => {
+            let mut random = [0; 4];
+            host.random(&mut random);
+            let about = About {
+                protocol: u32::from(protocol),
+                interface,
+                cpu,
+                random: u32::from_le_bytes(random),
+            };
+            let kept = classic.run(packet, &about);
+            return (kept != 0).then(|| packet.len().min(kept as usize));
+        }
+    };
     let mut context = [0; skb::SIZE];
     let length = u32::try_from(packet.len()).unwrap_or(u32::MAX);
     context[skb::LEN..][..4].copy_from_slice(&length.to_le_bytes());
@@ -274,15 +301,28 @@ impl Cx<'_> {
     }
 
     fn bpf_map_create(&mut self, attr: &Attr<'_>) -> SysResult {
-        // No map in a map, no node of memory, no types of what is in it.
-        if attr.long(20) != 0 {
+        // No node of memory, and no types of what is in it.
+        if attr.word(24) != 0 {
             return Err(Errno::EINVAL);
         }
         attr.ends(44)?;
         let name = attr.name(28)?;
         let sizes = [4, 8, 12, 16].map(|at| attr.word(at));
         let shape = Shape::new(attr.word(0), sizes, name)?;
-        let map = self.tasks.bpf.make(shape, self.host.cpu_count() as usize)?;
+        let inner = if shape.kind.of_maps() {
+            let (map, ..) = self.map_of(attr.word(20))?;
+            // One level, as on Linux.
+            if map.shape.kind.of_maps() {
+                return Err(Errno::EINVAL);
+            }
+            Some(map.shape)
+        } else if attr.word(20) != 0 {
+            return Err(Errno::EINVAL);
+        } else {
+            None
+        };
+        let cpus = self.host.cpu_count() as usize;
+        let map = self.tasks.bpf.make(shape, cpus, inner)?;
         let rights = shape.flags & (flag::RDONLY | flag::WRONLY);
         self.install_object(Object::Map(map), rights)
     }
@@ -313,7 +353,7 @@ impl Cx<'_> {
             (cmd::MAP_NEXT_KEY, key) => map.next_key(key.map(|(key, _)| key))?,
             (cmd::MAP_LOOKUP, Some((key, _))) => map.read(key)?,
             (cmd::MAP_LOOKUP_AND_DELETE, Some((key, _))) => {
-                if map.shape.array() {
+                if map.shape.array() || map.shape.kind.of_maps() || map.shape.kind == MapKind::Lpm {
                     return Err(Errno::EOPNOTSUPP);
                 }
                 let found = map.read(key)?;
@@ -322,6 +362,12 @@ impl Cx<'_> {
             }
             (cmd::MAP_UPDATE, Some((key, given))) => {
                 let given = given.get(..value).ok_or(Errno::EFAULT)?;
+                if map.shape.kind.of_maps() {
+                    let fd = u32::from_le_bytes(given.try_into().map_err(|_| Errno::EINVAL)?);
+                    let (inner, ..) = self.map_of(fd)?;
+                    map.put(key, inner, flags)?;
+                    return Ok(0);
+                }
                 map.write(key, given, flags, None)?;
                 Vec::new()
             }

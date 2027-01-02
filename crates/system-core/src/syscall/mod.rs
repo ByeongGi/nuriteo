@@ -50,7 +50,7 @@ mod uring;
 mod userfault;
 mod xattr;
 
-pub(crate) use bpf::filtered;
+pub(crate) use bpf::{Filter, filtered};
 pub(crate) use sockio::{packet_protocol, udp_header};
 
 use std::cell::Cell;

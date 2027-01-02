@@ -259,16 +259,23 @@ impl Cx<'_> {
     /// What the filter of a socket that is sent `data` lets through of it; `header` is what the
     /// filter sees before it, all of which stays.
     fn filtered(&mut self, to: &SocketRef, header: &[u8], data: &[u8]) -> Option<usize> {
-        let (filter, protocol) = {
+        // `ARPHRD_LOOPBACK`, which every packet here comes by.
+        const LOOPBACK: (u32, u32) = (1, 772);
+        let (filter, protocol, interface) = {
             let to = to.borrow();
-            (to.filter.clone(), packet_protocol(&to))
+            let inet = matches!(to.domain, Domain::Inet | Domain::Inet6);
+            (
+                to.filter.clone(),
+                packet_protocol(&to),
+                inet.then_some(LOOPBACK),
+            )
         };
         let Some(filter) = filter else {
             return Some(data.len());
         };
         let packet = [header, data].concat();
         let cpu = self.me().sched.cpu();
-        let kept = crate::syscall::bpf::filtered(self.host, &filter, &packet, protocol, cpu)?;
+        let kept = super::bpf::filtered(self.host, &filter, &packet, protocol, interface, cpu)?;
         Some(kept.saturating_sub(header.len()))
     }
 

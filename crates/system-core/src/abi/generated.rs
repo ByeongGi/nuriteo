@@ -2797,6 +2797,8 @@ pub mod socket {
     pub const SHUT_RDWR: u32 = 2;
     /// `SO_LOCK_FILTER`.
     pub const SO_LOCK_FILTER: u32 = 44;
+    /// `SO_ATTACH_FILTER`.
+    pub const SO_ATTACH_FILTER: u32 = 26;
     /// `SO_ATTACH_BPF`.
     pub const SO_ATTACH_BPF: u32 = 50;
 }

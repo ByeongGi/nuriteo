@@ -2,9 +2,12 @@
 //! Linux's sizes and limits.
 
 use std::net::{IpAddr, Ipv4Addr};
+use std::rc::Rc;
 
+use super::bpf::Filter;
 use super::{Cx, SysResult};
 use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
+use crate::bpf::classic::Classic;
 use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
 use crate::socket::netif::{NetNs, RELAY_INDEX};
 use crate::socket::{Domain, Kind, Link, MAX_BUF, Phase, Socket, SocketRef};
@@ -69,7 +72,22 @@ fn int(value: &[u8]) -> Result<i32, Errno> {
 
 impl Cx<'_> {
     /// `SO_ATTACH_BPF`, `SO_DETACH_BPF`, which is `SO_DETACH_FILTER`, and `SO_LOCK_FILTER`.
+    /// The value of `SO_ATTACH_FILTER` is the instructions, which its `struct sock_fprog`
+    /// points to.
     fn change_filter(&self, sock: &SocketRef, name: u32, value: &[u8]) -> SysResult {
+        if name == so::SO_ATTACH_FILTER {
+            let mut s = sock.borrow_mut();
+            if s.filter_locked {
+                return Err(Errno::EPERM);
+            }
+            let program = Classic::new(value)?;
+            // See below.
+            if s.tcp() {
+                return Err(Errno::EOPNOTSUPP);
+            }
+            s.filter = Some(Filter::Classic(Rc::new(program)));
+            return Ok(0);
+        }
         let value = int(value)?;
         let mut s = sock.borrow_mut();
         let locked = s.filter_locked;
@@ -93,7 +111,7 @@ impl Cx<'_> {
                 if s.tcp() {
                     return Err(Errno::EOPNOTSUPP);
                 }
-                s.filter = Some(program);
+                s.filter = Some(Filter::Program(program));
             }
         }
         Ok(0)
@@ -109,7 +127,10 @@ impl Cx<'_> {
         let (_, sock) = self.socket_of(fd)?;
         if let (
             Level::Socket,
-            name @ (so::SO_ATTACH_BPF | so::SO_DETACH_FILTER | so::SO_LOCK_FILTER),
+            name @ (so::SO_ATTACH_BPF
+            | so::SO_ATTACH_FILTER
+            | so::SO_DETACH_FILTER
+            | so::SO_LOCK_FILTER),
         ) = (level(level_raw), name.cast_unsigned())
         {
             return self.change_filter(&sock, name, value);

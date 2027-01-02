@@ -368,6 +368,11 @@ impl Machine<'_, '_> {
         let result = match id {
             helper::MAP_LOOKUP => {
                 let (map, key) = self.key()?;
+                if map.shape.kind.of_maps() {
+                    self.registers[1..6].fill(Value::Number(0));
+                    self.registers[0] = map.map(&key).map_or(Value::Number(0), Value::Map);
+                    return Ok(());
+                }
                 let found = map.find(&key, self.env.cpu);
                 found.map_or(Value::Number(0), |item| Value::Item(item, 0))
             }

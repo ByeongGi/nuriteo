@@ -405,7 +405,9 @@ impl Kernel {
                 let packet = [&header[..], data].concat();
                 let protocol = crate::syscall::packet_protocol(&receiver.borrow());
                 let host = self.host.as_mut();
-                let kept = crate::syscall::filtered(host, &filter, &packet, protocol, 0);
+                // `ARPHRD_ETHER`.
+                let from = Some((crate::socket::netif::RELAY_INDEX, 1));
+                let kept = crate::syscall::filtered(host, &filter, &packet, protocol, from, 0);
                 let Some(kept) = kept else { return };
                 kept.saturating_sub(header.len())
             }
