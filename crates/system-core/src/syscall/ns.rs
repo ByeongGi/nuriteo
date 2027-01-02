@@ -417,11 +417,11 @@ impl Cx<'_> {
         }
         let new = self.resolve_at(DirFd::Cwd, new_root, Follow::Yes)?;
         let put = self.resolve_at(DirFd::Cwd, put_old, Follow::Yes)?;
-        self.landlock_mounts()?;
         let walker = self.walker();
         if !walker.attr(new).is_dir() || !walker.attr(put).is_dir() {
             return Err(Errno::ENOTDIR);
         }
+        self.landlock_mounts()?;
         let mnt = Rc::clone(self.mnt());
         let old = self.root();
         if !self.vfs.is_in(new, mnt.ino) || !self.vfs.is_in(old, mnt.ino) {

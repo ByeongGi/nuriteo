@@ -1206,6 +1206,15 @@ impl Cx<'_> {
                 if !self.walker().permits(node, mode.bits()) {
                     return Err(Errno::EACCES);
                 }
+                // Nothing on a `noexec` mount is run, whatever its mode says.
+                if mode.bits() & MAY_EXEC != 0
+                    && self.walker().attr(node).kind == FileType::Regular
+                    && self.vfs.mount_entry(self.vfs.mount_of(node)).flags
+                        & crate::abi::statfs::ST_NOEXEC
+                        != 0
+                {
+                    return Err(Errno::EACCES);
+                }
                 self.ask_access(node, mode.bits())?;
                 let attr = self.walker().attr(node);
                 self.group_lets_open(attr.kind, attr.rdev, mode.bits())?;

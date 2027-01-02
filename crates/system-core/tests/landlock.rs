@@ -408,6 +408,9 @@ fn who_is_in_a_domain_neither_mounts_nor_looks_into_who_is_not() {
     assert_eq!(mount(&mut session, free), 0);
     session.task = caged;
     let mut frame = FrameBuilder::new(nr::UMOUNT2, 1);
+    frame.input(0, &cstr("/tmp/closed")).arg(1, 0);
+    assert_eq!(session.ret(&frame), errno(Errno::EINVAL), "no mount");
+    let mut frame = FrameBuilder::new(nr::UMOUNT2, 1);
     frame.input(0, &cstr("/tmp/open")).arg(1, 0);
     assert_eq!(session.ret(&frame), errno(Errno::EPERM));
 }

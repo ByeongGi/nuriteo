@@ -818,6 +818,9 @@ impl Cx<'_> {
             return Err(Errno::EAGAIN);
         }
         self.require_here(root)?;
+        if !self.vfs.is_mount_root(root) {
+            return Err(Errno::EINVAL);
+        }
         self.landlock_mounts()?;
         let lazy = flags & MNT_DETACH != 0;
         // The root of the caller stays; what Linux does is to make it read-only.

@@ -678,7 +678,8 @@ impl Conn {
             return Err(Errno::ENOENT);
         }
         if unique & 1 != 0 {
-            if !body.is_empty() {
+            // What answers an interrupt nobody sent is about nothing.
+            if !body.is_empty() || !request.interrupted {
                 return Err(Errno::EINVAL);
             }
             match Errno::from_raw(-error) {

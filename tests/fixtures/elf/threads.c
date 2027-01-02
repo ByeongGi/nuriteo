@@ -463,6 +463,10 @@ static int file_calls(void) {
   printf("splice to a narrow pipe %ld, offset %ld\n", fitted, (long)from);
   long full = splice(target, &from, narrow[1], NULL, 10000, SPLICE_F_NONBLOCK);
   printf("splice to a full pipe, not waiting: %s\n", full == -1 && errno == EAGAIN ? "EAGAIN" : "other");
+  /* A little room in a page that still has bytes is none. */
+  read(narrow[0], got, 20);
+  full = splice(target, &from, narrow[1], NULL, 4096, SPLICE_F_NONBLOCK);
+  printf("with room for 20 more: %s\n", full == -1 && errno == EAGAIN ? "EAGAIN" : "other");
   close(narrow[1]);
   long rest = splice(narrow[0], NULL, target, &from, 10000, SPLICE_F_NONBLOCK);
   long over = splice(narrow[0], NULL, target, &from, 10000, SPLICE_F_NONBLOCK);
@@ -1528,6 +1532,10 @@ static int call_rules(void) {
   printf("rt_sigpending of 9 bytes: %s", number(a));
   a = syscall(SYS_rt_sigpending, NULL, 0L);
   printf(", of none: %s\n", number(a));
+  /* What there was is not told of a call that is refused. */
+  stack_t small = {.ss_sp = path, .ss_size = 16}, before = {.ss_size = 77};
+  a = syscall(SYS_sigaltstack, &small, &before);
+  printf("sigaltstack of 16 bytes: %s, told of %d\n", number(a), (int)before.ss_size);
   siginfo_t info;
   a = syscall(SYS_waitid, P_ALL, 0, &info, WNOHANG, NULL);
   printf("waitid that waits for nothing: %s\n", number(a));

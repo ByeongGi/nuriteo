@@ -765,6 +765,11 @@ fn message_queues_are_files_where_they_are_mounted() {
     assert_eq!(mount(kernel, admin, at, "mqueue", 0), 0);
     let told = read(kernel, admin, "/dev/mqueue/jobs");
     assert!(told.starts_with("QSIZE:5 "), "{told}");
+    let mut same = FrameBuilder::new(nr::READ, 1);
+    same.arg(0, queue).output(1, 64).arg(2, 64);
+    let (length, out) = call(kernel, admin, &same);
+    let length = usize::try_from(length).expect("the queue itself is read");
+    assert_eq!(&out[..length], told.as_bytes());
     // A mount is of the IPC namespace it was made in, and outlives it, empty of new ones.
     let inside = fork(kernel, admin, CLONE_NEWIPC);
     assert_eq!(

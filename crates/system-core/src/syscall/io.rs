@@ -161,12 +161,15 @@ impl Cx<'_> {
             FileKind::Directory(_) => Err(Errno::EISDIR),
             FileKind::Path(_) => Err(Errno::EBADF),
             FileKind::Epoll(_) => Err(Errno::EINVAL),
+            FileKind::Mqueue(queue) => {
+                let pid_ns = std::rc::Rc::clone(&self.proc().pid_ns);
+                Ok(copy_from(&queue.borrow().status(&pid_ns), buf, offset))
+            }
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => Err(Errno::EAGAIN),
             FileKind::PipeRead(..)
             | FileKind::PipeWrite(_)
             | FileKind::PipeBoth(_)
             | FileKind::EventFd(_)
-            | FileKind::Mqueue(_)
             | FileKind::TimerFd(_)
             | FileKind::UserFault(_)
             | FileKind::SignalFd(_)

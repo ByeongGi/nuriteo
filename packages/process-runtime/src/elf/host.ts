@@ -1223,15 +1223,10 @@ export class ElfHost {
   sigaltstack(): number {
     const [next, old] = [this.ptr(0), this.ptr(1)];
     const sp = this.machine.uint(REG.sp);
-    if (old !== 0) {
-      const fields = this.fields(old, 24, RIGHT.write);
-      const { sp: base, size, disabled } = this.#altstack;
-      fields.setBigUint64(0, BigInt(base), true);
-      fields.setInt32(8, disabled ? SS_DISABLE : this.#onAltstack(sp) ? SS_ONSTACK : 0, true);
-      fields.setBigUint64(16, BigInt(size), true);
-    }
+    const { sp: base, size: room, disabled } = this.#altstack;
+    const mode = disabled ? SS_DISABLE : this.#onAltstack(sp) ? SS_ONSTACK : 0;
     if (next !== 0) {
-      if (this.#onAltstack(sp)) return -ERRNO.EPERM;
+      if (mode === SS_ONSTACK) return -ERRNO.EPERM;
       const fields = this.fields(next, 24);
       const flags = fields.getInt32(8, true) & ~SS_AUTODISARM;
       if (flags !== 0 && flags !== SS_ONSTACK && flags !== SS_DISABLE) return -ERRNO.EINVAL;
@@ -1241,6 +1236,13 @@ export class ElfHost {
         if (size < MINSIGSTKSZ) return -ERRNO.ENOMEM;
         this.#altstack = { sp: Number(fields.getBigUint64(0, true)), size, disabled: false };
       }
+    }
+    // What there was is told of a call that succeeds, after the new stack is taken.
+    if (old !== 0) {
+      const fields = this.fields(old, 24, RIGHT.write);
+      fields.setBigUint64(0, BigInt(base), true);
+      fields.setInt32(8, mode, true);
+      fields.setBigUint64(16, BigInt(room), true);
     }
     return 0;
   }
@@ -1788,10 +1790,12 @@ function splice(host: ElfHost): number {
   const nonblock = (host.uint(5) & SPLICE_F_NONBLOCK) !== 0;
   if (fromPipe && nonblock && !readable(host, source)) return -ERRNO.EAGAIN;
   if (toPipe) {
-    // What fits is moved and the rest is not waited for; only a full pipe is.
+    // What fits is moved and the rest is not waited for; only a full pipe is. One with less room
+    // than a page is full where that is not enough: what fills no more than a page goes in whole.
     const room = host.invoke(NR.fcntl, [target, F_GETPIPE_SZ, 0]) - held(host, target);
-    if (room <= 0 && nonblock) return -ERRNO.EAGAIN;
-    count = Math.min(count, room > 0 ? room : PAGE);
+    const full = room < Math.min(count, PAGE);
+    if (full && nonblock) return -ERRNO.EAGAIN;
+    count = Math.min(count, full ? PAGE : room);
   }
   let done: number;
   try {
@@ -6051,7 +6055,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       if (size > SIGSET_SIZE) return -ERRNO.EINVAL;
       const args = [output(SIGSET_SIZE), SIGSET_SIZE];
       return host.process.raw.invoke(NR.rt_sigpending, args, ({ value, outputs: [set] }) => {
-        if (set !== undefined) host.put(host.ptr(0), set.subarray(0, size));
+        if (set !== undefined && size > 0) host.put(host.ptr(0), set.subarray(0, size));
         return value;
       });
     }

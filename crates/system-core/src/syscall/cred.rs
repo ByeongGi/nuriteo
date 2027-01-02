@@ -303,6 +303,7 @@ impl Cx<'_> {
 
 const PR_TASK_PERF_EVENTS_DISABLE: i32 = 31;
 const PR_TASK_PERF_EVENTS_ENABLE: i32 = 32;
+const PR_SET_MM: i32 = 35;
 const PR_SET_PDEATHSIG: i32 = 1;
 const PR_GET_PDEATHSIG: i32 = 2;
 const PR_GET_DUMPABLE: i32 = 3;
@@ -385,6 +386,8 @@ impl Cx<'_> {
         };
         match option {
             PR_GET_DUMPABLE => return Ok(i64::from(self.proc().dumpable)),
+            // Which addresses are for what the runner knows; who may not say so is told that.
+            PR_SET_MM if !self.cred().can(cap::SYS_RESOURCE) => return Err(Errno::EPERM),
             PR_GET_SECCOMP => return Ok(i64::from(self.me().seccomp.mode())),
             // A filter is a pointer to a program, which the runner brings through `seccomp`.
             PR_SET_SECCOMP => {

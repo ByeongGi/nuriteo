@@ -848,6 +848,8 @@ fn to_ipv4(s: &mut Socket, family: i32) -> Result<(), Errno> {
 fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<Result<(), Errno>> {
     /// `igmp_max_memberships`.
     const MOST: usize = 20;
+    /// `sizeof(struct ipv6_mreq)`.
+    const MREQ: usize = 20;
     let v6 = level == Level::Ipv6;
     let join = match (level, name) {
         (Level::Ip | Level::Ipv6, so::MCAST_JOIN_GROUP)
@@ -860,6 +862,10 @@ fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<R
     };
     let (index, group) = match group_asked(&s.ns, name, v6, value) {
         Ok(asked) => asked,
+        // The size is looked at first, and what the address is never.
+        Err(_) if s.kind == Kind::Stream && v6 && value.len() >= MREQ => {
+            return Some(Err(Errno::EPROTO));
+        }
         Err(errno) => return Some(Err(errno)),
     };
     // TCP has no groups; IPv4 takes them all the same.

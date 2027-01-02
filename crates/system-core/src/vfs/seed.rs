@@ -31,7 +31,8 @@ impl std::error::Error for SeedError {}
 /// One entry of the boot tree, created in order.
 #[derive(Clone)]
 enum Seed {
-    Dir(&'static str, u32, Cred),
+    /// A directory, its mode, and the user it belongs to, whose group has the same number.
+    Dir(&'static str, u32, u32),
     Mount(&'static str, Fs, u32),
     File(&'static str, u32, &'static [u8]),
     Symlink(&'static str, &'static str),
@@ -61,11 +62,15 @@ ID=nuriteo\n\
 PRETTY_NAME=\"NURITEO\"\n\
 VERSION_ID=\"1\"\n";
 
+/// Who owns the directories of the boot tree.
+const ROOT: u32 = 0;
+const USER: u32 = 1000;
+
 /// The boot tree. Every file and directory not owned by `user` is root's, as on Linux.
 const SEED: &[Seed] = &[
-    Seed::Dir("/tmp", 0o755, Cred::ROOT),
+    Seed::Dir("/tmp", 0o755, ROOT),
     Seed::Mount("/tmp", Fs::Memfs(Backing::Memory), 0o1777),
-    Seed::Dir("/dev", 0o755, Cred::ROOT),
+    Seed::Dir("/dev", 0o755, ROOT),
     Seed::Mount("/dev", Fs::Devtmpfs, 0o755),
     Seed::Device("/dev/null", 1, 3),
     Seed::Device("/dev/zero", 1, 5),
@@ -78,7 +83,7 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/loop-control", 10, 237),
     Seed::Device("/dev/userfaultfd", 10, 126),
     Seed::Device("/dev/fuse", 10, 229),
-    Seed::Dir("/dev/net", 0o755, Cred::ROOT),
+    Seed::Dir("/dev/net", 0o755, ROOT),
     Seed::Device("/dev/net/tun", 10, 200),
     Seed::Block("/dev/loop0", 7, 0),
     Seed::Block("/dev/loop1", 7, 1),
@@ -88,37 +93,37 @@ const SEED: &[Seed] = &[
     Seed::Block("/dev/loop5", 7, 5),
     Seed::Block("/dev/loop6", 7, 6),
     Seed::Block("/dev/loop7", 7, 7),
-    Seed::Dir("/dev/pts", 0o755, Cred::ROOT),
+    Seed::Dir("/dev/pts", 0o755, ROOT),
     // As of a devpts mounted with `ptmxmode=666`: a container has `/dev/ptmx` a link to it.
     Seed::Device("/dev/pts/ptmx", 5, 2),
     // Where libc keeps POSIX shared memory and named semaphores: anyone's to write, as `/tmp`.
-    Seed::Dir("/dev/shm", 0o1777, Cred::ROOT),
+    Seed::Dir("/dev/shm", 0o1777, ROOT),
     Seed::Symlink("/dev/fd", "/proc/self/fd"),
     Seed::Symlink("/dev/stdin", "/proc/self/fd/0"),
     Seed::Symlink("/dev/stdout", "/proc/self/fd/1"),
     Seed::Symlink("/dev/stderr", "/proc/self/fd/2"),
-    Seed::Dir("/proc", 0o555, Cred::ROOT),
+    Seed::Dir("/proc", 0o555, ROOT),
     Seed::Mount("/proc", Fs::Proc, 0o555),
-    Seed::Dir("/sys", 0o555, Cred::ROOT),
+    Seed::Dir("/sys", 0o555, ROOT),
     Seed::Mount("/sys", Fs::Sysfs, 0o555),
-    Seed::Dir("/etc", 0o755, Cred::ROOT),
+    Seed::Dir("/etc", 0o755, ROOT),
     Seed::File("/etc/passwd", 0o644, PASSWD.as_bytes()),
     Seed::File("/etc/group", 0o644, GROUP.as_bytes()),
     Seed::File("/etc/hosts", 0o644, HOSTS.as_bytes()),
     Seed::File("/etc/hostname", 0o644, b"nuriteo\n"),
     Seed::File("/etc/resolv.conf", 0o644, RESOLV_CONF.as_bytes()),
     Seed::File("/etc/os-release", 0o644, OS_RELEASE.as_bytes()),
-    Seed::Dir("/bin", 0o755, Cred::ROOT),
-    Seed::Dir("/usr", 0o755, Cred::ROOT),
-    Seed::Dir("/usr/bin", 0o755, Cred::ROOT),
-    Seed::Dir("/usr/share", 0o755, Cred::ROOT),
-    Seed::Dir("/usr/share/zoneinfo", 0o755, Cred::ROOT),
+    Seed::Dir("/bin", 0o755, ROOT),
+    Seed::Dir("/usr", 0o755, ROOT),
+    Seed::Dir("/usr/bin", 0o755, ROOT),
+    Seed::Dir("/usr/share", 0o755, ROOT),
+    Seed::Dir("/usr/share/zoneinfo", 0o755, ROOT),
     Seed::File("/usr/share/zoneinfo/UTC", 0o644, ZONEINFO_UTC),
     Seed::Symlink("/etc/localtime", "/usr/share/zoneinfo/UTC"),
-    Seed::Dir("/root", 0o700, Cred::ROOT),
-    Seed::Dir("/home", 0o755, Cred::ROOT),
-    Seed::Dir("/home/user", 0o755, Cred::USER),
-    Seed::Dir("/workspace", 0o755, Cred::USER),
+    Seed::Dir("/root", 0o700, ROOT),
+    Seed::Dir("/home", 0o755, ROOT),
+    Seed::Dir("/home/user", 0o755, USER),
+    Seed::Dir("/workspace", 0o755, USER),
 ];
 
 /// Places every seed `vfs` lacks, mounting `tmp` on `/tmp`.
@@ -170,8 +175,8 @@ fn place(
         (Seed::Mount(..), _) => return Err(Errno::ENOTDIR),
         (Seed::Dir(..), Some(at)) if !vfs.is_dir(at) => return Err(Errno::ENOTDIR),
         (_, Some(_)) => {}
-        (Seed::Dir(_, perm, cred), None) => {
-            vfs.create(dir, name, Kind::Dir, perm, &cred, now)?;
+        (Seed::Dir(_, perm, owner), None) => {
+            vfs.create(dir, name, Kind::Dir, perm, &Cred::of(owner, owner), now)?;
         }
         (Seed::File(_, perm, contents), None) => {
             let file = vfs.create(dir, name, Kind::File, perm, &Cred::ROOT, now)?;

@@ -148,6 +148,8 @@ pub(crate) struct Cred {
     pub(crate) fsuid: u32,
     /// The group file access is checked as.
     pub(crate) fsgid: u32,
+    /// The effective user and group, where `uid` and `gid` are those for files.
+    pub(crate) acting: Option<(u32, u32)>,
     /// Supplementary groups.
     pub(crate) groups: Groups,
     /// The capabilities it has and how they change.
@@ -207,6 +209,7 @@ impl Cred {
             gid,
             fsuid: uid,
             fsgid: gid,
+            acting: None,
             ruid: uid,
             suid: uid,
             rgid: gid,
@@ -311,6 +314,7 @@ impl Cred {
     /// the effective ones. What `setfsuid` does to the capabilities is done by then.
     pub(crate) fn for_files(&self) -> Self {
         let mut cred = self.clone();
+        cred.acting = Some((self.uid, self.gid));
         cred.uid = self.fsuid;
         cred.gid = self.fsgid;
         cred

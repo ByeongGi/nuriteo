@@ -283,7 +283,8 @@ splice from a pipe 6 "03456787890123", offset 7
 splice from an empty pipe, not waiting: EAGAIN
 splice to a narrow pipe 4096, offset 4096
 splice to a full pipe, not waiting: EAGAIN
-splice of what is left 4096, and then 0
+with room for 20 more: EAGAIN
+splice of what is left 4076, and then 0
 tee 10, the source still has 10 "duplicated"
 and the copy 10 "duplicated"
 tee of an empty pipe, not waiting: EAGAIN
@@ -1360,6 +1361,7 @@ a shared mapping of /dev/zero that a child wrote to: 7
 flock of a pipe: 0, of its other end: E11
 ppoll of nothing: 0, time left 0
 rt_sigpending of 9 bytes: E22, of none: 0
+sigaltstack of 16 bytes: E12, told of 77
 waitid that waits for nothing: E22
 24 MiB of stack where the limit is 32: status 0; the memory of what ended: E3
 `;

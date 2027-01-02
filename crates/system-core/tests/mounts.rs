@@ -616,6 +616,16 @@ fn a_filesystem_is_made_step_by_step_and_mounted_where_it_is_put() {
     let mounts = m.read(root, "/proc/self/mounts");
     let line = mounts.lines().find(|line| line.starts_with("scratch "));
     assert!(line.is_some_and(|line| line.contains("noexec")), "{mounts}");
+    let (creates, runs) = (i64::from(open::O_CREAT), 1);
+    let mut frame = FrameBuilder::new(nr::OPENAT, 1);
+    frame.arg(0, CWD).input(1, &cstr("/mnt/tool"));
+    frame.arg(2, creates).arg(3, 0o755);
+    assert!(call(&mut m.kernel, root, &frame).0 >= 0);
+    for (path, want) in [("/mnt/tool", errno(Errno::EACCES)), ("/mnt", 0)] {
+        let mut frame = FrameBuilder::new(nr::FACCESSAT, 1);
+        frame.arg(0, CWD).input(1, &cstr(path)).arg(2, runs);
+        assert_eq!(call(&mut m.kernel, root, &frame).0, want, "{path}");
+    }
     // It stays when the descriptor goes.
     m.raw(root, nr::CLOSE, &[mount]);
     assert!(m.put(root, "/mnt/file", "there") >= 0);
