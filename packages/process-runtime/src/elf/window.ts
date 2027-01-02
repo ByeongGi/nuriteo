@@ -36,6 +36,8 @@ const WASM_PAGE = 65_536;
 /** The arena's first page is the runners': who waits on the futexes of the window. */
 const WAITERS_SIZE = PAGE / 4;
 
+/** What it takes for `behind` to give only the pages a file has already. */
+const JOIN = 1;
 /** What `nuriteo_shared_map` returns has the first page of the copy from this bit on. */
 const COPY_UNIT = 2 ** 20;
 /** The descriptor that means the file mapped at an address. */
@@ -48,7 +50,14 @@ const NOBODY = new Int32Array(new SharedArrayBuffer(4));
 /** Where a mapping is to be, and the address of the one it takes the place of. */
 export type Placed = { readonly at?: number; readonly behind?: number };
 /** Pages the process was given: where they are, and for a file where what it held is kept. */
-export type Taken = { readonly addr: number; readonly copy: number; readonly fill: boolean };
+export type Taken = {
+  readonly addr: number;
+  readonly copy: number;
+  /** The caller is to fill them from the file, and then to call `ready`. */
+  readonly fill: boolean;
+  /** What the process had of them before, by their addresses, lengths and kinds (elf/rights.ts). */
+  readonly had: readonly (readonly [addr: number, length: number, kind: number])[];
+};
 
 /** Whether `addr` is in the window. */
 export const inWindow = (addr: number): boolean => addr >= WINDOW && addr < WINDOW + WINDOW_SIZE;
@@ -112,6 +121,13 @@ export class Window {
   vacant(addr: number, length: number): boolean {
     const pages = this.#pages(addr, length);
     return pages !== undefined && this.#host.machine.windowRights.runs(...pages).every(([, , kind]) => kind === 0);
+  }
+
+  /** Whether any of the pages has `mark` of `KIND`. */
+  has(addr: number, length: number, mark: number): boolean {
+    const pages = this.#pages(addr, length);
+    if (pages === undefined) return false;
+    return this.#host.machine.windowRights.runs(...pages).some(([, , kind]) => (kind & mark) !== 0);
   }
 
   /** The kind (elf/rights.ts) of the page at `addr`. */
@@ -217,8 +233,13 @@ export class Window {
     if (clear) {
       for (const first of copy === 0 ? [page] : [page, copy]) this.bytes.fill(0, first * PAGE, (first + pages) * PAGE);
     }
+    // What the program has already of them, by another mapping of the same part of the file.
+    const had = this.#host.machine.windowRights
+      .runs(page, page + pages)
+      .filter(([, , kind]) => kind !== 0)
+      .map(([from, to, kind]) => [WINDOW + from * PAGE, (to - from) * PAGE, kind] as const);
     this.#give(page, pages, true);
-    return { addr: WINDOW + page * PAGE, copy: copy === 0 ? 0 : WINDOW + copy * PAGE, fill };
+    return { addr: WINDOW + page * PAGE, copy: copy === 0 ? 0 : WINDOW + copy * PAGE, fill, had };
   }
 
   /**
@@ -241,6 +262,11 @@ export class Window {
     return this.#take(placed.behind === undefined ? fd : FILE_BEHIND, offset, length, placed);
   }
 
+  /** `mapFile` of pages that are there already for another mapping; `ENOENT` when there are none. */
+  joinFile(fd: number, offset: number, length: number): Taken | number {
+    return this.#take(fd, offset, length, { behind: JOIN });
+  }
+
   /**
    * The program reached for the page at `addr`, which was past the end of the file it maps. Up
    * to where the file has pages now, and from which one on the caller must fill them and then
@@ -258,14 +284,23 @@ export class Window {
     this.#host.invoke(NR.nuriteo_shared_ready, [(addr - WINDOW) / PAGE]);
   }
 
-  /** `munmap` of pages of the window: the process no longer holds them. */
-  unmap(addr: number, length: number): number {
+  /**
+   * `munmap` of pages of the window: the process no longer holds them, but those in `kept`,
+   * which another mapping of the same file has too.
+   */
+  unmap(addr: number, length: number, kept: readonly (readonly [start: number, end: number])[] = []): number {
     if (addr % PAGE !== 0 || !inWindow(addr)) return -ERRNO.EINVAL;
     const page = (addr - WINDOW) / PAGE;
     const pages = Math.min(pageUp(length) / PAGE, WINDOW_SIZE / PAGE - page);
     if (!this.#host.space.shares || pages === 0 || page === 0) return 0;
     // The program loses the pages before they can be anyone else's.
-    this.#give(page, pages, false);
+    let from = page;
+    for (const [start, end] of [...kept].sort((a, b) => a[0] - b[0])) {
+      const [first, next] = [start, end].map((at) => (at - WINDOW) / PAGE) as [number, number];
+      if (first > from) this.#give(from, Math.min(first, page + pages) - from, false);
+      from = Math.max(from, next);
+    }
+    if (from < page + pages) this.#give(from, page + pages - from, false);
     this.#host.invoke(NR.nuriteo_shared_unmap, [page, pages]);
     return 0;
   }

@@ -12,6 +12,11 @@
 //! that. As many pages again go with them, where the runners keep what the file held, to find
 //! what to write back to it. The file stays held while its pages are.
 //!
+//! More pages than are mapped are set apart for a file, so that one who maps a longer part of
+//! it, or a part inside of it, is given the same ones, which a process may hold by more than one
+//! mapping. Each is let go of by itself. Only the very same part is not given to it twice. What is set apart and nobody has mapped
+//! goes when there is no room for something else.
+//!
 //! A file that is made shorter takes its pages with it: those past its new end hold nothing of
 //! it, and when it is longer again the first runner whose program reaches for one fills it anew
 //! (`nuriteo_shared_refill`).
@@ -38,6 +43,8 @@ use crate::wait::{FileId, WaitKey};
 const FIRST: u32 = 1;
 /// Pages of the arena, 4 KiB each: what every runner reserves address space for.
 const PAGES: u32 = 1 << 18;
+/// What is set apart for a file at least: 16 MiB, in pages.
+const AHEAD: u32 = 1 << 12;
 /// Seconds freed pages rest; the clock counts whole ones, so they rest at least one.
 const REST: i64 = 2;
 /// Where a riscv64 program sees the first page: `WINDOW` of crates/rv64-emu.
@@ -47,7 +54,8 @@ const WINDOW: u64 = 1 << 36;
 #[derive(Debug)]
 struct Region {
     pages: u32,
-    /// By process, the spans `[start, end)` of the region it still has mapped.
+    /// By process, the spans `[start, end)` of the region it still has mapped; of a file they
+    /// may overlap.
     held: BTreeMap<Pid, Vec<(u32, u32)>>,
     /// When nobody holds any of it: the second from which the pages can be given out again.
     free_at: Option<i64>,
@@ -60,6 +68,12 @@ struct Region {
 }
 
 impl Region {
+    /// The page past the last that somebody holds.
+    fn last(&self) -> Option<u32> {
+        let spans = self.held.values().flatten();
+        spans.map(|(_, end)| *end).max()
+    }
+
     /// Whether pages nobody holds are to be looked at: a copy has no holder and is in use.
     fn is_free(&self) -> bool {
         self.held.is_empty() && !self.copy
@@ -355,7 +369,30 @@ impl Arena {
         Some((start + index, tail % PAGE))
     }
 
-    /// `pid` lets go of `[from, to)` at second `now`; a region nobody holds any page of is
+    /// Gives up the pages set apart for files that no process has mapped, at second `now`.
+    fn trim(&mut self, now: i64) {
+        let spare: Vec<u32> = (self.regions.iter())
+            .filter(|(_, region)| region.file.as_ref().is_some_and(|f| f.filling.is_none()))
+            .filter_map(|(start, region)| {
+                let last = region.last()?;
+                (last < start + region.pages).then_some(last)
+            })
+            .collect();
+        for page in spare {
+            self.cut(page);
+            self.end(page, now);
+        }
+    }
+
+    /// The parts of `[from, to)` that `pid` holds.
+    fn holds(&self, pid: Pid, from: u32, to: u32) -> Vec<(u32, u32)> {
+        let spans = (self.regions.values()).filter_map(|region| region.held.get(&pid));
+        let parts = spans.flatten().map(|&(a, b)| (a.max(from), b.min(to)));
+        parts.filter(|(a, b)| a < b).collect()
+    }
+
+    /// `pid` lets go of `[from, to)` at second `now`: of one mapping when one is just there,
+    /// though another may have the same pages, and else of all there is. A region nobody holds any page of is
     /// free once it has rested. `ended` when its runner may not have stopped.
     fn unmap(&mut self, pid: Pid, from: u32, to: u32, now: i64, ended: bool) {
         let mut free = Vec::new();
@@ -368,11 +405,15 @@ impl Arena {
                 continue;
             }
             if let Some(spans) = region.held.get_mut(&pid) {
-                *spans = spans
-                    .iter()
-                    .flat_map(|&(a, b)| [(a, b.min(from)), (a.max(to), b)])
-                    .filter(|(a, b)| a < b)
-                    .collect();
+                if let Some(one) = spans.iter().position(|span| *span == (from, to)) {
+                    spans.remove(one);
+                } else {
+                    *spans = spans
+                        .iter()
+                        .flat_map(|&(a, b)| [(a, b.min(from)), (a.max(to), b)])
+                        .filter(|(a, b)| a < b)
+                        .collect();
+                }
                 if spans.is_empty() {
                     region.held.remove(&pid);
                 }
@@ -397,45 +438,68 @@ impl Arena {
     }
 
     /// Gives `pid` the pages that map `pages` pages of `inode` from `offset`, when there are
-    /// such pages and it holds none of them.
+    /// such pages. Of a `whole` file, a segment, a process gets them once, and all of them.
     fn share(
         &mut self,
         pid: Pid,
-        inode: InodeId,
-        offset: i64,
-        pages: u32,
+        (inode, offset, pages): (InodeId, i64, u32),
         at: Option<u32>,
         moves: bool,
+        whole: bool,
     ) -> Result<Shared, Errno> {
+        // How many pages into a region that maps `from` on the part begins, if it is in it.
+        let inside = |region: &Region, from: i64| {
+            let skipped = u32::try_from((offset - from) / PAGE.cast_signed()).ok()?;
+            let fits = skipped.checked_add(pages)? <= region.pages;
+            (offset >= from && fits).then_some(skipped)
+        };
         let found = self.regions.iter_mut().find(|(start, region)| {
-            at.is_none_or(|at| at == **start)
+            let Some(file) = region.file.as_ref().filter(|file| file.inode == inode) else {
+                return false;
+            };
+            let skipped = inside(region, file.offset).filter(|_| !whole);
+            (file.offset == offset || skipped.is_some())
+                && at.is_none_or(|at| at == **start + skipped.unwrap_or(0))
                 // Pages that are only the caller's, which moves its mapping, are about to go.
                 && !(moves && region.held.len() == 1 && region.held.contains_key(&pid))
-                && region
-                    .file
-                    .as_ref()
-                    .is_some_and(|file| file.inode == inode && file.offset == offset)
         });
         let Some((start, region)) = found else {
             return Ok(Shared::None);
         };
         let file = region.file.as_ref().expect("found by its file");
-        // Pages map one length of the file, and a process sees them at one address.
-        if region.pages != pages || region.held.contains_key(&pid) {
+        let skipped = inside(region, file.offset).ok_or(Errno::EBUSY)?;
+        if whole && (region.pages != pages || region.held.contains_key(&pid)) {
             return Err(Errno::EBUSY);
         }
         if file.filling.is_some() {
             return Ok(Shared::Filling(file.wait));
         }
-        let copy = file.copy;
-        region.held.insert(pid, vec![(*start, start + pages)]);
-        Ok(Shared::Held(*start, copy))
+        let (first, copy) = (start + skipped, file.copy + skipped);
+        // Who maps the very same part again wants it apart: one is watched or guarded, and
+        // the other is not.
+        let spans = region.held.entry(pid).or_default();
+        if spans.contains(&(first, first + pages)) {
+            return Err(Errno::EBUSY);
+        }
+        spans.push((first, first + pages));
+        Ok(Shared::Held(first, copy))
     }
 
     /// Whether `pid` alone holds pages of the region `page` is in.
     fn is_alone(&mut self, pid: Pid, page: u32) -> bool {
         self.around(page)
             .is_some_and(|(_, region)| region.held.len() == 1 && region.held.contains_key(&pid))
+    }
+
+    /// The file the runner of `pid` is filling the page `page` from, where in it that is, and
+    /// how many bytes of the pages are left from there.
+    pub(crate) fn filling(&self, pid: Pid, page: u32) -> Option<(InodeId, u64, u64)> {
+        let (start, region) = self.regions.range(..=page).next_back()?;
+        let (skipped, file) = (page - start, region.file.as_ref()?);
+        let left = region.pages.checked_sub(skipped).filter(|left| *left > 0)?;
+        let fills = file.filling == Some(pid);
+        let at = file.offset.cast_unsigned() + u64::from(skipped) * PAGE;
+        fills.then_some((file.inode, at, u64::from(left) * PAGE))
     }
 
     /// Whether any pages that a process holds map `inode`.
@@ -500,6 +564,8 @@ const FILL: i64 = 2;
 /// And from this bit on the first page of what the file held.
 const COPY_SHIFT: u32 = 20;
 const PAGE: u64 = 4096;
+/// What `nuriteo_shared_map` takes for `behind` to give only pages that are there.
+const JOIN: i64 = 1;
 /// The descriptor that says the file is the one behind an address.
 const BEHIND: i32 = -2;
 
@@ -559,11 +625,10 @@ impl Cx<'_> {
         if offset < 0 || offset % 4096 != 0 || pages == 0 || pages > PAGES / 2 {
             return Err(Errno::EINVAL.into());
         }
-        match self
-            .ipc
-            .arena
-            .share(self.pid, inode, offset, pages, chosen, fd == BEHIND)?
-        {
+        let segment = self.ipc.is_segment(inode);
+        let part = (inode, offset, pages);
+        let arena = &mut self.ipc.arena;
+        match arena.share(self.pid, part, chosen, fd == BEHIND, segment)? {
             Shared::Held(at, copy) => {
                 return Ok((i64::from(copy) << COPY_SHIFT) + i64::from(at) * 4);
             }
@@ -573,12 +638,13 @@ impl Cx<'_> {
                 }
                 return Err(Stop::Block(vec![WaitKey::Readable(wait)]));
             }
+            Shared::None if fd != BEHIND && behind == JOIN => return Err(Errno::ENOENT.into()),
             Shared::None => {}
         }
         let (at, copy, used) = if let Some(at) = chosen {
             // A segment is at one address in every process that has it attached: nothing else
             // keeps what one of them stores in sight of the others.
-            if self.ipc.is_segment(inode) && self.ipc.arena.maps(inode) {
+            if segment && self.ipc.arena.maps(inode) {
                 return Err(Errno::EBUSY.into());
             }
             let (at, used) = self.ipc.arena.map_at(self.pid, at, pages, now)?;
@@ -591,10 +657,21 @@ impl Cx<'_> {
                 }
             }
         } else {
-            // The pages of the mapping, and as many for what the file held.
-            let (at, used) = self.ipc.arena.map(self.pid, pages * 2, now)?;
-            self.ipc.arena.cut(at + pages);
-            (at, at + pages, used)
+            // The pages of the mapping and those set apart, and as many for what the file held.
+            let (pid, arena) = (self.pid, &mut self.ipc.arena);
+            let ahead = if segment { pages } else { pages.max(AHEAD) };
+            let (room, (at, used)) = match arena.map(pid, ahead * 2, now) {
+                Ok(got) => (ahead, got),
+                Err(_) => {
+                    arena.trim(now);
+                    (pages, arena.map(pid, pages * 2, now)?)
+                }
+            };
+            arena.cut(at + room);
+            if let Some(region) = arena.regions.get_mut(&at) {
+                region.held = BTreeMap::from([(pid, vec![(at, at + pages)])]);
+            }
+            (at, at + room, used)
         };
         let wait = self.new_file_id();
         self.vfs.acquire(crate::vfs::Vnode::Inode(inode));
@@ -632,8 +709,10 @@ impl Cx<'_> {
             return Err(Stop::Block(vec![WaitKey::Readable(file.wait)]));
         }
         let (inode, offset) = (file.inode, file.offset.cast_unsigned());
+        // Only what somebody has mapped is read.
+        let mapped = region.1.last().map_or(pages, |last| last - start);
         let size = self.vfs.inode_attr(inode).size;
-        let there = pages_of(size.saturating_sub(offset), pages);
+        let there = pages_of(size.saturating_sub(offset), mapped);
         if page - start >= there {
             return Ok(0);
         }
@@ -675,9 +754,18 @@ impl Cx<'_> {
         }
         let now = self.now().tv_sec;
         self.ipc.arena.unmap(self.pid, page, end, now, false);
-        // What of a file was mapped there is not any more.
-        let [from, to] = [page, end].map(|page| WINDOW + u64::from(page) * PAGE);
-        self.forget_mappings(from, to);
+        // What of a file was mapped there is not any more, but where another mapping has it.
+        let mut left = self.ipc.arena.holds(self.pid, page, end);
+        left.sort_unstable();
+        left.push((end, end));
+        let mut from = page;
+        for (kept, next) in left {
+            if from < kept {
+                let [from, to] = [from, kept].map(|page| WINDOW + u64::from(page) * PAGE);
+                self.forget_mappings(from, to);
+            }
+            from = from.max(next);
+        }
         self.arena_settle();
         Ok(0)
     }
@@ -709,6 +797,19 @@ mod tests {
         assert_eq!(arena.map(a, 2, REST), Ok((FIRST + 9, false)));
         arena.leave(a, REST);
         arena.leave(b, REST);
+        assert_eq!(arena.used(), 0);
+    }
+
+    #[test]
+    fn who_maps_a_page_twice_lets_go_of_one_mapping_at_a_time() {
+        let a = Pid::new(2);
+        let mut arena = Arena::default();
+        let (at, _) = arena.map(a, 8, 0).expect("room");
+        let region = arena.regions.get_mut(&at).expect("made");
+        region.held = BTreeMap::from([(a, vec![(at, at + 1), (at, at + 8)])]);
+        arena.unmap(a, at, at + 8, 0, false);
+        assert_eq!(arena.holds(a, at, at + 8), [(at, at + 1)]);
+        arena.unmap(a, at, at + 1, 0, false);
         assert_eq!(arena.used(), 0);
     }
 

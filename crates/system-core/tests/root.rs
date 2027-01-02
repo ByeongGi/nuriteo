@@ -1609,6 +1609,31 @@ fn pivot_root_makes_a_mount_the_root_of_a_mount_namespace() {
     assert_eq!(exists(kernel, user, "/tmp/plain"), 0);
 }
 
+/// What systemd and crun do, who want no directory for the old root: it is put on top of the new
+/// one, and taken away through the working directory, which is below it.
+#[test]
+fn the_old_root_is_put_on_the_new_one_and_taken_away() {
+    const MS_BIND: i64 = 4096;
+    const MNT_DETACH: i64 = 2;
+    let (mut kernel, _, _) = boot();
+    let kernel = &mut kernel;
+    let apart = root_process(kernel);
+    mkdir(kernel, apart, "/tmp/new");
+    assert_eq!(put(kernel, apart, "/tmp/new/here", "new"), 3);
+    assert_eq!(raw(kernel, apart, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+    assert_eq!(
+        mount_from(kernel, apart, "/tmp/new", "/tmp/new", MS_BIND),
+        0
+    );
+    assert_eq!(chdir(kernel, apart, "/tmp/new"), 0);
+    assert_eq!(pivot(kernel, apart, ".", "."), 0);
+    assert_eq!(umount(kernel, apart, ".", MNT_DETACH), 0);
+    assert_eq!(read_all(kernel, apart, "/here"), "new");
+    assert_eq!(exists(kernel, apart, "/tmp"), errno(Errno::ENOENT));
+    let seen = read_all(kernel, apart, "here");
+    assert_eq!(seen, "new");
+}
+
 fn rmdir(kernel: &mut Kernel, task: TaskId, path: &str) -> i64 {
     path_call(
         kernel,

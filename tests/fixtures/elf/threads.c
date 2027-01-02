@@ -5202,6 +5202,215 @@ static const char *numbered(int result) {
   return result >= 0 ? "ok" : text;
 }
 
+/*
+ * A file as a journal maps it: its first page, then all of it once it is longer, a part from the
+ * middle, and only to be read by another process. What is stored to one is in the others.
+ */
+static int mapped_twice(void) {
+  enum { PAGE_OF = 4096, PAGES = 64 };
+  const char *path = "threads-twice";
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  (void)!ftruncate(fd, PAGE_OF);
+  (void)!pwrite(fd, "head", 4, 0);
+  char *head = mmap(NULL, PAGE_OF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  head[4] = '!';
+  (void)!ftruncate(fd, PAGES * PAGE_OF);
+  char *all = mmap(NULL, PAGES * PAGE_OF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  printf("the whole of it starts \"%.5s\"\n", all);
+  memcpy(head + 8, "by the first", 12);
+  memcpy(all + 40 * PAGE_OF, "far in", 6);
+  char *middle = mmap(NULL, 8 * PAGE_OF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 36 * PAGE_OF);
+  printf("in the whole: \"%.12s\", in the middle: \"%.6s\"\n", all + 8, middle + 4 * PAGE_OF);
+  int ready[2], told[2];
+  (void)!pipe(ready);
+  (void)!pipe(told);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    char go;
+    munmap(head, PAGE_OF);
+    munmap(all, PAGES * PAGE_OF);
+    munmap(middle, 8 * PAGE_OF);
+    int again = open(path, O_RDONLY);
+    const char *first = mmap(NULL, PAGE_OF, PROT_READ, MAP_SHARED, again, 0);
+    const char *reads = mmap(NULL, PAGES * PAGE_OF, PROT_READ, MAP_SHARED, again, 0);
+    printf("another process reads \"%.12s\" and \"%.6s\"\n", first + 8, reads + 40 * PAGE_OF);
+    (void)!write(ready[1], "x", 1);
+    (void)!read(told[0], &go, 1);
+    printf("and what was stored since: \"%.5s\", \"%.5s\"\n", first + 100, reads + 50 * PAGE_OF);
+    fflush(stdout);
+    _exit(0);
+  }
+  char go;
+  (void)!read(ready[0], &go, 1);
+  memcpy(head + 100, "later", 5);
+  memcpy(all + 50 * PAGE_OF, "later", 5);
+  (void)!write(told[1], "x", 1);
+  waitpid(child, NULL, 0);
+  printf("one goes: %d, the first is there: \"%.12s\"\n", munmap(all, PAGES * PAGE_OF), head + 8);
+  memcpy(head + 200, "last", 4);
+  printf("the others go: %d %d\n", munmap(middle, 8 * PAGE_OF), munmap(head, PAGE_OF));
+  char data[8] = {0};
+  (void)!pread(fd, data, 4, 200);
+  (void)!pread(fd, data + 4, 3, 50 * PAGE_OF);
+  printf("the file has \"%s\"\n", data);
+  close(fd);
+  unlink(path);
+  return 0;
+}
+
+/* What came with a message: who sent it, as `own` knows itself, and the descriptors. */
+static void introduced(int fd, pid_t other, size_t room, size_t bytes) {
+  char data[16] = {0};
+  union {
+    struct cmsghdr head;
+    char room[256];
+  } control;
+  struct iovec in = {.iov_base = data, .iov_len = bytes};
+  struct msghdr msg = {.msg_iov = &in, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = room};
+  ssize_t got = recvmsg(fd, &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+  if (got < 0) {
+    printf("  error %d\n", errno);
+    return;
+  }
+  printf("  \"%.*s\"%s:", (int)got, data, msg.msg_flags & MSG_CTRUNC ? ", control cut" : "");
+  for (struct cmsghdr *one = CMSG_FIRSTHDR(&msg); one; one = CMSG_NXTHDR(&msg, one)) {
+    if (one->cmsg_type == 2 /* SCM_CREDENTIALS */) {
+      struct ucred who;
+      memcpy(&who, CMSG_DATA(one), sizeof who);
+      printf(" from %s, user %s, group %s;",
+             who.pid == getpid() ? "itself" : who.pid == 0 ? "nobody" : who.pid == other ? "the child" : "another",
+             who.uid == getuid() ? "own" : who.uid == 65534 ? "none" : "another",
+             who.gid == getgid() ? "own" : who.gid == 65534 ? "none" : "another");
+    } else if (one->cmsg_type == SCM_RIGHTS) {
+      int passed;
+      memcpy(&passed, CMSG_DATA(one), sizeof passed);
+      printf(" a descriptor;");
+      close(passed);
+    } else if (one->cmsg_type == 4 /* SCM_PIDFD */) {
+      int pidfd;
+      memcpy(&pidfd, CMSG_DATA(one), sizeof pidfd);
+      printf(" a pidfd, closed on exec %d, of something alive: %s;", fcntl(pidfd, F_GETFD),
+             numbered(syscall(SYS_pidfd_send_signal, pidfd, 0, NULL, 0)));
+      close(pidfd);
+    } else {
+      printf(" something else, %d;", one->cmsg_type);
+    }
+  }
+  printf("\n");
+}
+
+static ssize_t introduces(int fd, const char *text, const struct ucred *claimed, int passed) {
+  union {
+    struct cmsghdr head;
+    char room[CMSG_SPACE(sizeof(struct ucred)) + CMSG_SPACE(sizeof(int))];
+  } control;
+  memset(&control, 0, sizeof control);
+  struct iovec out = {.iov_base = (char *)text, .iov_len = strlen(text)};
+  struct msghdr msg = {.msg_iov = &out, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof control};
+  struct cmsghdr *one = CMSG_FIRSTHDR(&msg);
+  size_t used = 0;
+  if (claimed) {
+    one->cmsg_level = SOL_SOCKET;
+    one->cmsg_type = 2;
+    one->cmsg_len = CMSG_LEN(sizeof *claimed);
+    memcpy(CMSG_DATA(one), claimed, sizeof *claimed);
+    used += CMSG_SPACE(sizeof *claimed);
+    one = (struct cmsghdr *)(control.room + used);
+  }
+  if (passed >= 0) {
+    one->cmsg_level = SOL_SOCKET;
+    one->cmsg_type = SCM_RIGHTS;
+    one->cmsg_len = CMSG_LEN(sizeof passed);
+    memcpy(CMSG_DATA(one), &passed, sizeof passed);
+    used += CMSG_SPACE(sizeof passed);
+  }
+  msg.msg_controllen = used;
+  if (used == 0) msg.msg_control = NULL;
+  return sendmsg(fd, &msg, MSG_DONTWAIT);
+}
+
+/* Messages that say who sent them, and the devices' events a service manager listens for. */
+static int introductions(void) {
+  enum { PASSPIDFD = 76 };
+  int pair[2], on = 1, off = 0;
+  struct ucred own = {.pid = getpid(), .uid = getuid(), .gid = getgid()}, wrong;
+  socketpair(AF_UNIX, SOCK_DGRAM, 0, pair);
+  (void)!write(pair[1], "before", 6);
+  setsockopt(pair[0], SOL_SOCKET, SO_PASSCRED, &on, sizeof on);
+  printf("sent before anybody asked who:\n");
+  introduced(pair[0], 0, 256, 16);
+  (void)!write(pair[1], "plain", 5);
+  introduces(pair[1], "claimed", &own, -1);
+  introduces(pair[1], "both", &own, pair[0]);
+  introduces(pair[1], "no room", &own, pair[0]);
+  printf("datagrams:\n");
+  introduced(pair[0], 0, 256, 16);
+  introduced(pair[0], 0, 256, 16);
+  introduced(pair[0], 0, 256, 16);
+  introduced(pair[0], 0, CMSG_SPACE(sizeof own), 16);
+  wrong = own;
+  wrong.pid = 0x3fffffff;
+  ssize_t sent = introduces(pair[1], "x", &wrong, -1);
+  printf("as a process that is not there: %s\n", sent < 0 ? "refused" : "sent");
+  if (sent >= 0) introduced(pair[0], 0, 256, 16);
+  sent = introduces(pair[1], "x", &own, 999);
+  printf("with a descriptor it has not: %s\n", numbered(sent));
+  struct flock all = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+  printf("a lock on a socket: %s, ", numbered(fcntl(pair[0], F_SETLK, &all)));
+  fflush(stdout);
+  pid_t other = fork();
+  if (other == 0) {
+    int taken = fcntl(pair[0], F_SETLK, &all);
+    printf("which another has: %s\n", numbered(taken));
+    fflush(stdout);
+    _exit(0);
+  }
+  waitpid(other, NULL, 0);
+  int reads = setsockopt(pair[0], SOL_SOCKET, PASSPIDFD, &on, sizeof on);
+  printf("a pidfd with each: %s\n", numbered(reads));
+  (void)!write(pair[1], "pidfd", 5);
+  introduced(pair[0], 0, 256, 16);
+  close(pair[0]);
+  close(pair[1]);
+
+  socketpair(AF_UNIX, SOCK_STREAM, 0, pair);
+  setsockopt(pair[0], SOL_SOCKET, SO_PASSCRED, &on, sizeof on);
+  (void)!write(pair[1], "ab", 2);
+  (void)!write(pair[1], "cd", 2);
+  pid_t child = fork();
+  if (child == 0) {
+    (void)!write(pair[1], "ef", 2);
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+  (void)!write(pair[1], "gh", 2);
+  printf("a stream stops where another begins:\n");
+  introduced(pair[0], child, 256, 3);
+  introduced(pair[0], child, 256, 16);
+  introduced(pair[0], child, 256, 16);
+  introduced(pair[0], child, 256, 16);
+  introduced(pair[0], child, 256, 16);
+  setsockopt(pair[0], SOL_SOCKET, SO_PASSCRED, &off, sizeof off);
+
+  int events = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, 15 /* NETLINK_KOBJECT_UEVENT */);
+  struct {
+    unsigned short family, pad;
+    unsigned pid, groups;
+  } address = {.family = AF_NETLINK, .groups = 1};
+  printf("devices' events: %s, ", numbered(events));
+  printf("listening: %s\n", numbered(bind(events, (struct sockaddr *)&address, sizeof address)));
+  char boot[2][64] = {{0}};
+  for (int i = 0; i < 2; i++) {
+    int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY);
+    (void)!read(fd, boot[i], 63);
+    close(fd);
+  }
+  printf("the boot has an id of %zu bytes, always the same: %s\n", strlen(boot[0]),
+         strcmp(boot[0], boot[1]) == 0 ? "yes" : "no");
+  return 0;
+}
+
 static int put_text(const char *path, const char *text) {
   int fd = open(path, O_WRONLY);
   if (fd < 0) return -1;
@@ -7382,6 +7591,8 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "keys") == 0) return keyrings(argc > 2 ? argv[2] : NULL);
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
   if (strcmp(mode, "tunnel") == 0) return tunnel();
+  if (strcmp(mode, "twice") == 0) return mapped_twice();
+  if (strcmp(mode, "introductions") == 0) return introductions();
   if (strcmp(mode, "news") == 0) return kernel_news();
   if (strcmp(mode, "uts") == 0) return uts_namespace(geteuid() == 0);
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);

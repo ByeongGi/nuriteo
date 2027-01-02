@@ -2,7 +2,7 @@
 //!
 //! The values live beside the namespace, in memory, for as long as their inode does; the
 //! stores do not keep them, so those of a file on the stored filesystem do not outlive the
-//! kernel. `user.*` is the files' users'; `trusted.*` and `security.*` are root's to set, but
+//! kernel. A control group's are kept with it. `user.*` is the files' users'; `trusted.*` and `security.*` are root's to set, but
 //! for the capabilities of a file, which the root of a user namespace gives within it.
 //! There are no access control lists, so `system.*` is not supported.
 
@@ -11,12 +11,17 @@ use crate::abi::{DirFd, Errno, Fd, inotify};
 use crate::storage::SetAttr;
 use crate::task::caps::{FileCaps, cap};
 use crate::task::userns::IdKind;
-use crate::vfs::{FileType, InodeId, MAY_READ, MAY_WRITE, Vnode, flag};
+use crate::vfs::{FileType, InodeId, MAY_READ, MAY_WRITE, ProcNode, Vnode, flag};
+use std::collections::BTreeMap;
 
 const XATTR_CREATE: i32 = 1;
 const XATTR_REPLACE: i32 = 2;
 const NAME_MAX: usize = 255;
 const SIZE_MAX: usize = 65536;
+/// How many attributes a file of a control group has at most, and the bytes of them
+/// (`KERNFS_MAX_USER_XATTRS`, `KERNFS_USER_XATTR_SIZE_LIMIT`).
+const CGROUP_XATTRS: usize = 128;
+const CGROUP_XATTR_BYTES: usize = 128 << 10;
 const STICKY: u32 = 0o1000;
 
 /// The name spaces an attribute name may start with.
@@ -67,21 +72,64 @@ impl Cx<'_> {
         Ok(self.file(fd)?.kind.vnode())
     }
 
-    /// The inode that holds the attributes of `node`; only files of a filesystem have them.
-    fn xattr_inode(node: Vnode) -> Result<InodeId, Errno> {
+    /// What holds the attributes of `node`; only files of a filesystem and of control groups
+    /// have them.
+    fn holder(&self, node: Vnode) -> Result<Vnode, Errno> {
         match node {
-            Vnode::Inode(id) => Ok(id),
+            Vnode::Inode(id) => Ok(Vnode::Inode(self.vfs.canon(id))),
+            Vnode::Proc(_, ProcNode::Cgroup(group, _))
+                if self.tasks.cgroups.get(group).is_some() =>
+            {
+                Ok(node)
+            }
             Vnode::Anon(_) | Vnode::Proc(..) => Err(Errno::EOPNOTSUPP),
         }
     }
 
-    /// Whether the caller may change the attribute `name` of `id`.
-    fn may_set_xattr(&self, id: InodeId, name: &[u8]) -> Result<(), Errno> {
-        self.vfs.require_writable_mount(Vnode::Inode(id))?;
+    fn xattrs_of(&self, node: Vnode) -> BTreeMap<Vec<u8>, Vec<u8>> {
+        match node {
+            Vnode::Inode(id) => self.vfs.xattrs_of(id),
+            Vnode::Proc(_, ProcNode::Cgroup(group, file)) => {
+                let group = self.tasks.cgroups.get(group);
+                let all = group.and_then(|group| group.xattrs.get(&file.ordinal()));
+                all.cloned().unwrap_or_default()
+            }
+            Vnode::Anon(_) | Vnode::Proc(..) => BTreeMap::new(),
+        }
+    }
+
+    /// Sets an attribute of what [`Self::holder`] found, or removes it.
+    fn keep_xattr(&mut self, node: Vnode, name: &[u8], value: Option<&[u8]>) -> SysResult {
+        match node {
+            Vnode::Inode(id) => {
+                let now = self.now();
+                self.vfs.set_xattr(id, name, value, now)?;
+                self.xattr_changed(id);
+            }
+            Vnode::Proc(_, ProcNode::Cgroup(group, file)) => {
+                let group = self.tasks.cgroups.get_mut(group).ok_or(Errno::ENODEV)?;
+                let all = group.xattrs.entry(file.ordinal()).or_default();
+                let held = all.remove(name);
+                let Some(value) = value else { return Ok(0) };
+                let bytes: usize = all.values().map(Vec::len).sum();
+                if all.len() >= CGROUP_XATTRS || bytes + value.len() > CGROUP_XATTR_BYTES {
+                    all.extend(held.map(|held| (name.to_vec(), held)));
+                    return Err(Errno::ENOSPC);
+                }
+                all.insert(name.to_vec(), value.to_vec());
+            }
+            Vnode::Anon(_) | Vnode::Proc(..) => return Err(Errno::EOPNOTSUPP),
+        }
+        Ok(0)
+    }
+
+    /// Whether the caller may change the attribute `name` of `node`.
+    fn may_set_xattr(&self, node: Vnode, name: &[u8]) -> Result<(), Errno> {
+        self.vfs.require_writable_mount(node)?;
         self.vfs
-            .require_unflagged(Vnode::Inode(id), flag::IMMUTABLE | flag::APPEND)?;
+            .require_unflagged(node, flag::IMMUTABLE | flag::APPEND)?;
         let cred = self.fs_cred();
-        let attr = self.vfs.inode_attr(id);
+        let attr = self.walker().attr(node);
         match space(name)? {
             Space::Security if name == FileCaps::NAME => cred
                 .can_over(attr.uid, attr.gid, cap::SETFCAP)
@@ -97,9 +145,7 @@ impl Cx<'_> {
             Space::User if attr.is_dir() && attr.perm & STICKY != 0 && !cred.owns(attr.uid) => {
                 Err(Errno::EPERM)
             }
-            Space::User if !self.walker().permits(Vnode::Inode(id), MAY_WRITE) => {
-                Err(Errno::EACCES)
-            }
+            Space::User if !self.walker().permits(node, MAY_WRITE) => Err(Errno::EACCES),
             Space::User => Ok(()),
         }
     }
@@ -118,29 +164,26 @@ impl Cx<'_> {
         if value.len() > SIZE_MAX {
             return Err(Errno::E2BIG);
         }
-        let id = self.vfs.canon(Self::xattr_inode(node)?);
+        let node = self.holder(node)?;
         let caps = (name == FileCaps::NAME)
             .then(|| self.caps_to_keep(value))
             .transpose()?;
         let value = caps.as_deref().unwrap_or(value);
-        self.may_set_xattr(id, name)?;
-        let held = self.vfs.xattrs_of(id).contains_key(name);
+        self.may_set_xattr(node, name)?;
+        let held = self.xattrs_of(node).contains_key(name);
         if held && flags & XATTR_CREATE != 0 {
             return Err(Errno::EEXIST);
         }
         if !held && flags & XATTR_REPLACE != 0 {
             return Err(Errno::ENODATA);
         }
-        let now = self.now();
-        self.vfs.set_xattr(id, name, Some(value), now)?;
-        self.xattr_changed(id);
-        Ok(0)
+        self.keep_xattr(node, name, Some(value))
     }
 
     fn get_xattr(&mut self, node: Vnode, name: &[u8], out: &mut [u8]) -> SysResult {
         let kind = space(name)?;
-        let id = self.vfs.canon(Self::xattr_inode(node)?);
-        let attr = self.vfs.inode_attr(id);
+        let holder = self.holder(node)?;
+        let attr = self.walker().attr(holder);
         match kind {
             // What a user cannot set it is told is not there.
             Space::Trusted if !self.cred().can(cap::SYS_ADMIN) => return Err(Errno::ENODATA),
@@ -150,7 +193,7 @@ impl Cx<'_> {
             Space::User if !self.walker().permits(node, MAY_READ) => return Err(Errno::EACCES),
             _ => {}
         }
-        let all = self.vfs.xattrs_of(id);
+        let all = self.xattrs_of(holder);
         let value = all.get(name).ok_or(Errno::ENODATA)?;
         if name == FileCaps::NAME {
             return report(&self.caps_to_show(value)?, out);
@@ -186,12 +229,10 @@ impl Cx<'_> {
     fn list_xattr(&mut self, node: Vnode, out: &mut [u8]) -> SysResult {
         let root = self.cred().can(cap::SYS_ADMIN);
         let mut names = Vec::new();
-        if let Vnode::Inode(id) = node {
-            for name in self.vfs.xattrs_of(id).into_keys() {
-                if root || !name.starts_with(b"trusted.") {
-                    names.extend_from_slice(&name);
-                    names.push(0);
-                }
+        for name in self.xattrs_of(node).into_keys() {
+            if root || !name.starts_with(b"trusted.") {
+                names.extend_from_slice(&name);
+                names.push(0);
             }
         }
         report(&names, out)
@@ -199,15 +240,12 @@ impl Cx<'_> {
 
     fn remove_xattr(&mut self, node: Vnode, name: &[u8]) -> SysResult {
         space(name)?;
-        let id = self.vfs.canon(Self::xattr_inode(node)?);
-        self.may_set_xattr(id, name)?;
-        if !self.vfs.xattrs_of(id).contains_key(name) {
+        let node = self.holder(node)?;
+        self.may_set_xattr(node, name)?;
+        if !self.xattrs_of(node).contains_key(name) {
             return Err(Errno::ENODATA);
         }
-        let now = self.now();
-        self.vfs.set_xattr(id, name, None, now)?;
-        self.xattr_changed(id);
-        Ok(0)
+        self.keep_xattr(node, name, None)
     }
 
     pub(super) fn setxattr(

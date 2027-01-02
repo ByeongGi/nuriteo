@@ -775,3 +775,53 @@ fn who_watches_a_directory_of_groups_learns_of_what_is_made_and_removed() {
         ]
     );
 }
+
+#[test]
+fn a_group_keeps_attributes_and_has_a_handle() {
+    let mut m = Machine::new();
+    let (root, user) = (m.root, m.user);
+    m.mkdir("g");
+    let set = |m: &mut Machine, task, name: &str, size: usize| {
+        let mut frame = FrameBuilder::new(nr::SETXATTR, 1);
+        frame.input(0, &cstr(&at("g"))).input(1, &cstr(name));
+        frame.input(2, &vec![b'1'; size]).arg(3, common::len(size));
+        call(&mut m.kernel, task, &frame).0
+    };
+    assert_eq!(set(&mut m, root, "trusted.delegate", 1), 0);
+    assert_eq!(set(&mut m, root, "user.delegate", 2), 0);
+    assert_eq!(
+        set(&mut m, user, "user.delegate", 1),
+        errno(Errno::EACCES),
+        "the group is root's"
+    );
+    for _ in 0..2 {
+        assert_eq!(set(&mut m, root, "user.much", 50_000), 0);
+    }
+    assert_eq!(set(&mut m, root, "user.more", 65_536), 0);
+    assert_eq!(
+        set(&mut m, root, "user.most", 65_536),
+        errno(Errno::ENOSPC),
+        "a group keeps so much and no more"
+    );
+    let mut get = FrameBuilder::new(nr::GETXATTR, 1);
+    get.input(0, &cstr(&at("g")))
+        .input(1, &cstr("user.delegate"));
+    get.output(2, 8).arg(3, 8);
+    let (ret, value) = call(&mut m.kernel, root, &get);
+    assert_eq!((ret, &value[..2]), (2, &b"11"[..]));
+
+    let mut name = FrameBuilder::new(nr::NAME_TO_HANDLE_AT, 1);
+    name.arg(0, CWD).input(1, &cstr(&at("g")));
+    name.output(2, 20).arg(3, 20).arg(4, 0);
+    let (ret, record) = call(&mut m.kernel, root, &name);
+    assert_eq!(ret, 16, "the handle is the eight bytes of its id");
+    let mount = openat("/sys/fs/cgroup", open::O_RDONLY, 0);
+    let mount = call(&mut m.kernel, root, &mount).0;
+    let mut by = FrameBuilder::new(nr::OPEN_BY_HANDLE_AT, 1);
+    by.arg(0, mount).input(1, &record[4..16]).arg(2, 12);
+    by.arg(3, i64::from(open::O_RDONLY));
+    assert!(call(&mut m.kernel, root, &by).0 > mount);
+    assert_eq!(call(&mut m.kernel, user, &by).0, errno(Errno::EPERM));
+    assert_eq!(m.rmdir("g"), 0);
+    assert_eq!(call(&mut m.kernel, root, &by).0, errno(Errno::ESTALE));
+}
