@@ -295,6 +295,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::PerfSampleRate])),
     ),
     (
+        "/proc/sys/kernel/perf_event_max_stack",
+        Some(FixedFile::Settings(&[Setting::PerfStack])),
+    ),
+    (
         "/proc/sys/kernel/perf_event_mlock_kb",
         Some(FixedFile::PerfMemory),
     ),

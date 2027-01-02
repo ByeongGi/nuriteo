@@ -3606,18 +3606,27 @@ function seccomp(host: ElfHost, operation: number, flags: number, addr: number):
   return result;
 }
 
-/** `setsockopt`: of `SO_ATTACH_FILTER` the kernel takes the instructions of the `struct sock_fprog`. */
+/** The numbers of `SO_ATTACH_FILTER` and of `struct sock_fprog`, as `SECCOMP_MAX_PROGRAM`. */
 const SO_ATTACH_FILTER = 26;
 const SOCK_FPROG = 16;
-const passOption = pass(NR.setsockopt, "i", "i", "i", data(4), "u");
-function setsockopt(host: ElfHost): ReturnType<Call> {
-  if (host.int(1) !== SOL_SOCKET || host.int(2) !== SO_ATTACH_FILTER) return passOption(host);
-  if (host.uint(4) !== SOCK_FPROG) return -ERRNO.EINVAL;
-  const program = host.fields(host.ptr(3), SOCK_FPROG);
-  const length = program.getUint16(0, true);
-  if (length === 0 || length > SECCOMP_MAX_PROGRAM) return -ERRNO.EINVAL;
-  const filter = host.span(host.address(program.getBigUint64(8, true)), length * 8);
-  return host.invoke(NR.setsockopt, [host.int(0), SOL_SOCKET, SO_ATTACH_FILTER, input(filter), filter.length]);
+
+/**
+ * The value of an option a program sets, as the kernel takes it: of a filter the instructions,
+ * which the program's struct points to, and none for a struct that is no filter.
+ */
+export function optionValue(host: ElfHost, level: number, name: number, addr: number, length: number): Uint8Array {
+  if (level !== SOL_SOCKET || name !== SO_ATTACH_FILTER) return host.span(addr, length);
+  const none = new Uint8Array(0);
+  if (length !== SOCK_FPROG) return none;
+  const program = host.fields(addr, SOCK_FPROG);
+  const [count, insns] = [program.getUint16(0, true), program.getBigUint64(8, true)];
+  return count <= SECCOMP_MAX_PROGRAM && insns !== 0n ? host.span(host.address(insns), count * 8) : none;
+}
+
+function setsockopt(host: ElfHost): number {
+  const [fd, level, name] = [host.int(0), host.int(1), host.int(2)];
+  const value = optionValue(host, level, name, host.ptr(3), host.uint(4));
+  return host.invoke(NR.setsockopt, [fd, level, name, input(value), value.length]);
 }
 
 /** `PERF_ATTR_SIZE_VER0`, the shortest `struct perf_event_attr`, and the longest taken. */

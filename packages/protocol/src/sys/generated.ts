@@ -1589,7 +1589,7 @@ export type Sys = {
   nuriteo_perf_take(addr: number, tail: number, len: number): Uint8Array;
   nuriteo_perf_mapped(addr: number, length: number, offset: number, prot: number, path: Uint8Array): void;
   nuriteo_bpf_reply(len: number): Uint8Array;
-  nuriteo_perf_sample(pc: number): void;
+  nuriteo_perf_sample(pc: number, calls: Uint8Array): void;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -3763,7 +3763,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   nuriteo_perf_work: spec<Sys["nuriteo_perf_work"]>(
     32808,
-    (_room, [after, all]) => [after, all, output(48)],
+    (_room, [after, all]) => [after, all, output(56)],
     (result) => outputAt(result, 0).slice()
   ),
   nuriteo_perf_take: spec<Sys["nuriteo_perf_take"]>(
@@ -3792,7 +3792,10 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   nuriteo_perf_sample: spec<Sys["nuriteo_perf_sample"]>(
     32814,
-    (_room, [pc]) => [pc],
+    (room, [pc, calls]) => {
+      const calls_ = fitBytes(calls, room);
+      return [pc, input(calls_), calls_.byteLength];
+    },
     () => undefined
   )
 };

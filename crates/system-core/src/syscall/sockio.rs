@@ -16,7 +16,6 @@ use crate::inet::packet::{self, UDP};
 use crate::inet::{Sent, portless};
 use crate::socket::addr::{SockAddr, canonical, family_of, parse_v4, parse_v6};
 use crate::socket::conn::{self, v6};
-use crate::socket::filter::Reader;
 use crate::socket::net::{Proto, RELAY_BUFFER};
 use crate::socket::netif::{NetNs, Route};
 use crate::socket::queue::Record;
@@ -114,22 +113,20 @@ pub(crate) fn packet_protocol(to: &Socket) -> u16 {
 }
 
 /// What the filter of the socket `to` lets through of `data`, on processor `cpu`; `header` is
-/// what the filter sees before it, all of which stays.
+/// what the filter sees before it, all of which stays, and `interface` the index and the type of
+/// the one it came by.
 pub(crate) fn filtered(
     host: &mut dyn crate::host::Host,
     to: &Socket,
-    header: &[u8],
-    data: &[u8],
+    (header, data): (&[u8], &[u8]),
+    interface: Option<(u32, u32)>,
     cpu: u32,
 ) -> Option<usize> {
-    let kept = match &to.filter {
-        None => return Some(data.len()),
-        Some(Reader::Classic(filter)) => filter.kept(&[header, data].concat()),
-        Some(Reader::Extended(program)) => {
-            let packet = [header, data].concat();
-            super::bpf::filtered(host, program, &packet, packet_protocol(to), cpu)
-        }
+    let Some(filter) = &to.filter else {
+        return Some(data.len());
     };
+    let packet = [header, data].concat();
+    let kept = super::bpf::filtered(host, filter, &packet, packet_protocol(to), interface, cpu);
     Some(kept?.saturating_sub(header.len()))
 }
 
@@ -351,8 +348,13 @@ impl Cx<'_> {
     /// What the filter of a socket that is sent `data` lets through of it; `header` is what the
     /// filter sees before it, all of which stays.
     fn filtered(&mut self, to: &SocketRef, header: &[u8], data: &[u8]) -> Option<usize> {
+        // `ARPHRD_LOOPBACK`: what comes this way goes by no other.
+        const LOOPBACK: (u32, u32) = (1, 772);
         let cpu = self.me().sched.cpu();
-        filtered(self.host, &to.borrow(), header, data, cpu)
+        let to = to.borrow();
+        let inet = matches!(to.domain, Domain::Inet | Domain::Inet6);
+        let interface = inet.then_some(LOOPBACK);
+        filtered(self.host, &to, (header, data), interface, cpu)
     }
 
     /// A seqpacket send: one record that must fit whole; Linux ignores a destination.

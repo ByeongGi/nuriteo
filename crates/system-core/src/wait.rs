@@ -422,19 +422,33 @@ impl WaitQueues {
     }
 
     /// Marks every call waiting on `key` runnable and lets every epoll instance put the items
-    /// the wakeup concerns on its ready list.
+    /// the wakeup concerns on its ready list. Of the instances that watch the file with
+    /// `EPOLLEXCLUSIVE` only the first that someone waits for is woken, as on Linux.
     pub(crate) fn fire(&mut self, key: WaitKey) {
         if let Some(tickets) = self.waiters.get(&key) {
             self.runnable.extend(tickets.iter().copied());
         }
         if matches!(key, WaitKey::Readable(_) | WaitKey::Writable(_)) {
+            let mut exclusive: Vec<(u64, FileId)> = Vec::new();
             self.epolls.retain(|epoll| {
                 let Some(epoll) = epoll.upgrade() else {
                     return false;
                 };
-                epoll.borrow_mut().join(key);
+                let mut epoll = epoll.borrow_mut();
+                let id = epoll.queues.id;
+                exclusive.extend(epoll.join(key).map(|added| (added, id)));
                 true
             });
+            exclusive.sort_unstable();
+            for (_, epoll) in exclusive {
+                // Who was woken already and has yet to run waits no more.
+                let waiting = self.waiters.get(&WaitKey::Readable(epoll));
+                let waiting = waiting.filter(|tickets| !tickets.is_subset(&self.runnable));
+                if let Some(tickets) = waiting {
+                    self.runnable.extend(tickets.iter().copied());
+                    break;
+                }
+            }
         }
     }
 

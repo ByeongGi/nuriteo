@@ -459,7 +459,11 @@ impl Kernel {
         let Some(receiver) = receiver else { return };
         let header = crate::syscall::udp_header(from.port(), port, data.len());
         let host = self.host.as_mut();
-        let kept = crate::syscall::filtered(host, &receiver.borrow(), &header, data, 0);
+        let kept = {
+            // `ARPHRD_ETHER`.
+            let by = Some((crate::socket::netif::RELAY_INDEX, 1));
+            crate::syscall::filtered(host, &receiver.borrow(), (&header, data), by, 0)
+        };
         let Some(kept) = kept else { return };
         let mut woken = Vec::new();
         {

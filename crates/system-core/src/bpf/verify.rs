@@ -13,7 +13,7 @@ use super::insn::{
     FRAME, Insn, LOAD_64, PSEUDO_MAP_FD, PSEUDO_MAP_VALUE, REGISTERS, STACK, atomic, class, mode,
     op,
 };
-use super::map::{Map, flag};
+use super::map::{Map, Shape, flag};
 use super::scalar::Scalar;
 use super::{Kind, MapRef, helper};
 use crate::abi::Errno;
@@ -52,8 +52,14 @@ enum Reg {
     Context(i64),
     /// An address below the end of the stack.
     Stack(i64),
-    /// The map with this place in the program's list.
+    /// The map with this place in the program's list, or one of those in it: see
+    /// [`Verifier::shapes`].
     Map(usize),
+    /// The same or 0.
+    MaybeMap {
+        map: usize,
+        id: u32,
+    },
     /// The address of a value of that map, from `low` to `high` bytes from its start.
     Item {
         map: usize,
@@ -95,7 +101,10 @@ pub(super) struct Verifier<'a> {
     kind: Kind,
     gpl: bool,
     insns: &'a [Insn],
-    maps: &'a [Rc<Map>],
+    /// What is known of the maps: of each of the program's, and then of those in them.
+    shapes: Vec<Shape>,
+    /// For each map of maps the place in `shapes` of what is in it.
+    inner: Vec<Option<usize>>,
     refs: &'a [Option<MapRef>],
     /// The registers that are read after an instruction begins, before they are written.
     live: Vec<u16>,
@@ -212,6 +221,13 @@ fn alike(old: Reg, new: Reg, names: &mut Vec<(u32, u32)>) -> bool {
                 map: other,
                 id: new,
             },
+        )
+        | (
+            Reg::MaybeMap { map, id },
+            Reg::MaybeMap {
+                map: other,
+                id: new,
+            },
         ) => map == other && same(id, new),
         _ => old == new,
     }
@@ -300,11 +316,20 @@ impl<'a> Verifier<'a> {
         maps: &'a [Rc<Map>],
         refs: &'a [Option<MapRef>],
     ) -> Self {
+        let mut shapes: Vec<Shape> = maps.iter().map(|map| map.shape).collect();
+        let mut inner = Vec::new();
+        for map in maps {
+            inner.push(map.inner.map(|shape| {
+                shapes.push(shape);
+                shapes.len() - 1
+            }));
+        }
         Self {
             kind,
             gpl,
             insns,
-            maps,
+            shapes,
+            inner,
             refs,
             live: Vec::new(),
             seen: Vec::new(),
@@ -590,7 +615,7 @@ impl<'a> Verifier<'a> {
                 format!("R{register} invalid mem access '{what}'"),
             );
         };
-        let shape = &self.maps[map].shape;
+        let shape = &self.shapes[map];
         let wrong = if write {
             flag::RDONLY_PROG
         } else {
@@ -800,11 +825,15 @@ impl<'a> Verifier<'a> {
             }
             // Compared with 0: only a value of a map may not be there.
             let there = match value {
-                Reg::Maybe { map, id } => {
+                Reg::Maybe { map, id } | Reg::MaybeMap { map, id } => {
                     let all = |now: Reg| {
                         let mut state = state.clone();
                         state.each(|reg| {
-                            let same = matches!(reg, Reg::Maybe { id: other, .. } if *other == id);
+                            let same = matches!(
+                                reg,
+                                Reg::Maybe { id: other, .. } | Reg::MaybeMap { id: other, .. }
+                                    if *other == id
+                            );
                             if same {
                                 *reg = now;
                             }
@@ -812,10 +841,14 @@ impl<'a> Verifier<'a> {
                         });
                         Some(state)
                     };
-                    let found = Reg::Item {
-                        map,
-                        low: 0,
-                        high: 0,
+                    let found = if matches!(value, Reg::MaybeMap { .. }) {
+                        Reg::Map(map)
+                    } else {
+                        Reg::Item {
+                            map,
+                            low: 0,
+                            high: 0,
+                        }
                     };
                     (all(found), all(Reg::Number(Scalar::exact(0))))
                 }
@@ -933,7 +966,7 @@ impl<'a> Verifier<'a> {
         match id {
             helper::MAP_LOOKUP | helper::MAP_UPDATE | helper::MAP_DELETE => {
                 let map = self.map(state, 1)?;
-                let shape = self.maps[map].shape;
+                let shape = self.shapes[map];
                 self.memory(state, 2, shape.key as usize, true, false)?;
                 if id != helper::MAP_LOOKUP && shape.flags & flag::RDONLY_PROG != 0 {
                     return refuse(Errno::EACCES, "write into map forbidden");
@@ -942,9 +975,18 @@ impl<'a> Verifier<'a> {
                     self.memory(state, 3, shape.value as usize, true, false)?;
                     number(state, 4)?;
                 }
+                let inner = self.inner.get(map).copied().flatten();
+                if inner.is_some() && id != helper::MAP_LOOKUP {
+                    let raw = shape.kind.raw();
+                    let text = format!("cannot pass map_type {raw} into func #{id}");
+                    return refuse(Errno::EINVAL, text);
+                }
                 if id == helper::MAP_LOOKUP {
                     let id = self.fresh();
-                    result = Reg::Maybe { map, id };
+                    result = match inner {
+                        Some(map) => Reg::MaybeMap { map, id },
+                        None => Reg::Maybe { map, id },
+                    };
                 }
             }
             helper::SKB_LOAD_BYTES => {
@@ -1024,6 +1066,7 @@ fn named(value: Reg) -> &'static str {
         Reg::Map(_) => "map_ptr",
         Reg::Item { .. } => "map_value",
         Reg::Maybe { .. } => "map_value_or_null",
+        Reg::MaybeMap { .. } => "map_ptr_or_null",
     }
 }
 

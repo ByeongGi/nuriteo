@@ -1094,6 +1094,7 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SHUT_WR": 1,
     "SHUT_RDWR": 2,
     "SO_LOCK_FILTER": 44,
+    "SO_ATTACH_FILTER": 26,
     "SO_ATTACH_BPF": 50
   }),
   "inotify": Object.freeze({

@@ -2859,6 +2859,8 @@ pub mod socket {
     pub const SHUT_RDWR: u32 = 2;
     /// `SO_LOCK_FILTER`.
     pub const SO_LOCK_FILTER: u32 = 44;
+    /// `SO_ATTACH_FILTER`.
+    pub const SO_ATTACH_FILTER: u32 = 26;
     /// `SO_ATTACH_BPF`.
     pub const SO_ATTACH_BPF: u32 = 50;
 }
@@ -8313,9 +8315,13 @@ pub struct NuriteoBpfReplyArgs<'f> {
 
 /// Arguments of `nuriteo_perf_sample`.
 #[derive(Debug)]
-pub struct NuriteoPerfSampleArgs {
+pub struct NuriteoPerfSampleArgs<'f> {
     /// `pc` argument.
     pub pc: i64,
+    /// `calls` argument.
+    pub calls: &'f [u8],
+    /// `len` argument.
+    pub len: u32,
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -9138,7 +9144,7 @@ pub enum Syscall<'f> {
     /// `nuriteo_bpf_reply` (0x802c).
     NuriteoBpfReply(NuriteoBpfReplyArgs<'f>),
     /// `nuriteo_perf_sample` (0x802e).
-    NuriteoPerfSample(NuriteoPerfSampleArgs),
+    NuriteoPerfSample(NuriteoPerfSampleArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -10925,7 +10931,7 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_PERF_WORK => Syscall::NuriteoPerfWork(NuriteoPerfWorkArgs {
             after: a[0],
             all: uint(a[1]),
-            work: r.output(a[2], 48)?,
+            work: r.output(a[2], 56)?,
         }),
         nr::NURITEO_PERF_TAKE => Syscall::NuriteoPerfTake(NuriteoPerfTakeArgs {
             addr: a[0],
@@ -10944,6 +10950,8 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_PERF_SAMPLE => Syscall::NuriteoPerfSample(NuriteoPerfSampleArgs {
             pc: a[0],
+            calls: r.input(a[1], len(a[2]))?,
+            len: uint(a[2]),
         }),
         other => Syscall::Unimplemented(other),
     })
