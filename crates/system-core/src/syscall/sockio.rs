@@ -590,10 +590,12 @@ impl Cx<'_> {
             };
             let were = up(&ns);
             let find = |named| self.net_ns(named);
+            let tuns = Self::tuns_of(&ns);
             let answers = rtnl::answer(&ns, data, port, able, &find);
             for index in up(&ns).into_iter().filter(|index| !were.contains(index)) {
                 self.stack().announce(&ns, index);
             }
+            self.tuns_gone(tuns);
             self.tell_news(before);
             answers
         };

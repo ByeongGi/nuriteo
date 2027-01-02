@@ -44,7 +44,7 @@ const IFF_LOWER_UP: u32 = 0x1_0000;
 /// `ARPHRD_ETHER` and `ARPHRD_LOOPBACK`: what kind of hardware an interface is.
 const ARPHRD_ETHER: u16 = 1;
 const ARPHRD_LOOPBACK: u16 = 772;
-const ARPHRD_NONE: u16 = 0xfffe;
+pub(crate) const ARPHRD_NONE: u16 = 0xfffe;
 
 /// `RT_SCOPE_UNIVERSE`, `RT_SCOPE_LINK` and `RT_SCOPE_HOST`: how far an address reaches.
 pub(super) const SCOPE_UNIVERSE: u8 = 0;
@@ -78,6 +78,12 @@ pub(crate) enum Link {
     Tun(Rc<Tap>),
 }
 
+pub(crate) const IFF_TUN: u16 = 0x0001;
+pub(crate) const IFF_TAP: u16 = 0x0002;
+pub(crate) const IFF_NO_PI: u16 = 0x1000;
+/// Said of an interface that stays when its file is closed, and not taken.
+const IFF_PERSIST: u16 = 0x0800;
+
 /// What a bridge learned: behind which of its ports an address is, and when it is forgotten.
 #[derive(Debug, Default)]
 pub(crate) struct Bridge {
@@ -97,6 +103,19 @@ pub(crate) struct Tap {
 }
 
 impl Tap {
+    /// The `IFF_*` bits `TUNGETIFF` says, and `/sys`.
+    pub(crate) fn flags(&self) -> u16 {
+        let mut flags = if self.ethernet { IFF_TAP } else { IFF_TUN };
+        // With nobody attached it has nothing before a packet.
+        if !self.file().is_some_and(|file| file.borrow().info) {
+            flags |= IFF_NO_PI;
+        }
+        if self.persist.get() {
+            flags |= IFF_PERSIST;
+        }
+        flags
+    }
+
     pub(crate) fn file(&self) -> Option<TunRef> {
         self.file.borrow().upgrade()
     }
@@ -314,12 +333,13 @@ pub(crate) const RELAY_INDEX: u32 = 2;
 impl Interface {
     fn new(name: &str, index: u32, link: Link) -> Self {
         let loopback = matches!(link, Link::Loopback);
+        let tunnel = matches!(&link, Link::Tun(tap) if !tap.ethernet);
         Self {
             name: name.to_owned(),
             index,
             up: false,
             mtu: if loopback { 65_536 } else { 1500 },
-            queue: 1000,
+            queue: if tunnel { 500 } else { 1000 },
             mac: [0; 6],
             mac_chosen: false,
             link,
@@ -327,6 +347,13 @@ impl Interface {
             conf: Conf::default(),
             stats: Rc::default(),
             addresses: Vec::new(),
+        }
+    }
+
+    fn tap(&self) -> Option<&Tap> {
+        match &self.link {
+            Link::Tun(tap) => Some(tap),
+            _ => None,
         }
     }
 
@@ -459,6 +486,7 @@ impl Interface {
     /// The text of a file of `/sys/class/net/<name>`.
     pub(crate) fn attribute(&self, name: &str) -> Option<String> {
         let mac = |mac: [u8; 6]| mac.map(|byte| format!("{byte:02x}")).join(":");
+        let id = |id: Option<u32>| id.map_or("-1".to_owned(), |id| id.to_string());
         Some(match name {
             "address" => mac(self.mac),
             "broadcast" => mac(self.broadcast_mac()),
@@ -480,6 +508,9 @@ impl Interface {
             "tx_queue_len" => self.queue.to_string(),
             "uevent" => format!("INTERFACE={}\nIFINDEX={}", self.name, self.index),
             "type" => self.hardware().to_string(),
+            "tun_flags" => format!("{:#x}", self.tap()?.flags()),
+            "owner" => id(self.tap()?.owner.get().0),
+            "group" => id(self.tap()?.owner.get().1),
             _ => return None,
         })
     }
@@ -1348,6 +1379,26 @@ fn set(ns: &NetNs, interface: &Interface, request: u32, value: u32) -> Result<()
             Ok(())
         }
     }
+}
+
+/// `SIOCSIFHWADDR`: gives an interface the hardware address of a `sockaddr`.
+///
+/// # Errors
+/// `EINVAL` for one of another kind or that is no address of one interface, and `EOPNOTSUPP`
+/// for an interface that keeps its own.
+pub(crate) fn set_mac_by_request(
+    ns: &NetNs,
+    device: &Interface,
+    family: u16,
+    mac: Mac,
+) -> Result<(), Errno> {
+    if device.hardware() != ARPHRD_ETHER || matches!(device.link, Link::Relay) {
+        return Err(Errno::EOPNOTSUPP);
+    }
+    if family != device.hardware() || mac[0] & 1 != 0 || mac == [0; 6] {
+        return Err(Errno::EINVAL);
+    }
+    ns.set_mac(device.index, Some(mac))
 }
 
 /// Sets an MTU: an IPv4 packet has to fit, and no more than a device takes.

@@ -432,6 +432,11 @@ impl Cx<'_> {
                 });
                 FileKind::Proc(at, proc, file)
             }
+            (FileType::CharDev, Vnode::Inode(id))
+                if (attr.rdev.major, attr.rdev.minor) == crate::inet::tun::DEVICE =>
+            {
+                FileKind::Tun(id, self.open_tun())
+            }
             (FileType::CharDev, Vnode::Inode(id)) => match self.open_tty(id, attr.rdev, flags) {
                 Some(kind) => kind?,
                 None => FileKind::Device(id, Device::for_number(attr.rdev)?),

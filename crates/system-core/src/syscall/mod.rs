@@ -45,6 +45,7 @@ mod system;
 mod time;
 mod timer;
 mod tty;
+mod tundev;
 mod uring;
 mod userfault;
 mod xattr;

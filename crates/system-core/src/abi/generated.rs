@@ -2137,6 +2137,26 @@ pub mod ioctl {
     pub const NS_GET_MNTNS_ID: u32 = 2148054789;
     /// `USERFAULTFD_IOC_NEW`.
     pub const USERFAULTFD_IOC_NEW: u32 = 43520;
+    /// `TUNSETIFF`.
+    pub const TUNSETIFF: u32 = 1074025674;
+    /// `TUNGETIFF`.
+    pub const TUNGETIFF: u32 = 2147767506;
+    /// `TUNGETFEATURES`.
+    pub const TUNGETFEATURES: u32 = 2147767503;
+    /// `TUNSETPERSIST`.
+    pub const TUNSETPERSIST: u32 = 1074025675;
+    /// `TUNSETOWNER`.
+    pub const TUNSETOWNER: u32 = 1074025676;
+    /// `TUNSETGROUP`.
+    pub const TUNSETGROUP: u32 = 1074025678;
+    /// `TUNSETOFFLOAD`.
+    pub const TUNSETOFFLOAD: u32 = 1074025680;
+    /// `SIOCADDRT`.
+    pub const SIOCADDRT: u32 = 35083;
+    /// `SIOCDELRT`.
+    pub const SIOCDELRT: u32 = 35084;
+    /// `SIOCSIFHWADDR`.
+    pub const SIOCSIFHWADDR: u32 = 35108;
 }
 
 /// `magic` constants.
@@ -8110,6 +8130,26 @@ pub enum IoctlRequest<'f> {
     NsGetMntnsId(&'f mut [u8]),
     /// `USERFAULTFD_IOC_NEW` with its argument passed by value.
     UserfaultfdIocNew(i64),
+    /// `TUNSETIFF` with its input bytes.
+    Tunsetiff(&'f [u8]),
+    /// `TUNGETIFF` with its output bytes.
+    Tungetiff(&'f mut [u8]),
+    /// `TUNGETFEATURES` with its output bytes.
+    Tungetfeatures(&'f mut [u8]),
+    /// `TUNSETPERSIST` with its argument passed by value.
+    Tunsetpersist(i64),
+    /// `TUNSETOWNER` with its argument passed by value.
+    Tunsetowner(i64),
+    /// `TUNSETGROUP` with its argument passed by value.
+    Tunsetgroup(i64),
+    /// `TUNSETOFFLOAD` with its argument passed by value.
+    Tunsetoffload(i64),
+    /// `SIOCADDRT` with its input bytes.
+    Siocaddrt(&'f [u8]),
+    /// `SIOCDELRT` with its input bytes.
+    Siocdelrt(&'f [u8]),
+    /// `SIOCSIFHWADDR` with its input bytes.
+    Siocsifhwaddr(&'f [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -9193,6 +9233,16 @@ pub(super) fn decode_args<'f>(
                 ioctl::NS_GET_OWNER_UID => IoctlRequest::NsGetOwnerUid(r.output(a[2], 4)?),
                 ioctl::NS_GET_MNTNS_ID => IoctlRequest::NsGetMntnsId(r.output(a[2], 8)?),
                 ioctl::USERFAULTFD_IOC_NEW => IoctlRequest::UserfaultfdIocNew(a[2]),
+                ioctl::TUNSETIFF => IoctlRequest::Tunsetiff(r.input(a[2], 40)?),
+                ioctl::TUNGETIFF => IoctlRequest::Tungetiff(r.output(a[2], 40)?),
+                ioctl::TUNGETFEATURES => IoctlRequest::Tungetfeatures(r.output(a[2], 4)?),
+                ioctl::TUNSETPERSIST => IoctlRequest::Tunsetpersist(a[2]),
+                ioctl::TUNSETOWNER => IoctlRequest::Tunsetowner(a[2]),
+                ioctl::TUNSETGROUP => IoctlRequest::Tunsetgroup(a[2]),
+                ioctl::TUNSETOFFLOAD => IoctlRequest::Tunsetoffload(a[2]),
+                ioctl::SIOCADDRT => IoctlRequest::Siocaddrt(r.input(a[2], 120)?),
+                ioctl::SIOCDELRT => IoctlRequest::Siocdelrt(r.input(a[2], 120)?),
+                ioctl::SIOCSIFHWADDR => IoctlRequest::Siocsifhwaddr(r.input(a[2], 40)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),

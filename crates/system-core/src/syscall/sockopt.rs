@@ -25,6 +25,7 @@ const NO_ID: u32 = u32::MAX;
 const SO_BINDTODEVICE: u32 = 25;
 const SO_MARK: u32 = 36;
 const IP_HDRINCL: u32 = 3;
+const IP_RETOPTS: u32 = 7;
 const IP_RECVTTL: u32 = 12;
 const IP_RECVTOS: u32 = 13;
 const IPV6_UNICAST_HOPS: u32 = 16;
@@ -244,6 +245,8 @@ impl Cx<'_> {
                     (Level::Ip, IP_RECVERR) | (Level::Ipv6, IPV6_RECVERR) => {
                         opts.tell_errors = value != 0;
                     }
+                    // No packet here has options that could be told.
+                    (Level::Ip, IP_RETOPTS) => {}
                     (Level::Ip, IP_RECVTTL) => opts.tell_ttl = value != 0,
                     (Level::Ip, IP_RECVTOS) => opts.tell_tos = value != 0,
                     (Level::Ipv6, IPV6_RECVPKTINFO) => opts.tell_place = value != 0,

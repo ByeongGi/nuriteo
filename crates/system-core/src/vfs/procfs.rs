@@ -410,7 +410,8 @@ const CONF_V6_AT: &str = "/proc/sys/net/ipv6/conf";
 
 /// The directory of the network interfaces, and what there is to read of each.
 const NET_AT: &str = "/sys/class/net";
-const INTERFACE_FILES: [&str; 11] = [
+/// The last three are there for a `tun` or `tap` interface.
+const INTERFACE_FILES: [&str; 14] = [
     "address",
     "broadcast",
     "carrier",
@@ -422,6 +423,9 @@ const INTERFACE_FILES: [&str; 11] = [
     "tx_queue_len",
     "type",
     "uevent",
+    "tun_flags",
+    "owner",
+    "group",
 ];
 
 const PROC: &str = "/proc";
@@ -1211,10 +1215,21 @@ impl Walker<'_> {
         }
     }
 
-    /// The network namespace of the reader, whose interfaces `/proc/net` and `/sys/class/net`
-    /// show.
+    /// The files of an interface, by the numbers they have in its directory.
+    fn interface_files(&self, index: u32) -> Vec<(u8, &'static str)> {
+        let Some(device) = self.own_net().device(index) else {
+            return Vec::new();
+        };
+        let files = (1..).zip(INTERFACE_FILES);
+        files.filter(|(_, name)| device.attribute(name).is_some()).collect()
+    }
+
+    /// The network namespace of the thread that reads, whose interfaces `/sys/class/net` and
+    /// `/proc/sys/net` show.
     fn own_net(&self) -> Rc<crate::socket::netif::NetNs> {
-        Rc::clone(&self.tasks.spaces_of(self.pid).net)
+        let task = self.tasks.task(self.task);
+        let spaces = task.map_or_else(|| self.tasks.spaces_of(self.pid), |task| &task.ns);
+        Rc::clone(&spaces.net)
     }
 
     /// What is set for an interface of the reader's namespace, or for all of them.
@@ -1261,6 +1276,17 @@ impl Walker<'_> {
         self.tasks.get(pid)
     }
 
+    /// The root of the user namespace the network namespace of the reader belongs to.
+    fn net_owner(&self) -> Cred {
+        let ns = self.own_net();
+        let root = |kind| ns.owner.known(kind, 0).unwrap_or(0);
+        Cred {
+            uid: root(IdKind::User),
+            gid: root(IdKind::Group),
+            ..Cred::ROOT
+        }
+    }
+
     pub(super) fn proc_attr(&self, mount: MountId, node: ProcNode) -> Attr {
         let owner = match node {
             ProcNode::Pid(pid, _) => self
@@ -1282,6 +1308,14 @@ impl Walker<'_> {
                     ..Cred::ROOT
                 }
             }
+            // What is set of the network is root's of the user namespace that made the
+            // network namespace.
+            ProcNode::Conf(..) => self.net_owner(),
+            ProcNode::Fixed(_)
+                if matches!(node.changes(), Some(Change::PingGroups | Change::Conf(..))) =>
+            {
+                self.net_owner()
+            }
             ProcNode::Root
             | ProcNode::SelfLink
             | ProcNode::ThreadSelfLink
@@ -1289,7 +1323,6 @@ impl Walker<'_> {
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
             | ProcNode::Interface(..)
-            | ProcNode::Conf(..)
             | ProcNode::Ns(..)
             | ProcNode::Queues(_) => Cred::ROOT,
         };
@@ -1503,10 +1536,8 @@ impl Walker<'_> {
             }
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_entry(group, name),
             ProcNode::Interface(index, 0) => {
-                let files = (1..).zip(INTERFACE_FILES);
-                let (file, _) = files
-                    .into_iter()
-                    .find(|(_, known)| known.as_bytes() == name)?;
+                let mut files = self.interface_files(index).into_iter();
+                let (file, _) = files.find(|(_, known)| known.as_bytes() == name)?;
                 Some(ProcNode::Interface(index, file))
             }
             ProcNode::Queues(ns) => {
@@ -1636,8 +1667,9 @@ impl Walker<'_> {
                     .collect()
             }
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_list(group),
-            ProcNode::Interface(index, 0) => (1..)
-                .zip(INTERFACE_FILES)
+            ProcNode::Interface(index, 0) => self
+                .interface_files(index)
+                .into_iter()
                 .map(|(file, _)| entry(ProcNode::Interface(index, file)))
                 .collect(),
             ProcNode::Conf(v4, of, 0) => conf_files(v4)
@@ -2000,7 +2032,7 @@ impl Walker<'_> {
                 .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
                 .flat_map(String::into_bytes)
                 .collect(),
-            Some(FixedFile::NetDev) => net_dev(&self.own_net()),
+            Some(FixedFile::NetDev) => net_dev(&self.tasks.spaces_of(self.pid).net),
             Some(FixedFile::Settings(settings)) => {
                 let values: Vec<String> = settings
                     .iter()

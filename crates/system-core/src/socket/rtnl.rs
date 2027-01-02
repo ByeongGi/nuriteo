@@ -11,7 +11,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::rc::Rc;
 
 use super::netif::{
-    Address, IFF_UP, Interface, Link, NetNs, Pair, SCOPE_UNIVERSE, Way, link_local, set_mtu,
+    ARPHRD_NONE, Address, IFF_UP, Interface, Link, NetNs, Pair, SCOPE_UNIVERSE, Tap, Way, link_local, set_mtu,
     valid_name,
 };
 use super::netlink::{
@@ -160,8 +160,11 @@ fn link(ns: &NetNs, interface: &Interface, flags: u16, asked: Asked) -> Vec<u8> 
     attribute(&mut body, IFLA_GROUP, &0_u32.to_le_bytes());
     // What is sent does not wait in a queue.
     attribute(&mut body, IFLA_QDISC, b"noqueue\0");
-    attribute(&mut body, IFLA_ADDRESS, &interface.mac);
-    attribute(&mut body, IFLA_BROADCAST, &interface.broadcast_mac());
+    // A tunnel of packets has no address of its own.
+    if interface.hardware() != ARPHRD_NONE {
+        attribute(&mut body, IFLA_ADDRESS, &interface.mac);
+        attribute(&mut body, IFLA_BROADCAST, &interface.broadcast_mac());
+    }
     // An index means something only in the namespace it is of, which has a number here.
     if let Some((of, peer)) = interface.peer() {
         attribute(&mut body, IFLA_LINK, &peer.to_le_bytes());
@@ -191,9 +194,41 @@ fn link(ns: &NetNs, interface: &Interface, flags: u16, asked: Asked) -> Vec<u8> 
         if interface.master.is_some() {
             attribute(&mut info, IFLA_INFO_SLAVE_KIND, b"bridge\0");
         }
+        if let Link::Tun(tap) = &interface.link {
+            attribute(&mut info, IFLA_INFO_DATA, &tap_data(tap));
+        }
         attribute(&mut body, IFLA_LINKINFO, &info);
     }
     message(RTM_NEWLINK, flags, asked, &body)
+}
+
+/// What is told of a `tun` or `tap` interface, as `ip tuntap` asks for it.
+fn tap_data(tap: &Tap) -> Vec<u8> {
+    const OWNER: u16 = 1;
+    const GROUP: u16 = 2;
+    const TYPE: u16 = 3;
+    const PI: u16 = 4;
+    const VNET_HDR: u16 = 5;
+    const PERSIST: u16 = 6;
+    const MULTI_QUEUE: u16 = 7;
+    let mut data = Vec::new();
+    let (owner, group) = tap.owner.get();
+    for (kind, id) in [(OWNER, owner), (GROUP, group)] {
+        if let Some(id) = id {
+            attribute(&mut data, kind, &id.to_le_bytes());
+        }
+    }
+    let info = tap.file().is_some_and(|file| file.borrow().info);
+    for (kind, value) in [
+        (TYPE, if tap.ethernet { 2 } else { 1 }),
+        (PI, u8::from(info)),
+        (VNET_HDR, 0),
+        (PERSIST, u8::from(tap.persist.get())),
+        (MULTI_QUEUE, 0),
+    ] {
+        attribute(&mut data, kind, &[value]);
+    }
+    data
 }
 
 /// `RTM_NEWADDR`: an `ifaddrmsg` and one address of an interface.
@@ -1061,6 +1096,72 @@ fn namespace_asked(body: &[u8], find: Find<'_>) -> Result<(Rc<NetNs>, i32), Errn
     };
     let id = number(NETNSA_NSID)?.map_or(-1, u32::cast_signed);
     Ok((find(named)?, id))
+}
+
+/// `SIOCADDRT` and `SIOCDELRT`: the request of a routing socket a `struct rtentry` is the same
+/// as. The interface is there by its index, or 0.
+pub(crate) fn route_by_request(ns: &Rc<NetNs>, add: bool, entry: &[u8]) -> Result<(), Errno> {
+    const RTF_UP: u16 = 1;
+    const RTF_GATEWAY: u16 = 2;
+    const RTF_HOST: u16 = 4;
+    const RTF_MTU: u16 = 0x40;
+    const RTF_REJECT: u16 = 0x200;
+    let half = |at: usize| u16::from_le_bytes([entry[at], entry[at + 1]]);
+    let ip = |at: usize| {
+        let inet = u32::from(half(at)) == socket::AF_INET;
+        inet.then(|| <[u8; 4]>::try_from(&entry[at + 4..at + 8]).expect("four bytes"))
+    };
+    let (flags, metric) = (half(56), half(80));
+    let to = ip(8).ok_or(Errno::EAFNOSUPPORT)?;
+    let mask = ip(40).unwrap_or([0; 4]);
+    let length = if flags & RTF_HOST != 0 {
+        32
+    } else {
+        u32::from_be_bytes(mask).leading_ones()
+    };
+    if flags & RTF_HOST == 0 && u32::from_be_bytes(mask).count_ones() != length {
+        return Err(Errno::EINVAL);
+    }
+    if add && flags & RTF_UP == 0 {
+        return Err(Errno::EINVAL);
+    }
+    let via = ip(24).filter(|_| flags & RTF_GATEWAY != 0);
+    let kind = if flags & RTF_REJECT != 0 { fib::UNREACHABLE } else { fib::UNICAST };
+    let scope = match (via, add) {
+        (None, true) if kind == fib::UNICAST => fib::SCOPE_LINK,
+        (_, true) => fib::SCOPE_UNIVERSE,
+        (_, false) => SCOPE_NOWHERE,
+    };
+    let length = u8::try_from(length).expect("at most 32");
+    let protocol = if add { fib::PROTO_BOOT } else { 0 };
+    let table = table_byte(TABLE_MAIN);
+    let mut body = vec![family_byte(true), length, 0, 0, table, protocol, scope, kind, 0, 0, 0, 0];
+    attribute(&mut body, RTA_DST, &to);
+    if let Some(via) = via {
+        attribute(&mut body, RTA_GATEWAY, &via);
+    }
+    let device = word(entry, 88)?;
+    if device != 0 {
+        attribute(&mut body, RTA_OIF, &device.to_le_bytes());
+    }
+    // One more than the metric, so that none is 0.
+    if let Some(metric) = metric.checked_sub(1) {
+        attribute(&mut body, RTA_PRIORITY, &u32::from(metric).to_le_bytes());
+    }
+    if flags & RTF_MTU != 0 {
+        let mut metrics = Vec::new();
+        attribute(&mut metrics, RTAX_MTU, &word(entry, 96)?.to_le_bytes());
+        attribute(&mut body, RTA_METRICS, &metrics);
+    }
+    let (kind, create) = if add { (RTM_NEWROUTE, NLM_F_CREATE) } else { (RTM_DELROUTE, 0) };
+    let asked = Asked { seq: 0, port: 0 };
+    let request = message(kind, NLM_F_REQUEST | NLM_F_ACK | create, asked, &body);
+    let answers = answer(ns, &request, 0, true, &|_| Err(Errno::EINVAL));
+    let result = answers.last().map_or(Ok(0), |said| word(said, HEADER))?;
+    match result.cast_signed() {
+        0 => Ok(()),
+        errno => Err(Errno::from_raw(-errno).unwrap_or(Errno::EINVAL)),
+    }
 }
 
 /// What the kernel answers to one datagram a routing socket of `ns` sent it, as the datagrams
