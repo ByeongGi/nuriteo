@@ -57,7 +57,7 @@ pub use codec::{crc32c, crc32c_append};
 pub use device::{CHUNK, Device, DeviceError, MemDevice};
 pub use fs::{
     Attr, BLOCK, DirEntry, Error, FileKind, FileStore, Ino, Limits, Maintenance, NewInode,
-    NodeKind, RenameMode, Seek, SetAttr, Timespec, Usage, Xattrs,
+    NodeKind, RenameMode, Seek, SetAttr, Space, Timespec, Unwritten, Usage, Xattrs,
 };
 #[cfg(target_arch = "wasm32")]
 pub use host_device::HostDevice;

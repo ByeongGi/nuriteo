@@ -1294,8 +1294,24 @@ gdb -nx -q -batch -p $! -ex 'print spins > 0' -ex 'set var argc=1' -ex detach 2>
       Number(new RegExp(`^ +([\\d.]+)% +sampled +sampled +\\[\\.\\] ${name}`, "mu").exec(reported)?.[1]);
     assert.ok(shareOf("hot") > 1.5 * shareOf("warm") && shareOf("warm") > 5, reported);
   }
+  // With its frame pointers a program says who called what: `hot` and `warm` are below `main`.
+  const chains = await run(
+    machine,
+    [
+      "sh",
+      "-c",
+      "cd /tmp && gcc -O1 -fno-omit-frame-pointer -fno-optimize-sibling-calls -o sampled sampled.c && perf record -q -g -F 1000 -e cpu-clock -o samples ./sampled 2> /dev/null && perf script -i samples -F ip,sym 2> /dev/null; rm samples"
+    ],
+    "/bin/sh"
+  );
+  const stacks = chains
+    .split("\n\n")
+    .map((stack) => [...stack.matchAll(/^\s*[\da-f]+ (\S+)/gmu)].map(([, name]) => name ?? ""))
+    .filter(([first]) => first === "hot" || first === "warm");
+  const called = stacks.filter(([, caller]) => caller === "main");
+  assert.ok(stacks.length > 50 && called.length > 0.9 * stacks.length, chains.slice(0, 2000));
   console.log(
-    `  ok perf stat counts instructions, and perf record finds the function a program is in most (${Math.round(performance.now() - started)} ms)`
+    `  ok perf stat counts instructions, and perf record finds the function a program is in most, and who called it (${Math.round(performance.now() - started)} ms)`
   );
 
   // bpftool: a program that counts, refuses and changes where a control group connects to.
@@ -1541,7 +1557,7 @@ umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; gre
   assert.equal(
     await run(root, ["sh", "-c", NEWROOT], "/bin/sh"),
     "4\n/\nproc /proc proc rw,relatime 0 0\nsys /sys sysfs rw,relatime 0 0\n" +
-      "dev /dev devtmpfs rw,relatime 0 0\ndevpts /pts devtmpfs rw,relatime 0 0\nbus\nclass\ndevices\nfs\n/bin/busybox\n0\n0\n"
+      "dev /dev devtmpfs rw,relatime 0 0\ndevpts /pts devtmpfs rw,relatime 0 0\nblock\nbus\nclass\ndev\ndevices\nfs\n/bin/busybox\n0\n0\n"
   );
   console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
 
@@ -1618,13 +1634,14 @@ grep populated job/cgroup.events; rmdir job; ls | grep -c job; grep -c "^cgroup2
   console.log("  ok a program over memory.max is killed, and one over cpu.max waits for its next period");
 
   // A filesystem in a file: mke2fs of e2fsprogs makes an ext4 and an ext2 image of a tree, and
-  // mount puts each on a directory through a loop device, read-only, which umount frees. An
+  // mount puts each on a directory through a loop device, which umount frees: one to write, as
+  // elf-ext.test.ts does at length, and one to read. An
   // image with what came after ext2 is not mounted as ext2.
   const IMAGES = `export PATH=$PATH:/sbin:/usr/sbin
 mkdir -p /tmp/tree/sub /mnt/img; echo hello > /tmp/tree/hello; seq 1 20000 > /tmp/tree/sub/nums; ln -s hello /tmp/tree/link
 mke2fs -q -t ext4 -d /tmp/tree /tmp/e4.img 2M >/dev/null 2>&1; mount /tmp/e4.img /mnt/img 2>&1
 ls /mnt/img; cat /mnt/img/link; md5sum < /mnt/img/sub/nums; seq 1 20000 | md5sum; grep /mnt/img /proc/mounts
-echo x > /mnt/img/new; losetup -a; umount /mnt/img; losetup -a | wc -l
+echo x > /mnt/img/new; cat /mnt/img/new; losetup -a; umount /mnt/img; losetup -a | wc -l
 mke2fs -q -t ext2 -d /tmp/tree /tmp/e2.img 1M >/dev/null 2>&1; mount -t ext4 -o ro,loop /tmp/e2.img /mnt/img
 wc -l < /mnt/img/sub/nums; grep /mnt/img /proc/mounts; umount /mnt/img
 mount -t ext2 -o ro /tmp/e4.img /mnt/img; ls /mnt/img | wc -l; losetup -a | wc -l; true
@@ -1633,11 +1650,11 @@ mount -t ext2 -o ro /tmp/e4.img /mnt/img; ls /mnt/img | wc -l; losetup -a | wc -
     await run(root, ["sh", "-c", IMAGES], "/bin/sh"),
     "hello\nlink\nlost+found\nsub\nhello\n" +
       "e071f707df7bbeee2a6a1eb48011ddd0  -\ne071f707df7bbeee2a6a1eb48011ddd0  -\n" +
-      "/dev/loop0 /mnt/img ext4 ro,relatime 0 0\nsh: can't create /mnt/img/new: Read-only file system\n" +
+      "/dev/loop0 /mnt/img ext4 rw,relatime 0 0\nx\n" +
       "/dev/loop0: 0 /tmp/e4.img\n0\n20000\n/dev/loop0 /mnt/img ext4 ro,relatime 0 0\n" +
       "mount: mounting /dev/loop0 on /mnt/img failed: Invalid argument\n0\n0\n"
   );
-  console.log("  ok mke2fs makes ext4 and ext2 images, and mount shows each through a loop device, read-only");
+  console.log("  ok mke2fs makes ext4 and ext2 images, and mount shows each through a loop device");
 
   // A tmpfs of eight megabytes: dd fills it and is told so, and df shows what there is; then
   // what is deleted can be written again. Memory files have an end without any option too.

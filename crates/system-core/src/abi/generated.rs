@@ -2185,6 +2185,42 @@ pub mod ioctl {
     pub const BLKSSZGET: u32 = 4712;
     /// `BLKGETSIZE64`.
     pub const BLKGETSIZE64: u32 = 2148012658;
+    /// `LOOP_CHANGE_FD`.
+    pub const LOOP_CHANGE_FD: u32 = 19462;
+    /// `BLKRASET`.
+    pub const BLKRASET: u32 = 4706;
+    /// `BLKRAGET`.
+    pub const BLKRAGET: u32 = 4707;
+    /// `LOOP_SET_CAPACITY`.
+    pub const LOOP_SET_CAPACITY: u32 = 19463;
+    /// `LOOP_SET_DIRECT_IO`.
+    pub const LOOP_SET_DIRECT_IO: u32 = 19464;
+    /// `LOOP_SET_BLOCK_SIZE`.
+    pub const LOOP_SET_BLOCK_SIZE: u32 = 19465;
+    /// `BLKROSET`.
+    pub const BLKROSET: u32 = 4701;
+    /// `BLKFLSBUF`.
+    pub const BLKFLSBUF: u32 = 4705;
+    /// `BLKDISCARD`.
+    pub const BLKDISCARD: u32 = 4727;
+    /// `BLKIOMIN`.
+    pub const BLKIOMIN: u32 = 4728;
+    /// `BLKIOOPT`.
+    pub const BLKIOOPT: u32 = 4729;
+    /// `BLKALIGNOFF`.
+    pub const BLKALIGNOFF: u32 = 4730;
+    /// `BLKPBSZGET`.
+    pub const BLKPBSZGET: u32 = 4731;
+    /// `BLKDISCARDZEROES`.
+    pub const BLKDISCARDZEROES: u32 = 4732;
+    /// `BLKROTATIONAL`.
+    pub const BLKROTATIONAL: u32 = 4734;
+    /// `BLKZEROOUT`.
+    pub const BLKZEROOUT: u32 = 4735;
+    /// `BLKBSZGET`.
+    pub const BLKBSZGET: u32 = 2148012656;
+    /// `BLKBSZSET`.
+    pub const BLKBSZSET: u32 = 1074270833;
     /// `FS_IOC_GETFLAGS`.
     pub const FS_IOC_GETFLAGS: u32 = 2148034049;
     /// `FS_IOC_SETFLAGS`.
@@ -2227,6 +2263,8 @@ pub mod ioctl {
     pub const SIOCDELRT: u32 = 35084;
     /// `SIOCSIFHWADDR`.
     pub const SIOCSIFHWADDR: u32 = 35108;
+    /// `FUSE_DEV_IOC_CLONE`.
+    pub const FUSE_DEV_IOC_CLONE: u32 = 2147804416;
 }
 
 /// `magic` constants.
@@ -2821,6 +2859,8 @@ pub mod socket {
     pub const SHUT_RDWR: u32 = 2;
     /// `SO_LOCK_FILTER`.
     pub const SO_LOCK_FILTER: u32 = 44;
+    /// `SO_ATTACH_FILTER`.
+    pub const SO_ATTACH_FILTER: u32 = 26;
     /// `SO_ATTACH_BPF`.
     pub const SO_ATTACH_BPF: u32 = 50;
 }
@@ -8275,9 +8315,13 @@ pub struct NuriteoBpfReplyArgs<'f> {
 
 /// Arguments of `nuriteo_perf_sample`.
 #[derive(Debug)]
-pub struct NuriteoPerfSampleArgs {
+pub struct NuriteoPerfSampleArgs<'f> {
     /// `pc` argument.
     pub pc: i64,
+    /// `calls` argument.
+    pub calls: &'f [u8],
+    /// `len` argument.
+    pub len: u32,
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -8407,6 +8451,42 @@ pub enum IoctlRequest<'f> {
     Blksszget(&'f mut [u8]),
     /// `BLKGETSIZE64` with its output bytes.
     Blkgetsize64(&'f mut [u8]),
+    /// `LOOP_CHANGE_FD` with its argument passed by value.
+    LoopChangeFd(i64),
+    /// `BLKRASET` with its argument passed by value.
+    Blkraset(i64),
+    /// `BLKRAGET` with its output bytes.
+    Blkraget(&'f mut [u8]),
+    /// `LOOP_SET_CAPACITY`; the argument is unused.
+    LoopSetCapacity,
+    /// `LOOP_SET_DIRECT_IO` with its argument passed by value.
+    LoopSetDirectIo(i64),
+    /// `LOOP_SET_BLOCK_SIZE` with its argument passed by value.
+    LoopSetBlockSize(i64),
+    /// `BLKROSET` with its input bytes.
+    Blkroset(&'f [u8]),
+    /// `BLKFLSBUF`; the argument is unused.
+    Blkflsbuf,
+    /// `BLKDISCARD` with its input bytes.
+    Blkdiscard(&'f [u8]),
+    /// `BLKIOMIN` with its output bytes.
+    Blkiomin(&'f mut [u8]),
+    /// `BLKIOOPT` with its output bytes.
+    Blkioopt(&'f mut [u8]),
+    /// `BLKALIGNOFF` with its output bytes.
+    Blkalignoff(&'f mut [u8]),
+    /// `BLKPBSZGET` with its output bytes.
+    Blkpbszget(&'f mut [u8]),
+    /// `BLKDISCARDZEROES` with its output bytes.
+    Blkdiscardzeroes(&'f mut [u8]),
+    /// `BLKROTATIONAL` with its output bytes.
+    Blkrotational(&'f mut [u8]),
+    /// `BLKZEROOUT` with its input bytes.
+    Blkzeroout(&'f [u8]),
+    /// `BLKBSZGET` with its output bytes.
+    Blkbszget(&'f mut [u8]),
+    /// `BLKBSZSET` with its input bytes.
+    Blkbszset(&'f [u8]),
     /// `FS_IOC_GETFLAGS` with its output bytes.
     FsIocGetflags(&'f mut [u8]),
     /// `FS_IOC_SETFLAGS` with its input bytes.
@@ -8449,6 +8529,8 @@ pub enum IoctlRequest<'f> {
     Siocdelrt(&'f [u8]),
     /// `SIOCSIFHWADDR` with its input bytes.
     Siocsifhwaddr(&'f [u8]),
+    /// `FUSE_DEV_IOC_CLONE` with its input bytes.
+    FuseDevIocClone(&'f [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -9062,7 +9144,7 @@ pub enum Syscall<'f> {
     /// `nuriteo_bpf_reply` (0x802c).
     NuriteoBpfReply(NuriteoBpfReplyArgs<'f>),
     /// `nuriteo_perf_sample` (0x802e).
-    NuriteoPerfSample(NuriteoPerfSampleArgs),
+    NuriteoPerfSample(NuriteoPerfSampleArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -9575,6 +9657,24 @@ pub(super) fn decode_args<'f>(
                 ioctl::BLKGETSIZE => IoctlRequest::Blkgetsize(r.output(a[2], 8)?),
                 ioctl::BLKSSZGET => IoctlRequest::Blksszget(r.output(a[2], 4)?),
                 ioctl::BLKGETSIZE64 => IoctlRequest::Blkgetsize64(r.output(a[2], 8)?),
+                ioctl::LOOP_CHANGE_FD => IoctlRequest::LoopChangeFd(a[2]),
+                ioctl::BLKRASET => IoctlRequest::Blkraset(a[2]),
+                ioctl::BLKRAGET => IoctlRequest::Blkraget(r.output(a[2], 8)?),
+                ioctl::LOOP_SET_CAPACITY => IoctlRequest::LoopSetCapacity,
+                ioctl::LOOP_SET_DIRECT_IO => IoctlRequest::LoopSetDirectIo(a[2]),
+                ioctl::LOOP_SET_BLOCK_SIZE => IoctlRequest::LoopSetBlockSize(a[2]),
+                ioctl::BLKROSET => IoctlRequest::Blkroset(r.input(a[2], 4)?),
+                ioctl::BLKFLSBUF => IoctlRequest::Blkflsbuf,
+                ioctl::BLKDISCARD => IoctlRequest::Blkdiscard(r.input(a[2], 16)?),
+                ioctl::BLKIOMIN => IoctlRequest::Blkiomin(r.output(a[2], 4)?),
+                ioctl::BLKIOOPT => IoctlRequest::Blkioopt(r.output(a[2], 4)?),
+                ioctl::BLKALIGNOFF => IoctlRequest::Blkalignoff(r.output(a[2], 4)?),
+                ioctl::BLKPBSZGET => IoctlRequest::Blkpbszget(r.output(a[2], 4)?),
+                ioctl::BLKDISCARDZEROES => IoctlRequest::Blkdiscardzeroes(r.output(a[2], 4)?),
+                ioctl::BLKROTATIONAL => IoctlRequest::Blkrotational(r.output(a[2], 2)?),
+                ioctl::BLKZEROOUT => IoctlRequest::Blkzeroout(r.input(a[2], 16)?),
+                ioctl::BLKBSZGET => IoctlRequest::Blkbszget(r.output(a[2], 4)?),
+                ioctl::BLKBSZSET => IoctlRequest::Blkbszset(r.input(a[2], 4)?),
                 ioctl::FS_IOC_GETFLAGS => IoctlRequest::FsIocGetflags(r.output(a[2], 4)?),
                 ioctl::FS_IOC_SETFLAGS => IoctlRequest::FsIocSetflags(r.input(a[2], 4)?),
                 ioctl::FS_IOC_FSGETXATTR => IoctlRequest::FsIocFsgetxattr(r.output(a[2], 28)?),
@@ -9596,6 +9696,7 @@ pub(super) fn decode_args<'f>(
                 ioctl::SIOCADDRT => IoctlRequest::Siocaddrt(r.input(a[2], 120)?),
                 ioctl::SIOCDELRT => IoctlRequest::Siocdelrt(r.input(a[2], 120)?),
                 ioctl::SIOCSIFHWADDR => IoctlRequest::Siocsifhwaddr(r.input(a[2], 40)?),
+                ioctl::FUSE_DEV_IOC_CLONE => IoctlRequest::FuseDevIocClone(r.input(a[2], 4)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),
@@ -10830,7 +10931,7 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_PERF_WORK => Syscall::NuriteoPerfWork(NuriteoPerfWorkArgs {
             after: a[0],
             all: uint(a[1]),
-            work: r.output(a[2], 48)?,
+            work: r.output(a[2], 56)?,
         }),
         nr::NURITEO_PERF_TAKE => Syscall::NuriteoPerfTake(NuriteoPerfTakeArgs {
             addr: a[0],
@@ -10849,6 +10950,8 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_PERF_SAMPLE => Syscall::NuriteoPerfSample(NuriteoPerfSampleArgs {
             pc: a[0],
+            calls: r.input(a[1], len(a[2]))?,
+            len: uint(a[2]),
         }),
         other => Syscall::Unimplemented(other),
     })

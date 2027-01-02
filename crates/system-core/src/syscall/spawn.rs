@@ -228,6 +228,7 @@ impl Cx<'_> {
             table.insert_at(fd, entry, u64::MAX).expect("no limit");
         }
         for (_, entry) in closed {
+            self.tell_closed(&entry.file);
             self.release(entry);
         }
         // Nor does it gain anything when a user who could not do as much looks into it.
@@ -578,7 +579,8 @@ impl Cx<'_> {
                 if u64::from(fd.as_u32()) >= self.fd_limit() {
                     return Err(Errno::EBADF);
                 }
-                let _ = self.close(fd);
+                let entry = self.proc_mut().fds.remove(fd);
+                let _ = entry.map(|entry| self.close_entry(entry));
             }
             FileAction::Dup2 { from, to } if from == to => {
                 self.proc().fds.set_cloexec(from, Cloexec::Keep)?;
@@ -601,7 +603,8 @@ impl Cx<'_> {
                 let opened = crate::abi::Fd::from_raw(opened);
                 if opened != fd {
                     let moved = self.dup3(opened, fd, Cloexec::Keep);
-                    self.close(opened)?;
+                    let entry = self.proc_mut().fds.remove(opened)?;
+                    self.close_entry(entry);
                     moved?;
                 }
             }
@@ -653,6 +656,7 @@ impl Cx<'_> {
                 return Err(Errno::ETXTBSY);
             }
             let head = self.head(node)?;
+            self.vfs.fuse.settled()?;
             let kind = match classify(&head)? {
                 Format::Interpreter { interpreter, arg } => {
                     if depth == MAX_INTERPRETERS {

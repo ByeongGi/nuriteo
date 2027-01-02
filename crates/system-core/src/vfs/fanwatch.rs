@@ -125,6 +125,11 @@ impl Marks {
         self.nodes.is_empty() && self.mounts.is_empty() && self.filesystems.is_empty()
     }
 
+    /// Whether `node` itself has a mark.
+    pub(super) fn has_node(&self, node: Vnode) -> bool {
+        self.nodes.contains_key(&node)
+    }
+
     /// Whether some group is to be asked before a file is opened or read.
     pub(crate) fn asks(&self) -> bool {
         self.asks

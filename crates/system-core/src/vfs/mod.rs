@@ -5,6 +5,8 @@ mod anon;
 pub(crate) mod cgroupfs;
 pub(crate) mod fanwatch;
 mod fdinfo;
+pub(crate) mod fuse;
+pub(crate) mod image;
 mod inode;
 pub(crate) mod locks;
 pub(crate) mod loopdev;
@@ -12,6 +14,7 @@ mod mounts;
 pub(crate) mod overlay;
 mod procfs;
 mod seed;
+pub(crate) mod sysblock;
 pub(crate) mod watch;
 
 use std::cell::{Cell, RefCell};
@@ -55,6 +58,8 @@ pub(crate) mod flag {
     pub(crate) const APPEND: u32 = 0x20;
     pub(crate) const NODUMP: u32 = 0x40;
     pub(crate) const NOATIME: u32 = 0x80;
+    /// Those every filesystem here has; an ext image has more, which are kept and shown.
+    pub(crate) const COMMON: u32 = IMMUTABLE | APPEND | NODUMP | NOATIME;
 }
 
 /// Identifies one entry of the mount table.
@@ -79,6 +84,7 @@ const NSFS_MAGIC: i64 = 0x6e73_6673;
 const CGROUP2_SUPER_MAGIC: i64 = 0x6367_7270;
 const BPF_FS_MAGIC: i64 = 0xcafe_4a11;
 const OVERLAYFS_SUPER_MAGIC: i64 = 0x794c_7630;
+const FUSE_SUPER_MAGIC: i64 = 0x6573_5546;
 
 /// The filesystem a mount shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,8 +93,8 @@ pub(crate) enum Fs {
     Memfs(Backing),
     /// `/dev`: stored like memfs, seeded with device nodes.
     Devtmpfs,
-    /// An ext2, ext3 or ext4 image, read and not written; the name is the type it was
-    /// mounted as.
+    /// An ext2, ext3 or ext4 image, which is written when it is on a loop device; the name is
+    /// the type it was mounted as.
     Ext(&'static str),
     /// A squashfs image, which is never written.
     Squashfs,
@@ -104,6 +110,8 @@ pub(crate) enum Fs {
     Bpf,
     /// Directories of other filesystems shown as one ([`overlay`]).
     Overlay,
+    /// The files of a program of the guest ([`fuse`]), on a block device with `blk`.
+    Fuse { blk: bool },
     /// pipefs: the inodes of pipes; never mounted on a path.
     Pipefs,
     /// anon_inodefs: the inode epoll and eventfd files share; never mounted on a path.
@@ -115,7 +123,7 @@ pub(crate) enum Fs {
 }
 
 impl Fs {
-    /// Whether it is an image in a file, which is read and not written.
+    /// Whether it is an image in a file.
     pub(crate) fn is_image(self) -> bool {
         matches!(self, Self::Ext(_) | Self::Squashfs)
     }
@@ -147,6 +155,7 @@ impl Fs {
             Self::Ext(_) => (EXT_SUPER_MAGIC, statfs::ST_RDONLY | statfs::ST_RELATIME),
             Self::Squashfs => (SQUASHFS_MAGIC, statfs::ST_RDONLY | statfs::ST_RELATIME),
             Self::Overlay => (OVERLAYFS_SUPER_MAGIC, statfs::ST_RELATIME),
+            Self::Fuse { .. } => (FUSE_SUPER_MAGIC, statfs::ST_RELATIME),
             Self::Pipefs => (magic::PIPEFS_MAGIC, 0),
             Self::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
             Self::Sockfs => (magic::SOCKFS_MAGIC, 0),
@@ -169,6 +178,8 @@ impl Fs {
             Self::Mqueue => "mqueue",
             Self::Bpf => "bpf",
             Self::Overlay => "overlay",
+            Self::Fuse { blk: false } => "fuse",
+            Self::Fuse { blk: true } => "fuseblk",
             Self::Pipefs => "pipefs",
             Self::AnonInodefs => "anon_inodefs",
             Self::Sockfs => "sockfs",
@@ -304,6 +315,22 @@ impl FileType {
             Self::Socket => dirent::DT_SOCK,
             Self::Anon => dirent::DT_UNKNOWN,
         }
+    }
+
+    /// The type of a directory entry; one that does not say is taken for what says nothing.
+    fn from_dirent(kind: u32) -> Self {
+        [
+            Self::Regular,
+            Self::Directory,
+            Self::Symlink,
+            Self::CharDev,
+            Self::BlockDev,
+            Self::Fifo,
+            Self::Socket,
+        ]
+        .into_iter()
+        .find(|known| u32::from(known.dirent()) == kind)
+        .unwrap_or(Self::Anon)
     }
 
     fn stored(kind: system_storage::FileKind) -> Self {
@@ -528,7 +555,13 @@ pub(crate) fn store_errno(err: system_storage::Error) -> Errno {
         Error::NameTooLong => Errno::ENAMETOOLONG,
         Error::NotPermitted => Errno::EPERM,
         Error::NoSpace => Errno::ENOSPC,
+        Error::ReadOnly => Errno::EROFS,
+        Error::TooManyLinks => Errno::EMLINK,
+        Error::TooLarge => Errno::EFBIG,
+        Error::Unsupported => Errno::EOPNOTSUPP,
+        Error::Unreplayed => Errno::EUCLEAN,
         Error::Device(device) if device.code == -Errno::ENOSPC.as_raw() => Errno::ENOSPC,
+        Error::Server(errno) => Errno::from_raw(errno).unwrap_or(Errno::EIO),
         Error::Device(_) | Error::Corrupt(_) | Error::Version { .. } => Errno::EIO,
     }
 }
@@ -585,6 +618,9 @@ pub(crate) struct Vfs {
     sockfs: MountId,
     /// The loop devices, each with the file it has.
     loops: [Option<loopdev::Loop>; loopdev::LOOPS as usize],
+    /// How many open files there are of each.
+    loop_opens: [u32; loopdev::LOOPS as usize],
+    loop_use: [loopdev::Use; loopdev::LOOPS as usize],
     /// Open ptys by index, for `/dev/pts/N`.
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
     /// `/dev/console` once it was opened, and the terminal that prints what it is given.
@@ -640,6 +676,8 @@ pub(crate) struct Vfs {
     pub(crate) pidfds: crate::file::signalfd::PidFds,
     /// The pending signals of the task whose call runs, which the signalfds read.
     pub(crate) pending_now: Rc<Cell<u64>>,
+    /// What the call that runs asks programs that have files of their own.
+    pub(crate) fuse: Rc<fuse::Hub>,
 }
 
 /// Major number of pty slaves (`UNIX98_PTY_SLAVE_MAJOR`).
@@ -679,6 +717,8 @@ impl Vfs {
             nsfs: Self::ROOT_MOUNT,
             sockfs: Self::ROOT_MOUNT,
             loops: Default::default(),
+            loop_opens: Default::default(),
+            loop_use: Default::default(),
             ptys: BTreeMap::new(),
             console: None,
             console_output: None,
@@ -713,6 +753,7 @@ impl Vfs {
             timerfds: crate::file::timerfd::TimerFds::default(),
             pidfds: crate::file::signalfd::PidFds::default(),
             pending_now: Rc::new(Cell::new(0)),
+            fuse: Rc::default(),
         };
         vfs.mount_root(root);
         seed::populate(&mut vfs, now, tmp)?;
@@ -849,6 +890,12 @@ impl Vfs {
         }
         let stored = self.store(id.mount).attr(id.ino).ok()?;
         let kind = FileType::stored(stored.kind);
+        // A server numbers its files for itself, and says how they are stored.
+        let (ino, blksize) = self
+            .fuse_of(id.mount)
+            .and_then(|fuse| fuse.shown(id.ino))
+            .map_or((id.as_u64(), 4096), |(ino, _, size)| (ino, size));
+        let blksize = self.image_block(id.mount).unwrap_or(blksize);
         Some(Attr {
             kind,
             perm: stored.perm,
@@ -857,15 +904,28 @@ impl Vfs {
             nlink: stored.nlink,
             size: stored.size,
             blocks: 0,
-            blksize: 4096,
+            blksize,
             rdev: DevNumber::decode(stored.rdev),
-            ino: id.as_u64(),
+            ino,
             mount: id.mount,
             atime: kernel_time(stored.atime),
             mtime: kernel_time(stored.mtime),
             ctime: kernel_time(stored.ctime),
             btime: kernel_time(stored.btime),
         })
+    }
+
+    /// The size of a block of an ext image, which its files are stored in.
+    fn image_block(&self, id: MountId) -> Option<u32> {
+        if !matches!(self.mount_ref(id).fs, Fs::Ext(_)) {
+            return None;
+        }
+        u32::try_from(self.store(id).space()?.block).ok()
+    }
+
+    /// The room of the filesystem of the mount `id`, where it is on a device with an end.
+    pub(crate) fn space(&self, id: MountId) -> Option<system_storage::Space> {
+        self.store(id).space()
     }
 
     pub(crate) fn is_dir(&self, id: InodeId) -> bool {
@@ -1081,6 +1141,7 @@ impl Vfs {
         if let Some(overlay) = self.overlay(parent.mount) {
             return self.overlay_create(&overlay, (parent, name), (kind, perm), cred, now);
         }
+        self.fuse.settled()?;
         let isdir = if kind == Kind::Dir {
             inotify::IN_ISDIR
         } else {
@@ -1097,11 +1158,39 @@ impl Vfs {
             .store_mut(parent.mount)
             .create(parent.ino, &name, node, stored_time(now))
             .map_err(store_errno)?;
-        self.notify_name(parent, &name, inotify::IN_CREATE | isdir, 0);
+        // A call that waited for the server since has told of it.
+        if self.fuse_of(parent.mount).is_none() || !self.fuse.is_again() {
+            self.notify_name(parent, &name, inotify::IN_CREATE | isdir, 0);
+        }
         Ok(InodeId {
             mount: parent.mount,
             ino,
         })
+    }
+
+    /// Has the server of `dir` make the file `name` and open it with `flags`. `None` where that
+    /// is done in two steps.
+    ///
+    /// # Errors
+    /// What the server answered, or `EAGAIN` while it did not.
+    pub(crate) fn create_served(
+        &mut self,
+        dir: InodeId,
+        name: &[u8],
+        flags: u32,
+        perm: u32,
+    ) -> Result<Option<(InodeId, Rc<fuse::Handle>)>, Errno> {
+        let Some(fuse) = self.fuse_of(dir.mount) else {
+            return Ok(None);
+        };
+        let made = fuse.create_open(dir.ino, name, flags, perm)?;
+        if made.is_some() && !self.fuse.is_again() {
+            self.notify_name(dir, name, inotify::IN_CREATE, 0);
+        }
+        Ok(made.map(|(ino, handle)| {
+            let mount = dir.mount;
+            (InodeId { mount, ino }, handle)
+        }))
     }
 
     /// Makes an unnamed regular file on `dir`'s filesystem for `O_TMPFILE`, held once; the caller
@@ -1120,6 +1209,7 @@ impl Vfs {
         if let Some(overlay) = self.overlay(dir.mount) {
             return self.overlay_tmpfile(&overlay, dir, perm, cred, linkable, now);
         }
+        self.fuse.settled()?;
         let (gid, perm) = self.group_of_new(dir, false, perm, cred);
         let node = NewInode {
             kind: NodeKind::Regular,
@@ -1153,6 +1243,7 @@ impl Vfs {
         if let Some(overlay) = self.overlay(parent.mount) {
             return self.overlay_link(&overlay, parent, name, target, now);
         }
+        self.fuse.settled()?;
         self.store_mut(parent.mount)
             .link(parent.ino, &name, target.ino, stored_time(now))
             .map_err(store_errno)?;
@@ -1166,7 +1257,11 @@ impl Vfs {
 
     /// Notes the entry an inode that is still held just lost as its last.
     fn remember_last_link(&mut self, id: InodeId, entry: (InodeId, &[u8])) {
-        if self.exists(id) && self.links(id).is_empty() {
+        // One with more names has one still, and there may be many of them to list.
+        if !self.exists(id) || self.inode_attr(id).nlink > 1 {
+            return;
+        }
+        if self.links(id).is_empty() {
             let (id, dir) = (self.canon(id), self.canon(entry.0));
             self.last_link.insert(id, (dir, entry.1.to_vec()));
         }
@@ -1186,6 +1281,7 @@ impl Vfs {
             return self.overlay_remove(&overlay, parent, name, now);
         }
         let id = self.entry(parent, name).ok_or(Errno::ENOENT)?;
+        self.fuse.settled()?;
         let isdir = self.isdir(id);
         let store = self.store_mut(parent.mount);
         let freed = if isdir == 0 {
@@ -1227,6 +1323,7 @@ impl Vfs {
         let target = self
             .entry(new_parent, &new_name)
             .map(|target| (target, self.isdir(target)));
+        self.fuse.settled()?;
         let freed = self
             .store_mut(old_parent.mount)
             .rename(
@@ -1271,6 +1368,7 @@ impl Vfs {
         }
         let old = self.entry(old_parent, old_name).ok_or(Errno::ENOENT)?;
         let new = self.entry(new_parent, new_name).ok_or(Errno::ENOENT)?;
+        self.fuse.settled()?;
         self.store_mut(old_parent.mount)
             .rename(
                 old_parent.ino,
@@ -1286,6 +1384,11 @@ impl Vfs {
         self.notify_move(new, (new_parent, new_name), (old_parent, old_name));
         self.notify_inode(Vnode::Inode(new), inotify::IN_MOVE_SELF);
         Ok(())
+    }
+
+    /// Whether `id` is watched, or has a mark of a fanotify group.
+    fn is_watched(&self, mount: MountId, ino: Ino) -> bool {
+        self.watches.is_marked(Vnode::Inode(InodeId { mount, ino }))
     }
 
     /// Reads file bytes at `off`; zero at or past the end.
@@ -1313,6 +1416,7 @@ impl Vfs {
         data: &[u8],
         now: Timespec,
     ) -> Result<(), Errno> {
+        self.fuse.settled()?;
         self.require_writable_mount(Vnode::Inode(id))?;
         if let Some(seals) = self.seals.get(&self.canon(id)).copied() {
             let grows = off.saturating_add(data.len() as u64) > self.inode_attr(id).size;
@@ -1399,6 +1503,9 @@ impl Vfs {
         }
         match attr.kind {
             FileType::Regular => self.store(id.mount).stored(id.ino).unwrap_or(0) / 512,
+            _ if self.image_block(id.mount).is_some() => {
+                self.store(id.mount).stored(id.ino).unwrap_or(0) / 512
+            }
             FileType::Symlink if attr.size >= INLINE_SYMLINK => attr.size.div_ceil(4096) * 8,
             _ => 0,
         }
@@ -1431,6 +1538,7 @@ impl Vfs {
         now: Timespec,
     ) -> Result<(), Errno> {
         use crate::abi::fcntl::{F_SEAL_FUTURE_WRITE, F_SEAL_WRITE};
+        self.fuse.settled()?;
         self.require_writable_mount(Vnode::Inode(id))?;
         let seals = self.seals.get(&self.canon(id)).copied().unwrap_or(0);
         if seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE) != 0 {
@@ -1458,6 +1566,7 @@ impl Vfs {
         keep_size: bool,
         now: Timespec,
     ) -> Result<(), Errno> {
+        self.fuse.settled()?;
         self.require_writable_mount(Vnode::Inode(id))?;
         let seals = self.seals.get(&self.canon(id)).copied().unwrap_or(0);
         let grows = !keep_size && off.saturating_add(len) > self.inode_attr(id).size;
@@ -1478,6 +1587,7 @@ impl Vfs {
     /// # Errors
     /// `ENOSPC` when memory cannot hold the bytes.
     pub(crate) fn truncate(&mut self, id: InodeId, len: u64, now: Timespec) -> Result<(), Errno> {
+        self.fuse.settled()?;
         self.require_writable_mount(Vnode::Inode(id))?;
         if let Some(seals) = self.seals.get(&self.canon(id)).copied() {
             let size = self.inode_attr(id).size;
@@ -1498,23 +1608,43 @@ impl Vfs {
 
     /// The [`flag`]s of `id`.
     pub(crate) fn flags(&self, id: InodeId) -> u32 {
-        // This is on the way of every change: with no flags anywhere there is nothing to ask.
-        if self.flags.is_empty() {
-            return 0;
-        }
         if let Some(overlay) = self.overlay(id.mount) {
             return Self::overlay_real(&overlay, id).map_or(0, |real| self.flags(real));
+        }
+        // An ext image keeps them itself, those it was made with too.
+        if let Some(flags) = self.store(id.mount).flags(id.ino) {
+            return flags;
+        }
+        // This is on the way of every change, and mostly nothing has any.
+        if self.flags.is_empty() {
+            return 0;
         }
         self.flags.get(&self.canon(id)).copied().unwrap_or(0)
     }
 
     /// Sets the [`flag`]s of `id`, which is in the upper layer where it is of an overlay.
-    pub(crate) fn set_flags(&mut self, id: InodeId, flags: u32) {
+    ///
+    /// # Errors
+    /// `EOPNOTSUPP` for a flag its filesystem has not, or cannot change.
+    pub(crate) fn set_flags(
+        &mut self,
+        id: InodeId,
+        flags: u32,
+        now: Timespec,
+    ) -> Result<(), Errno> {
         if let Some(overlay) = self.overlay(id.mount) {
-            if let Some(real) = Self::overlay_real(&overlay, id) {
-                self.set_flags(real, flags);
-            }
-            return;
+            return match Self::overlay_real(&overlay, id) {
+                Some(real) => self.set_flags(real, flags, now),
+                None => Ok(()),
+            };
+        }
+        let store = self.store_mut(id.mount);
+        if store.flags(id.ino).is_some() {
+            let set = store.set_flags(id.ino, flags, stored_time(now));
+            return set.map_err(store_errno);
+        }
+        if flags & !flag::COMMON != 0 {
+            return Err(Errno::EOPNOTSUPP);
         }
         let id = self.canon(id);
         if flags == 0 {
@@ -1522,6 +1652,7 @@ impl Vfs {
         } else {
             self.flags.insert(id, flags);
         }
+        Ok(())
     }
 
     /// Refuses a change of `node` that one of the flags `against` forbids, root's too.
@@ -1541,9 +1672,17 @@ impl Vfs {
             }
             return;
         }
-        self.store_mut(id.mount)
-            .set_attr(id.ino, set, stored_time(now))
-            .expect("setting attributes of a live inode is in memory");
+        // The call is told so by [`fuse::Hub::leave`].
+        if self.fuse.settled().is_err() {
+            return;
+        }
+        let set = (self.store_mut(id.mount)).set_attr(id.ino, set, stored_time(now));
+        if let Err(system_storage::Error::Server(errno)) = set {
+            let errno = Errno::from_raw(errno).unwrap_or(Errno::EIO);
+            self.fuse.fail(errno);
+            return;
+        }
+        set.expect("setting attributes of a live inode is in memory");
     }
 
     /// Bytes stored in regular files and symlinks of one mount.
@@ -1583,6 +1722,12 @@ impl Vfs {
         name: &[u8],
         value: &[u8],
     ) -> Result<(), Errno> {
+        if self.store(id.mount).keeps_xattrs() {
+            let mut all = self.xattrs_of(id);
+            all.insert(name.to_vec(), value.to_vec());
+            let set = self.store_mut(id.mount).set_xattrs(id.ino, &all);
+            return set.map_err(store_errno);
+        }
         let held = self.xattrs.get(&id).and_then(|all| all.get(name));
         let old = held.map_or(0, |value| xattr_bytes(name, value));
         let new = xattr_bytes(name, value);
@@ -1596,6 +1741,11 @@ impl Vfs {
 
     /// Takes the extended attribute `name` from the file `id`; returns whether it had it.
     pub(super) fn drop_xattr(&mut self, id: InodeId, name: &[u8]) -> bool {
+        if self.store(id.mount).keeps_xattrs() {
+            let mut all = self.xattrs_of(id);
+            let had = all.remove(name).is_some();
+            return had && self.store_mut(id.mount).set_xattrs(id.ino, &all).is_ok();
+        }
         let Some(all) = self.xattrs.get_mut(&id) else {
             return false;
         };
@@ -1645,17 +1795,21 @@ impl Vfs {
         self.store(mount).usage().inodes
     }
 
-    /// Makes every change to the filesystems the host stores durable.
+    /// Makes every change to the filesystems the host stores durable, and those to the images
+    /// in files first.
     ///
     /// # Errors
     /// `EIO` when the device fails.
     pub(crate) fn commit(&mut self) -> Result<(), Errno> {
-        self.persistent().commit().map_err(store_errno)
+        let written = self.write_images();
+        self.persistent().commit().map_err(store_errno)?;
+        written
     }
 
-    /// Whether the filesystems the host stores hold changes not yet durable.
+    /// Whether the filesystems the host stores hold changes not yet durable, or an image some
+    /// its file does not have.
     pub(crate) fn uncommitted(&self) -> bool {
-        self.store(Self::ROOT_MOUNT).dirty()
+        self.store(Self::ROOT_MOUNT).dirty() || self.has_dirty_image()
     }
 
     /// Commits, then runs one bounded step of the store's upkeep; `true` when more remains.
@@ -1663,6 +1817,7 @@ impl Vfs {
     /// # Errors
     /// `EIO` when the device fails.
     pub(crate) fn maintain(&mut self) -> Result<bool, Errno> {
+        self.write_images()?;
         Ok(self.persistent().maintain().map_err(store_errno)?.more)
     }
 
@@ -1726,7 +1881,38 @@ impl Walker<'_> {
                 Some(_) => self.owns_setting(proc),
             };
         }
+        if let Vnode::Inode(id) = node
+            && let Some(fuse) = self.vfs.fuse_of(id.mount)
+        {
+            return self.fuse_permits(fuse, id, want);
+        }
         self.attr(node).permits(&self.cred, want)
+    }
+
+    /// Whether the server's options let the caller do `want`, where the server itself is not
+    /// asked yet. Without the kernel's checks it says so with the operation.
+    fn fuse_permits(&self, fuse: &fuse::Fuse, id: InodeId, want: u32) -> bool {
+        if !fuse.admits(&self.cred) {
+            return false;
+        }
+        let runs = want & MAY_EXEC != 0 && !self.attr(Vnode::Inode(id)).is_dir();
+        if !fuse.heeds_modes() && !runs {
+            return true;
+        }
+        match fuse.refresh(id.ino, false) {
+            Ok(()) => {}
+            Err(Errno::EAGAIN) if self.vfs.fuse.is_waiting() => return false,
+            Err(errno) => {
+                self.vfs.fuse.fail(errno);
+                return false;
+            }
+        }
+        let attr = self.attr(Vnode::Inode(id));
+        if fuse.heeds_modes() {
+            attr.permits(&self.cred, want)
+        } else {
+            attr.perm & 0o111 != 0
+        }
     }
 
     fn require(&self, node: Vnode, want: u32) -> Result<(), Errno> {
@@ -1739,7 +1925,14 @@ impl Walker<'_> {
 
     /// Requires a live, searchable, writable directory to add or remove entries in.
     pub(crate) fn require_dir_writable(&self, dir: Vnode) -> Result<(), Errno> {
-        if self.attr(dir).nlink == 0 {
+        let removed = match dir {
+            // How many links a server says a directory has is its own affair.
+            Vnode::Inode(id) if let Some(fuse) = self.vfs.fuse_of(id.mount) => {
+                fuse.is_removed(id.ino)
+            }
+            _ => self.attr(dir).nlink == 0,
+        };
+        if removed {
             return Err(Errno::ENOENT);
         }
         self.vfs.require_writable_mount(dir)?;
@@ -1753,6 +1946,11 @@ impl Walker<'_> {
         self.vfs.require_unflagged(dir, flag::APPEND)?;
         self.vfs
             .require_unflagged(victim, flag::IMMUTABLE | flag::APPEND)?;
+        // A server that does not have the kernel heed the modes heeds them itself.
+        let server = dir.inode().and_then(|id| self.vfs.fuse_of(id.mount));
+        if server.is_some_and(|fuse| !fuse.heeds_modes()) {
+            return Ok(());
+        }
         let dir = self.attr(dir);
         if dir.perm & mode::S_ISVTX != 0
             && !self.cred.owns(dir.uid)
@@ -1857,6 +2055,7 @@ impl Walker<'_> {
             dir = self.step(dir, part, hops)?;
         }
         self.search(dir)?;
+        self.vfs.fuse.settled()?;
         let last = match *last {
             b"." => Last::Dot,
             b".." => Last::DotDot,
@@ -2000,8 +2199,10 @@ impl Walker<'_> {
             Last::DotDot => (self.up(parent.dir)?, None),
             Last::Name(name) => {
                 let child = self.entry(parent.dir, name).ok_or(Errno::ENOENT)?;
-                match self.link(child) {
-                    Some(link) if follow == Follow::Yes || parent.trailing_slash => {
+                // What is not followed is not read: it may take a server to.
+                let follows = follow == Follow::Yes || parent.trailing_slash;
+                match follows.then(|| self.link(child)).flatten() {
+                    Some(link) => {
                         *hops += 1;
                         if *hops > MAX_SYMLINKS {
                             return Err(Errno::ELOOP);
@@ -2020,10 +2221,11 @@ impl Walker<'_> {
                             }
                         }
                     }
-                    Some(_) | None => (self.onto(child)?, Some(parent.dir)),
+                    None => (self.onto(child)?, Some(parent.dir)),
                 }
             }
         };
+        self.vfs.fuse.settled()?;
         if parent.trailing_slash && !self.attr(found).is_dir() {
             return Err(Errno::ENOTDIR);
         }
@@ -2054,7 +2256,8 @@ impl Walker<'_> {
                     .vfs
                     .store(id.mount)
                     .read_dir(id.ino, None, usize::MAX)
-                    .expect("listing a directory");
+                    // A directory of a damaged image shows nothing.
+                    .unwrap_or_default();
                 entries.extend(stored.into_iter().map(|entry| DirEntry {
                     name: entry.name,
                     ino: entry.ino.0,

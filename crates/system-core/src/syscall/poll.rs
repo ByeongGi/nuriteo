@@ -155,11 +155,14 @@ impl Cx<'_> {
         if op == ctl(epoll::EPOLL_CTL_ADD) && nested && Epoll::would_loop(&epoll_file, &target) {
             return Err(Errno::ELOOP);
         }
+        let added = self.new_file_id().0;
         let mut instance = instance.borrow_mut();
         let found = instance.find(fd, &target);
         match (u32::try_from(op), found) {
             (Ok(epoll::EPOLL_CTL_ADD), Some(_)) => return Err(Errno::EEXIST),
-            (Ok(epoll::EPOLL_CTL_ADD), None) => instance.add(fd, &target, events, event.data),
+            (Ok(epoll::EPOLL_CTL_ADD), None) => {
+                instance.add(fd, &target, events, event.data, added);
+            }
             (Ok(epoll::EPOLL_CTL_MOD), Some(index)) if instance.exclusive(index) => {
                 return Err(Errno::EINVAL);
             }

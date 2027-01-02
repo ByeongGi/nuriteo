@@ -494,6 +494,22 @@ const ROOT_PACKAGES = {
     file: "libsmartcols-2.40.1-r1.apk",
     sha256: "7ea606fd60cccc7f4333aeda6edba27b3fb7e99af9e50974ce460cdec8d053c8"
   },
+  losetup: {
+    file: "losetup-2.40.1-r1.apk",
+    sha256: "8868ac910e9b482863fe2496554136dae88535262e5897b37927406c92426b94"
+  },
+  lsblk: {
+    file: "lsblk-2.40.1-r1.apk",
+    sha256: "a84344939f6976585403c4e479a6cd3b70c1997fd503002ace56dfa62323bdd7"
+  },
+  blkid: {
+    file: "blkid-2.40.1-r1.apk",
+    sha256: "77e2c5379e1402891cb9dee35d414d21df92d774f014f2180f454a8b5c6641c9"
+  },
+  "e2fsprogs-extra": {
+    file: "e2fsprogs-extra-1.47.0-r5.apk",
+    sha256: "312608ea662ded7496bb6b8e380c3781eff34e10203daa5ac7b9ea63b2367c13"
+  },
   bubblewrap: {
     file: "bubblewrap-0.10.0-r0.apk",
     sha256: "b3b5efceb4db560ecf334478dab59183026f12ab034a4725a069a03a30fae16a"
@@ -906,6 +922,41 @@ const ROOT_PACKAGES = {
     file: "fio-3.36-r0.apk",
     sha256: "cb4c832261b956ef3220d5bc2609fb33efcfa007ea51c635c6d90e7da5bb6568",
     community: true
+  },
+  /** `fusermount3` and the library servers of files are written with, its second version, and servers. */
+  "fuse-common": {
+    file: "fuse-common-3.16.2-r0.apk",
+    sha256: "a4bb31a3cacb1010ef3467498bcef4b6b59aa198e4dca69c74c540f726902d4f"
+  },
+  "fuse3-libs": {
+    file: "fuse3-libs-3.16.2-r0.apk",
+    sha256: "b509e06636e291eeb76917b983deb495f34249f01b98b9fec104b9879264c2a1"
+  },
+  fuse3: {
+    file: "fuse3-3.16.2-r0.apk",
+    sha256: "30f20c7ddaa5d135e4b0fe4af88eb240231c9d3daa3cf07c95471b7fe6ebd30c"
+  },
+  fuse: {
+    file: "fuse-2.9.9-r5.apk",
+    sha256: "353b975e28eed5a17de278f2d21079de5467732f0976b0a3d0eb9819e365ee7d"
+  },
+  fuse2fs: {
+    file: "fuse2fs-1.47.0-r5.apk",
+    sha256: "f012d860b6ff6cb2660a4a9a1bfda378a13c3e6423f3b55529e2f03046b85487"
+  },
+  sshfs: {
+    file: "sshfs-3.7.6-r0.apk",
+    sha256: "58929781d697871e23c76f45a5487b750fd6a7f6c6723e5c27a5a8bc2bc85991"
+  },
+  "fuse-overlayfs": {
+    file: "fuse-overlayfs-1.14-r0.apk",
+    sha256: "3eec41c0fcb545d0d2f210a229079618621b8e6ee0b0cee0f05c4fa015053f8f",
+    community: true
+  },
+  squashfuse: {
+    file: "squashfuse-0.5.2-r0.apk",
+    sha256: "4d520fc91baa6772c3ec955779e6e92608064c1f1768712d3e0904b50d991f28",
+    community: true
   }
 } as const;
 
@@ -1204,6 +1255,68 @@ export const SERVER_ROOT: readonly RootPackage[] = [
   "mariadb-common",
   "mariadb-client",
   "mariadb"
+];
+
+/** Servers of files with `/dev/fuse`, and what each needs: the OpenSSH server for sshfs, and what makes images. */
+export const FUSE_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  "zlib",
+  "zstd-libs",
+  "lz4-libs",
+  "xz-libs",
+  "lzo",
+  ...E2FS_PACKAGES,
+  "fuse-common",
+  "fuse3-libs",
+  "fuse3",
+  "fuse",
+  "squashfs-tools",
+  "squashfuse",
+  "fuse2fs",
+  "fuse-overlayfs",
+  "libattr",
+  "attr",
+  "pcre2",
+  "libffi",
+  "libintl",
+  "libmount",
+  "glib",
+  "libcrypto3",
+  "libssl3",
+  "libedit",
+  "skalibs",
+  "utmps-libs",
+  "ncurses-terminfo-base",
+  "libncursesw",
+  "openssh-keygen",
+  "openssh-client-common",
+  "openssh-client-default",
+  "openssh-sftp-server",
+  "openssh-server-common",
+  "openssh-server",
+  "sshfs"
+];
+
+/** A root that makes, mounts, writes and checks ext4 images on loop devices, as `elf-ext.test.ts` does. */
+export const EXT_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  ...E2FS_PACKAGES,
+  "e2fsprogs-extra",
+  "libattr",
+  "attr",
+  "libmount",
+  "libsmartcols",
+  "ncurses-terminfo-base",
+  "libncursesw",
+  "mount",
+  "umount",
+  "losetup",
+  "lsblk",
+  "blkid"
 ];
 
 /** curl, git with its network helpers, and pip with Python: programs that talk to servers elsewhere. */

@@ -19,8 +19,9 @@ import { writeInstructions } from "../../../protocol/src/kernel-channel/layout.t
 import { ERRNO, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
 import { filesOf } from "./files.ts";
 import type { ElfHost } from "./host.ts";
-import { KIND, PROT } from "./rights.ts";
+import { KIND, PROT, RIGHT } from "./rights.ts";
 import { PAGE } from "./space.ts";
+import { inWindow, WINDOW } from "./window.ts";
 
 /** The instructions between two looks at whether a signal came. */
 const SLICE = 1 << 20;
@@ -29,7 +30,7 @@ const SHORTEST = 2000;
 /** The first slice for a clock, before it is known how fast the program runs. */
 const FIRST = 20_000;
 /** What `nuriteo_perf_work` writes: 64-bit numbers. */
-const WORK = { nanos: 0, instructions: 8, addr: 16, size: 24, head: 32, maps: 40, bytes: 48 } as const;
+const WORK = { nanos: 0, instructions: 8, addr: 16, size: 24, head: 32, maps: 40, depth: 48, bytes: 56 } as const;
 /** `struct perf_event_mmap_page`; the lock is ours, in the last of its reserved bytes. */
 const HEADER = { lock: 1016, head: 1024, tail: 1032, offset: 1040, size: 1048 } as const;
 /** The records taken from the kernel at a time. */
@@ -42,7 +43,11 @@ type Work = {
   readonly size: number;
   readonly head: number;
   readonly maps: boolean;
+  readonly depth: number;
 };
+/** The registers a chain of calls is followed by, and the two words below what `fp` has. */
+const REG = { ra: 1, fp: 8 } as const;
+const LINKS = 16;
 
 export class Perf {
   readonly #host: ElfHost;
@@ -52,6 +57,8 @@ export class Perf {
   /** How far apart samples are, in milliseconds and instructions; 0 for none by that. */
   #every = 0;
   #instructions = 0;
+  /** The most calls a sample has, the place the program is at being one. */
+  #depth = 0;
   /** When the last sample was, by the clock and by the count, and when the clock was last read. */
   #sampled = { time: 0, count: 0 };
   #seen = { time: 0, count: 0 };
@@ -74,10 +81,48 @@ export class Perf {
     const [time, count] = [now.time - this.#sampled.time, now.count - this.#sampled.count];
     const due = (this.#every !== 0 && time >= this.#every) || (this.#instructions !== 0 && count >= this.#instructions);
     if (due) {
-      sys.nuriteo_perf_sample(machine.pc);
+      sys.nuriteo_perf_sample(machine.pc, this.#calls());
       this.#sampled = now;
     }
     this.#plan(now, due);
+  }
+
+  /**
+   * Where the calls the program is in return to, the last first, found as Linux finds them on
+   * riscv64: `fp` points past the address the function returns to and the `fp` of its caller.
+   * A program compiled without them has anything there, so the walk ends at the first that is not
+   * aligned or may not be read, and is no longer than was asked for.
+   */
+  #calls(): Uint8Array {
+    const { machine } = this.#host;
+    const found: bigint[] = [];
+    let fp = machine.x(REG.fp);
+    while (
+      found.length < this.#depth - 1 &&
+      fp >= BigInt(LINKS) &&
+      fp <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      (fp & 7n) === 0n
+    ) {
+      const at = Number(fp) - LINKS;
+      if (!this.#mayRead(at)) break;
+      const links = this.#host.held(at, LINKS);
+      const view = new DataView(links.buffer, links.byteOffset, LINKS);
+      // The last function may not have put its own there yet.
+      const ra = found.length === 0 ? machine.x(REG.ra) : 0n;
+      const to = ra === 0n ? view.getBigUint64(8, true) : ra;
+      if (to === 0n) break;
+      found.push(to);
+      fp = view.getBigUint64(0, true);
+    }
+    return new Uint8Array(BigUint64Array.from(found).buffer);
+  }
+
+  /** Whether the program may read the links at `at` as its memory is now: nothing is brought there for it. */
+  #mayRead(at: number): boolean {
+    const { machine } = this.#host;
+    const far = inWindow(at);
+    const [rights, start] = far ? [machine.windowRights, at - WINDOW] : [machine.rights, at];
+    return rights.lacking(start, LINKS, RIGHT.read) === undefined;
   }
 
   /** How long the next slice is for it to end when the next sample is due. */
@@ -132,12 +177,14 @@ export class Perf {
         addr: word(WORK.addr),
         size: word(WORK.size),
         head: word(WORK.head),
-        maps: word(WORK.maps) !== 0
+        maps: word(WORK.maps) !== 0,
+        depth: word(WORK.depth)
       };
     });
   }
 
-  #follow({ nanos, instructions }: Work): void {
+  #follow({ nanos, instructions, depth }: Work): void {
+    this.#depth = depth;
     const every = nanos / 1e6;
     if (every === this.#every && instructions === this.#instructions) return;
     [this.#every, this.#instructions] = [every, instructions];

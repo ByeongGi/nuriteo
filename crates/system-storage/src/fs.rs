@@ -178,8 +178,20 @@ pub enum Error {
     NotPermitted,
     /// `ENOSPC`: memory or the device ran out of room for file bytes.
     NoSpace,
+    /// `EROFS`: nothing is written to this store.
+    ReadOnly,
+    /// `EMLINK`: a file or directory has as many names as the format can count.
+    TooManyLinks,
+    /// `EFBIG`: the format has no number for a block that far into a file.
+    TooLarge,
+    /// `EOPNOTSUPP`: the format has no way to say this.
+    Unsupported,
+    /// `EUCLEAN`: a journal has changes to replay first.
+    Unreplayed,
     /// The device failed.
     Device(DeviceError),
+    /// What keeps the files is a program, which answered with this errno.
+    Server(i32),
     /// Stored bytes inside the committed region fail a check.
     Corrupt(String),
     /// A stored file was written by an unsupported format version.
@@ -205,7 +217,13 @@ impl std::fmt::Display for Error {
             Self::NameTooLong => f.write_str("file name too long"),
             Self::NotPermitted => f.write_str("operation not permitted"),
             Self::NoSpace => f.write_str("no space left on device"),
+            Self::ReadOnly => f.write_str("read-only file system"),
+            Self::TooManyLinks => f.write_str("too many links"),
+            Self::TooLarge => f.write_str("file too large"),
+            Self::Unsupported => f.write_str("operation not supported"),
+            Self::Unreplayed => f.write_str("a journal has changes to replay"),
             Self::Device(err) => write!(f, "storage device failed: {err}"),
+            Self::Server(errno) => write!(f, "filesystem server answered with errno {errno}"),
             Self::Corrupt(what) => write!(f, "storage is corrupt: {what}"),
             Self::Version {
                 file,
@@ -256,6 +274,32 @@ pub struct Limits {
     pub blocks: Option<u64>,
     /// Inodes, as [`Usage::inodes`] counts them.
     pub inodes: Option<u64>,
+}
+
+/// The room of a filesystem on a device, as `statfs` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    /// The size of a block, which the blocks here are counted in.
+    pub block: u64,
+    /// The blocks there are for files.
+    pub blocks: u64,
+    /// Those that are free.
+    pub free: u64,
+    /// Those that are free and not kept for the superuser.
+    pub available: u64,
+    /// The inodes there are.
+    pub inodes: u64,
+    /// Those that are free.
+    pub free_inodes: u64,
+}
+
+/// What of an image has to be written to the device it is on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unwritten {
+    /// Bytes, each with where they go.
+    pub pieces: Vec<(u64, Vec<u8>)>,
+    /// When the newest of the changes was made.
+    pub newest: Timespec,
 }
 
 /// What one [`FileStore::maintain`] did.
@@ -320,6 +364,34 @@ pub trait FileStore {
     /// [`Error::NotFound`], or [`Error::Corrupt`].
     fn xattrs(&self, _ino: Ino) -> Result<Xattrs, Error> {
         Ok(Xattrs::new())
+    }
+
+    /// Whether the store keeps extended attributes itself, which [`FileStore::set_xattrs`] sets.
+    fn keeps_xattrs(&self) -> bool {
+        false
+    }
+
+    /// Makes `all` the extended attributes of `ino`, in a store that keeps them.
+    ///
+    /// # Errors
+    /// [`Error::NoSpace`] when they do not fit, and the old ones stay; [`Error::NotFound`].
+    fn set_xattrs(&mut self, _ino: Ino, _all: &Xattrs) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
+
+    /// The flags of `ino` as `chattr` names them (`FS_*_FL`), of a store that keeps them.
+    fn flags(&self, _ino: Ino) -> Option<u32> {
+        None
+    }
+
+    /// Makes `flags` the flags of `ino`, in a store that keeps them. What a program may only read
+    /// stays as it is.
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] for a flag the store does not have or cannot change, or that a
+    /// file of this kind has not.
+    fn set_flags(&mut self, _ino: Ino, _flags: u32, _now: Timespec) -> Result<(), Error> {
+        Err(Error::Unsupported)
     }
 
     /// Creates `name` in `parent`.
@@ -498,6 +570,38 @@ pub trait FileStore {
 
     /// Bytes and inodes held now.
     fn usage(&self) -> Usage;
+
+    /// The room there is, for a store on a device with an end.
+    fn space(&self) -> Option<Space> {
+        None
+    }
+
+    /// Lets an image be written from now on.
+    ///
+    /// # Errors
+    /// [`Error::ReadOnly`] for an image with something that is only read, [`Error::Unreplayed`],
+    /// [`Error::Corrupt`].
+    fn begin_writing(&mut self, _now: Timespec) -> Result<(), Error> {
+        Err(Error::ReadOnly)
+    }
+
+    /// Ends the writing of an image: what is left in [`FileStore::unwritten`] marks it as one
+    /// that was unmounted.
+    ///
+    /// # Errors
+    /// [`Error::Corrupt`].
+    fn end_writing(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// What of an image changed and has to be written to its device, as of the last
+    /// [`FileStore::commit`].
+    fn unwritten(&self) -> Unwritten {
+        Unwritten::default()
+    }
+
+    /// Notes that all of [`FileStore::unwritten`] is on the device.
+    fn was_written(&mut self) {}
 
     /// Makes every change so far durable (`fsync`, `syncfs`, exit).
     ///

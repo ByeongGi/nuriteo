@@ -128,7 +128,7 @@
     "build:liburing": "node tooling/elf/liburing.ts",
     "test:elf": "node packages/process-runtime/test/elf-space.test.ts && node packages/process-runtime/test/elf.test.ts",
     "test:elf-jit": "node packages/process-runtime/test/elf-jit.test.ts && node packages/process-runtime/test/elf-extensions.test.ts && node packages/process-runtime/test/elf-translations.test.ts",
-    "test:elf-root": "node packages/process-runtime/test/elf-root.test.ts && node packages/process-runtime/test/elf-containers.test.ts --without-podman",
+    "test:elf-root": "node packages/process-runtime/test/elf-root.test.ts && node packages/process-runtime/test/elf-containers.test.ts --without-podman && node packages/process-runtime/test/elf-fuse.test.ts && node packages/process-runtime/test/elf-ext.test.ts",
     "test:elf-runtimes": "node packages/process-runtime/test/elf-runtimes.test.ts",
     "test:elf-servers": "node packages/process-runtime/test/elf-servers.test.ts",
     "test:elf-apk": "node packages/process-runtime/test/elf-apk.test.ts",

@@ -6,6 +6,7 @@
 //! and send to an address, which the program may change.
 
 pub(crate) mod attached;
+pub(crate) mod classic;
 mod insn;
 mod map;
 mod run;
@@ -20,7 +21,7 @@ use std::rc::{Rc, Weak};
 use crate::abi::Errno;
 use crate::vfs::InodeId;
 use insn::{Insn, LOAD_64, PSEUDO_MAP_FD, PSEUDO_MAP_VALUE};
-pub(crate) use map::{Map, Shape, flag};
+pub(crate) use map::{Map, MapKind, Shape, flag};
 pub(crate) use run::{Env, run};
 pub(crate) use verify::{FOLLOWED, Refusal};
 
@@ -413,7 +414,12 @@ impl Objects {
 
     /// # Errors
     /// `ENOMEM` when all maps together would take too much.
-    pub(crate) fn make(&mut self, shape: Shape, cpus: usize) -> Result<Rc<Map>, Errno> {
+    pub(crate) fn make(
+        &mut self,
+        shape: Shape,
+        cpus: usize,
+        inner: Option<Shape>,
+    ) -> Result<Rc<Map>, Errno> {
         self.maps.retain(|_, known| known.strong_count() > 0);
         let maps = self.maps.values().filter_map(Weak::upgrade);
         let taken: u64 = maps.map(|map| map.shape.bytes(cpus)).sum();
@@ -421,7 +427,7 @@ impl Objects {
             return Err(Errno::ENOMEM);
         }
         self.last_map += 1;
-        let map = Rc::new(Map::new(self.last_map, shape, cpus));
+        let map = Rc::new(Map::new(self.last_map, shape, cpus, inner));
         self.maps.insert(map.id, Rc::downgrade(&map));
         Ok(map)
     }
