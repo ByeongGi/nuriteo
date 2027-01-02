@@ -2,8 +2,8 @@
 //!
 //! A single-precision value sits in the low half of a 64-bit register with the high half all
 //! ones (NaN boxing); any other pattern reads as the canonical NaN. Arithmetic here is the
-//! host's: it rounds to nearest even and raises no exception flags. A hart that asks for
-//! another rounding mode or looks at `fflags` computes in `soft` instead.
+//! host's: it rounds to nearest even and raises no exception flags. For a hart that looks at
+//! `fflags` `quick` finds them, and one that asks for another rounding mode computes in `soft`.
 
 const BOX: u64 = 0xffff_ffff_0000_0000;
 const NAN32: u32 = 0x7fc0_0000;
@@ -28,22 +28,23 @@ pub fn box_bits(bits: u32) -> u64 {
 }
 
 /// Boxes an arithmetic result; every NaN becomes the canonical one.
+///
+/// Which NaN an operation gives is not specified, so the compiler may take `if value.is_nan()
+/// { NAN } else { value }` for `value`, and does for some. What the bits are is another matter.
 #[inline(always)]
 pub fn box_single(value: f32) -> u64 {
-    box_bits(if value.is_nan() {
-        NAN32
-    } else {
-        value.to_bits()
-    })
+    let bits = value.to_bits();
+    box_bits(if bits << 1 > 0xff00_0000 { NAN32 } else { bits })
 }
 
 /// The bits of an arithmetic result; every NaN becomes the canonical one.
 #[inline(always)]
 pub fn bits_double(value: f64) -> u64 {
-    if value.is_nan() {
+    let bits = value.to_bits();
+    if bits << 1 > 0xffe0_0000_0000_0000 {
         NAN64
     } else {
-        value.to_bits()
+        bits
     }
 }
 

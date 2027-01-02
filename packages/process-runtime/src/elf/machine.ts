@@ -54,7 +54,7 @@ type Exports = {
   readonly rv_far_can: WebAssembly.ExportValue;
   readonly rv_far_load: WebAssembly.ExportValue;
   readonly rv_far_store: WebAssembly.ExportValue;
-  readonly rv_fused: WebAssembly.ExportValue;
+  readonly helpers: Helpers;
   readonly rv_run: (cpu: number, budget: number) => number;
   readonly rv_run_watched: (
     cpu: number,
@@ -65,24 +65,49 @@ type Exports = {
     hot: number
   ) => number;
   readonly rv_expand: (compressed: number) => number;
+  readonly rv_digest: (at: number) => bigint;
   readonly stack: WebAssembly.Global;
 };
+
+/** The emulator's functions for translated code that computes with floating point (crates/rv64-emu/src/wasm.rs). */
+const HELPERS = {
+  fused: "rv_fused",
+  fusedFlags: "rv_fused_flags",
+  fusedSingle: "rv_fused_single",
+  fusedSingleFlags: "rv_fused_single_flags",
+  flags: "rv_flags",
+  flagsSingle: "rv_flags_single",
+  flagsToInteger: "rv_flags_to_integer",
+  flagsOfInteger: "rv_flags_of_integer",
+  compute: "rv_compute"
+} as const;
+export type Helper = keyof typeof HELPERS;
+type Helpers = Readonly<Record<Helper, WebAssembly.ExportValue>>;
+
+function helpersOf(exports: WebAssembly.Exports): Helpers {
+  const entries = Object.entries(HELPERS).map(([name, symbol]) => {
+    const helper = exports[symbol];
+    if (typeof helper !== "function") throw new TypeError(`the rv64 emulator has no ${symbol}`);
+    return [name, helper] as const;
+  });
+  return Object.fromEntries(entries) as Helpers;
+}
 
 function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: WebAssembly.Memory): Exports {
   const far = farImports(emulator.arena, ARENA_PAGES);
   const { exports } = new WebAssembly.Instance(module, { env: { memory }, far });
   const { rv_init: init, rv_cpu: cpu, rv_run: run, __stack_pointer: stack } = exports;
-  const { rv_run_watched: runWatched, rv_expand: expand } = exports;
+  const { rv_run_watched: runWatched, rv_expand: expand, rv_digest: digest } = exports;
   if (
     typeof init !== "function" ||
     typeof cpu !== "function" ||
     typeof run !== "function" ||
     typeof runWatched !== "function" ||
     typeof expand !== "function" ||
+    typeof digest !== "function" ||
     typeof exports["rv_far_can"] !== "function" ||
     typeof exports["rv_far_load"] !== "function" ||
     typeof exports["rv_far_store"] !== "function" ||
-    typeof exports["rv_fused"] !== "function" ||
     !(stack instanceof WebAssembly.Global)
   ) {
     throw new TypeError("the module is not the rv64 emulator");
@@ -93,10 +118,11 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     rv_far_can: exports["rv_far_can"],
     rv_far_load: exports["rv_far_load"],
     rv_far_store: exports["rv_far_store"],
-    rv_fused: exports["rv_fused"],
+    helpers: helpersOf(exports),
     rv_run: run as Exports["rv_run"],
     rv_run_watched: runWatched as Exports["rv_run_watched"],
     rv_expand: expand as Exports["rv_expand"],
+    rv_digest: digest as Exports["rv_digest"],
     stack
   };
 }
@@ -279,9 +305,9 @@ export class Machine {
     return { can, load, store };
   }
 
-  /** `x * y + z` of doubles with one rounding, which translated code calls. */
-  get fused(): WebAssembly.ExportValue {
-    return this.#exports.rv_fused;
+  /** What translated code calls for floating point, by the names of `HELPERS`. */
+  get helpers(): Helpers {
+    return this.#exports.helpers;
   }
 
   /**
@@ -339,19 +365,24 @@ export class Machine {
     return this.#exports.rv_run_watched(this.cpu, budget, this.base + cache, this.base + heat, slots, hot);
   }
 
+  /** A number the page `page` has for what is in it, which another content does not have. */
+  digest(page: number): bigint {
+    return this.#exports.rv_digest(this.base + page * PAGE);
+  }
+
   /** The 32-bit instruction the 16-bit `compressed` stands for, or 0 when it is not one. */
   expand(compressed: number): number {
     return this.#exports.rv_expand(compressed);
   }
 
-  /**
-   * Whether the hart's arithmetic must be the interpreter's: `fcsr` has a rounding mode other
-   * than to nearest even, or the mark of a hart that looks at its exception flags (`PRECISE`
-   * in crates/rv64-emu/src/lib.rs).
-   */
+  /** Whether `fcsr` has a rounding mode other than to nearest even, which only the interpreter computes in. */
+  get rounds(): boolean {
+    return this.#registers.getUint32(CPU.fcsr, true) >>> 5 !== 0;
+  }
+
+  /** Whether the hart looks at its exception flags (`PRECISE` in crates/rv64-emu/src/lib.rs). */
   get precise(): boolean {
-    const registers = this.#registers;
-    return registers.getUint32(CPU.fcsr, true) >>> 5 !== 0 || registers.getUint32(CPU.fcsr + 4, true) !== 0;
+    return this.#registers.getUint32(CPU.fcsr + 4, true) !== 0;
   }
 
   /** Instructions this hart has run, modulo 2^32: for the difference between two readings. */

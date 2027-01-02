@@ -2066,6 +2066,11 @@ async function linuxOnly(): Promise<void> {
     "  ok processes share memory mapped shared, a file's and a segment's too: stores, atomics, locks, futexes"
   );
   assert.equal(await run("clock", []), CLOCK);
+  assert.equal(
+    await run("oneclock", []),
+    "went back: 0\nwoke early: 0\nout of order between processes: 0\n",
+    "the monotonic clock"
+  );
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["clock"], { encoding: "utf8" }).stdout, CLOCK, "clock on the host");
   }

@@ -541,7 +541,7 @@ Linux와 다른 점은 둘이다. id와 능력은 스레드가 아니라 프로�
   - 소프트웨어 이벤트: `CPU_CLOCK`과 `TASK_CLOCK`은 스레드가 돈 시간(ns), `CONTEXT_SWITCHES`는 스레드가 멈춰 기다린 횟수다. 페이지 폴트와 이주, 정렬 폴트는 여기서 일어나지 않으므로 0에 머문다. `BPF_OUTPUT`은 `ENOENT`다.
   - 하드웨어 이벤트: `INSTRUCTIONS`는 에뮬레이터가 돌린 명령 수다. 에뮬레이터가 시간 조각을 나누려고 이미 세던 수를 시스템 콜과 조각 끝에 채널에 적을 뿐이라 접근이나 명령마다 드는 비용은 없다. `CPU_CYCLES`는 같은 수다(`rdcycle`과 같다). 클록 수를 아는 프로세서가 없어 명령 하나를 한 클록으로 친 것이다. 캐시, 분기, 추적점, 중단점, raw 이벤트는 그것이 없는 기계처럼 `ENOENT`다. 카운터가 모자라는 일이 없어 번갈아 세지 않는다.
   - 그룹, 모든 읽기 형식, `inherit`, `enable_on_exec`, 프로세서별 이벤트, `PERF_FLAG_FD_OUTPUT`, `PR_TASK_PERF_EVENTS_ENABLE`과 `DISABLE`이 된다. 모든 프로세스(pid -1)는 `CAP_PERFMON`이 있거나 `perf_event_paranoid`가 1보다 작아야 한다. 커널을 세려면 2보다 작아야 한다(`EACCES`). `PERF_FLAG_PID_CGROUP`은 `EOPNOTSUPP`다.
-  - 표본: 두 시계와 명령 수가 `mmap`한 고리에 `PERF_RECORD_SAMPLE`을 적는다. 커널은 프로그램의 메모리를 보지 않으므로 기록을 모아 두고 실행기가 고리에 옮긴다. 간격은 10µs나 명령 10000개보다 촘촘하지 않다. 표본에는 IP, TID, TIME, ADDR, READ, CALLCHAIN, ID, CPU, PERIOD, STREAM_ID, IDENTIFIER가 담기고 `MMAP`, `MMAP2`, `COMM`, `FORK`, `EXIT` 기록이 따라간다. 레지스터, 스택, 분기 기록은 `EOPNOTSUPP`다. 실행기가 명령 몇 개를 묶어 번역하므로 IP는 묶음의 경계에 놓인다.
+  - 표본: 두 시계와 명령 수가 `mmap`한 고리에 `PERF_RECORD_SAMPLE`을 적는다. 커널은 프로그램의 메모리를 보지 않으므로 기록을 모아 두고 실행기가 고리에 옮긴다. 간격은 10µs나 명령 10000개보다 촘촘하지 않다. 시계의 표본 하나는 Linux처럼 늘 한 주기를 뜻한다. 워커가 한참 멈췄다 돌아와 여러 주기가 지나 있어도 표본은 하나이고, 지나간 주기의 몫을 그 자리에 몰아주지 않는다. 표본에는 IP, TID, TIME, ADDR, READ, CALLCHAIN, ID, CPU, PERIOD, STREAM_ID, IDENTIFIER가 담기고 `MMAP`, `MMAP2`, `COMM`, `FORK`, `EXIT` 기록이 따라간다. 레지스터, 스택, 분기 기록은 `EOPNOTSUPP`다. 실행기가 명령 몇 개를 묶어 번역하므로 IP는 묶음의 경계에 놓인다.
   - 호출 사슬(`perf record -g`): 실행기가 riscv64 Linux와 같은 방법으로 프레임 포인터(`s0`)를 따라가고 커널은 받은 주소를 기록에 넣는다. 프로그램의 메모리에는 무엇이든 있을 수 있으므로 정렬되지 않았거나 읽을 수 없는 주소에서 멈추고, 페이지를 들여오지 않으며, `sample_max_stack`(비우면 `perf_event_max_stack`의 127, 넘으면 `EOVERFLOW`)보다 길게 따라가지 않는다. `-fno-omit-frame-pointer` 없이 만든 프로그램의 사슬은 Linux에서처럼 짧거나 틀린다. 그런 프로그램에 쓰는 `--call-graph dwarf`는 스택을 통째로 담아야 해서 없다.
 
 ### 6.11 System V IPC
@@ -619,7 +619,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 **중단점.** 추적자가 `ebreak`나 `c.ebreak`를 코드에 쓰면(`POKETEXT`, `/proc/<pid>/mem`) 그 자리에 온 스레드가 `SIGTRAP`(`TRAP_BRKPT`, `si_addr`는 그 주소)으로 멈춘다. pc는 riscv64 Linux에서처럼 `ebreak`를 가리킨다. 추적자가 원래 명령을 돌려놓고 `CONT`하면 그 명령부터 돈다. 추적자가 없으면 시그널의 기본 동작이나 핸들러가 돈다.
 
-- 번역된 코드에는 추적을 위한 검사가 없다. 추적자의 쓰기는 `fence.i`와 같은 길을 간다. 호스트가 바이트를 쓴 뒤 코드의 세대(`space.changing`)를 올리고, 스레드마다 다음에 번역된 코드로 들어갈 때 제 번역을 버리고 다시 번역한다.
+- 번역된 코드에는 추적을 위한 검사가 없다. 추적자의 쓰기는 `fence.i`와 같은 길을 간다. 호스트가 바이트를 쓴 뒤 코드의 세대(`space.changing`)를 올리고, 스레드마다 다음에 번역된 코드로 들어갈 때 바뀐 코드의 번역을 버리고 다시 번역한다.
 - 추적자는 페이지의 보호와 관계없이 읽고 쓴다. 프로그램의 코드는 읽기 전용이기 때문이다. `process_vm_readv`와 `process_vm_writev`는 Linux처럼 상대 프로그램에 허락된 것만 한다.
 - riscv64에는 한 명령씩 가는 요청이 없으므로 gdb가 다음 명령마다 임시 중단점을 놓는다. `next`, `step`, `finish`, `watch`가 모두 이렇게 된다. 그래서 `watch`는 느리다.
 

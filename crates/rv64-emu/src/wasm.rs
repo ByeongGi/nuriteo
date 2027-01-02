@@ -13,6 +13,7 @@
 
 use core::ptr::{addr_of, addr_of_mut};
 
+use crate::quick::{self, Operation};
 use crate::{Cpu, Exit, Memory, Tables};
 
 struct Machine {
@@ -184,4 +185,85 @@ pub extern "C" fn rv_expand(compressed: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn rv_fused(x: f64, y: f64, z: f64) -> f64 {
     crate::fused::fused(x, y, z)
+}
+
+/// The exception flags of an operation on doubles ([`crate::quick::Operation`]) whose result
+/// translated code computed.
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_flags(operation: u32, x: f64, y: f64, result: f64) -> u32 {
+    quick::flags(Operation::new(operation), x, y, result) as u32
+}
+
+/// The same on singles.
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_flags_single(operation: u32, x: f32, y: f32, result: f32) -> u32 {
+    quick::flags_single(Operation::new(operation), x, y, result) as u32
+}
+
+/// The exception flags of `fcvt` from `x`, a single as a double, to an integer of `kind` in the
+/// rounding mode `rm`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_flags_to_integer(x: f64, kind: u32, rm: u32) -> u32 {
+    quick::to_integer(x, kind, rm) as u32
+}
+
+/// The exception flags of `fcvt` from an integer of `kind`, to a double when `wide` is not 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_flags_of_integer(x: u64, kind: u32, wide: u32) -> u32 {
+    quick::of_integer(x, kind, wide != 0) as u32
+}
+
+/// The exception flags of [`rv_fused`].
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_fused_flags(x: f64, y: f64, z: f64) -> u32 {
+    quick::fused(x, y, z) as u32
+}
+
+/// `x * y + z` of singles with one rounding.
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_fused_single(x: f32, y: f32, z: f32) -> f32 {
+    crate::fused::fused_single(x, y, z)
+}
+
+/// The exception flags of [`rv_fused_single`].
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_fused_single_flags(x: f32, y: f32, z: f32) -> u32 {
+    quick::fused_single(x, y, z) as u32
+}
+
+/// Runs one floating-point instruction that has registers alone as operands, for translated
+/// code that has no better way: with what it reads in the registers at `cpu`, and its result and
+/// flags there after. Returns 0 when it is no instruction.
+///
+/// # Safety
+///
+/// As for [`rv_run`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_compute(cpu: *mut Cpu, insn: u32) -> u32 {
+    // SAFETY: the caller's contract.
+    u32::from(unsafe { &mut *cpu }.compute(insn))
+}
+
+/// A number for the page of 4 KiB at `at`, for a translator to see that code is as it was.
+/// That it is another after a change is certain when the change is within one of its 64-bit words
+/// and else as good as certain: a program that set out to find two pages with one number would
+/// have its own old code run, and nothing of another's.
+///
+/// # Safety
+///
+/// `at` is a page of the memory the emulator was made with.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_digest(at: *const u64) -> u64 {
+    const ODD: u64 = 0x9e37_79b9_7f4a_7c15;
+    // Each step can be undone, so that no two values of a word lead to one number.
+    let mix = |sum: u64, value: u64| (sum ^ value).wrapping_mul(ODD).rotate_left(29);
+    let mut lanes = [1, 2, 3, 4];
+    for word in (0..4096 / 8).step_by(lanes.len()) {
+        for (index, lane) in lanes.iter_mut().enumerate() {
+            // SAFETY: inside the page. Another thread may write it meanwhile, which a volatile
+            // read stands.
+            *lane = mix(*lane, unsafe { at.add(word + index).read_volatile() });
+        }
+    }
+    lanes.into_iter().fold(0, mix)
 }

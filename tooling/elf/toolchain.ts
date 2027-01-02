@@ -739,6 +739,30 @@ const ROOT_PACKAGES = {
     sha256: "3312763189edcd18921bd193a177fed8d3ae7ddb20b317caced6a9ba7e8e7d89",
     community: true
   },
+  "tcc-libs": {
+    file: "tcc-libs-0.9.27_git20250106-r0.apk",
+    sha256: "06fc8d0897235846c904ea7075659d4c7223f8bf84e0d1215f0e3639bf1c8256",
+    community: true,
+    release: "v3.22"
+  },
+  "tcc-dev": {
+    file: "tcc-dev-0.9.27_git20250106-r0.apk",
+    sha256: "719ea40099c62918dd126d1bd67fe66065feb509ddd45df442fee7a21cb1f812",
+    community: true,
+    release: "v3.22"
+  },
+  "tcc-libs-static": {
+    file: "tcc-libs-static-0.9.27_git20250106-r0.apk",
+    sha256: "0b7fb25e856b6ea82c4a991f139418599e74ce5ddf3a0a9ea8349aed43543fd2",
+    community: true,
+    release: "v3.22"
+  },
+  tcc: {
+    file: "tcc-0.9.27_git20250106-r0.apk",
+    sha256: "8b983fd7269d652dae2f1996ac4085bfd4e08509fa2391520522592fcaf5bdd7",
+    community: true,
+    release: "v3.22"
+  },
   go: {
     file: "go-1.22.10-r0.apk",
     sha256: "0cca7f3c40b9adb15053a3372d73f4e6076705a67fc8397eb71b0c44beb6f2d6",
@@ -962,8 +986,17 @@ const ROOT_PACKAGES = {
 
 export type RootPackage = keyof typeof ROOT_PACKAGES;
 
-/** A package file and its digest; `community` when it is in that repository and not in `main`. */
-type PinnedPackage = { readonly file: string; readonly sha256: string; readonly community?: boolean };
+/**
+ * A package file and its digest; `community` when it is in that repository and not in `main`.
+ * `release` names a later Alpine than the others are of, whose files may still be replaced:
+ * only for what no check of every change needs.
+ */
+type PinnedPackage = {
+  readonly file: string;
+  readonly sha256: string;
+  readonly community?: boolean;
+  readonly release?: string;
+};
 
 /** The root file system the tests unpack, in an order that puts what a package needs before it. */
 export const GCC_ROOT: readonly RootPackage[] = [
@@ -1208,6 +1241,9 @@ export const RUNTIME_ROOT: readonly RootPackage[] = [
   "openjdk21-jre-headless"
 ];
 
+/** The Tiny C Compiler, which runs what it compiled in its own memory, beside the C library's headers. */
+export const TCC_PACKAGES: readonly RootPackage[] = ["musl-dev", "tcc-libs", "tcc-libs-static", "tcc-dev", "tcc"];
+
 /**
  * Servers on the shell and the C library, with the libraries they load: nginx, Redis,
  * PostgreSQL with its client, the OpenSSH server with its clients, and MariaDB with its client.
@@ -1378,9 +1414,12 @@ export const GO_ROOT: readonly RootPackage[] = ["musl", "busybox", "busybox-bins
 /** The apk of each package, fetched and checked first when it is not there (about 65 MB for the compiler's root, 160 MB for the servers'). */
 export function fetchAlpineRoot(packages: readonly RootPackage[] = GCC_ROOT): string[] {
   return packages.map((name) => {
-    const { file, sha256, community }: PinnedPackage = ROOT_PACKAGES[name];
+    const { file, sha256, community, release = "v3.20" }: PinnedPackage = ROOT_PACKAGES[name];
     const apk = path.join(TOOLCHAIN, "alpine-root", file);
-    const repository = community === true ? ALPINE.replace("/main/", "/community/") : ALPINE;
+    const repository = ALPINE.replace("v3.20", release).replace(
+      "/main/",
+      community === true ? "/community/" : "/main/"
+    );
     if (!fs.existsSync(apk)) fetchChecked(`${repository}/${file}`, apk, sha256);
     return apk;
   });
