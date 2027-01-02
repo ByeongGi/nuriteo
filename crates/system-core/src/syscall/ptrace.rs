@@ -64,9 +64,15 @@ const REPLY_HEAD: usize = 16;
 const SERVED: u32 = 5;
 /// The core is written, when the value is 1, or could not be.
 const DUMPED: u32 = 6;
+/// The thread waits in the middle of a call, where it does not stop: what is asked for the
+/// memory is served there, and answered as by `SERVED`.
+const INSIDE: u32 = 7;
+const SERVED_INSIDE: u32 = 8;
 const MAPS: i64 = 3;
 /// Beside the first two bits, which say nothing then.
 const DUMP: i64 = 16;
+/// A request of a userfaultfd, by its number, with what it is given.
+const USERFAULT: i64 = 64;
 /// Beside a read or a write: only what the process itself may read, or write.
 const ALLOWED: i64 = 32;
 
@@ -381,7 +387,7 @@ impl Cx<'_> {
 
     /// Where in the memory of `pid` a transfer of `len` bytes begins, or what the call returns
     /// without one.
-    fn memory_at(
+    pub(super) fn memory_at(
         &self,
         file: &crate::file::OpenFile,
         pid: Pid,
@@ -430,7 +436,12 @@ impl Cx<'_> {
     }
 
     /// Asks the runner of `task` for `work` at `addr`, and waits for what came of it.
-    fn asked(&mut self, task: TaskId, addr: i64, work: MailWork) -> Result<Vec<u8>, Stop> {
+    pub(super) fn asked(
+        &mut self,
+        task: TaskId,
+        addr: i64,
+        work: MailWork,
+    ) -> Result<Vec<u8>, Stop> {
         let from = self.task;
         if self.state.resume != Resume::Asked {
             // One to a question that ended another way.
@@ -489,7 +500,7 @@ impl Cx<'_> {
 
     /// The thread of `pid` whose runner reaches its memory first: `named` when it is stopped,
     /// else one that is not busy with what must not be cut short.
-    fn memory_host(&mut self, pid: Pid, named: TaskId) -> TaskId {
+    pub(super) fn memory_host(&mut self, pid: Pid, named: TaskId) -> TaskId {
         let halted = |task: &TaskId| {
             self.tasks
                 .trace
@@ -617,7 +628,7 @@ impl Cx<'_> {
     ) -> CallResult {
         let task = self.task;
         if self.state.resume != Resume::Asked {
-            if op == SERVED {
+            if op == SERVED || op == SERVED_INSIDE {
                 // What it wrote is only counted.
                 let done = usize::try_from(value).unwrap_or(0).min(ANSWER_MAX);
                 let data = if state.is_empty() {
@@ -628,6 +639,8 @@ impl Cx<'_> {
                 self.sys().served(task, data);
             } else if op == DUMPED {
                 self.sys().dumped(task, value == 1);
+            } else if op == INSIDE {
+                // Nothing came of it yet.
             } else if state.len() == REGS {
                 self.sys().arrive(task, op, value, state);
             } else {
@@ -641,7 +654,11 @@ impl Cx<'_> {
             reply[8..REPLY_HEAD].copy_from_slice(&(len as u64).to_le_bytes());
             reply[REPLY_HEAD..REPLY_HEAD + data.len()].copy_from_slice(data);
         };
-        let next = self.sys().advance(task);
+        let next = if matches!(op, INSIDE | SERVED_INSIDE) {
+            self.sys().advance_mail(task)
+        } else {
+            self.sys().advance(task)
+        };
         if matches!(next, Next::Wait) {
             // The one that writes a core does not wait for ever for the others.
             let dump = self.tasks.dump_of(task).filter(|dump| dump.task == task);
@@ -661,6 +678,10 @@ impl Cx<'_> {
             Next::Write { addr, data, reach } => {
                 say(addr, data.len(), &data);
                 Ok(WRITE | allowed(reach))
+            }
+            Next::Userfault { request, data } => {
+                say(u64::from(request), data.len(), &data);
+                Ok(USERFAULT)
             }
             Next::Maps { kind } => {
                 say(kind, 0, &[]);

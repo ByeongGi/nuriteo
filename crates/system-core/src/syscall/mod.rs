@@ -166,6 +166,8 @@ pub(crate) fn dispatch(
         Syscall::Membarrier(a) => cx.membarrier(&a),
         Syscall::NuriteoBarrier => cx.own_barrier(),
         Syscall::NuriteoUserfaultWait(a) => cx.userfault_wait(&a),
+        Syscall::NuriteoUserfault(a) => cx.userfault(&a),
+        Syscall::NuriteoUserfaultAsk(a) => cx.userfault_ask(a.fd, a.request, a.data, a.reply),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
@@ -629,7 +631,6 @@ impl Cx<'_> {
             Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
             Syscall::NuriteoAsleep(a) => cx.asleep(a.asleep != 0),
             Syscall::Userfaultfd(a) => cx.userfaultfd(a.flags),
-            Syscall::NuriteoUserfault(a) => cx.userfault(&a),
             Syscall::NuriteoTask(a) => cx.task_lives(a.task),
             Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
             Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),
@@ -697,6 +698,8 @@ impl Cx<'_> {
             | Syscall::EpollPwait2(_)
             | Syscall::Ppoll(_)
             | Syscall::Nanosleep(_)
+            | Syscall::NuriteoUserfault(_)
+            | Syscall::NuriteoUserfaultAsk(_)
             | Syscall::ClockNanosleep(_) => {
                 unreachable!("dispatch routes blocking calls")
             }

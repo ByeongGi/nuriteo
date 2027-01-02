@@ -7,9 +7,12 @@
 //! request for memory is put on the thread's desk: its call returns to have the runner read or
 //! write, and the runner calls again with the result.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 
 use crate::abi::{Siginfo, signal as sig};
+use crate::file::userfault::UserFault;
 use crate::wait::{CallState, WaitKey};
 
 use super::caps::cap;
@@ -153,6 +156,12 @@ pub(crate) enum MailWork {
     Write(Vec<u8>, Reach),
     /// The lines of its `/proc/<pid>/maps`, or of `smaps` at address 1.
     Maps,
+    /// An `ioctl` of a userfaultfd that is for its memory, with what the request is given.
+    Userfault {
+        file: Rc<RefCell<UserFault>>,
+        request: u32,
+        data: Vec<u8>,
+    },
 }
 
 impl Mail {
@@ -160,7 +169,7 @@ impl Mail {
     fn piece(&self) -> &[u8] {
         match &self.work {
             MailWork::Write(data, _) => &data[self.done..data.len().min(self.done + WRITE_MAX)],
-            MailWork::Read(..) | MailWork::Maps => &[],
+            MailWork::Read(..) | MailWork::Maps | MailWork::Userfault { .. } => &[],
         }
     }
 }
@@ -243,11 +252,52 @@ pub(crate) enum Next {
     Maps {
         kind: u64,
     },
+    /// Do a request of a userfaultfd.
+    Userfault {
+        request: u32,
+        data: Vec<u8>,
+    },
     /// The process ended.
     Gone,
 }
 
 impl Desk {
+    /// What its runner does next for who asked for the memory.
+    fn next_mail(&mut self) -> Option<Next> {
+        let mail = self.mail.front_mut()?;
+        mail.sent = true;
+        let addr = mail.addr;
+        Some(match &mail.work {
+            MailWork::Read(len, reach) => Next::Read {
+                addr,
+                len: *len,
+                reach: *reach,
+            },
+            MailWork::Write(_, reach) => Next::Write {
+                addr: addr.wrapping_add(mail.done as u64),
+                data: mail.piece().to_vec(),
+                reach: *reach,
+            },
+            MailWork::Maps => Next::Maps { kind: addr },
+            MailWork::Userfault { request, data, .. } => Next::Userfault {
+                request: *request,
+                data: data.clone(),
+            },
+        })
+    }
+
+    /// The userfaultfd whose request its runner does.
+    pub(crate) fn serves(&self) -> Option<Rc<RefCell<UserFault>>> {
+        match &self.mail.front().filter(|mail| mail.sent)?.work {
+            MailWork::Userfault { file, .. } => Some(Rc::clone(file)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_mail(&self) -> bool {
+        !self.mail.is_empty()
+    }
+
     /// Whether its registers are known and stay as they are.
     pub(crate) fn is_here(&self) -> bool {
         self.here && !self.regs.is_empty()
@@ -524,6 +574,15 @@ impl Sys<'_> {
 
     /// Takes `task` through what lies before it, until it stops, has memory to serve, or may
     /// run on.
+    /// What the runner of `task` does next in the middle of a call: what it is asked for the
+    /// memory, and no stop.
+    pub(crate) fn advance_mail(&mut self, task: TaskId) -> Next {
+        let desk = self.tasks.trace.desk_mut(task);
+        let traced = desk.as_ref().is_some_and(|desk| desk.tracee.is_some());
+        desk.and_then(Desk::next_mail)
+            .unwrap_or(Next::Go { regs: None, traced })
+    }
+
     pub(crate) fn advance(&mut self, task: TaskId) -> Next {
         loop {
             if self.tasks.task(task).is_none() {
@@ -535,22 +594,8 @@ impl Sys<'_> {
                     traced: false,
                 };
             };
-            if let Some(mail) = desk.mail.front_mut() {
-                mail.sent = true;
-                let addr = mail.addr;
-                return match &mail.work {
-                    MailWork::Read(len, reach) => Next::Read {
-                        addr,
-                        len: *len,
-                        reach: *reach,
-                    },
-                    MailWork::Write(_, reach) => Next::Write {
-                        addr: addr.wrapping_add(mail.done as u64),
-                        data: mail.piece().to_vec(),
-                        reach: *reach,
-                    },
-                    MailWork::Maps => Next::Maps { kind: addr },
-                };
+            if let Some(next) = desk.next_mail() {
+                return next;
             }
             if self.tasks.dump_of(task).is_some() {
                 return if self.all_in(task) {

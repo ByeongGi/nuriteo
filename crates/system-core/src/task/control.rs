@@ -527,7 +527,7 @@ impl Sys<'_> {
             file::Closed::Nothing => Vec::new(),
             // Who waited for a page finds that nothing watches it.
             file::Closed::UserFault(file) => {
-                let tasks = file.borrow_mut().wake(0, u64::MAX);
+                let tasks = file.borrow_mut().close();
                 woken.extend(tasks.into_iter().map(WaitKey::Fault));
                 Vec::new()
             }

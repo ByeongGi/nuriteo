@@ -53,11 +53,14 @@ import {
 import { FILE_BEHIND, inWindow, Window, WINDOW, WINDOW_SIZE } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageDown, pageUp } from "./space.ts";
+import { PAGEMAP_SCAN, scanPages } from "./pagemap.ts";
 import type { Space } from "./space.ts";
 import {
   awaitPage,
   dropWatched,
   forgetWatched,
+  losesWatched,
+  moveWatched,
   rightOfFault,
   USERFAULT_IOCTLS,
   userfaultRequest,
@@ -420,7 +423,8 @@ export const ELF_IOCTLS: readonly string[] = [
   ...IOCTL_SHAPES.map(([name]) => name),
   ...Object.keys(NETDEVICE),
   ...Object.keys(TERMIO),
-  ...USERFAULT_IOCTLS.values()
+  ...USERFAULT_IOCTLS.values(),
+  "PAGEMAP_SCAN"
 ];
 
 /** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
@@ -809,7 +813,8 @@ export class ElfHost {
       ? this.machine.windowRights.kind((pageDown(addr) - WINDOW) / PAGE)
       : this.machine.rights.kind(pageDown(addr) / PAGE);
     if ((kind & KIND.pastEnd) !== 0) return followFile(this, pageDown(addr));
-    if (!far && this.machine.rights.guarded && wouldAllow(kind, right)) return awaitPage(this, addr, right, inside);
+    const { guarded } = far ? this.machine.windowRights : this.machine.rights;
+    if (guarded && wouldAllow(kind, right)) return awaitPage(this, addr, right, inside);
     if (kind !== 0 || far || addr >= this.machine.limit || this.space.has(addr, 1)) return false;
     return this.space.growDown(addr, STACK_SIZE, STACK_GAP);
   }
@@ -822,7 +827,7 @@ export class ElfHost {
     const kind = (far ? machine.windowRights : machine.rights).kind(page);
     if ((kind & KIND.pastEnd) !== 0) return [SIG.SIGBUS, BUS_ADRERR];
     // `mend` found nobody to put the page there, or one that no one may have.
-    const held = far ? 0 : machine.rights.guards(page) & ~(GUARD.sealed | GUARD.watched);
+    const held = (far ? machine.windowRights : machine.rights).guards(page) & ~(GUARD.sealed | GUARD.watched);
     if (held !== 0 && wouldAllow(kind, rightOfFault(this, addr))) return [SIG.SIGBUS, BUS_ADRERR];
     if (!this.mapped(addr, 1)) return [SIG.SIGSEGV, SEGV_MAPERR];
     return this.misaligned(addr) ? [SIG.SIGBUS, BUS_ADRALN] : [SIG.SIGSEGV, SEGV_ACCERR];
@@ -2117,6 +2122,7 @@ function ioctl(host: ElfHost): number {
   if (NETDEVICES.has(request)) return netdevice(host, fd, request);
   if (TERMIOS.has(request)) return termio(host, fd, request);
   if (request === LOOP_STATUS.set || request === LOOP_STATUS.get) return loopStatus(host, fd, request);
+  if (request === PAGEMAP_SCAN) return scanPages(host, fd, host.ptr(2));
   if (USERFAULT_IOCTLS.has(request)) return userfaultRequest(host, fd, request, host.ptr(2));
   const shape = IOCTLS.get(request);
   if (shape === undefined) {
@@ -2534,7 +2540,9 @@ function mapMemory(host: ElfHost): number {
 /** What is mapped of the window at `addr` goes: what changed is written back first. */
 function releaseWindow(host: ElfHost, addr: number, length: number): number {
   releaseShared(host, addr, length);
-  return host.window.unmap(addr, length);
+  const result = host.window.unmap(addr, length);
+  forgetWatched(host, addr, length);
+  return result;
 }
 
 const RLIMIT_DATA = 2;
@@ -2710,6 +2718,7 @@ function moveTo(host: ElfHost, old: number, oldLength: number, newLength: number
   protectAs(host, old, oldLength, target, newLength);
   forgetMapped(host, target, newLength);
   moveFiles(host, old, oldLength, target, newLength);
+  moveWatched(host, old, oldLength, target, newLength);
   forgetMapped(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return target;
@@ -2729,7 +2738,9 @@ function moveShared(host: ElfHost, old: number, oldLength: number, newLength: nu
   bytes.copyWithin(at - WINDOW, old - WINDOW, old - WINDOW + kept);
   host.window.protect(at, newLength, kind & PROT.all);
   markPastEnd(host, at, newLength, kept);
+  moveWatched(host, old, oldLength, at, newLength);
   host.window.unmap(old, oldLength);
+  forgetWatched(host, old, oldLength);
   return at;
 }
 
@@ -2772,6 +2783,7 @@ function remap(host: ElfHost): number {
   if (inWindow(old)) return movable ? moveShared(host, old, oldLength, newLength, 0) : -ERRNO.ENOMEM;
   if (host.space.free(old + oldLength, old + newLength) && host.space.mapAt(old + oldLength, newLength - oldLength)) {
     protectAs(host, old, oldLength, old, newLength);
+    moveWatched(host, old, oldLength, old, newLength);
     return old;
   }
   if ((flags & MREMAP_MAYMOVE) === 0) return -ERRNO.ENOMEM;
@@ -2780,6 +2792,7 @@ function remap(host: ElfHost): number {
   host.bytes.copyWithin(at, old, old + oldLength);
   protectAs(host, old, oldLength, at, newLength);
   moveFiles(host, old, oldLength, at, newLength);
+  moveWatched(host, old, oldLength, at, newLength);
   forgetMapped(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return at;
@@ -2877,7 +2890,13 @@ function madvise(host: ElfHost): number {
   if (refused !== 0) return refused;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
   if (keepsSealed(host, addr, length, advice)) return -ERRNO.EPERM;
-  if (inWindow(addr)) return 0;
+  if (advice === MADV.DONTNEED || advice === MADV.FREE || advice === MADV.REMOVE) losesWatched(host, addr, length);
+  if (inWindow(addr)) {
+    // What is shared with no file is nowhere else; a file keeps what it holds.
+    if (advice === MADV.REMOVE && fileBehind(host, addr) === undefined) host.held(addr, pageUp(length)).fill(0);
+    if (advice === MADV.DONTNEED || advice === MADV.REMOVE) dropWatched(host, addr, length);
+    return 0;
+  }
   if (advice === MADV.DONTNEED) dropPages(host, addr, length);
   if (advice === MADV.DONTDUMP || advice === MADV.DODUMP) {
     return host.space.hide(addr, length, advice === MADV.DONTDUMP) ? 0 : -ERRNO.ENOMEM;
@@ -4641,7 +4660,7 @@ function munlockall(host: ElfHost): number {
  * file that holds nothing but zeros and is not locked is told as one that was never touched,
  * which is what it mostly is.
  */
-function presence(host: ElfHost, addr: number, end: number): (page: number) => "file" | "memory" | undefined {
+export function presence(host: ElfHost, addr: number, end: number): (page: number) => "file" | "memory" | undefined {
   const files = inWindow(addr) ? [] : filesOf(host);
   const locked = host.space.lockedWithin(addr, end - addr);
   return (page) => {
@@ -5531,7 +5550,11 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       if (isSealed(host, addr, length)) return -ERRNO.EPERM;
       releaseShared(host, addr, length);
       host.space.unlock(addr, length);
-      if (inWindow(addr)) return host.window.unmap(addr, length);
+      if (inWindow(addr)) {
+        const result = host.window.unmap(addr, length);
+        forgetWatched(host, addr, length);
+        return result;
+      }
       if (!host.space.unmap(addr, length)) return -ERRNO.ENOMEM;
       forgetMapped(host, addr, length);
       return 0;

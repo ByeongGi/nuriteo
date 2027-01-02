@@ -102,7 +102,7 @@ impl Rig {
         if op == CHECK {
             frame.input(2, &regs).arg(3, len(regs.len()));
         }
-        frame.output(4, 4112);
+        frame.output(4, 4176);
         self.submit(task, &frame).map(|(ret, _)| ret)
     }
 

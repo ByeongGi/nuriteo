@@ -385,6 +385,7 @@ impl Cx<'_> {
         match started {
             Ok(()) => {
                 let parent = self.task;
+                self.userfault_forked(pid);
                 self.sys().perf_cloned(parent, task);
                 self.sys().cloned(parent, task);
                 if self.tasks.trace.is_traced(task) || self.proc().maps.is_cut() {

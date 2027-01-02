@@ -14,6 +14,7 @@ import { mapsOf, openMaps, pagesOf } from "./host.ts";
 import type { ElfHost } from "./host.ts";
 import { RIGHT } from "./rights.ts";
 import { PAGE } from "./space.ts";
+import { serveUserfault } from "./userfault.ts";
 import { inWindow } from "./window.ts";
 
 const { open: O } = SYSCALL_FLAGS;
@@ -22,11 +23,23 @@ const { open: O } = SYSCALL_FLAGS;
 export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4 } as const;
 const SERVED = 5;
 const DUMPED = 6;
+/** The thread is in the middle of a call, where it does no more than what is asked for the memory; and its answer. */
+const INSIDE = { start: 7, served: 8 } as const;
 
 /** What the kernel answers: the low two bits, and the flags above them; `allowed` has a read or a write go by what the program may do itself. */
-const NEXT = { mask: 3, read: 1, write: 2, maps: 3, registers: 4, untraced: 8, dump: 16, allowed: 32 } as const;
+const NEXT = {
+  mask: 3,
+  read: 1,
+  write: 2,
+  maps: 3,
+  registers: 4,
+  untraced: 8,
+  dump: 16,
+  allowed: 32,
+  userfault: 64
+} as const;
 /** The reply: an address and a length, and then registers or the bytes to write. */
-const REPLY = { size: 4112, length: 8, data: 16 } as const;
+const REPLY = { size: 4176, length: 8, data: 16 } as const;
 const REGISTERS = 528;
 
 /**
@@ -62,17 +75,9 @@ export class Tracing {
     const { machine } = host;
     let answer = this.#tell(point, value, machine.state.slice(0, REGISTERS));
     for (;;) {
-      const { next, addr, length, data } = answer;
-      if ((next & NEXT.mask) === NEXT.read) {
-        const bytes = this.peek(addr, (next & NEXT.allowed) === 0 ? length : host.reach(addr, length, RIGHT.read));
-        answer = this.#tell(SERVED, bytes.byteLength, bytes);
-      } else if ((next & NEXT.mask) === NEXT.write) {
-        const most = (next & NEXT.allowed) === 0 ? length : host.reach(addr, length, RIGHT.write);
-        answer = this.#tell(SERVED, this.poke(addr, data.subarray(0, most)), new Uint8Array(0));
-      } else if ((next & NEXT.mask) === NEXT.maps) {
-        const lines = mapsOf(this.#host, addr === 1);
-        answer = this.#tell(SERVED, lines.byteLength, lines);
-      } else if (next === NEXT.dump) {
+      answer = this.#served(answer, SERVED);
+      const { next, data } = answer;
+      if (next === NEXT.dump) {
         // The process ends when it is written, and the call does not return.
         answer = this.#tell(DUMPED, writeCore(this.#host) ? 1 : 0, new Uint8Array(0));
       } else {
@@ -80,6 +85,32 @@ export class Tracing {
         if ((next & NEXT.untraced) !== 0) this.active = false;
         return;
       }
+    }
+  }
+
+  /** Does what is asked for the memory of the program while the thread waits in the middle of a call. */
+  serve(): void {
+    this.#served(this.#tell(INSIDE.start, 0, new Uint8Array(0)), INSIDE.served);
+  }
+
+  /** Does what `answer` asks for the memory, answering by `op`, and returns the first that asks for none. */
+  #served(answer: Answer, op: number): Answer {
+    const host = this.#host;
+    for (;;) {
+      const { next, addr, length, data } = answer;
+      if ((next & NEXT.userfault) !== 0) {
+        const bytes = serveUserfault(host, addr, data.subarray(0, length));
+        answer = this.#tell(op, bytes.byteLength, bytes);
+      } else if ((next & NEXT.mask) === NEXT.read) {
+        const bytes = this.peek(addr, (next & NEXT.allowed) === 0 ? length : host.reach(addr, length, RIGHT.read));
+        answer = this.#tell(op, bytes.byteLength, bytes);
+      } else if ((next & NEXT.mask) === NEXT.write) {
+        const most = (next & NEXT.allowed) === 0 ? length : host.reach(addr, length, RIGHT.write);
+        answer = this.#tell(op, this.poke(addr, data.subarray(0, most)), new Uint8Array(0));
+      } else if ((next & NEXT.mask) === NEXT.maps) {
+        const lines = mapsOf(host, addr === 1);
+        answer = this.#tell(op, lines.byteLength, lines);
+      } else return answer;
     }
   }
 
