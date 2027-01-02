@@ -48,6 +48,12 @@ pub trait Host {
     /// Raises or lowers the signal word of `task`: whether it has a signal whose handler the
     /// runner must run, taken with `nuriteo_sigtake`.
     fn signal_pending(&mut self, task: TaskId, pending: bool);
+    /// How many instructions of its program the runner of `task` ran, as it last said: with
+    /// every call, and now and then between two. 0 for one that does not count.
+    fn instructions(&self, task: TaskId) -> u64 {
+        let _ = task;
+        0
+    }
     /// Events for the host's watch subscriptions arrived in an empty queue; the host takes
     /// them with `Kernel::watch_events`.
     fn watch_ready(&mut self) {}
@@ -317,6 +323,7 @@ struct RunnerLog {
     started: Vec<(Pid, ProcessImage)>,
     stopped: Vec<Pid>,
     flagged: Vec<TaskId>,
+    instructions: Vec<(TaskId, u64)>,
     refuse: Option<Errno>,
 }
 
@@ -337,6 +344,13 @@ impl TestRunners {
     #[must_use]
     pub fn flagged(&self) -> Vec<TaskId> {
         self.inner.borrow().flagged.clone()
+    }
+
+    /// `task` ran `count` instructions by now.
+    pub fn ran(&self, task: TaskId, count: u64) {
+        let mut log = self.inner.borrow_mut();
+        log.instructions.retain(|(other, _)| *other != task);
+        log.instructions.push((task, count));
     }
 
     /// Makes the next starts fail with `errno`, or succeed again with `None`.
@@ -475,7 +489,10 @@ impl Host for TestHost {
     }
 
     fn stop_process(&mut self, pid: Pid) {
-        self.runners.inner.borrow_mut().stopped.push(pid);
+        let mut log = self.runners.inner.borrow_mut();
+        log.stopped.push(pid);
+        log.instructions
+            .retain(|(task, _)| *task != TaskId::main(pid));
     }
 
     fn signal_pending(&mut self, task: TaskId, pending: bool) {
@@ -485,6 +502,12 @@ impl Host for TestHost {
             flagged.push(task);
             flagged.sort();
         }
+    }
+
+    fn instructions(&self, task: TaskId) -> u64 {
+        let log = self.runners.inner.borrow();
+        let counted = log.instructions.iter().find(|(other, _)| *other == task);
+        counted.map_or(0, |(_, count)| *count)
     }
 
     fn watch_ready(&mut self) {

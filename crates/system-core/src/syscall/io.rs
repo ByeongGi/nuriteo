@@ -140,7 +140,7 @@ impl Cx<'_> {
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
-            | FileKind::Program(_)
+            | FileKind::Bpf(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)
@@ -251,7 +251,7 @@ impl Cx<'_> {
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
-            | FileKind::Program(_)
+            | FileKind::Bpf(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)
@@ -301,7 +301,7 @@ impl Cx<'_> {
                 | FileKind::Fanotify(_)
                 | FileKind::Landlock(_)
                 | FileKind::FsContext(_)
-                | FileKind::Program(_)
+                | FileKind::Bpf(_)
                 | FileKind::Ns(_)
                 | FileKind::Perf(_)
                 | FileKind::Ring(_)
@@ -361,7 +361,7 @@ impl Cx<'_> {
                 | FileKind::Fanotify(_)
                 | FileKind::Landlock(_)
                 | FileKind::FsContext(_)
-                | FileKind::Program(_)
+                | FileKind::Bpf(_)
                 | FileKind::Ns(_)
                 | FileKind::Perf(_)
                 | FileKind::Ring(_)
@@ -522,21 +522,33 @@ impl Cx<'_> {
             {
                 out.copy_from_slice(&crate::vfs::ENTROPY_BITS.to_le_bytes());
             }
-            IoctlRequest::PerfEventIocEnable(_) if let FileKind::Perf(counter) = &file.kind => {
-                self.perf_seen(counter).enable();
+            IoctlRequest::PerfEventIocEnable(flags) if let FileKind::Perf(event) = &file.kind => {
+                return self.perf_enable(event, flags, true);
             }
-            IoctlRequest::PerfEventIocDisable(_) if let FileKind::Perf(counter) = &file.kind => {
-                self.perf_seen(counter).disable();
+            IoctlRequest::PerfEventIocDisable(flags) if let FileKind::Perf(event) = &file.kind => {
+                return self.perf_enable(event, flags, false);
             }
-            IoctlRequest::PerfEventIocReset(_) if let FileKind::Perf(counter) = &file.kind => {
-                self.perf_seen(counter).reset();
+            IoctlRequest::PerfEventIocReset(flags) if let FileKind::Perf(event) = &file.kind => {
+                return self.perf_reset(event, flags);
             }
-            IoctlRequest::PerfEventIocId(out) if let FileKind::Perf(counter) = &file.kind => {
-                out.copy_from_slice(&counter.borrow().id.to_le_bytes());
+            IoctlRequest::PerfEventIocRefresh(more) if let FileKind::Perf(event) = &file.kind => {
+                return self.perf_refresh(event, more);
             }
-            // A counter that takes no samples has none to be refilled.
-            IoctlRequest::PerfEventIocRefresh(_) if matches!(file.kind, FileKind::Perf(_)) => {
-                return Err(Errno::EINVAL);
+            IoctlRequest::PerfEventIocPeriod(period) if let FileKind::Perf(event) = &file.kind => {
+                return self.perf_period(event, period);
+            }
+            IoctlRequest::PerfEventIocSetOutput(fd) if let FileKind::Perf(event) = &file.kind => {
+                return self.perf_output(event, fd);
+            }
+            IoctlRequest::PerfEventIocPauseOutput(paused)
+                if let FileKind::Perf(event) = &file.kind =>
+            {
+                let event = event.borrow();
+                let buffer = event.buffer.as_ref().ok_or(Errno::EINVAL)?;
+                buffer.borrow_mut().paused = paused != 0;
+            }
+            IoctlRequest::PerfEventIocId(out) if let FileKind::Perf(event) = &file.kind => {
+                out.copy_from_slice(&event.borrow().id.to_le_bytes());
             }
             IoctlRequest::Fionread(out) if let FileKind::Fanotify(group) = &file.kind => {
                 let pending = i32::try_from(group.borrow().pending()).unwrap_or(i32::MAX);
@@ -565,6 +577,9 @@ impl Cx<'_> {
             | IoctlRequest::PerfEventIocDisable(_)
             | IoctlRequest::PerfEventIocRefresh(_)
             | IoctlRequest::PerfEventIocReset(_)
+            | IoctlRequest::PerfEventIocPeriod(_)
+            | IoctlRequest::PerfEventIocSetOutput(_)
+            | IoctlRequest::PerfEventIocPauseOutput(_)
             | IoctlRequest::PerfEventIocId(_)
             | IoctlRequest::LoopSetFd(_)
             | IoctlRequest::LoopClrFd
@@ -724,7 +739,7 @@ impl Cx<'_> {
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
-            | FileKind::Program(_)
+            | FileKind::Bpf(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)

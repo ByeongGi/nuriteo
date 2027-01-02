@@ -394,13 +394,30 @@ impl Kernel {
             },
         );
         let Some(receiver) = receiver else { return };
+        let filter = receiver.borrow().filter.clone();
+        let kept = match filter {
+            None => data.len(),
+            Some(filter) => {
+                let header = crate::syscall::udp_header(from.port(), port, data.len());
+                let packet = [&header[..], data].concat();
+                let protocol = crate::syscall::packet_protocol(&receiver.borrow());
+                let host = self.host.as_mut();
+                let kept = crate::syscall::filtered(host, &filter, &packet, protocol, 0);
+                let Some(kept) = kept else { return };
+                kept.saturating_sub(header.len())
+            }
+        };
         let mut woken = Vec::new();
         {
             let mut r = receiver.borrow_mut();
             if r.rx.bytes() + data.len() > r.opts.rcvbuf as usize {
                 return;
             }
-            let record = Record::new(data.to_vec(), Some(SockAddr::Inet(from)), Vec::new());
+            let record = Record::new(
+                data[..kept].to_vec(),
+                Some(SockAddr::Inet(from)),
+                Vec::new(),
+            );
             r.rx.push(record);
             r.queues.wake_readers(&mut woken);
         }
@@ -584,6 +601,7 @@ impl Kernel {
         made.slack = slack;
         made.ns = spaces;
         made.apart = apart;
+        self.sys().perf_cloned(sibling, thread);
         self.sys().cloned(sibling, thread);
         Some(thread)
     }
@@ -772,8 +790,16 @@ impl Kernel {
         // The others are quick to pass a barrier, and the page a system call reached for is not
         // given up for a signal.
         let steady = matches!(number, nr::MEMBARRIER | nr::NURITEO_BARRIER)
+            || number == nr::NURITEO_USERFAULT
             || number == nr::NURITEO_USERFAULT_WAIT
                 && crate::abi::raw_call(&frame).1[USERFAULT_INSIDE] != 0;
+        // But it serves who puts the page there from another process.
+        let serves = matches!(number, nr::NURITEO_USERFAULT | nr::NURITEO_USERFAULT_WAIT)
+            && self
+                .tasks
+                .trace
+                .desk(task)
+                .is_some_and(crate::task::ptrace::Desk::has_mail);
         let op = matches!(slot, Slot::Op(_)) || steady;
         // A call that a fanotify group is asked about is ended by nothing but a kill.
         let held = state.awaits_permit();
@@ -781,7 +807,11 @@ impl Kernel {
             number,
             nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
         ) || state.resume == Resume::Asked;
-        if !op && !held && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
+        if (!op || serves)
+            && !held
+            && matches!(result, Err(Stop::Block(_)))
+            && self.yields(task, number)
+        {
             if asks {
                 self.tasks.trace.withdraw(task);
                 state = CallState::fresh();

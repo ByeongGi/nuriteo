@@ -13,11 +13,11 @@ use crate::abi::{
     OpenFlags, Openat2Args, OpenatArgs, ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs,
     Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
 };
+use crate::bpf::attached::access::MKNOD;
 use crate::file::fanotify::OPEN_EXEC;
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
-use crate::task::device::access::MKNOD;
 use crate::task::landlock::access;
 use crate::vfs::{
     AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
@@ -206,6 +206,8 @@ impl Cx<'_> {
             .unwrap_or(name.len());
         let name = &name[..end.min(crate::task::COMM_MAX)];
         self.me_mut().comm = Some(name.to_vec());
+        let task = self.task;
+        self.sys().perf_named(task, false);
         Ok(0)
     }
 
@@ -327,6 +329,12 @@ impl Cx<'_> {
         let cred = self.fs_cred();
         if !created && !self.walker().permits(node, want) {
             return Err(Errno::EACCES);
+        }
+        // What is named there is got with `bpf`.
+        if attr.kind == FileType::Regular
+            && self.vfs.mount_entry(attr.mount).fs == crate::vfs::Fs::Bpf
+        {
+            return Err(Errno::EIO);
         }
         // A device is not one where the mount says there are none.
         if matches!(attr.kind, FileType::CharDev | FileType::BlockDev)

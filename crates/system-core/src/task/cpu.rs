@@ -58,6 +58,8 @@ pub(crate) struct CpuClock {
     called_at: Option<Timespec>,
     /// Times the thread parked, which Linux counts as voluntary context switches.
     pub(crate) parks: u64,
+    /// Instructions the runners counted that an `execve` replaced since.
+    pub(crate) instructions: u64,
 }
 
 impl CpuClock {
@@ -67,6 +69,7 @@ impl CpuClock {
             stretch: Stretch::Starting,
             called_at: None,
             parks: 0,
+            instructions: 0,
         }
     }
 

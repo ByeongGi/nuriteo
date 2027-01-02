@@ -547,6 +547,40 @@ up to the limit: 4, signals 0, at it: EFBIG, signals 1, a size past it: EFBIG, s
 at the limit: 4294967306 bytes, 8 blocks, 4294967296-4294967306 then ENXIO
 `;
 
+/** What `threads userfollow` prints for a user, and the two lines that root has others for. */
+const FOLLOWED = `watched: ok
+fault 0 at 0; put there: 1, again: File exists, where none is watched: ENOENT
+fault 0 at 1; zeros: 4096, protected: ok
+fault 3 at 0; no longer: ok
+the parent reads c, 0 and ccwc
+watched: ok
+fault 1 at 0; remove 0 to 2; fault 0 at 0; remap 0, 2 long; unmap 0 to 2; fault ; unmap 4 to 6; unmap 
+dropped, it holds f; moved, f and f
+of parts: remove 1 to 3; remove 5 to 6; unmap 0 to 8
+to follow children: EPERM
+watched: ok
+shared: fault 0 at 0, it holds f, and where the child wrote c
+watched: ok
+to go on with: fault 4 at 1, a page nobody wrote: EFAULT, this one: 1, again: File exists, it holds m
+read only: ok, fault 4 at 1, it holds Z
+by another mapping: fault 4 at 1, it holds ST
+watched: ok
+written: ok 0-8 3, up to 8
+since: ok, up to 8
+after writes: ok 1-3 3 5-6 3, up to 8
+the others: ok 0-1 1 3-5 1 6-8 1, up to 8
+with room for one: ok 1-3 3, up to 5
+the first page: ok 5-6 3, up to 8
+no more: ok, up to 8
+a flag there is not: EINVAL
+nobody asks for writes: EPERM
+to wait in calls: EPERM
+`;
+const FOLLOWED_BY_ROOT = FOLLOWED.replace(
+  "to follow children: EPERM",
+  "watched: ok\nfork, of the child: fault 0 at 1, put there: 1, it read pq0"
+).replace("to wait in calls: EPERM", "watched: ok\na call over two pages: 8, they hold c12345678c");
+
 /** `threads userfault`: pages a thread puts in place when another misses them. */
 const USERFAULTS = `a request before UFFDIO_API: EINVAL, another version: EINVAL, this one: ok, again: EINVAL, of another file: ENOTTY
 to watch with no mode: EINVAL, what is not mapped: EINVAL, memory: ok, to put a page where none is watched: ENOENT
@@ -861,6 +895,77 @@ the last pair is AT_NULL: yes
 a fork's child reads the same: yes
 `;
 
+/** `threads bpf`: maps, what the verifier refuses, and filters of sockets. */
+const BPF = `a hash table: ok, closed on exec yes
+of no type there is: EINVAL
+an array with a long key: EINVAL
+of nothing: EINVAL
+one that is not there: ENOENT
+changed only if it is there: ENOENT
+made: ok, and again: File exists
+one too many: E2BIG
+looked at: ok 7
+its keys: 2 and then ENOENT
+taken away: ok, and again: ENOENT
+frozen: ok, then a change: EPERM
+no map: EINVAL EBADF
+an array begins with ok 0, past its end: ENOENT E2BIG, without one: EINVAL
+no result: EACCES, and it is said why
+no end: EINVAL, and it is said why
+a loop: EINVAL, and it is said why
+what nothing leads to: EINVAL, and it is said why
+below the stack: EACCES, and it is said why
+past the context: EACCES, and it is said why
+a helper there is not: EINVAL, and it is said why
+a division by nothing: EINVAL, and it is said why
+an element not looked for: EACCES, and it is said why
+past an element: EACCES, and it is said why
+before an element: EACCES, and it is said why
+anywhere in an element: EACCES, and it is said why
+no map: EINVAL, and it is said why
+a filter: ok
+taken from a socket that has none: ENOENT
+put on it: ok, what is no program: EINVAL
+nothing is kept: sent 4, received EAGAIN
+two bytes are: sent 4, received 2
+more than there are: sent 4, received 4
+it saw 3
+locked: ok, taken away: EPERM, unlocked: EPERM
+on a socket for datagrams: ok, sent 8, received 6
+a test run: ok, returned 31, 64 bytes
+about it: ok, type 1, an id yes, fixture, maps 0
+about a map: ok, type 2, 4 8 2
+a command there is not: EINVAL
+`;
+
+/** `threads perfevents`: groups, inherited events, and what comes in the memory an event is mapped to. */
+const PERF_EVENTS = `a group: ok ok
+led by a member: EINVAL
+led by what is no event: EBADF
+a member waits for its leader: 0
+read at once: 48 bytes, 2 events, both counted yes, by their ids yes
+reset together: 0 0, the time stays: yes
+a thread is counted when it inherits: yes
+refresh of one that is inherited: EINVAL
+a buffer for one that is inherited: EINVAL
+stopped by its opener: ok
+it counts no more: yes
+more samples than there may be: EINVAL
+something in a reserved field: EINVAL
+a buffer of three pages: EINVAL
+a buffer of eight: after a page, all of it
+nothing to read: 0
+samples came: 1, to read
+some samples: yes, all of this thread: yes, one after the other: yes, a period each: yes
+most are where the program was: yes
+named 1, forked 1, others 0
+unmapped: ok
+for two samples: ok
+told of 1 and then of the end 1, where it stopped: yes
+another period: ok, and none: EINVAL
+records to where its own go: EINVAL
+`;
+
 /** `threads perf`: the software counters `perf_event_open` gives a thread. */
 const PERF = `a task clock: ok, closed on exec yes
 read before it is enabled: 8 bytes, 0
@@ -1114,13 +1219,28 @@ given to the parent: 0
 the parent has it: a key
 a ring that outlives sessions: a key
 another user's: errno 1
-able to: 2 f3 03 00
+able to: 2 f7 03 00
 instantiate without authority: errno 1
 negate without authority: errno 1
 reject with no error: errno 22
 assume authority: errno 126
 give up authority: 0
 no such operation: errno 95
+nor in parts: errno 1
+2 to the 2049th modulo 2^2048-1: 256 0000000000000000 0000000000000002
+its length: 256 0000000000000000 0000000000000000
+no room: errno 75
+a key from it: 40 1c645c8ed0a6c6fb d96f04baeeb5b344
+with nothing besides: 32 de3d01176ce1328a fcc8c65baedd9094
+too long a key: errno 90
+no such hash: errno 2
+something spare: errno 22
+another: 256 76b921a2765853c2 adb5fa53e6419f32
+a length of no whole words: 256 0000000000488da2 bb8b5447bfb1a673
+too short a prime: errno 22
+a keyring: errno 95
+no key: errno 126
+no numbers: errno 22
 a session again: a key
 after exec, in the session: 1
 after exec, the process: errno 126
@@ -1730,6 +1850,7 @@ async function linuxOnly(): Promise<void> {
     ["seal", SEALED],
     ["barrier", BARRIERS],
     ["userfault", USERFAULTS],
+    ["userfollow", FOLLOWED],
     ["holes", HOLES]
   ] as const) {
     assert.equal(await run(mode, []), expected);
@@ -1737,6 +1858,7 @@ async function linuxOnly(): Promise<void> {
     const host = spawnSync(fixtures.threadsNative, [mode], { encoding: "utf8" }).stdout;
     assert.equal(host, expected, `${mode} on the host`);
   }
+  assert.equal(await run("userfollow", [], await asRoot(machine)), FOLLOWED_BY_ROOT);
   console.log(
     "  ok sealed mappings stay, a thread has the others take a fence, and one puts in place what another misses"
   );
@@ -1906,6 +2028,19 @@ async function linuxOnly(): Promise<void> {
     else console.log("  -- this host lets no user open a counter: not compared with it");
   }
   console.log("  ok perf_event_open counts the time a thread runs, while enabled, and refuses what nothing counts");
+  assert.equal(await run("perfevents", []), PERF_EVENTS);
+  if (process.platform === "linux") {
+    const native = spawnSync(fixtures.threadsNative, ["perfevents"], { encoding: "utf8" }).stdout;
+    if (native !== "no perf\n") assert.equal(native, PERF_EVENTS, "perfevents on the host");
+  }
+  console.log("  ok its events are read in groups, go on in threads, and put samples and records in memory");
+  assert.equal(await run("bpf", []), "no bpf\n");
+  assert.equal(await run("bpf", [], await asRoot(machine)), BPF);
+  if (process.platform === "linux") {
+    const native = spawnSync(fixtures.threadsNative, ["bpf"], { encoding: "utf8" }).stdout;
+    if (native !== "no bpf\n") assert.equal(native, BPF, "bpf on the host");
+  }
+  console.log("  ok eBPF programs are verified before they run, share maps, and filter what a socket gets");
   // A file of this kernel alone: there is no host to compare with.
   assert.equal(await run("unsupported", []), UNSUPPORTED);
   console.log(

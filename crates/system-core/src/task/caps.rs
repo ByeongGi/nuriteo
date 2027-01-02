@@ -34,6 +34,7 @@ pub(crate) mod cap {
     pub(crate) const LEASE: u32 = 28;
     pub(crate) const SETFCAP: u32 = 31;
     pub(crate) const WAKE_ALARM: u32 = 35;
+    pub(crate) const PERFMON: u32 = 38;
     pub(crate) const BPF: u32 = 39;
     pub(crate) const CHECKPOINT_RESTORE: u32 = 40;
     /// `CAP_LAST_CAP` of Linux 6.12: `CAP_CHECKPOINT_RESTORE`.

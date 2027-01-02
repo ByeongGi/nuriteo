@@ -7,7 +7,7 @@ use super::{Cx, SysResult};
 use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
 use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
 use crate::socket::netif::{NetNs, RELAY_INDEX};
-use crate::socket::{Domain, Kind, Link, MAX_BUF, Phase, Socket};
+use crate::socket::{Domain, Kind, Link, MAX_BUF, Phase, Socket, SocketRef};
 use crate::task::caps::cap;
 
 /// Linux `SOCK_MIN_RCVBUF` and `SOCK_MIN_SNDBUF` on arm64.
@@ -68,6 +68,37 @@ fn int(value: &[u8]) -> Result<i32, Errno> {
 }
 
 impl Cx<'_> {
+    /// `SO_ATTACH_BPF`, `SO_DETACH_BPF`, which is `SO_DETACH_FILTER`, and `SO_LOCK_FILTER`.
+    fn change_filter(&self, sock: &SocketRef, name: u32, value: &[u8]) -> SysResult {
+        let value = int(value)?;
+        let mut s = sock.borrow_mut();
+        let locked = s.filter_locked;
+        match name {
+            so::SO_LOCK_FILTER if locked && value == 0 => return Err(Errno::EPERM),
+            so::SO_LOCK_FILTER => s.filter_locked = value != 0,
+            so::SO_DETACH_FILTER if locked => return Err(Errno::EPERM),
+            so::SO_DETACH_FILTER => {
+                s.filter.take().ok_or(Errno::ENOENT)?;
+            }
+            _ => {
+                let program = self.program_of(value.cast_unsigned())?;
+                if program.about.kind != crate::bpf::Kind::SocketFilter {
+                    return Err(Errno::EINVAL);
+                }
+                if locked {
+                    return Err(Errno::EPERM);
+                }
+                // A connection is bytes here and no packets: what a filter would say of them
+                // could not be done.
+                if s.tcp() {
+                    return Err(Errno::EOPNOTSUPP);
+                }
+                s.filter = Some(program);
+            }
+        }
+        Ok(0)
+    }
+
     pub(super) fn setsockopt(
         &mut self,
         fd: Fd,
@@ -76,6 +107,13 @@ impl Cx<'_> {
         value: &[u8],
     ) -> SysResult {
         let (_, sock) = self.socket_of(fd)?;
+        if let (
+            Level::Socket,
+            name @ (so::SO_ATTACH_BPF | so::SO_DETACH_FILTER | so::SO_LOCK_FILTER),
+        ) = (level(level_raw), name.cast_unsigned())
+        {
+            return self.change_filter(&sock, name, value);
+        }
         let able = self.cred().can_in(&sock.borrow().ns.owner, cap::NET_ADMIN);
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
@@ -285,6 +323,7 @@ impl Cx<'_> {
                         so::SO_SNDLOWAT => 1,
                         so::SO_PRIORITY => s.opts.priority,
                         so::SO_NO_CHECK => u32::from(s.opts.no_check),
+                        so::SO_LOCK_FILTER => u32::from(s.filter_locked),
                         _ => return Err(Errno::ENOPROTOOPT),
                     };
                     value.to_le_bytes().to_vec()
