@@ -18,9 +18,12 @@ pub(crate) mod icmp;
 pub(crate) mod nfnl;
 pub(crate) mod nft;
 pub(crate) mod packet;
+mod tap;
 pub(crate) mod tcp;
 pub(crate) mod track;
 pub(crate) mod tun;
+pub(crate) mod upper;
+pub(crate) mod xt;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -273,6 +276,8 @@ struct Frame {
     here: bool,
     /// The links it went over since it was sent.
     hops: u8,
+    /// Nobody is shown that it comes in: it is a copy of what left.
+    quiet: bool,
 }
 
 /// What is on its way, in every namespace.
@@ -341,6 +346,7 @@ impl Wire {
             mark: 0,
             here: false,
             hops: 0,
+            quiet: false,
         });
     }
 }
@@ -628,8 +634,12 @@ impl Stack<'_> {
                 mark: parcel.mark,
                 here: way.here(),
                 hops: 0,
+                quiet: !way.here(),
             });
             if way.here() {
+                if let Some(device) = ns.device(LOOPBACK) {
+                    self.show(ns, &device, &tap::Seen::Packet(&parcel.bytes), true, None);
+                }
                 return Ok(());
             }
         }
@@ -658,6 +668,9 @@ impl Stack<'_> {
             out.stats.sent(false, 0);
             return;
         }
+        if !out.ethernet() {
+            self.show(ns, out, &tap::Seen::Packet(&bytes), true, None);
+        }
         match &out.link {
             Link::Loopback => {}
             Link::Dummy => count(&out.stats.tx, bytes.len()),
@@ -673,17 +686,10 @@ impl Stack<'_> {
                 let sent = file.is_some_and(|file| file.borrow_mut().put(&bytes, self.woken));
                 out.stats.sent(sent, bytes.len());
             }
-            Link::Tun(_) | Link::Veth(..) | Link::Bridge(_) => {
+            Link::Tun(_) | Link::Veth(..) | Link::Bridge(_) | Link::Upper(_) => {
                 let kind = if next.is_ipv4() { ETH_IPV4 } else { ETH_IPV6 };
                 let mac = match next {
-                    IpAddr::V4(ip) if ip.is_multicast() => {
-                        let [_, b, c, d] = ip.octets();
-                        Some([0x01, 0x00, 0x5e, b & 0x7f, c, d])
-                    }
-                    IpAddr::V6(ip) if ip.is_multicast() => {
-                        let [.., a, b, c, d] = ip.octets();
-                        Some([0x33, 0x33, a, b, c, d])
-                    }
+                    _ if next.is_multicast() => tap::of_group(next),
                     _ if all || next == IpAddr::V4(Ipv4Addr::BROADCAST) => Some(BROADCAST),
                     _ => self.resolve(ns, out, next, &bytes),
                 };
@@ -698,6 +704,12 @@ impl Stack<'_> {
     /// Puts a frame on the link of an interface. One that is too long for it, or for the other
     /// end of a pair, is lost: who sends packets cuts them before.
     fn put(&mut self, ns: &Rc<NetNs>, out: &Interface, frame: Vec<u8>) {
+        self.put_by(ns, out, frame, None);
+    }
+
+    /// As [`Stack::put`], of a frame the socket `by` made, which is not shown its own.
+    fn put_by(&mut self, ns: &Rc<NetNs>, out: &Interface, frame: Vec<u8>, by: Option<u64>) {
+        self.show(ns, out, &tap::Seen::Frame(&frame), true, by);
         let fits = |mtu: u32| frame.len() <= ETH + mtu as usize + TAG;
         if !fits(out.mtu) {
             out.stats.sent(false, 0);
@@ -718,6 +730,7 @@ impl Stack<'_> {
                         mark: 0,
                         here: false,
                         hops: 0,
+                        quiet: false,
                     });
                     true
                 }
@@ -731,6 +744,7 @@ impl Stack<'_> {
                 let file = tap.file();
                 file.is_some_and(|file| file.borrow_mut().put(&frame, self.woken))
             }
+            Link::Upper(upper) => self.put_lower(out, upper, frame.clone()),
             Link::Loopback | Link::Relay | Link::Dummy => false,
         };
         out.stats.sent(sent, frame.len());
@@ -779,6 +793,7 @@ impl Stack<'_> {
                 mark: 0,
                 here: false,
                 hops: 0,
+                quiet: false,
             });
         }
         if own {
@@ -1032,12 +1047,23 @@ impl Stack<'_> {
         };
         count(&device.stats.rx, frame.bytes.len());
         self.net.wire.steps += ns.steps();
+        if !frame.quiet {
+            let seen = if frame.link {
+                tap::Seen::Frame(&frame.bytes)
+            } else {
+                tap::Seen::Packet(&frame.bytes)
+            };
+            self.show(&ns, &device, &seen, false, None);
+        }
         if !frame.link {
             let Some(mut parcel) = Parcel::of(frame.bytes) else {
                 return;
             };
             (parcel.tracked, parcel.mark) = (frame.tracked, frame.mark);
             return self.enter(&ns, &device, parcel, frame.here);
+        }
+        if self.lift(&ns, &device, &frame.bytes) {
+            return;
         }
         if let Some(bridge) = device.master.and_then(|master| ns.device(master)) {
             return self.switch(&ns, &bridge, Some(device.index), &frame.bytes);

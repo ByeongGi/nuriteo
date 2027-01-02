@@ -10,6 +10,7 @@
 pub(crate) mod addr;
 pub(crate) mod conn;
 pub(crate) mod filter;
+pub(crate) mod link;
 pub(crate) mod net;
 pub(crate) mod netif;
 pub(crate) mod netlink;
@@ -60,6 +61,8 @@ pub(crate) enum Domain {
     Inet6,
     /// A routing socket: `AF_NETLINK` with `NETLINK_ROUTE`.
     Netlink,
+    /// What goes over the links: `AF_PACKET`.
+    Packet,
 }
 
 impl Domain {
@@ -69,6 +72,7 @@ impl Domain {
             Self::Inet => socket::AF_INET,
             Self::Inet6 => socket::AF_INET6,
             Self::Netlink => socket::AF_NETLINK,
+            Self::Packet => link::AF_PACKET,
         }
     }
 }
@@ -387,6 +391,11 @@ pub(crate) struct Socket {
     pub(crate) filter_locked: bool,
     /// It waits in the queue of a listener: nobody had it yet to ask who sends to it.
     pub(crate) unaccepted: bool,
+    /// Of `AF_PACKET`, what it hears.
+    pub(crate) tap: Option<Box<link::Tap>>,
+    /// Of `AF_NETLINK`, whether what asks for all there is says which of it
+    /// (`NETLINK_GET_STRICT_CHK`).
+    pub(crate) strict: bool,
 }
 
 impl Socket {
@@ -432,6 +441,8 @@ impl Socket {
             filter: None,
             filter_locked: false,
             unaccepted: false,
+            tap: None,
+            strict: false,
         }
     }
 
@@ -562,15 +573,20 @@ impl Socket {
         self.rx.room() < (self.opts.rcvbuf as usize).min(ROOM_MAX)
     }
 
+    /// Whether there is room for a message of `length` bytes.
+    pub(crate) fn takes(&self, length: usize) -> bool {
+        // As on Linux, one that is larger than all the room is taken where nothing else waits.
+        let held = self.rx.room();
+        held == 0 || held + length <= (self.opts.rcvbuf as usize).min(ROOM_MAX)
+    }
+
     /// Takes a message if there is room for it; with none it is lost.
     pub(crate) fn take_record(
         &mut self,
         record: queue::Record,
         woken: &mut Vec<crate::wait::WaitKey>,
     ) {
-        // As on Linux, one that is larger than all the room is taken where nothing else waits.
-        let held = self.rx.room();
-        if held == 0 || held + record.data.len() <= (self.opts.rcvbuf as usize).min(ROOM_MAX) {
+        if self.takes(record.data.len()) {
             self.rx.push(record);
             self.queues.wake_readers(woken);
         }
@@ -659,6 +675,10 @@ impl Socket {
         }
         if self.shutdown == SHUTDOWN_MASK {
             mask |= epoll::EPOLLHUP;
+        }
+        // A frame in the memory of a program is there to be read as one in the queue is.
+        if self.tap.as_deref().is_some_and(|tap| tap.unread) {
+            mask |= epoll::EPOLLIN | epoll::EPOLLRDNORM;
         }
         mask | self.readable() | epoll::EPOLLOUT | epoll::EPOLLWRNORM | epoll::EPOLLWRBAND
     }

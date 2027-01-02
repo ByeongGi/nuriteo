@@ -679,6 +679,7 @@ impl Cx<'_> {
             mask: crate::task::signal::SigSet::default(),
             start: self.host.monotonic(),
             joins: None,
+            lent: None,
             shares_place: false,
             apart: None,
             cred: Some(Cred::ROOT),

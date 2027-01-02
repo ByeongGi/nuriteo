@@ -42,6 +42,8 @@ pub(crate) struct Record {
     pub(crate) at: Option<Timespec>,
     /// What its sender's buffer holds of it until it is read.
     pub(crate) charge: Option<Charge>,
+    /// Bytes there were after these that a filter cut off, which a reader can be told.
+    pub(crate) cut: usize,
     /// Of an answer of the kernel for which the socket has no room: what it takes of what
     /// there is for such.
     pub(crate) share: Option<super::room::Share>,
@@ -104,6 +106,7 @@ impl Record {
             came: None,
             at: None,
             charge: None,
+            cut: 0,
             share: None,
         }
     }

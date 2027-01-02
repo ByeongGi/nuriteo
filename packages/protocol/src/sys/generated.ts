@@ -1173,7 +1173,7 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }
 
 /** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["FIOSETOWN", arg: Uint8Array] | ["SIOCSPGRP", arg: Uint8Array] | ["FIOGETOWN"] | ["SIOCGPGRP"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TCGETS2"] | ["TCSETS2", arg: Uint8Array] | ["TCSETSW2", arg: Uint8Array] | ["TCSETSF2", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCSBRKP", value: number] | ["TIOCSBRK"] | ["TIOCCBRK"] | ["TIOCEXCL"] | ["TIOCNXCL"] | ["TIOCGEXCL"] | ["TIOCSTI", arg: Uint8Array] | ["TIOCPKT", arg: Uint8Array] | ["TIOCGPKT"] | ["TIOCGPTLCK"] | ["TIOCSIG", value: number] | ["TIOCGETD"] | ["TIOCSETD", arg: Uint8Array] | ["TIOCGDEV"] | ["TIOCVHANGUP"] | ["TIOCCONS"] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_PERIOD", arg: Uint8Array] | ["PERF_EVENT_IOC_SET_OUTPUT", value: number] | ["PERF_EVENT_IOC_PAUSE_OUTPUT", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["LOOP_CHANGE_FD", value: number] | ["BLKRASET", value: number] | ["BLKRAGET"] | ["LOOP_SET_CAPACITY"] | ["LOOP_SET_DIRECT_IO", value: number] | ["LOOP_SET_BLOCK_SIZE", value: number] | ["BLKROSET", arg: Uint8Array] | ["BLKFLSBUF"] | ["BLKDISCARD", arg: Uint8Array] | ["BLKIOMIN"] | ["BLKIOOPT"] | ["BLKALIGNOFF"] | ["BLKPBSZGET"] | ["BLKDISCARDZEROES"] | ["BLKROTATIONAL"] | ["BLKZEROOUT", arg: Uint8Array] | ["BLKBSZGET"] | ["BLKBSZSET", arg: Uint8Array] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"] | ["NS_GET_MNTNS_ID"] | ["USERFAULTFD_IOC_NEW", value: number] | ["TUNSETIFF", arg: Uint8Array] | ["TUNGETIFF"] | ["TUNGETFEATURES"] | ["TUNSETPERSIST", value: number] | ["TUNSETOWNER", value: number] | ["TUNSETGROUP", value: number] | ["TUNSETOFFLOAD", value: number] | ["SIOCADDRT", arg: Uint8Array] | ["SIOCDELRT", arg: Uint8Array] | ["SIOCSIFHWADDR", arg: Uint8Array] | ["SIOCGSTAMP"] | ["SIOCGSTAMPNS"] | ["FUSE_DEV_IOC_CLONE", arg: Uint8Array];
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["FIOSETOWN", arg: Uint8Array] | ["SIOCSPGRP", arg: Uint8Array] | ["FIOGETOWN"] | ["SIOCGPGRP"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TCGETS2"] | ["TCSETS2", arg: Uint8Array] | ["TCSETSW2", arg: Uint8Array] | ["TCSETSF2", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCSBRKP", value: number] | ["TIOCSBRK"] | ["TIOCCBRK"] | ["TIOCEXCL"] | ["TIOCNXCL"] | ["TIOCGEXCL"] | ["TIOCSTI", arg: Uint8Array] | ["TIOCPKT", arg: Uint8Array] | ["TIOCGPKT"] | ["TIOCGPTLCK"] | ["TIOCSIG", value: number] | ["TIOCGETD"] | ["TIOCSETD", arg: Uint8Array] | ["TIOCGDEV"] | ["TIOCVHANGUP"] | ["TIOCCONS"] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_PERIOD", arg: Uint8Array] | ["PERF_EVENT_IOC_SET_OUTPUT", value: number] | ["PERF_EVENT_IOC_PAUSE_OUTPUT", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["LOOP_CHANGE_FD", value: number] | ["BLKRASET", value: number] | ["BLKRAGET"] | ["LOOP_SET_CAPACITY"] | ["LOOP_SET_DIRECT_IO", value: number] | ["LOOP_SET_BLOCK_SIZE", value: number] | ["BLKROSET", arg: Uint8Array] | ["BLKFLSBUF"] | ["BLKDISCARD", arg: Uint8Array] | ["BLKIOMIN"] | ["BLKIOOPT"] | ["BLKALIGNOFF"] | ["BLKPBSZGET"] | ["BLKDISCARDZEROES"] | ["BLKROTATIONAL"] | ["BLKZEROOUT", arg: Uint8Array] | ["BLKBSZGET"] | ["BLKBSZSET", arg: Uint8Array] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"] | ["NS_GET_MNTNS_ID"] | ["USERFAULTFD_IOC_NEW", value: number] | ["TUNSETIFF", arg: Uint8Array] | ["TUNGETIFF"] | ["TUNGETFEATURES"] | ["TUNSETPERSIST", value: number] | ["TUNSETOWNER", value: number] | ["TUNSETGROUP", value: number] | ["TUNSETOFFLOAD", value: number] | ["SIOCADDRT", arg: Uint8Array] | ["SIOCDELRT", arg: Uint8Array] | ["SIOCSIFADDR", arg: Uint8Array] | ["SIOCDIFADDR", arg: Uint8Array] | ["SIOCSIFHWADDR", arg: Uint8Array] | ["SIOCGSTAMP"] | ["SIOCGSTAMPNS"] | ["FUSE_DEV_IOC_CLONE", arg: Uint8Array];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -1280,6 +1280,8 @@ const IOCTL = {
   TUNSETOFFLOAD: { request: 0x400454d0, dir: "value", size: 0 },
   SIOCADDRT: { request: 0x890b, dir: "in", size: 120 },
   SIOCDELRT: { request: 0x890c, dir: "in", size: 120 },
+  SIOCSIFADDR: { request: 0x8916, dir: "in", size: 24 },
+  SIOCDIFADDR: { request: 0x8936, dir: "in", size: 24 },
   SIOCSIFHWADDR: { request: 0x8924, dir: "in", size: 40 },
   SIOCGSTAMP: { request: 0x8906, dir: "out", size: 16 },
   SIOCGSTAMPNS: { request: 0x8907, dir: "out", size: 16 },
@@ -1292,7 +1294,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 306 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 310 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1554,6 +1556,10 @@ export type Sys = {
   nuriteo_sigtake(): { readonly sig: number; readonly info: TakenSignal | null };
   nuriteo_fcntl_lock(fd: number, cmd: number, lock: Flock): Flock;
   nuriteo_fork(token: number, flags: number, signal: number, cgroup: number, tids: Uint8Array): number;
+  nuriteo_vfork_give(data: Uint8Array): void;
+  nuriteo_vfork_wait(pid: number, len: number): Uint8Array;
+  nuriteo_splice(source: number, target: number, offset: number, length: number, flags: number): number;
+  nuriteo_pipe_room(fd: number, flags: number): number;
   nuriteo_exec(dirfd: number, path: Path, block: SpawnBlock): never;
   nuriteo_shared_map(fd: number, offset: number, pages: number, at: number, behind: number): number;
   nuriteo_shared_unmap(page: number, pages: number): void;
@@ -1593,14 +1599,14 @@ export type Sys = {
   nuriteo_perf_map(fd: number, addr: number, length: number): void;
   nuriteo_perf_work(after: number, all: number): Uint8Array;
   nuriteo_perf_take(addr: number, tail: number, len: number): Uint8Array;
+  nuriteo_packet_map(fd: number, addr: number, length: number): void;
+  nuriteo_packet_work(after: number): Uint8Array;
+  nuriteo_packet_take(addr: number, slot: number, unread: number, len: number): Uint8Array;
   nuriteo_perf_mapped(addr: number, length: number, offset: number, prot: number, path: Uint8Array): void;
   nuriteo_bpf_reply(len: number): Uint8Array;
   nuriteo_perf_sample(pc: number, calls: Uint8Array): void;
-  nuriteo_pipe_splice(fd_in: number, fd_out: number, len: number, flags: number): number;
-  nuriteo_pipe_unread(fd: number, buf: Uint8Array): void;
   nuriteo_map_stale(len: number): Uint8Array;
   nuriteo_map_over(fd: number, offset: number, length: number, len: number): Uint8Array;
-  nuriteo_vfork_wait(pid: number): void;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -3489,6 +3495,32 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => result.value
   ),
+  nuriteo_vfork_give: spec<Sys["nuriteo_vfork_give"]>(
+    32818,
+    (room, [data]) => {
+      const data_ = fitBytes(data, room);
+      return [input(data_), data_.byteLength];
+    },
+    () => undefined
+  ),
+  nuriteo_vfork_wait: spec<Sys["nuriteo_vfork_wait"]>(
+    32819,
+    (room, [pid, len]) => {
+      const len_ = fit(len, room);
+      return [pid, output(len_), len_];
+    },
+    (result) => written(result, 0)
+  ),
+  nuriteo_splice: spec<Sys["nuriteo_splice"]>(
+    32820,
+    (_room, [source, target, offset, length, flags]) => [source, target, offset, length, flags],
+    (result) => result.value
+  ),
+  nuriteo_pipe_room: spec<Sys["nuriteo_pipe_room"]>(
+    32821,
+    (_room, [fd, flags]) => [fd, flags],
+    (result) => result.value
+  ),
   nuriteo_exec: spec<Sys["nuriteo_exec"]>(
     32773,
     (_room, [dirfd, path, block]) => {
@@ -3785,6 +3817,24 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => written(result, 0)
   ),
+  nuriteo_packet_map: spec<Sys["nuriteo_packet_map"]>(
+    32815,
+    (_room, [fd, addr, length]) => [fd, addr, length],
+    () => undefined
+  ),
+  nuriteo_packet_work: spec<Sys["nuriteo_packet_work"]>(
+    32816,
+    (_room, [after]) => [after, output(56)],
+    (result) => outputAt(result, 0).slice()
+  ),
+  nuriteo_packet_take: spec<Sys["nuriteo_packet_take"]>(
+    32817,
+    (room, [addr, slot, unread, len]) => {
+      const len_ = fit(len, room);
+      return [addr, slot, unread, output(len_), len_];
+    },
+    (result) => written(result, 0)
+  ),
   nuriteo_perf_mapped: spec<Sys["nuriteo_perf_mapped"]>(
     32811,
     (room, [addr, length, offset, prot, path]) => {
@@ -3809,19 +3859,6 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     () => undefined
   ),
-  nuriteo_pipe_splice: spec<Sys["nuriteo_pipe_splice"]>(
-    32840,
-    (_room, [fd_in, fd_out, len, flags]) => [fd_in, fd_out, len, flags],
-    (result) => result.value
-  ),
-  nuriteo_pipe_unread: spec<Sys["nuriteo_pipe_unread"]>(
-    32841,
-    (room, [fd, buf]) => {
-      const buf_ = fitBytes(buf, room);
-      return [fd, input(buf_), buf_.byteLength];
-    },
-    () => undefined
-  ),
   nuriteo_map_stale: spec<Sys["nuriteo_map_stale"]>(
     32842,
     (room, [len]) => {
@@ -3837,10 +3874,5 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [fd, offset, length, output(len_), len_];
     },
     (result) => written(result, 0)
-  ),
-  nuriteo_vfork_wait: spec<Sys["nuriteo_vfork_wait"]>(
-    32844,
-    (_room, [pid]) => [pid],
-    () => undefined
   )
 };

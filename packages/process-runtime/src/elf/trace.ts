@@ -21,7 +21,7 @@ import { inWindow } from "./window.ts";
 const { open: O } = SYSCALL_FLAGS;
 
 /** Where the thread is, as `nuriteo_trace` takes it. */
-export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4 } as const;
+export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4, forked: 9 } as const;
 const SERVED = 5;
 const DUMPED = 6;
 /** The thread is in the middle of a call, where it does no more than what is asked for the memory; and its answer. */

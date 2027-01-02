@@ -68,6 +68,9 @@ enum FixedFile {
     NetDev,
     /// The sockets of one family and type in the reader's network namespace.
     Sockets(Listed),
+    /// The IPv6 addresses, and the routes of IPv4.
+    NetAddresses,
+    NetRoutes,
     CapLastCap,
     NgroupsMax,
     Osrelease,
@@ -168,8 +171,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/keys", Some(FixedFile::Keys)),
     ("/proc/net", None),
     ("/proc/net/dev", Some(FixedFile::NetDev)),
+    ("/proc/net/if_inet6", Some(FixedFile::NetAddresses)),
     ("/proc/net/raw", Some(FixedFile::Sockets(Listed::Raw))),
     ("/proc/net/raw6", Some(FixedFile::Sockets(Listed::Raw6))),
+    ("/proc/net/route", Some(FixedFile::NetRoutes)),
     ("/proc/net/tcp", Some(FixedFile::Sockets(Listed::Tcp))),
     ("/proc/net/tcp6", Some(FixedFile::Sockets(Listed::Tcp6))),
     ("/proc/net/udp", Some(FixedFile::Sockets(Listed::Udp))),
@@ -2375,6 +2380,8 @@ impl Walker<'_> {
                 .collect(),
             Some(FixedFile::NetDev) => net_dev(&self.tasks.spaces_of(self.pid).net),
             Some(FixedFile::Sockets(listed)) => listed.text(&self.sockets()),
+            Some(FixedFile::NetAddresses) => net_addresses(&self.tasks.spaces_of(self.pid).net),
+            Some(FixedFile::NetRoutes) => net_routes(&self.tasks.spaces_of(self.pid).net),
             Some(FixedFile::Settings(settings)) => {
                 let values: Vec<String> = settings
                     .iter()
@@ -3265,6 +3272,81 @@ fn net_dev(ns: &crate::socket::netif::NetNs) -> Vec<u8> {
             interface.name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         )
         .expect("write to string");
+    }
+    out.into_bytes()
+}
+
+/// `/proc/net/if_inet6`: address, interface, length of the prefix, scope, flags and name.
+fn net_addresses(ns: &crate::socket::netif::NetNs) -> Vec<u8> {
+    /// `IFA_F_PERMANENT`.
+    const PERMANENT: u8 = 0x80;
+    let mut out = String::new();
+    for interface in ns.interfaces() {
+        for own in interface.addresses.iter() {
+            let std::net::IpAddr::V6(ip) = own.ip else {
+                continue;
+            };
+            // `IPV6_ADDR_LOOPBACK` and `IPV6_ADDR_LINKLOCAL`.
+            let scope = match ip {
+                ip if ip.is_loopback() => 0x10,
+                ip if ip.is_unicast_link_local() => 0x20,
+                _ => 0,
+            };
+            writeln!(
+                out,
+                "{:032x} {:02x} {:02x} {scope:02x} {PERMANENT:02x} {:>8}",
+                u128::from(ip),
+                interface.index,
+                own.prefix,
+                interface.name
+            )
+            .expect("write to string");
+        }
+    }
+    out.into_bytes()
+}
+
+/// `/proc/net/route`: the routes of IPv4 in the main table, each line filled up to 127 bytes.
+/// Addresses are as they are in memory, read as a number of this machine.
+fn net_routes(ns: &crate::socket::netif::NetNs) -> Vec<u8> {
+    use std::net::IpAddr;
+    const UP: u32 = 1;
+    const GATEWAY: u32 = 2;
+    const HOST: u32 = 4;
+    const REJECT: u32 = 0x200;
+    let number = |ip: IpAddr| match ip {
+        IpAddr::V4(ip) => u32::from_le_bytes(ip.octets()),
+        IpAddr::V6(_) => 0,
+    };
+    let head =
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT";
+    let mut out = format!("{head:<127}\n");
+    let fib = ns.fib.borrow();
+    let all = fib.routes.iter();
+    for one in all.filter(|one| one.table == crate::inet::fib::TABLE_MAIN && one.to.ip.is_ipv4()) {
+        let hop = one.hop.as_ref();
+        let device = hop.and_then(|hop| ns.device(hop.device));
+        let name = device.map_or_else(|| "*".to_owned(), |device| device.name);
+        let gateway = hop.and_then(|hop| hop.via);
+        let mut flags = if hop.is_some() { UP } else { REJECT };
+        if gateway.is_some() {
+            flags |= GATEWAY;
+        }
+        if one.to.length == 32 {
+            flags |= HOST;
+        }
+        let mask = u32::MAX
+            .checked_shl(32 - u32::from(one.to.length))
+            .unwrap_or(0);
+        let line = format!(
+            "{name}\t{:08X}\t{:08X}\t{flags:04X}\t0\t0\t{}\t{:08X}\t{}\t0\t0",
+            number(one.to.ip),
+            gateway.map_or(0, number),
+            one.metric,
+            mask.swap_bytes(),
+            one.mtu.unwrap_or(0)
+        );
+        writeln!(out, "{line:<127}").expect("write to string");
     }
     out.into_bytes()
 }

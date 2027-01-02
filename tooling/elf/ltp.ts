@@ -3,7 +3,8 @@
  * `pnpm build:ltp` fetches a pinned release and builds what is missing into
  * target/elf-fixtures/ltp: one program per test of `testcases/kernel/syscalls` and of
  * `testcases/kernel/containers` and `testcases/kernel/pty`, next to the helper programs some of them execute. The
- * container tests that are shell scripts of LTP's own shell library are not.
+ * tests of network namespaces that are shell scripts are copied there with LTP's shell library,
+ * `testcases/lib`, whose own programs are built too.
  *
  * LTP's own make is not used. Its library (`lib/`, `libs/`) becomes one archive that every
  * program links against, and the `config.h` that `configure` would write is in this directory.
@@ -30,6 +31,12 @@ const CONTAINERS = path.join(SOURCE, "testcases/kernel/containers");
 /** Of the tests of control groups, the directories of programs: the others are shell scripts for v1. */
 const CONTROLLERS = path.join(SOURCE, "testcases/kernel/controllers");
 const TERMINALS = path.join(SOURCE, "testcases/kernel/pty");
+/** What a test that is a shell script loads and calls. */
+const SHELL_LIBRARY = path.join(SOURCE, "testcases/lib");
+/** The one program of it that needs a library besides LTP's, which only tests that are not built call. */
+const SHELL_LEFT_OUT = "tst_run_shell";
+/** The directories whose tests are scripts, among those that are built. */
+const SCRIPTS: Readonly<Record<string, string>> = { lib: SHELL_LIBRARY, netns: path.join(CONTAINERS, "netns") };
 const CONTROLLER_TESTS: ReadonlySet<string> = new Set(["cgroup", "memcg"]);
 const OUT = path.join(ROOT, "target/elf-fixtures/ltp");
 const CACHE = path.join(ROOT, "target/elf-toolchain/zig-cache");
@@ -125,15 +132,15 @@ function run(command: string, args: readonly string[], cwd?: string): void {
 function source(): void {
   const version = path.join(SOURCE, "lib/ltp-version.h");
   const wanted = `#define LTP_VERSION "${RELEASE}"\n`;
-  // A source that is there from before the tests of containers, control groups or terminals were built lacks them.
-  const complete = [version, CONTAINERS, CONTROLLERS, TERMINALS].every((at) => fs.existsSync(at));
+  // A source that is there from before some of these were built lacks them.
+  const complete = [version, CONTAINERS, CONTROLLERS, TERMINALS, SHELL_LIBRARY].every((at) => fs.existsSync(at));
   if (!complete || fs.readFileSync(version, "utf8") !== wanted) {
     fs.rmSync(SOURCE, { recursive: true, force: true });
     fs.mkdirSync(SOURCE, { recursive: true });
     const archive = path.join(SOURCE, `${ARCHIVE}.tar.xz`);
     fetchChecked(URL_, archive, SHA256);
     const tests = ["syscalls", "containers", "controllers", "pty"].map((name) => `testcases/kernel/${name}`);
-    const members = ["include", "lib", "libs", "runtest", ...tests];
+    const members = ["include", "lib", "libs", "runtest", "testcases/lib", ...tests];
     run("tar", ["-xJf", archive, "-C", SOURCE, "--strip-components=1", ...members.map((name) => `${ARCHIVE}/${name}`)]);
     fs.rmSync(archive);
     // The numbers of system calls, put together from the release's own lists, as configure does.
@@ -165,6 +172,10 @@ function programs(): Map<string, Program> {
   }
   for (const file of fs.readdirSync(TERMINALS).filter((name) => name.endsWith(".c")))
     add("pty", path.basename(file, ".c"), [path.join(TERMINALS, file)]);
+  for (const file of fs.readdirSync(SHELL_LIBRARY)) {
+    const name = path.basename(file, ".c");
+    if (file.endsWith(".c") && name !== SHELL_LEFT_OUT) add("lib", name, [path.join(SHELL_LIBRARY, file)]);
+  }
   // Two directories whose programs are not one file each.
   const nftw = ["nftw", "tools", "test_func", "test", "lib"];
   add(
@@ -177,13 +188,25 @@ function programs(): Map<string, Program> {
   return found;
 }
 
+/** The shell scripts there are, tests and what they load: the directory and the file of each, by name. */
+function scripts(): Map<string, { readonly directory: string; readonly file: string }> {
+  return new Map(
+    Object.entries(SCRIPTS).flatMap(([directory, at]) =>
+      fs
+        .readdirSync(at)
+        .filter((name) => name.endsWith(".sh"))
+        .map((name) => [name, { directory, file: path.join(at, name) }] as const)
+    )
+  );
+}
+
 /**
  * The tests of LTP's lists whose program is one of ours, in the lists' order, built or not. The
  * `_64` and `_16` variants are not: with 64-bit offsets and 32-bit ids they are the same test.
  */
 export function ltpTests(): LtpTest[] {
   source();
-  const known = programs();
+  const known = new Map<string, { readonly directory: string }>([...programs(), ...scripts()]);
   const tests = new Map<string, LtpTest>();
   for (const list of ["syscalls", "syscalls-ipc", "containers", "controllers", "pty"]) {
     for (const line of fs.readFileSync(path.join(SOURCE, "runtest", list), "utf8").split("\n")) {
@@ -198,11 +221,12 @@ export function ltpTests(): LtpTest[] {
   return [...tests.values()];
 }
 
-/** The programs of each directory that no list names: what its tests execute. */
+/** The programs and scripts of each directory that no list names: what its tests execute. Those of `lib` are for scripts. */
 export function ltpHelpers(): ReadonlyMap<string, readonly string[]> {
   const tests = new Set(ltpTests().map(({ program }) => program));
   const helpers = new Map<string, string[]>();
-  for (const { name, directory } of programs().values()) {
+  const all = [...programs().values(), ...[...scripts()].map(([name, { directory }]) => ({ name, directory }))];
+  for (const { name, directory } of all) {
     if (!tests.has(name)) helpers.set(directory, [...(helpers.get(directory) ?? []), name]);
   }
   return helpers;
@@ -261,6 +285,7 @@ export async function buildLtp(): Promise<{
   const tests = ltpTests();
   await buildLibraries();
   fs.mkdirSync(LTP_BIN, { recursive: true });
+  for (const [name, { file }] of scripts()) fs.copyFileSync(file, path.join(LTP_BIN, name));
   const refused = new Map<string, string>();
   await pool(
     [...programs().values()].filter(({ name }) => !NOT_BUILT.has(name) && !fs.existsSync(path.join(LTP_BIN, name))),

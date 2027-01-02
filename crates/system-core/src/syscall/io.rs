@@ -592,6 +592,12 @@ impl Cx<'_> {
             IoctlRequest::Siocsifhwaddr(ifreq) => {
                 self.netdevice_by(fd, Netdevice::Mac(ifreq))?;
             }
+            IoctlRequest::Siocsifaddr(entry) => {
+                self.netdevice_by(fd, Netdevice::Address(true, entry))?;
+            }
+            IoctlRequest::Siocdifaddr(entry) => {
+                self.netdevice_by(fd, Netdevice::Address(false, entry))?;
+            }
             IoctlRequest::Siocaddrt(entry) => {
                 self.netdevice_by(fd, Netdevice::Route(true, entry))?;
             }

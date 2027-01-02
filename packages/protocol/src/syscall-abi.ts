@@ -327,6 +327,10 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_sigtake": 0x8002,
   "nuriteo_fcntl_lock": 0x8003,
   "nuriteo_fork": 0x8004,
+  "nuriteo_vfork_give": 0x8032,
+  "nuriteo_vfork_wait": 0x8033,
+  "nuriteo_splice": 0x8034,
+  "nuriteo_pipe_room": 0x8035,
   "nuriteo_exec": 0x8005,
   "nuriteo_shared_map": 0x8006,
   "nuriteo_shared_unmap": 0x8007,
@@ -366,14 +370,14 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_perf_map": 0x8027,
   "nuriteo_perf_work": 0x8028,
   "nuriteo_perf_take": 0x8029,
+  "nuriteo_packet_map": 0x802f,
+  "nuriteo_packet_work": 0x8030,
+  "nuriteo_packet_take": 0x8031,
   "nuriteo_perf_mapped": 0x802b,
   "nuriteo_bpf_reply": 0x802c,
   "nuriteo_perf_sample": 0x802e,
-  "nuriteo_pipe_splice": 0x8048,
-  "nuriteo_pipe_unread": 0x8049,
   "nuriteo_map_stale": 0x804a,
-  "nuriteo_map_over": 0x804b,
-  "nuriteo_vfork_wait": 0x804c
+  "nuriteo_map_over": 0x804b
 });
 
 export const ERRNO = Object.freeze({
@@ -804,6 +808,8 @@ export const SYSCALL_FLAGS = Object.freeze({
     "TUNSETOFFLOAD": 1074025680,
     "SIOCADDRT": 35083,
     "SIOCDELRT": 35084,
+    "SIOCSIFADDR": 35094,
+    "SIOCDIFADDR": 35126,
     "SIOCSIFHWADDR": 35108,
     "SIOCGSTAMP": 35078,
     "SIOCGSTAMPNS": 35079,

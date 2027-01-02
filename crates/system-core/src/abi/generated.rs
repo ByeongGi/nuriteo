@@ -652,6 +652,14 @@ pub mod nr {
     pub const NURITEO_FCNTL_LOCK: u32 = 0x8003;
     /// `nuriteo_fork` (extension).
     pub const NURITEO_FORK: u32 = 0x8004;
+    /// `nuriteo_vfork_give` (extension).
+    pub const NURITEO_VFORK_GIVE: u32 = 0x8032;
+    /// `nuriteo_vfork_wait` (extension).
+    pub const NURITEO_VFORK_WAIT: u32 = 0x8033;
+    /// `nuriteo_splice` (extension).
+    pub const NURITEO_SPLICE: u32 = 0x8034;
+    /// `nuriteo_pipe_room` (extension).
+    pub const NURITEO_PIPE_ROOM: u32 = 0x8035;
     /// `nuriteo_exec` (extension).
     pub const NURITEO_EXEC: u32 = 0x8005;
     /// `nuriteo_shared_map` (extension).
@@ -730,22 +738,22 @@ pub mod nr {
     pub const NURITEO_PERF_WORK: u32 = 0x8028;
     /// `nuriteo_perf_take` (extension).
     pub const NURITEO_PERF_TAKE: u32 = 0x8029;
+    /// `nuriteo_packet_map` (extension).
+    pub const NURITEO_PACKET_MAP: u32 = 0x802f;
+    /// `nuriteo_packet_work` (extension).
+    pub const NURITEO_PACKET_WORK: u32 = 0x8030;
+    /// `nuriteo_packet_take` (extension).
+    pub const NURITEO_PACKET_TAKE: u32 = 0x8031;
     /// `nuriteo_perf_mapped` (extension).
     pub const NURITEO_PERF_MAPPED: u32 = 0x802b;
     /// `nuriteo_bpf_reply` (extension).
     pub const NURITEO_BPF_REPLY: u32 = 0x802c;
     /// `nuriteo_perf_sample` (extension).
     pub const NURITEO_PERF_SAMPLE: u32 = 0x802e;
-    /// `nuriteo_pipe_splice` (extension).
-    pub const NURITEO_PIPE_SPLICE: u32 = 0x8048;
-    /// `nuriteo_pipe_unread` (extension).
-    pub const NURITEO_PIPE_UNREAD: u32 = 0x8049;
     /// `nuriteo_map_stale` (extension).
     pub const NURITEO_MAP_STALE: u32 = 0x804a;
     /// `nuriteo_map_over` (extension).
     pub const NURITEO_MAP_OVER: u32 = 0x804b;
-    /// `nuriteo_vfork_wait` (extension).
-    pub const NURITEO_VFORK_WAIT: u32 = 0x804c;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1092,6 +1100,10 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_SIGTAKE => ("nuriteo_sigtake", Status::Implemented, true),
         nr::NURITEO_FCNTL_LOCK => ("nuriteo_fcntl_lock", Status::Implemented, true),
         nr::NURITEO_FORK => ("nuriteo_fork", Status::Implemented, true),
+        nr::NURITEO_VFORK_GIVE => ("nuriteo_vfork_give", Status::Implemented, true),
+        nr::NURITEO_VFORK_WAIT => ("nuriteo_vfork_wait", Status::Implemented, true),
+        nr::NURITEO_SPLICE => ("nuriteo_splice", Status::Implemented, true),
+        nr::NURITEO_PIPE_ROOM => ("nuriteo_pipe_room", Status::Implemented, true),
         nr::NURITEO_EXEC => ("nuriteo_exec", Status::Implemented, true),
         nr::NURITEO_SHARED_MAP => ("nuriteo_shared_map", Status::Implemented, true),
         nr::NURITEO_SHARED_UNMAP => ("nuriteo_shared_unmap", Status::Implemented, true),
@@ -1131,14 +1143,14 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_PERF_MAP => ("nuriteo_perf_map", Status::Implemented, true),
         nr::NURITEO_PERF_WORK => ("nuriteo_perf_work", Status::Implemented, true),
         nr::NURITEO_PERF_TAKE => ("nuriteo_perf_take", Status::Implemented, true),
+        nr::NURITEO_PACKET_MAP => ("nuriteo_packet_map", Status::Implemented, true),
+        nr::NURITEO_PACKET_WORK => ("nuriteo_packet_work", Status::Implemented, true),
+        nr::NURITEO_PACKET_TAKE => ("nuriteo_packet_take", Status::Implemented, true),
         nr::NURITEO_PERF_MAPPED => ("nuriteo_perf_mapped", Status::Implemented, true),
         nr::NURITEO_BPF_REPLY => ("nuriteo_bpf_reply", Status::Implemented, true),
         nr::NURITEO_PERF_SAMPLE => ("nuriteo_perf_sample", Status::Implemented, true),
-        nr::NURITEO_PIPE_SPLICE => ("nuriteo_pipe_splice", Status::Implemented, true),
-        nr::NURITEO_PIPE_UNREAD => ("nuriteo_pipe_unread", Status::Implemented, true),
         nr::NURITEO_MAP_STALE => ("nuriteo_map_stale", Status::Implemented, true),
         nr::NURITEO_MAP_OVER => ("nuriteo_map_over", Status::Implemented, true),
-        nr::NURITEO_VFORK_WAIT => ("nuriteo_vfork_wait", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -2284,6 +2296,10 @@ pub mod ioctl {
     pub const SIOCADDRT: u32 = 35083;
     /// `SIOCDELRT`.
     pub const SIOCDELRT: u32 = 35084;
+    /// `SIOCSIFADDR`.
+    pub const SIOCSIFADDR: u32 = 35094;
+    /// `SIOCDIFADDR`.
+    pub const SIOCDIFADDR: u32 = 35126;
     /// `SIOCSIFHWADDR`.
     pub const SIOCSIFHWADDR: u32 = 35108;
     /// `SIOCGSTAMP`.
@@ -7935,6 +7951,46 @@ pub struct NuriteoForkArgs<'f> {
     pub tids: &'f [u8],
 }
 
+/// Arguments of `nuriteo_vfork_give`.
+#[derive(Debug)]
+pub struct NuriteoVforkGiveArgs<'f> {
+    /// `data` argument.
+    pub data: &'f [u8],
+}
+
+/// Arguments of `nuriteo_vfork_wait`.
+#[derive(Debug)]
+pub struct NuriteoVforkWaitArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `data` argument.
+    pub data: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_splice`.
+#[derive(Debug)]
+pub struct NuriteoSpliceArgs {
+    /// `source` argument.
+    pub source: Fd,
+    /// `target` argument.
+    pub target: Fd,
+    /// `offset` argument.
+    pub offset: i64,
+    /// `length` argument.
+    pub length: i64,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `nuriteo_pipe_room`.
+#[derive(Debug)]
+pub struct NuriteoPipeRoomArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `nuriteo_exec`.
 #[derive(Debug)]
 pub struct NuriteoExecArgs<'f> {
@@ -8318,6 +8374,39 @@ pub struct NuriteoPerfTakeArgs<'f> {
     pub records: &'f mut [u8],
 }
 
+/// Arguments of `nuriteo_packet_map`.
+#[derive(Debug)]
+pub struct NuriteoPacketMapArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `addr` argument.
+    pub addr: i64,
+    /// `length` argument.
+    pub length: i64,
+}
+
+/// Arguments of `nuriteo_packet_work`.
+#[derive(Debug)]
+pub struct NuriteoPacketWorkArgs<'f> {
+    /// `after` argument.
+    pub after: i64,
+    /// `work` argument.
+    pub work: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_packet_take`.
+#[derive(Debug)]
+pub struct NuriteoPacketTakeArgs<'f> {
+    /// `addr` argument.
+    pub addr: i64,
+    /// `slot` argument.
+    pub slot: u32,
+    /// `unread` argument.
+    pub unread: u32,
+    /// `frame` argument.
+    pub frame: &'f mut [u8],
+}
+
 /// Arguments of `nuriteo_perf_mapped`.
 #[derive(Debug)]
 pub struct NuriteoPerfMappedArgs<'f> {
@@ -8351,28 +8440,6 @@ pub struct NuriteoPerfSampleArgs<'f> {
     pub len: u32,
 }
 
-/// Arguments of `nuriteo_pipe_splice`.
-#[derive(Debug)]
-pub struct NuriteoPipeSpliceArgs {
-    /// `fd_in` argument.
-    pub fd_in: Fd,
-    /// `fd_out` argument.
-    pub fd_out: Fd,
-    /// `len` argument.
-    pub len: i64,
-    /// `flags` argument.
-    pub flags: u32,
-}
-
-/// Arguments of `nuriteo_pipe_unread`.
-#[derive(Debug)]
-pub struct NuriteoPipeUnreadArgs<'f> {
-    /// `fd` argument.
-    pub fd: Fd,
-    /// `buf` argument.
-    pub buf: &'f [u8],
-}
-
 /// Arguments of `nuriteo_map_stale`.
 #[derive(Debug)]
 pub struct NuriteoMapStaleArgs<'f> {
@@ -8391,13 +8458,6 @@ pub struct NuriteoMapOverArgs<'f> {
     pub length: i64,
     /// `parts` argument.
     pub parts: &'f mut [u8],
-}
-
-/// Arguments of `nuriteo_vfork_wait`.
-#[derive(Debug)]
-pub struct NuriteoVforkWaitArgs {
-    /// `pid` argument.
-    pub pid: i32,
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -8611,6 +8671,10 @@ pub enum IoctlRequest<'f> {
     Siocaddrt(&'f [u8]),
     /// `SIOCDELRT` with its input bytes.
     Siocdelrt(&'f [u8]),
+    /// `SIOCSIFADDR` with its input bytes.
+    Siocsifaddr(&'f [u8]),
+    /// `SIOCDIFADDR` with its input bytes.
+    Siocdifaddr(&'f [u8]),
     /// `SIOCSIFHWADDR` with its input bytes.
     Siocsifhwaddr(&'f [u8]),
     /// `SIOCGSTAMP` with its output bytes.
@@ -9149,6 +9213,14 @@ pub enum Syscall<'f> {
     NuriteoFcntlLock(NuriteoFcntlLockArgs<'f>),
     /// `nuriteo_fork` (0x8004).
     NuriteoFork(NuriteoForkArgs<'f>),
+    /// `nuriteo_vfork_give` (0x8032).
+    NuriteoVforkGive(NuriteoVforkGiveArgs<'f>),
+    /// `nuriteo_vfork_wait` (0x8033).
+    NuriteoVforkWait(NuriteoVforkWaitArgs<'f>),
+    /// `nuriteo_splice` (0x8034).
+    NuriteoSplice(NuriteoSpliceArgs),
+    /// `nuriteo_pipe_room` (0x8035).
+    NuriteoPipeRoom(NuriteoPipeRoomArgs),
     /// `nuriteo_exec` (0x8005).
     NuriteoExec(NuriteoExecArgs<'f>),
     /// `nuriteo_shared_map` (0x8006).
@@ -9227,22 +9299,22 @@ pub enum Syscall<'f> {
     NuriteoPerfWork(NuriteoPerfWorkArgs<'f>),
     /// `nuriteo_perf_take` (0x8029).
     NuriteoPerfTake(NuriteoPerfTakeArgs<'f>),
+    /// `nuriteo_packet_map` (0x802f).
+    NuriteoPacketMap(NuriteoPacketMapArgs),
+    /// `nuriteo_packet_work` (0x8030).
+    NuriteoPacketWork(NuriteoPacketWorkArgs<'f>),
+    /// `nuriteo_packet_take` (0x8031).
+    NuriteoPacketTake(NuriteoPacketTakeArgs<'f>),
     /// `nuriteo_perf_mapped` (0x802b).
     NuriteoPerfMapped(NuriteoPerfMappedArgs<'f>),
     /// `nuriteo_bpf_reply` (0x802c).
     NuriteoBpfReply(NuriteoBpfReplyArgs<'f>),
     /// `nuriteo_perf_sample` (0x802e).
     NuriteoPerfSample(NuriteoPerfSampleArgs<'f>),
-    /// `nuriteo_pipe_splice` (0x8048).
-    NuriteoPipeSplice(NuriteoPipeSpliceArgs),
-    /// `nuriteo_pipe_unread` (0x8049).
-    NuriteoPipeUnread(NuriteoPipeUnreadArgs<'f>),
     /// `nuriteo_map_stale` (0x804a).
     NuriteoMapStale(NuriteoMapStaleArgs<'f>),
     /// `nuriteo_map_over` (0x804b).
     NuriteoMapOver(NuriteoMapOverArgs<'f>),
-    /// `nuriteo_vfork_wait` (0x804c).
-    NuriteoVforkWait(NuriteoVforkWaitArgs),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -9511,6 +9583,10 @@ impl Syscall<'_> {
             Self::NuriteoSigtake(_) => nr::NURITEO_SIGTAKE,
             Self::NuriteoFcntlLock(_) => nr::NURITEO_FCNTL_LOCK,
             Self::NuriteoFork(_) => nr::NURITEO_FORK,
+            Self::NuriteoVforkGive(_) => nr::NURITEO_VFORK_GIVE,
+            Self::NuriteoVforkWait(_) => nr::NURITEO_VFORK_WAIT,
+            Self::NuriteoSplice(_) => nr::NURITEO_SPLICE,
+            Self::NuriteoPipeRoom(_) => nr::NURITEO_PIPE_ROOM,
             Self::NuriteoExec(_) => nr::NURITEO_EXEC,
             Self::NuriteoSharedMap(_) => nr::NURITEO_SHARED_MAP,
             Self::NuriteoSharedUnmap(_) => nr::NURITEO_SHARED_UNMAP,
@@ -9550,14 +9626,14 @@ impl Syscall<'_> {
             Self::NuriteoPerfMap(_) => nr::NURITEO_PERF_MAP,
             Self::NuriteoPerfWork(_) => nr::NURITEO_PERF_WORK,
             Self::NuriteoPerfTake(_) => nr::NURITEO_PERF_TAKE,
+            Self::NuriteoPacketMap(_) => nr::NURITEO_PACKET_MAP,
+            Self::NuriteoPacketWork(_) => nr::NURITEO_PACKET_WORK,
+            Self::NuriteoPacketTake(_) => nr::NURITEO_PACKET_TAKE,
             Self::NuriteoPerfMapped(_) => nr::NURITEO_PERF_MAPPED,
             Self::NuriteoBpfReply(_) => nr::NURITEO_BPF_REPLY,
             Self::NuriteoPerfSample(_) => nr::NURITEO_PERF_SAMPLE,
-            Self::NuriteoPipeSplice(_) => nr::NURITEO_PIPE_SPLICE,
-            Self::NuriteoPipeUnread(_) => nr::NURITEO_PIPE_UNREAD,
             Self::NuriteoMapStale(_) => nr::NURITEO_MAP_STALE,
             Self::NuriteoMapOver(_) => nr::NURITEO_MAP_OVER,
-            Self::NuriteoVforkWait(_) => nr::NURITEO_VFORK_WAIT,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -9802,6 +9878,8 @@ pub(super) fn decode_args<'f>(
                 ioctl::TUNSETOFFLOAD => IoctlRequest::Tunsetoffload(a[2]),
                 ioctl::SIOCADDRT => IoctlRequest::Siocaddrt(r.input(a[2], 120)?),
                 ioctl::SIOCDELRT => IoctlRequest::Siocdelrt(r.input(a[2], 120)?),
+                ioctl::SIOCSIFADDR => IoctlRequest::Siocsifaddr(r.input(a[2], 24)?),
+                ioctl::SIOCDIFADDR => IoctlRequest::Siocdifaddr(r.input(a[2], 24)?),
                 ioctl::SIOCSIFHWADDR => IoctlRequest::Siocsifhwaddr(r.input(a[2], 40)?),
                 ioctl::SIOCGSTAMP => IoctlRequest::Siocgstamp(r.output(a[2], 16)?),
                 ioctl::SIOCGSTAMPNS => IoctlRequest::Siocgstampns(r.output(a[2], 16)?),
@@ -10872,6 +10950,24 @@ pub(super) fn decode_args<'f>(
             cgroup: sint(a[3]),
             tids: r.input(a[4], len(a[5]))?,
         }),
+        nr::NURITEO_VFORK_GIVE => Syscall::NuriteoVforkGive(NuriteoVforkGiveArgs {
+            data: r.input(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_VFORK_WAIT => Syscall::NuriteoVforkWait(NuriteoVforkWaitArgs {
+            pid: sint(a[0]),
+            data: r.output(a[1], len(a[2]))?,
+        }),
+        nr::NURITEO_SPLICE => Syscall::NuriteoSplice(NuriteoSpliceArgs {
+            source: Fd::from_raw(a[0]),
+            target: Fd::from_raw(a[1]),
+            offset: a[2],
+            length: a[3],
+            flags: uint(a[4]),
+        }),
+        nr::NURITEO_PIPE_ROOM => Syscall::NuriteoPipeRoom(NuriteoPipeRoomArgs {
+            fd: Fd::from_raw(a[0]),
+            flags: uint(a[1]),
+        }),
         nr::NURITEO_EXEC => Syscall::NuriteoExec(NuriteoExecArgs {
             dirfd: DirFd::from_raw(a[0]),
             path: r.path(a[1])?,
@@ -11047,6 +11143,21 @@ pub(super) fn decode_args<'f>(
             tail: a[1],
             records: r.output(a[2], len(a[3]))?,
         }),
+        nr::NURITEO_PACKET_MAP => Syscall::NuriteoPacketMap(NuriteoPacketMapArgs {
+            fd: Fd::from_raw(a[0]),
+            addr: a[1],
+            length: a[2],
+        }),
+        nr::NURITEO_PACKET_WORK => Syscall::NuriteoPacketWork(NuriteoPacketWorkArgs {
+            after: a[0],
+            work: r.output(a[1], 56)?,
+        }),
+        nr::NURITEO_PACKET_TAKE => Syscall::NuriteoPacketTake(NuriteoPacketTakeArgs {
+            addr: a[0],
+            slot: uint(a[1]),
+            unread: uint(a[2]),
+            frame: r.output(a[3], len(a[4]))?,
+        }),
         nr::NURITEO_PERF_MAPPED => Syscall::NuriteoPerfMapped(NuriteoPerfMappedArgs {
             addr: a[0],
             length: a[1],
@@ -11062,16 +11173,6 @@ pub(super) fn decode_args<'f>(
             calls: r.input(a[1], len(a[2]))?,
             len: uint(a[2]),
         }),
-        nr::NURITEO_PIPE_SPLICE => Syscall::NuriteoPipeSplice(NuriteoPipeSpliceArgs {
-            fd_in: Fd::from_raw(a[0]),
-            fd_out: Fd::from_raw(a[1]),
-            len: a[2],
-            flags: uint(a[3]),
-        }),
-        nr::NURITEO_PIPE_UNREAD => Syscall::NuriteoPipeUnread(NuriteoPipeUnreadArgs {
-            fd: Fd::from_raw(a[0]),
-            buf: r.input(a[1], len(a[2]))?,
-        }),
         nr::NURITEO_MAP_STALE => Syscall::NuriteoMapStale(NuriteoMapStaleArgs {
             parts: r.output(a[0], len(a[1]))?,
         }),
@@ -11080,9 +11181,6 @@ pub(super) fn decode_args<'f>(
             offset: a[1],
             length: a[2],
             parts: r.output(a[3], len(a[4]))?,
-        }),
-        nr::NURITEO_VFORK_WAIT => Syscall::NuriteoVforkWait(NuriteoVforkWaitArgs {
-            pid: sint(a[0]),
         }),
         other => Syscall::Unimplemented(other),
     })

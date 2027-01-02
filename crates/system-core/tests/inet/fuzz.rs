@@ -137,7 +137,8 @@ impl Dice {
             ("fib", "rcc"),
             ("exthdr", "rcnn"),
         ];
-        match self.below(8) {
+        match self.below(10) {
+            8 | 9 => self.module(),
             0 | 1 => {
                 let from = self.register();
                 expression("lookup", &[(1, b"s\0"), (2, &from)])
@@ -169,8 +170,58 @@ impl Dice {
         }
     }
 
+    /// A module of iptables with a structure of its size, or nearly, and of any content.
+    fn module(&mut self) -> Vec<u8> {
+        const MODULES: [(&str, &str, u32, usize); 24] = [
+            ("match", "addrtype", 1, 8),
+            ("match", "connmark", 1, 16),
+            ("match", "conntrack", 3, 168),
+            ("match", "icmp", 0, 8),
+            ("match", "iprange", 1, 72),
+            ("match", "length", 0, 8),
+            ("match", "limit", 0, 40),
+            ("match", "multiport", 1, 48),
+            ("match", "owner", 1, 24),
+            ("match", "physdev", 0, 72),
+            ("match", "statistic", 0, 24),
+            ("match", "tcp", 0, 16),
+            ("match", "udp", 0, 16),
+            ("target", "CONNMARK", 1, 16),
+            ("target", "DNAT", 2, 48),
+            ("target", "DNAT", 0, 24),
+            ("target", "LOG", 0, 32),
+            ("target", "MARK", 2, 8),
+            ("target", "MASQUERADE", 0, 24),
+            ("target", "NFLOG", 0, 80),
+            ("target", "REDIRECT", 0, 24),
+            ("target", "REJECT", 0, 8),
+            ("target", "SNAT", 2, 48),
+            ("target", "TRACE", 0, 0),
+        ];
+        let (does, name, revision, size) = self.one_of(&MODULES);
+        let mut info = Vec::new();
+        while info.len() < size {
+            match self.below(3) {
+                0 => info.extend(self.word().to_le_bytes()),
+                1 => info.extend([0; 4]),
+                _ => info.extend([self.below(4).to_le_bytes()[0], 0]),
+            }
+        }
+        info.truncate(size);
+        if self.below(20) == 0 {
+            self.spoil(&mut info);
+        }
+        let name = format!("{name}\0");
+        let all: [(u16, &[u8]); 3] = [
+            (1, name.as_bytes()),
+            (2, &revision.to_be_bytes()),
+            (3, &info),
+        ];
+        expression(does, &all)
+    }
+
     fn batch(&mut self) -> Vec<u8> {
-        let family = self.one_of(&[INET, INET, IPV4, 10]);
+        let family = self.one_of(&[INET, INET, IPV4, IPV4, 10]);
         let kind = self.one_of(&["filter", "nat"]);
         let mut batch = Batch::new().table(family).output(family, kind);
         batch = batch.chain(family, "d");

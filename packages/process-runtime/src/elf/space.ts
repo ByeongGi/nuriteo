@@ -217,6 +217,8 @@ const PAGES_PUT = 27;
 const WATCHES = 28;
 /** Whether the process ever had memory for the records of `perf_event_open` (elf/perf.ts). */
 const RECORDS = 29;
+/** Of those: of an event, and the frames of a socket (elf/packet.ts). */
+const RECORDS_OF = { events: 1, packets: 2 } as const;
 /** The `CODE_GENERATION` at which every translation was last wrong, and how many places of `TRANSLATORS` were ever taken. */
 const CODE_GONE = 30;
 const TRANSLATORS_USED = 31;
@@ -358,11 +360,25 @@ export class Space {
 
   /** Whether the kernel may have records of `perf_event_open` for memory of the process (elf/perf.ts). */
   get records(): boolean {
-    return Atomics.load(this.#state, RECORDS) !== 0;
+    return (Atomics.load(this.#state, RECORDS) & RECORDS_OF.events) !== 0;
   }
 
   set records(value: boolean) {
-    Atomics.store(this.#state, RECORDS, value ? 1 : 0);
+    this.#mark(RECORDS_OF.events, value);
+  }
+
+  /** Whether the kernel may have frames for memory of the process (elf/packet.ts). */
+  get packets(): boolean {
+    return (Atomics.load(this.#state, RECORDS) & RECORDS_OF.packets) !== 0;
+  }
+
+  set packets(value: boolean) {
+    this.#mark(RECORDS_OF.packets, value);
+  }
+
+  #mark(bit: number, value: boolean): void {
+    if (value) Atomics.or(this.#state, RECORDS, bit);
+    else Atomics.and(this.#state, RECORDS, ~bit);
   }
 
   /** The page of the table of shared file mappings, or 0 when none was made. */

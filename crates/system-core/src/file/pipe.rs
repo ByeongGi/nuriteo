@@ -85,6 +85,11 @@ impl Pipe {
         self.slots * PAGE
     }
 
+    /// The bytes a write is sure to have room for.
+    pub(crate) fn room(&self) -> usize {
+        self.slots.saturating_sub(self.bufs.len()) * PAGE
+    }
+
     /// Readiness of one end as epoll bits, as Linux `pipe_poll` reports it.
     pub(crate) fn poll(&self, end: End) -> u32 {
         match end {
@@ -145,18 +150,6 @@ impl Pipe {
             if count == 0 {
                 return;
             }
-        }
-    }
-
-    /// Puts bytes back before the others. They had room before they were read, which a writer
-    /// may have taken since: the pipe then holds more than its slots for a while.
-    pub(crate) fn unread(&mut self, data: &[u8]) {
-        for page in data.chunks(PAGE).rev() {
-            self.bufs.push_front(Buf {
-                page: page.to_vec(),
-                start: 0,
-                packet: false,
-            });
         }
     }
 
@@ -261,18 +254,6 @@ mod tests {
         assert_eq!(pipe.fill(b"x", false), 0);
         assert_eq!(pipe.read(PAGE - 1).len(), PAGE - 1);
         assert!(!pipe.is_full());
-    }
-
-    #[test]
-    fn what_was_read_goes_back_to_the_front() {
-        let mut pipe = pipe();
-        pipe.fill(&[1; PAGE], false);
-        pipe.fill(b"rest", false);
-        let data = pipe.read(PAGE);
-        pipe.unread(&data[10..]);
-        assert_eq!(pipe.len(), PAGE - 10 + 4);
-        pipe.consume(PAGE - 10);
-        assert_eq!(pipe.read(10), b"rest");
     }
 
     #[test]

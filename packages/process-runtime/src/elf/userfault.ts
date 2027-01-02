@@ -135,6 +135,12 @@ export function awaitPage(host: ElfHost, addr: number, right: number, inside: bo
       continue;
     }
     if ((guards & GUARD.poisoned) !== 0) return false;
+    if (writes && (guards & GUARD.lent) !== 0) {
+      host.borrowed?.keep(at);
+      setGuard(host, at, PAGE, GUARD.lent, false);
+      if ((guards & (GUARD.absent | GUARD.protected)) === 0) return inside || !host.misaligned(addr);
+      continue;
+    }
     const guarded = writes && (guards & GUARD.protected) !== 0;
     // The page was put there just now, unless it is not for the page that the access failed.
     if ((guards & GUARD.absent) === 0 && !guarded) return inside || !host.misaligned(addr);

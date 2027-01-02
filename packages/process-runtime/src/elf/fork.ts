@@ -14,12 +14,13 @@ import { GUARD, KIND } from "./rights.ts";
 import type { Rights } from "./rights.ts";
 import { PAGE } from "./space.ts";
 import { followsForks, forkWatched } from "./userfault.ts";
+import { Borrowed } from "./vfork.ts";
 import { inWindow, WINDOW } from "./window.ts";
 
 const { open: O, signal: SIG } = SYSCALL_FLAGS;
 
-/** The parent waits until the child executes a program or ends. */
-const CLONE_VFORK = 0x4000;
+/** `CLONE_VM` and `CLONE_VFORK`: the parent waits for the child, and sees what it writes. */
+const SHARES = 0x4100;
 const MAGIC = 0x4b52_4f46;
 /** The numbers of the header, eight bytes each, after the magic and the range count. */
 const FIELDS = 17;
@@ -134,8 +135,6 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
     return -ERRNO.EMFILE;
   }
   const follows = followsForks(host);
-  // One that is traced is to stop and say so first, and is not made to wait.
-  const waits = (cloned.flags & CLONE_VFORK) !== 0 && !host.tracing.active;
   const inherited = INHERITED | (follows ? WATCHED : 0);
   const mask = sys.rt_sigprocmask(SIG.SIG_SETMASK, EVERY_SIGNAL);
   const hadPipeSignal = (sys.rt_sigpending() & (1n << BigInt(SIG.SIGPIPE - 1))) !== 0n;
@@ -207,19 +206,9 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
     if (!hadPipeSignal) sys.rt_sigtimedwait(1n << BigInt(SIG.SIGPIPE - 1), { tv_sec: 0, tv_nsec: 0 });
   } finally {
     sys.close(write);
-    // No signal but the one that kills ends the wait for a child of `vfork`.
-    if (waits && !follows) sys.nuriteo_vfork_wait(pid);
     sys.rt_sigprocmask(SIG.SIG_SETMASK, mask);
   }
-  if (follows) {
-    forkWatched(host);
-    // Who looks after its memory hears of the child first: it may be what has the child go on.
-    if (waits) {
-      sys.rt_sigprocmask(SIG.SIG_SETMASK, EVERY_SIGNAL);
-      sys.nuriteo_vfork_wait(pid);
-      sys.rt_sigprocmask(SIG.SIG_SETMASK, mask);
-    }
-  }
+  if (follows) forkWatched(host);
   return pid;
 }
 
@@ -316,6 +305,7 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
     if (table !== 0) Atomics.store(machine.words, table / 4, 0);
   }
   sys.close(read);
+  if ((flags & SHARES) === SHARES) host.borrowed = new Borrowed(host);
   host.cloneChild({ flags, stack, tls, ctid }, sys.gettid());
   sys.rt_sigprocmask(SIG.SIG_SETMASK, mask);
 }

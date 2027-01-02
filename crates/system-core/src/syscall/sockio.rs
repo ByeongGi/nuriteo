@@ -197,7 +197,7 @@ pub(crate) fn packet_protocol(to: &Socket) -> u16 {
     const ETH_P_IP: u16 = 0x0800;
     const ETH_P_IPV6: u16 = 0x86dd;
     match to.domain {
-        Domain::Unix | Domain::Netlink => 0,
+        Domain::Unix | Domain::Netlink | Domain::Packet => 0,
         Domain::Inet => ETH_P_IP,
         Domain::Inet6 => ETH_P_IPV6,
     }
@@ -219,6 +219,20 @@ pub(crate) fn filtered(
     let packet = [header, data].concat();
     let kept = super::bpf::filtered(host, filter, &packet, packet_protocol(to), interface, cpu);
     Some(kept?.saturating_sub(header.len()))
+}
+
+/// As [`filtered`], of a frame of `protocol` for a socket that sees what goes over the links.
+pub(crate) fn filtered_frame(
+    host: &mut dyn crate::host::Host,
+    to: &Socket,
+    frame: &[u8],
+    protocol: u16,
+    interface: (u32, u32),
+) -> Option<usize> {
+    match &to.filter {
+        None => Some(frame.len()),
+        Some(filter) => super::bpf::filtered(host, filter, frame, protocol, Some(interface), 0),
+    }
 }
 
 /// The header of a UDP datagram of `length` bytes, which a filter sees before them. The sum is
@@ -295,7 +309,7 @@ impl Cx<'_> {
         Errno::EPIPE.into()
     }
 
-    fn written(&self) -> usize {
+    pub(super) fn written(&self) -> usize {
         match self.state.resume {
             Resume::Written { done } => done,
             Resume::Fresh
@@ -501,6 +515,9 @@ impl Cx<'_> {
         if sock.borrow().domain == Domain::Netlink {
             return Ok(self.netlink_send(sock, data, dest)?);
         }
+        if sock.borrow().domain == Domain::Packet {
+            return Ok(self.link_send(sock, data, dest)?);
+        }
         // To a raw socket the end of sending is nothing.
         if sock.borrow().shutdown & SEND_SHUTDOWN != 0 && sock.borrow().kind != Kind::Raw {
             return Err(Errno::EPIPE.into());
@@ -587,7 +604,9 @@ impl Cx<'_> {
         if !sock.borrow().bound {
             let any = match domain {
                 Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-                Domain::Inet | Domain::Unix | Domain::Netlink => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                Domain::Inet | Domain::Unix | Domain::Netlink | Domain::Packet => {
+                    IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+                }
             };
             let request = crate::socket::net::BindRequest {
                 ns: ns.ino,
@@ -980,7 +999,9 @@ impl Cx<'_> {
             let were = up(&ns);
             let find = |named| self.net_ns(named);
             let tuns = Self::tuns_of(&ns);
-            let answers = rtnl::answer(&ns, data, port, able, &find);
+            let strict = sock.borrow().strict;
+            let by = rtnl::Sender { able, strict };
+            let answers = rtnl::answer(&ns, data, port, by, &find);
             for index in up(&ns).into_iter().filter(|index| !were.contains(index)) {
                 self.stack().announce(&ns, index);
             }
@@ -1733,7 +1754,9 @@ fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, Er
             }
             SocketAddr::V6(addr)
         }
-        Domain::Unix | Domain::Netlink => unreachable!("these sockets send by name"),
+        Domain::Unix | Domain::Netlink | Domain::Packet => {
+            unreachable!("these sockets send by name")
+        }
     };
     if addr.port() == 0 {
         return Err(Errno::EINVAL);

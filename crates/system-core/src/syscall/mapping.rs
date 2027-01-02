@@ -106,6 +106,7 @@ impl Cx<'_> {
         }
         let pid = self.pid;
         self.sys().perf_unmapped(pid, start, end);
+        self.net.unmapped(pid, start, end);
     }
 
     /// `nuriteo_map_read`: what the file mapped at `addr` holds there, up to the end of the

@@ -226,7 +226,7 @@ function change(
 /** What is mapped in a range, if anything, is no file's any more. */
 export function forgetFiles(host: ElfHost, addr: number, length: number): void {
   const had = change(host, addr, length, () => undefined);
-  if ((had || host.space.filesLost || host.space.records) && length > 0)
+  if ((had || host.space.filesLost || host.space.records || host.space.packets) && length > 0)
     host.sys.nuriteo_mapped(-1, addr, pageUp(length), 0, MAPPED.nothing, 0);
 }
 

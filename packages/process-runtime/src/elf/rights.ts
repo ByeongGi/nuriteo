@@ -54,7 +54,9 @@ export const GUARD = {
   /** Any access is a `SIGBUS` (`UFFDIO_POISON`). */
   poisoned: 16,
   /** What the page holds is being taken elsewhere: an access waits. */
-  moving: 32
+  moving: 32,
+  /** It is the parent's, who is given what is written there (elf/vfork.ts). */
+  lent: 64
 } as const;
 /** The bits the interpreter and system calls look for, the same numbers as in `crates/rv64-emu`'s `access`. */
 export const RIGHT = { read: 1, write: 2, exec: 4, readOn: 8, writeOn: 16 } as const;
@@ -90,7 +92,7 @@ function rightsOf(kind: number, guards: number): number {
   if ((kind & KIND.pastEnd) !== 0 || (guards & (GUARD.absent | GUARD.poisoned | GUARD.moving)) !== 0) return 0;
   const reads = (kind & (PROT.read | PROT.write)) !== 0 ? RIGHT.read : 0;
   const rights = reads | (kind & (PROT.write | PROT.exec));
-  return (guards & GUARD.protected) === 0 ? rights : rights & ~RIGHT.write;
+  return (guards & (GUARD.protected | GUARD.lent)) === 0 ? rights : rights & ~RIGHT.write;
 }
 
 export class Rights {

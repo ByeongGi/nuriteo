@@ -112,6 +112,7 @@ impl Cx<'_> {
             mask: self.me().mask,
             start: self.host.monotonic(),
             joins: None,
+            lent: None,
             shares_place: false,
             apart: self.apart().cloned(),
             cred: self.me().cred.clone(),
@@ -157,15 +158,6 @@ impl Cx<'_> {
             for (_, entry) in copy.into_entries() {
                 self.release(entry);
             }
-        }
-    }
-
-    /// `nuriteo_vfork_wait`.
-    pub(super) fn vfork_wait(&self, child: i32) -> CallResult {
-        let pid = Pid::new(self.pid_in_signed(child).cast_unsigned());
-        match self.tasks.live(pid) {
-            Some(process) if process.awaited => Err(Stop::Block(vec![WaitKey::Vfork(pid)])),
-            _ => Ok(0),
         }
     }
 
@@ -354,6 +346,7 @@ impl Cx<'_> {
             mask: self.me().mask,
             start: self.host.monotonic(),
             joins: (low & CLONE_FILES != 0).then(|| parent.fds.share()),
+            lent: (low & CLONE_VFORK != 0).then(|| super::vfork::Lent::new(self.pid)),
             shares_place,
             apart: self.apart().cloned(),
             cred: Some(cred.clone()),
@@ -389,9 +382,6 @@ impl Cx<'_> {
             self.vfs.acquire(exe);
         }
         let pid = Pid::new(task.as_u32());
-        if let Some(process) = self.tasks.get_mut(pid) {
-            process.awaited = low & CLONE_VFORK != 0;
-        }
         self.ipc.fork(self.pid, pid);
         // The other namespaces it leaves as it would by itself, before it runs.
         let caller = (self.pid, self.task);
@@ -576,14 +566,12 @@ impl Cx<'_> {
         process.barriers = 0;
         std::mem::take(&mut process.watched).end();
         self.woken.push(WaitKey::Fence);
-        if std::mem::take(&mut self.proc_mut().awaited) {
-            self.woken.push(WaitKey::Vfork(pid));
-        }
         let seconds = self.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
         }
         self.arena_settle();
+        self.sys().vfork_over(pid);
         let image = self.become_image(loaded);
         self.sys().perf_execed(main);
         let counted = self.host.instructions(main);

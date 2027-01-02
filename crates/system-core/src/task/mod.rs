@@ -476,11 +476,11 @@ pub(crate) struct Process {
     /// Whether it is the child of a fork whose runner has yet to take the program's state: it
     /// restores the signal mask when it has.
     pub(crate) resuming: bool,
-    /// Its parent waits until it executes a program or ends: `CLONE_VFORK`.
-    pub(crate) awaited: bool,
     /// The table of descriptors it shares with its parent (`CLONE_FILES`) once that is so. Until
     /// then it has a copy, for its runner closes what it reads the state through.
     pub(crate) joins: Option<FdTable>,
+    /// What it has for its parent, which waits for it (`CLONE_VFORK`).
+    pub(crate) lent: Option<crate::syscall::vfork::Lent>,
     /// `PR_SET_THP_DISABLE`: kept, inherited and reported. There are no huge pages.
     pub(crate) no_huge_pages: bool,
     /// AIO contexts by id. A fork's child has none and `execve` drops them, as Linux.
@@ -985,8 +985,8 @@ impl Tasks {
                 subreaper: false,
                 no_huge_pages: false,
                 resuming: false,
-                awaited: false,
                 joins: None,
+                lent: None,
                 aio: std::collections::BTreeMap::new(),
                 fds: FdTable::default(),
                 maps: mappings::Mappings::default(),
@@ -1153,8 +1153,8 @@ impl Tasks {
             subreaper: false,
             no_huge_pages: from.no_huge_pages,
             resuming: child.image.resume.is_some(),
-            awaited: false,
             joins: child.joins,
+            lent: child.lent,
             aio: std::collections::BTreeMap::new(),
             fds: child.fds,
             maps: child.maps,
@@ -1895,6 +1895,8 @@ pub(crate) struct Child {
     pub(crate) barriers: u32,
     /// The table it is to share once it runs, in place of `fds`.
     pub(crate) joins: Option<FdTable>,
+    /// Its parent waits for it (`CLONE_VFORK`).
+    pub(crate) lent: Option<crate::syscall::vfork::Lent>,
     /// Whether it has the root, the working directory and the umask of its parent, and not
     /// copies of them: whoever makes the child holds the directories of a copy for it.
     pub(crate) shares_place: bool,

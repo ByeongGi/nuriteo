@@ -124,8 +124,6 @@ pub(crate) enum WaitKey {
     Answer(FileId),
     /// A thread passed a barrier, or is gone.
     Fence,
-    /// The child its parent waits for since `vfork` executed a program, or ended.
-    Vfork(Pid),
     /// The page the task reached for may be there.
     Fault(TaskId),
     /// The System V queue or semaphore set with this id changed or was removed.
@@ -134,6 +132,8 @@ pub(crate) enum WaitKey {
     Key(i32),
     /// The server of a filesystem answered the request with this number.
     Fuse(u64),
+    /// This child of a `vfork` gave its parent something, or the parent took it or goes on.
+    Lent(Pid),
 }
 
 /// The two wait queues of a pollable object, with the count of wakeups each has seen.
