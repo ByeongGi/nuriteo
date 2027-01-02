@@ -56,6 +56,16 @@
     "syscall.listmount": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
     "syscall.open_tree_attr": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
     "ioctl.USERFAULTFD_IOC_NEW": "libc does not define it; the value is linux/userfaultfd.h's",
+    "ioctl.TUNSETIFF": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.TUNGETIFF": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.TUNGETFEATURES": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.TUNSETPERSIST": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.TUNSETOWNER": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.TUNSETGROUP": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.TUNSETOFFLOAD": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.SIOCADDRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.SIOCDELRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.SIOCSIFHWADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.FUSE_DEV_IOC_CLONE": "libc does not define it; the value is linux/fuse.h's"
   },
   "frame": {
@@ -472,6 +482,16 @@
       "NS_GET_OWNER_UID": 46852,
       "NS_GET_MNTNS_ID": 2148054789,
       "USERFAULTFD_IOC_NEW": 43520,
+      "TUNSETIFF": 1074025674,
+      "TUNGETIFF": 2147767506,
+      "TUNGETFEATURES": 2147767503,
+      "TUNSETPERSIST": 1074025675,
+      "TUNSETOWNER": 1074025676,
+      "TUNSETGROUP": 1074025678,
+      "TUNSETOFFLOAD": 1074025680,
+      "SIOCADDRT": 35083,
+      "SIOCDELRT": 35084,
+      "SIOCSIFHWADDR": 35108,
       "FUSE_DEV_IOC_CLONE": 2147804416
     },
     "magic": {
@@ -3429,6 +3449,56 @@
             },
             "USERFAULTFD_IOC_NEW": {
               "dir": "value"
+            },
+            "TUNSETIFF": {
+              "dir": "in",
+              "size": {
+                "fixed": 40
+              }
+            },
+            "TUNGETIFF": {
+              "dir": "out",
+              "size": {
+                "fixed": 40
+              },
+              "written": "all"
+            },
+            "TUNGETFEATURES": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TUNSETPERSIST": {
+              "dir": "value"
+            },
+            "TUNSETOWNER": {
+              "dir": "value"
+            },
+            "TUNSETGROUP": {
+              "dir": "value"
+            },
+            "TUNSETOFFLOAD": {
+              "dir": "value"
+            },
+            "SIOCADDRT": {
+              "dir": "in",
+              "size": {
+                "fixed": 120
+              }
+            },
+            "SIOCDELRT": {
+              "dir": "in",
+              "size": {
+                "fixed": 120
+              }
+            },
+            "SIOCSIFHWADDR": {
+              "dir": "in",
+              "size": {
+                "fixed": 40
+              }
             },
             "FUSE_DEV_IOC_CLONE": {
               "dir": "in",

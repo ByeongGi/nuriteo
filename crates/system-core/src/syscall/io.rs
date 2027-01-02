@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use super::tundev::Netdevice;
 use super::{CallResult, Cx, SysResult, count};
 use system_storage::Seek;
 
@@ -37,6 +38,11 @@ fn copy_from(data: &[u8], buf: &mut [u8], offset: u64) -> usize {
     let n = buf.len().min(data.len() - start);
     buf[..n].copy_from_slice(&data[start..start + n]);
     n
+}
+
+/// The number of a user or a group, in the low half of an argument.
+fn id_of(arg: i64) -> u32 {
+    u32::try_from(arg & i64::from(u32::MAX)).expect("32 bits")
 }
 
 impl Cx<'_> {
@@ -155,7 +161,8 @@ impl Cx<'_> {
             | FileKind::Perf(_)
             | FileKind::Ring(_)
             | FileKind::Fuse(..)
-            | FileKind::Socket(_) => {
+            | FileKind::Socket(_)
+            | FileKind::Tun(..) => {
                 // What can be read of these went through `read_blocking`; of the others, an
                 // io_uring for one, nothing can.
                 Err(Errno::EINVAL)
@@ -272,6 +279,7 @@ impl Cx<'_> {
             | FileKind::Ring(_)
             | FileKind::Socket(_)
             | FileKind::Fuse(..)
+            | FileKind::Tun(..)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => {
                 // What can be written to of these went another way.
@@ -386,6 +394,7 @@ impl Cx<'_> {
                 | FileKind::Ring(_)
                 | FileKind::Socket(_)
                 | FileKind::Fuse(..)
+                | FileKind::Tun(..)
                 | FileKind::PtyMaster(..)
                 | FileKind::PtySlave(..),
                 _,
@@ -496,6 +505,42 @@ impl Cx<'_> {
                     return Err(Errno::EINVAL);
                 };
                 device.join(other)?;
+            }
+            IoctlRequest::Tunsetiff(ifreq) if let FileKind::Tun(_, tun) = &file.kind => {
+                self.tun_attach(tun, ifreq)?;
+            }
+            IoctlRequest::Tungetiff(out) if let FileKind::Tun(_, tun) = &file.kind => {
+                Self::tun_attached(tun, out)?;
+            }
+            IoctlRequest::Tungetfeatures(out) if matches!(file.kind, FileKind::Tun(..)) => {
+                out.copy_from_slice(&Self::tun_features().to_le_bytes());
+            }
+            IoctlRequest::Tunsetpersist(on) if let FileKind::Tun(_, tun) = &file.kind => {
+                Self::tun_change(tun, |tap| tap.persist.set(on != 0))?;
+            }
+            IoctlRequest::Tunsetowner(id) if let FileKind::Tun(_, tun) = &file.kind => {
+                let user = self.uid_in(Some(id_of(id)))?;
+                Self::tun_change(tun, |tap| tap.owner.set((user, tap.owner.get().1)))?;
+            }
+            IoctlRequest::Tunsetgroup(id) if let FileKind::Tun(_, tun) = &file.kind => {
+                let group = self.gid_in(Some(id_of(id)))?;
+                Self::tun_change(tun, |tap| tap.owner.set((tap.owner.get().0, group)))?;
+            }
+            // Nothing is left for the program to do to a packet: each is whole.
+            IoctlRequest::Tunsetoffload(what) if let FileKind::Tun(_, tun) = &file.kind => {
+                Self::tun_change(tun, |_| ())?;
+                if what != 0 {
+                    return Err(Errno::EINVAL);
+                }
+            }
+            IoctlRequest::Siocsifhwaddr(ifreq) => {
+                self.netdevice_by(fd, Netdevice::Mac(ifreq))?;
+            }
+            IoctlRequest::Siocaddrt(entry) => {
+                self.netdevice_by(fd, Netdevice::Route(true, entry))?;
+            }
+            IoctlRequest::Siocdelrt(entry) => {
+                self.netdevice_by(fd, Netdevice::Route(false, entry))?;
             }
             IoctlRequest::LoopCtlGetFree
                 if matches!(file.kind, FileKind::Device(_, Device::LoopControl)) =>
@@ -614,6 +659,13 @@ impl Cx<'_> {
             | IoctlRequest::LoopGetStatus64(_)
             | IoctlRequest::LoopConfigure(_)
             | IoctlRequest::LoopCtlGetFree
+            | IoctlRequest::Tunsetiff(_)
+            | IoctlRequest::Tungetiff(_)
+            | IoctlRequest::Tungetfeatures(_)
+            | IoctlRequest::Tunsetpersist(_)
+            | IoctlRequest::Tunsetowner(_)
+            | IoctlRequest::Tunsetgroup(_)
+            | IoctlRequest::Tunsetoffload(_)
             | IoctlRequest::Blkroget(_)
             | IoctlRequest::NsGetUserns
             | IoctlRequest::NsGetParent
@@ -783,6 +835,7 @@ impl Cx<'_> {
             | FileKind::Ring(_)
             | FileKind::Socket(_)
             | FileKind::Fuse(..)
+            | FileKind::Tun(..)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => return Err(Errno::EINVAL),
         };

@@ -1344,6 +1344,47 @@ the rest: g
 munmap: ok
 `;
 
+/** `threads tunnel`: an interface whose packets a program reads and answers, as Linux prints it. */
+const TUNNEL = `features: 1003
+with no interface: 8
+read: error 77
+asked of it: error 77
+made: ok, wire0
+again: error 17
+it is: wire0 1001
+read: error 11
+no packet: error 22
+while it is down: error 5
+its address: ok
+up by that: no
+a socket for echoes: yes
+sent: 16
+an echo: 36 bytes of protocol 1 from 10.7.0.1 to 10.7.0.2, ttl 64
+type 8, number 7, sum right
+came back: 16, type 0, "hello"
+a datagram: 35 bytes of protocol 17 from 10.7.0.1 to 10.7.0.2, ttl 64
+nobody: error 111
+told: 0, error 111, origin 2, type 3, code 3
+connecting: error 115
+the first segment: to port 9, flags 2
+refused: error 111
+no way: error 101
+a route: ok
+again: error 17
+by it: 29 bytes of protocol 17 from 10.7.0.1 to 10.8.1.1, ttl 64
+deleted: ok
+again: error 3
+to stay: ok
+as another kind: error 22
+found again: ok
+for two: error 16
+that is no tunnel: error 22
+closed: error 19
+one of frames: ok, tap0
+its kind: 1
+its address is chosen: ok, yes
+`;
+
 /** `threads uring`: io_uring by its system calls. */
 const URING = `setup: 4 and 8 entries, one mapping: yes
 a nop, a write and a read submitted: 3
@@ -1840,6 +1881,13 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["aio"], { encoding: "utf8" }).stdout, AIO, "aio on the host");
   }
+  assert.equal(await run("tunnel", []), TUNNEL);
+  if (process.platform === "linux") {
+    // So does one that gives its users no network of their own, or no tunnel.
+    const native = spawnSync(fixtures.threadsNative, ["tunnel"], { encoding: "utf8", timeout: 60_000 }).stdout;
+    if (native !== "tunnel: none here\n") assert.equal(native, TUNNEL, "tunnel on the host");
+  }
+  console.log("  ok a tunnel: echoes, datagrams, errors and routes as the packets a program reads and writes");
   for (const [mode, expected] of [
     ["uring", URING],
     ["rings", RINGS]

@@ -46,12 +46,12 @@ mod system;
 mod time;
 mod timer;
 mod tty;
+mod tundev;
 mod uring;
 mod userfault;
 mod xattr;
 
-pub(crate) use bpf::filtered;
-pub(crate) use sockio::{packet_protocol, udp_header};
+pub(crate) use sockio::{filtered, udp_header};
 
 use std::cell::Cell;
 use std::rc::Rc;

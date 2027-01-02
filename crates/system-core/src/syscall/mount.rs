@@ -11,7 +11,9 @@ use crate::file::fscontext::Asked;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
 use crate::task::cgroup::ROOT;
+use crate::task::ns::NsFile;
 use crate::task::userns::UserNsRef;
+use crate::vfs::AnonNode;
 use crate::vfs::{
     Backing, CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vfs, Vnode,
 };
@@ -643,14 +645,26 @@ impl Cx<'_> {
     fn bind_mount(&mut self, a: &MountArgs<'_>, target: Vnode, below: bool) -> SysResult {
         let source = a.source.as_ref().ok_or(Errno::EFAULT)?;
         let source = self.resolve_at(DirFd::Cwd, source.as_bytes(), Follow::Yes)?;
-        if !self.vfs.is_in_a_tree(source) {
+        let is_ns = matches!(source, Vnode::Anon(AnonNode::Ns(..)));
+        if !is_ns && !self.vfs.is_in_a_tree(source) {
             self.require_here(source)?;
         }
         let target = self.vfs.cross(target);
         self.require_here(target)?;
         self.require_alike(source, target)?;
         Self::require_place(target)?;
-        let made = self.vfs.bound(source, below)?;
+        let made = match source {
+            Vnode::Anon(AnonNode::Ns(kind, ino)) => {
+                let ns = self.ns_file(kind, ino)?;
+                // A mount namespace is not mounted in itself or one made before it, where the
+                // two would keep each other.
+                if matches!(&ns, NsFile::Mnt(ns) if self.mnt().ino >= ns.ino) {
+                    return Err(Errno::EINVAL);
+                }
+                self.vfs.mount_ns(ns)
+            }
+            _ => self.vfs.bound(source, below)?,
+        };
         self.vfs.attach(made, target);
         Ok(0)
     }

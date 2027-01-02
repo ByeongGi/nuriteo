@@ -5,19 +5,21 @@
 //! The namespace there is from boot has two: `lo`, the loopback, and `eth0`, which stands for
 //! the host's relay: its addresses are the ones a relayed connection reports as its own. A
 //! namespace made since has a loopback that is down, and reaches nothing until it is brought
-//! up. A `veth` pair joins two namespaces: what one end's network has in it is reached through
-//! the other end, whose namespace has to have that address. There are no packets: a connection
-//! finds the namespace it goes to when it is made, so nothing is forwarded, filtered or
-//! counted, and there are no routes but those to the networks of the interfaces.
-//!
-//! A routing socket dumps links and addresses, makes, changes and deletes them; every other
-//! request is `EOPNOTSUPP`, and no group ever has news.
+//! up. A `veth` pair joins two namespaces, a bridge the interfaces that are put in it, and a
+//! `tun` or `tap` a program: what goes over them are packets, which [`crate::inet`] carries.
+//! [`super::rtnl`] is the routing socket.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::rc::{Rc, Weak};
 
-use crate::abi::{Errno, socket};
+use crate::abi::{Errno, Timespec, socket};
+use crate::inet::fib::{self, Fib, Flow, Hop, Prefix, TABLE_LOCAL, TABLE_MAIN};
+use crate::inet::nft::Ruleset;
+use crate::inet::packet::Mac;
+use crate::inet::tun::TunRef;
+use crate::inet::{Neighbour, Reassembly, track};
 use crate::task::userns::UserNsRef;
 use crate::vfs::NsKind;
 
@@ -26,9 +28,14 @@ pub(crate) const RELAY_V4: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 /// The source address a relayed IPv6 connection reports for itself.
 pub(crate) const RELAY_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 0x15);
 
-const IFF_UP: u32 = 0x1;
+/// Who is next on the way out of the machine: the host's end of the relay.
+pub(crate) const RELAY_NEXT_V4: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+pub(crate) const RELAY_NEXT_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2);
+
+pub(super) const IFF_UP: u32 = 0x1;
 const IFF_BROADCAST: u32 = 0x2;
 const IFF_LOOPBACK: u32 = 0x8;
+const IFF_POINTOPOINT: u32 = 0x10;
 const IFF_RUNNING: u32 = 0x40;
 const IFF_NOARP: u32 = 0x80;
 const IFF_MULTICAST: u32 = 0x1000;
@@ -37,10 +44,12 @@ const IFF_LOWER_UP: u32 = 0x1_0000;
 /// `ARPHRD_ETHER` and `ARPHRD_LOOPBACK`: what kind of hardware an interface is.
 const ARPHRD_ETHER: u16 = 1;
 const ARPHRD_LOOPBACK: u16 = 772;
+pub(crate) const ARPHRD_NONE: u16 = 0xfffe;
 
-/// `RT_SCOPE_UNIVERSE` and `RT_SCOPE_HOST`: how far an address reaches.
-const SCOPE_UNIVERSE: u8 = 0;
-const SCOPE_HOST: u8 = 254;
+/// `RT_SCOPE_UNIVERSE`, `RT_SCOPE_LINK` and `RT_SCOPE_HOST`: how far an address reaches.
+pub(super) const SCOPE_UNIVERSE: u8 = 0;
+const SCOPE_LINK: u8 = 253;
+pub(super) const SCOPE_HOST: u8 = 254;
 
 /// `IF_OPER_*`: what state an interface is in.
 const OPER_UNKNOWN: u8 = 0;
@@ -55,7 +64,7 @@ const DEVICES_MAX: usize = 1024;
 
 /// What an interface leads to.
 #[derive(Debug, Clone)]
-enum Link {
+pub(crate) enum Link {
     Loopback,
     /// The host's relay, in the namespace there is from boot.
     Relay,
@@ -63,13 +72,70 @@ enum Link {
     Dummy,
     /// One end of a pair, and which.
     Veth(Rc<Pair>, usize),
+    /// A switch of the interfaces whose `master` it is.
+    Bridge(Rc<Bridge>),
+    /// A program that reads what is sent there.
+    Tun(Rc<Tap>),
+}
+
+pub(crate) const IFF_TUN: u16 = 0x0001;
+pub(crate) const IFF_TAP: u16 = 0x0002;
+pub(crate) const IFF_NO_PI: u16 = 0x1000;
+/// Said of an interface that stays when its file is closed, and not taken.
+const IFF_PERSIST: u16 = 0x0800;
+
+/// What a bridge learned: behind which of its ports an address is, and when it is forgotten.
+#[derive(Debug, Default)]
+pub(crate) struct Bridge {
+    pub(crate) known: RefCell<BTreeMap<Mac, (u32, Timespec)>>,
+}
+
+/// A `tun` or `tap` interface: the file that is attached to it.
+#[derive(Debug)]
+pub(crate) struct Tap {
+    /// Whether what goes through it are Ethernet frames, or else IP packets.
+    pub(crate) ethernet: bool,
+    /// It stays when the file is closed.
+    pub(crate) persist: Cell<bool>,
+    /// The user and the group that may attach to it, besides who may change interfaces.
+    pub(crate) owner: Cell<(Option<u32>, Option<u32>)>,
+    pub(crate) file: RefCell<Weak<RefCell<crate::inet::tun::Tun>>>,
+}
+
+impl Tap {
+    /// The `IFF_*` bits `TUNGETIFF` says, and `/sys`.
+    pub(crate) fn flags(&self) -> u16 {
+        let mut flags = if self.ethernet { IFF_TAP } else { IFF_TUN };
+        // With nobody attached it has nothing before a packet.
+        if !self.file().is_some_and(|file| file.borrow().info) {
+            flags |= IFF_NO_PI;
+        }
+        if self.persist.get() {
+            flags |= IFF_PERSIST;
+        }
+        flags
+    }
+
+    pub(crate) fn file(&self) -> Option<TunRef> {
+        self.file.borrow().upgrade()
+    }
 }
 
 /// The two ends of a `veth` pair: the namespace each is in, and its index there.
 #[derive(Debug)]
-struct Pair([RefCell<(Weak<NetNs>, u32)>; 2]);
+pub(crate) struct Pair([RefCell<(Weak<NetNs>, u32)>; 2]);
 
 impl Pair {
+    /// A pair whose ends are nowhere yet.
+    pub(super) fn new() -> Rc<Self> {
+        let nowhere = || RefCell::new((Weak::new(), 0));
+        Rc::new(Self([nowhere(), nowhere()]))
+    }
+
+    pub(super) fn put(&self, which: usize, ns: &Rc<NetNs>, index: u32) {
+        *self.0[which].borrow_mut() = (Rc::downgrade(ns), index);
+    }
+
     fn end(&self, which: usize) -> Option<(Rc<NetNs>, u32)> {
         let end = self.0[which].borrow();
         Some((end.0.upgrade()?, end.1))
@@ -80,13 +146,15 @@ impl Pair {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Address {
     pub(crate) ip: IpAddr,
-    prefix: u8,
-    scope: u8,
-    broadcast: Option<Ipv4Addr>,
+    pub(crate) prefix: u8,
+    pub(crate) scope: u8,
+    pub(crate) broadcast: Option<Ipv4Addr>,
+    /// `IFA_F_NOPREFIXROUTE`: no route to its network comes with it.
+    pub(crate) no_route: bool,
 }
 
 impl Address {
-    fn new(ip: IpAddr, prefix: u8) -> Self {
+    pub(crate) fn new(ip: IpAddr, prefix: u8) -> Self {
         let broadcast = match ip {
             IpAddr::V4(ip) if prefix < 31 && !ip.is_loopback() => {
                 Some(Ipv4Addr::from(u32::from(ip) | !mask_v4(prefix)))
@@ -98,29 +166,142 @@ impl Address {
             prefix,
             scope: if ip.is_loopback() {
                 SCOPE_HOST
+            } else if link_local(ip) {
+                SCOPE_LINK
             } else {
                 SCOPE_UNIVERSE
             },
             broadcast,
+            no_route: false,
         }
     }
 
     /// Whether `ip` is in the network of the address.
-    fn reaches(&self, ip: IpAddr) -> bool {
-        match (self.ip, ip) {
-            (IpAddr::V4(own), IpAddr::V4(ip)) => {
-                (u32::from(own) ^ u32::from(ip)) & mask_v4(self.prefix) == 0
-            }
-            (IpAddr::V6(own), IpAddr::V6(ip)) => {
-                let shift = 128 - u32::from(self.prefix);
-                (u128::from(own) ^ u128::from(ip))
-                    .checked_shr(shift)
-                    .unwrap_or(0)
-                    == 0
-            }
-            _ => false,
+    pub(crate) fn reaches(&self, ip: IpAddr) -> bool {
+        Prefix::of(self.ip, self.prefix).has(ip)
+    }
+}
+
+/// Whether an address means something only on the link it is on: `fe80::/10`.
+pub(crate) fn link_local(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(ip) if ip.segments()[0] & 0xffc0 == 0xfe80)
+}
+
+/// What `/proc/sys/net/ipv4/conf` and `ipv6/conf` have for an interface, of what is gone by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Conf {
+    /// What comes in and is for another is sent on.
+    pub(crate) forwards_v4: bool,
+    pub(crate) forwards_v6: bool,
+    /// The network of the loopback may be reached over it.
+    pub(crate) route_localnet: bool,
+    /// What comes in has to come from where the answer would go: 1 over this interface, 2
+    /// over any.
+    pub(crate) rp_filter: u8,
+    /// Others are told of its address when it comes up.
+    pub(crate) arp_notify: bool,
+    pub(crate) disable_v6: bool,
+}
+
+impl Conf {
+    /// The files of `/proc/sys/net/ipv4/conf` and of the one of IPv6, as `ls` lists them.
+    /// Those that no field here has are always 0.
+    pub(crate) const FILES_V4: [&'static str; 11] = [
+        "accept_local",
+        "accept_redirects",
+        "accept_source_route",
+        "arp_announce",
+        "arp_ignore",
+        "arp_notify",
+        "forwarding",
+        "proxy_arp",
+        "route_localnet",
+        "rp_filter",
+        "send_redirects",
+    ];
+    pub(crate) const FILES_V6: [&'static str; 7] = [
+        "accept_dad",
+        "accept_ra",
+        "accept_redirects",
+        "autoconf",
+        "disable_ipv6",
+        "forwarding",
+        "proxy_ndp",
+    ];
+    /// The one `/proc/sys/net/ipv4/ip_forward` is another name of.
+    pub(crate) const FORWARDING_V4: u8 = 7;
+
+    /// The name of the file `file`, counted from 1.
+    pub(crate) fn file(v4: bool, file: u8) -> &'static str {
+        let files: &[&str] = if v4 { &Self::FILES_V4 } else { &Self::FILES_V6 };
+        files[usize::from(file) - 1]
+    }
+
+    pub(crate) fn get(&self, v4: bool, file: u8) -> u8 {
+        match (v4, Self::file(v4, file)) {
+            (true, "arp_notify") => self.arp_notify.into(),
+            (true, "forwarding") => self.forwards_v4.into(),
+            (true, "route_localnet") => self.route_localnet.into(),
+            (true, "rp_filter") => self.rp_filter,
+            (false, "disable_ipv6") => self.disable_v6.into(),
+            (false, "forwarding") => self.forwards_v6.into(),
+            _ => 0,
         }
     }
+
+    /// Sets one; `EINVAL` for what is always 0 and is to be something else.
+    pub(crate) fn set(&mut self, v4: bool, file: u8, value: u64) -> Result<(), Errno> {
+        let on = value != 0;
+        match (v4, Self::file(v4, file)) {
+            (true, "arp_notify") => self.arp_notify = on,
+            (true, "forwarding") => self.forwards_v4 = on,
+            (true, "route_localnet") => self.route_localnet = on,
+            (true, "rp_filter") => self.rp_filter = u8::try_from(value.min(2)).expect("small"),
+            (false, "disable_ipv6") => self.disable_v6 = on,
+            (false, "forwarding") => self.forwards_v6 = on,
+            _ if on => return Err(Errno::EINVAL),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Whether what is set for all interfaces is then set for each.
+    pub(crate) fn for_everyone(v4: bool, file: u8) -> bool {
+        matches!(Self::file(v4, file), "forwarding" | "disable_ipv6")
+    }
+}
+
+/// What went through an interface: packets and bytes that came, and that were sent, and how
+/// many of each were dropped.
+#[derive(Debug, Default)]
+pub(crate) struct Stats {
+    pub(crate) rx: Cell<(u64, u64)>,
+    pub(crate) tx: Cell<(u64, u64)>,
+    pub(crate) dropped: Cell<(u64, u64)>,
+}
+
+impl Stats {
+    /// One of `bytes` was sent, or with `sent` false could not be.
+    pub(crate) fn sent(&self, sent: bool, bytes: usize) {
+        if sent {
+            count(&self.tx, bytes);
+        } else {
+            let (came, went) = self.dropped.get();
+            self.dropped.set((came, went + 1));
+        }
+    }
+
+    /// One that came was dropped.
+    pub(crate) fn refused(&self) {
+        let (came, went) = self.dropped.get();
+        self.dropped.set((came + 1, went));
+    }
+}
+
+/// Adds one of `bytes` to a counter.
+pub(crate) fn count(counter: &Cell<(u64, u64)>, bytes: usize) {
+    let (packets, all) = counter.get();
+    counter.set((packets + 1, all + bytes as u64));
 }
 
 fn mask_v4(prefix: u8) -> u32 {
@@ -132,11 +313,17 @@ fn mask_v4(prefix: u8) -> u32 {
 pub(crate) struct Interface {
     pub(crate) name: String,
     pub(crate) index: u32,
-    up: bool,
+    pub(crate) up: bool,
     pub(crate) mtu: u32,
     pub(crate) queue: u32,
-    mac: [u8; 6],
-    link: Link,
+    pub(crate) mac: Mac,
+    /// The hardware address was chosen: a bridge has that of one of its ports otherwise.
+    mac_chosen: bool,
+    pub(crate) link: Link,
+    /// The bridge it is a port of.
+    pub(crate) master: Option<u32>,
+    pub(crate) conf: Conf,
+    pub(crate) stats: Rc<Stats>,
     pub(crate) addresses: Vec<Address>,
 }
 
@@ -146,33 +333,56 @@ pub(crate) const RELAY_INDEX: u32 = 2;
 impl Interface {
     fn new(name: &str, index: u32, link: Link) -> Self {
         let loopback = matches!(link, Link::Loopback);
+        let tunnel = matches!(&link, Link::Tun(tap) if !tap.ethernet);
         Self {
             name: name.to_owned(),
             index,
             up: false,
             mtu: if loopback { 65_536 } else { 1500 },
-            queue: 1000,
+            queue: if tunnel { 500 } else { 1000 },
             mac: [0; 6],
+            mac_chosen: false,
             link,
+            master: None,
+            conf: Conf::default(),
+            stats: Rc::default(),
             addresses: Vec::new(),
         }
     }
 
-    fn loopback(&self) -> bool {
+    fn tap(&self) -> Option<&Tap> {
+        match &self.link {
+            Link::Tun(tap) => Some(tap),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn loopback(&self) -> bool {
         matches!(self.link, Link::Loopback)
     }
 
     /// The other end of a pair, where there is one.
-    fn peer(&self) -> Option<(Rc<NetNs>, u32)> {
+    pub(crate) fn peer(&self) -> Option<(Rc<NetNs>, u32)> {
         match &self.link {
             Link::Veth(pair, which) => pair.end(1 - which),
             _ => None,
         }
     }
 
-    /// Whether what it leads to is there: for an end of a pair, that the other end is up.
-    fn carrier(&self) -> bool {
+    /// Whether what goes over it are Ethernet frames, to addresses that are asked for.
+    pub(crate) fn ethernet(&self) -> bool {
         match &self.link {
+            Link::Veth(..) | Link::Bridge(_) => true,
+            Link::Tun(tap) => tap.ethernet,
+            Link::Loopback | Link::Relay | Link::Dummy => false,
+        }
+    }
+
+    /// Whether what it leads to is there: for an end of a pair, that the other end is up. Of a
+    /// bridge only the namespace knows.
+    pub(crate) fn carrier(&self) -> bool {
+        match &self.link {
+            Link::Tun(tap) => tap.file().is_some(),
             Link::Veth(..) => self
                 .peer()
                 .is_some_and(|(ns, index)| ns.with(index, |other| other.up) == Some(true)),
@@ -184,7 +394,10 @@ impl Interface {
         let kind = match self.link {
             Link::Loopback => IFF_LOOPBACK,
             Link::Dummy => IFF_BROADCAST | IFF_NOARP,
-            Link::Relay | Link::Veth(..) => IFF_BROADCAST | IFF_MULTICAST,
+            Link::Tun(ref tap) if !tap.ethernet => IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST,
+            Link::Relay | Link::Veth(..) | Link::Bridge(_) | Link::Tun(_) => {
+                IFF_BROADCAST | IFF_MULTICAST
+            }
         };
         let state = match (self.up, self.carrier()) {
             (false, _) => 0,
@@ -194,21 +407,24 @@ impl Interface {
         kind | state
     }
 
-    fn state(&self) -> u8 {
+    pub(super) fn state(&self) -> u8 {
         match (self.up, self.carrier()) {
             (false, _) => OPER_DOWN,
+            (true, false) if !matches!(self.link, Link::Veth(..)) => OPER_DOWN,
             (true, false) => OPER_LOWER_DOWN,
-            // Linux does not say of these two that they are up.
-            (true, true) if matches!(self.link, Link::Loopback | Link::Dummy) => OPER_UNKNOWN,
+            // Linux does not say of these that they are up.
+            (true, true) if matches!(self.link, Link::Loopback | Link::Dummy | Link::Tun(_)) => {
+                OPER_UNKNOWN
+            }
             (true, true) => OPER_UP,
         }
     }
 
     pub(crate) fn hardware(&self) -> u16 {
-        if self.loopback() {
-            ARPHRD_LOOPBACK
-        } else {
-            ARPHRD_ETHER
+        match &self.link {
+            Link::Loopback => ARPHRD_LOOPBACK,
+            Link::Tun(tap) if !tap.ethernet => ARPHRD_NONE,
+            _ => ARPHRD_ETHER,
         }
     }
 
@@ -220,12 +436,35 @@ impl Interface {
         })
     }
 
-    fn broadcast_mac(&self) -> [u8; 6] {
+    pub(super) fn broadcast_mac(&self) -> [u8; 6] {
         if self.loopback() { [0; 6] } else { [0xff; 6] }
     }
 
-    /// Brings it up or down. Up, the loopback has its addresses, as Linux gives it them.
+    /// The address of its own an interface has on its link, made from that of its hardware.
+    fn own_link_local(&self) -> Option<Address> {
+        let has = matches!(
+            self.link,
+            Link::Veth(..) | Link::Bridge(_) | Link::Dummy | Link::Tun(_)
+        );
+        if !has || self.hardware() != ARPHRD_ETHER || self.conf.disable_v6 {
+            return None;
+        }
+        let [a, b, c, d, e, f] = self.mac;
+        let id = [a ^ 2, b, c, 0xff, 0xfe, d, e, f];
+        let ip = u128::from(0xfe80_u16) << 112 | u128::from(u64::from_be_bytes(id));
+        Some(Address::new(IpAddr::V6(ip.into()), 64))
+    }
+
+    /// Brings it up or down. Up, the loopback has its addresses, as Linux gives it them, and
+    /// what is on a link one of that.
     fn set_up(&mut self, up: bool) {
+        if up
+            && !self.up
+            && let Some(own) = self.own_link_local()
+            && !(self.addresses.iter()).any(|known| link_local(known.ip))
+        {
+            self.addresses.push(own);
+        }
         if up && !self.up && self.loopback() {
             for (ip, prefix) in [
                 (IpAddr::V4(Ipv4Addr::LOCALHOST), 8),
@@ -246,6 +485,7 @@ impl Interface {
     /// The text of a file of `/sys/class/net/<name>`.
     pub(crate) fn attribute(&self, name: &str) -> Option<String> {
         let mac = |mac: [u8; 6]| mac.map(|byte| format!("{byte:02x}")).join(":");
+        let id = |id: Option<u32>| id.map_or("-1".to_owned(), |id| id.to_string());
         Some(match name {
             "address" => mac(self.mac),
             "broadcast" => mac(self.broadcast_mac()),
@@ -267,23 +507,62 @@ impl Interface {
             "tx_queue_len" => self.queue.to_string(),
             "uevent" => format!("INTERFACE={}\nIFINDEX={}", self.name, self.index),
             "type" => self.hardware().to_string(),
+            "tun_flags" => format!("{:#x}", self.tap()?.flags()),
+            "owner" => id(self.tap()?.owner.get().0),
+            "group" => id(self.tap()?.owner.get().1),
             _ => return None,
         })
     }
 }
 
 /// Where a connection or a datagram to an address goes.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Route {
     /// To a socket of this namespace, from this address when the sender chose none.
     Here(IpAddr),
-    /// To one of another namespace, over a pair.
-    There(Rc<NetNs>, IpAddr),
+    /// Over an interface, as packets.
+    There(IpAddr),
     /// Out of the machine, through the host's relay.
     Outside,
 }
 
-/// A network namespace: its interfaces. The sockets, ports and abstract Unix names in it are
+/// What a sender asks of the way to an address.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Wish {
+    /// The address it is bound to.
+    pub(crate) from: Option<IpAddr>,
+    pub(crate) mark: u32,
+    /// The interface it has to leave by.
+    pub(crate) device: Option<u32>,
+}
+
+/// The way a packet goes: the interface it leaves by, or came in by where it is for this
+/// namespace, who is next, and where it is from if nobody chose.
+#[derive(Debug, Clone)]
+pub(crate) struct Way {
+    /// `RTN_*`.
+    pub(crate) kind: u8,
+    pub(crate) device: u32,
+    pub(crate) next: IpAddr,
+    pub(crate) source: IpAddr,
+    pub(crate) route: fib::Route,
+}
+
+impl Way {
+    pub(crate) fn here(&self) -> bool {
+        self.kind == fib::LOCAL
+    }
+}
+
+/// Whose a file of `/proc/sys/net/*/conf` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum ConfOf {
+    All,
+    Default,
+    Device(u32),
+}
+
+/// A network namespace: its interfaces, routes and rules. The sockets, ports and abstract Unix names in it are
 /// kept by the kernel's tables under its number.
 #[derive(Debug)]
 pub(crate) struct NetNs {
@@ -294,6 +573,18 @@ pub(crate) struct NetNs {
     pub(crate) ping_groups: Cell<(u32, u32)>,
     devices: RefCell<Vec<Interface>>,
     last_index: Cell<u32>,
+    pub(crate) fib: RefCell<Fib>,
+    /// By interface and address.
+    pub(crate) neighbours: RefCell<BTreeMap<(u32, IpAddr), Neighbour>>,
+    /// The tables of nftables. Who runs them holds the ones there were.
+    pub(crate) rules: RefCell<Rc<Ruleset>>,
+    pub(crate) tracks: track::Table,
+    pub(crate) parts: RefCell<Reassembly>,
+    /// The numbers other namespaces have here, by which the other end of a pair is told of.
+    ids: RefCell<BTreeMap<i32, Weak<NetNs>>>,
+    /// What holds for every interface, and what one made later starts with.
+    pub(crate) conf_all: Cell<Conf>,
+    pub(crate) conf_default: Cell<Conf>,
 }
 
 impl NetNs {
@@ -315,6 +606,26 @@ impl NetNs {
             }
         }
         ns.last_index.set(RELAY_INDEX);
+        ns.follow(RELAY_INDEX);
+        for next in [IpAddr::V4(RELAY_NEXT_V4), IpAddr::V6(RELAY_NEXT_V6)] {
+            let default = fib::Route {
+                table: TABLE_MAIN,
+                to: Prefix::all(next.is_ipv4()),
+                kind: fib::UNICAST,
+                protocol: fib::PROTO_BOOT,
+                scope: fib::SCOPE_UNIVERSE,
+                metric: if next.is_ipv4() { 0 } else { 1024 },
+                hop: Some(Hop {
+                    device: RELAY_INDEX,
+                    via: Some(next),
+                    onlink: false,
+                }),
+                source: None,
+                mtu: None,
+            };
+            let added = ns.fib.borrow_mut().add(default, true, false, false);
+            added.expect("the table was empty");
+        }
         ns
     }
 
@@ -326,6 +637,14 @@ impl NetNs {
             ping_groups: Cell::new((1, 0)),
             devices: RefCell::new(vec![Interface::new("lo", 1, Link::Loopback)]),
             last_index: Cell::new(1),
+            fib: RefCell::default(),
+            neighbours: RefCell::default(),
+            rules: RefCell::default(),
+            tracks: track::Table::default(),
+            parts: RefCell::default(),
+            ids: RefCell::default(),
+            conf_all: Cell::default(),
+            conf_default: Cell::default(),
         })
     }
 
@@ -340,8 +659,117 @@ impl NetNs {
         let all = self.devices.borrow().clone();
         if all.iter().any(gone) {
             self.devices.borrow_mut().retain(|device| !gone(device));
+            for device in all.iter().filter(|device| gone(device)) {
+                self.follow(device.index);
+            }
         }
         all.into_iter().filter(|device| !gone(device)).collect()
+    }
+
+    /// The interface numbered `index`.
+    pub(crate) fn device(&self, index: u32) -> Option<Interface> {
+        self.with(index, Interface::clone)
+    }
+
+    pub(crate) fn device_named(&self, name: &str) -> Option<Interface> {
+        let devices = self.devices.borrow();
+        devices.iter().find(|device| device.name == name).cloned()
+    }
+
+    /// Whether what an interface leads to is there: a bridge, whether a port of it is.
+    pub(crate) fn carrier(&self, device: &Interface) -> bool {
+        match device.link {
+            Link::Bridge(_) => (self.devices.borrow().iter())
+                .any(|port| port.master == Some(device.index) && port.up && port.carrier()),
+            _ => device.carrier(),
+        }
+    }
+
+    /// The flags and the state of an interface, of which a bridge has those of its ports.
+    pub(crate) fn flags(&self, device: &Interface) -> u32 {
+        match device.link {
+            Link::Bridge(_) if !self.carrier(device) => {
+                device.flags() & !(IFF_RUNNING | IFF_LOWER_UP)
+            }
+            _ => device.flags(),
+        }
+    }
+
+    pub(super) fn state(&self, device: &Interface) -> u8 {
+        match device.link {
+            Link::Bridge(_) if !self.carrier(device) => OPER_DOWN,
+            _ => device.state(),
+        }
+    }
+
+    /// The table `local`, as it is told.
+    pub(super) fn local_routes(&self) -> Vec<fib::Route> {
+        let devices = self.interfaces();
+        let up = devices.iter().filter(|device| device.up);
+        let owns = up.flat_map(|device| device.addresses.iter().map(move |own| (device, own)));
+        let mut all = Vec::new();
+        for (device, own) in owns {
+            all.extend(self.local(own.ip));
+            let IpAddr::V4(ip) = own.ip else { continue };
+            if device.loopback() {
+                all.extend(self.local(own.ip).map(|route| fib::Route {
+                    to: Prefix::of(own.ip, own.prefix),
+                    ..route
+                }));
+            }
+            let last = Ipv4Addr::from(u32::from(ip) | !mask_v4(own.prefix));
+            let last = self.local(last.into());
+            all.extend(last.filter(|route| route.kind == fib::BROADCAST));
+        }
+        for route in all.iter_mut().filter(|route| route.kind == fib::BROADCAST) {
+            route.scope = fib::SCOPE_LINK;
+        }
+        all
+    }
+
+    /// Has the routes go by what became of an interface: those to the networks of its
+    /// addresses are there while it is up, and none leads out of one that is down.
+    pub(super) fn follow(&self, index: u32) {
+        let device = self.device(index).filter(|device| device.up);
+        let mut fib = self.fib.borrow_mut();
+        let Some(device) = device else {
+            fib.forget(index);
+            (self.neighbours.borrow_mut()).retain(|(of, _), _| *of != index);
+            return;
+        };
+        fib.routes.retain(|route| {
+            route.protocol != fib::PROTO_KERNEL || route.hop.is_none_or(|hop| hop.device != index)
+        });
+        if device.loopback() {
+            return;
+        }
+        for own in device.addresses.iter().filter(|own| !own.no_route) {
+            let v4 = own.ip.is_ipv4();
+            if own.prefix == if v4 { 32 } else { 128 } {
+                continue;
+            }
+            let route = fib::Route {
+                table: TABLE_MAIN,
+                to: Prefix::of(own.ip, own.prefix),
+                kind: fib::UNICAST,
+                protocol: fib::PROTO_KERNEL,
+                scope: if v4 {
+                    fib::SCOPE_LINK
+                } else {
+                    fib::SCOPE_UNIVERSE
+                },
+                metric: if v4 { 0 } else { 256 },
+                hop: Some(Hop {
+                    device: index,
+                    via: None,
+                    onlink: false,
+                }),
+                source: v4.then_some(own.ip),
+                mtu: None,
+            };
+            // A second address of one network shares the route of the first.
+            let _ = fib.add(route, true, false, true);
+        }
     }
 
     fn with<T>(&self, index: u32, read: impl FnOnce(&Interface) -> T) -> Option<T> {
@@ -352,72 +780,345 @@ impl NetNs {
             .map(read)
     }
 
-    fn change<T>(&self, index: u32, change: impl FnOnce(&mut Interface) -> T) -> Result<T, Errno> {
+    pub(super) fn change<T>(
+        &self,
+        index: u32,
+        change: impl FnOnce(&mut Interface) -> T,
+    ) -> Result<T, Errno> {
         let mut devices = self.devices.borrow_mut();
         let device = devices.iter_mut().find(|device| device.index == index);
         device.map(change).ok_or(Errno::ENODEV)
     }
 
-    /// Where `dest` is reached from here.
+    /// What the table `local` has for an address: one of an interface that is up, any of the
+    /// loopback's network, or the one that means all of a network.
+    fn local(&self, ip: IpAddr) -> Option<fib::Route> {
+        let devices = self.devices.borrow();
+        let up = devices.iter().filter(|device| device.up);
+        let mut all = up.flat_map(|device| device.addresses.iter().map(move |own| (device, own)));
+        let (device, own, kind) = all.find_map(|(device, own)| {
+            let whole = device.loopback() && ip.is_ipv4() && own.reaches(ip);
+            if own.ip == ip || whole {
+                return Some((device, own, fib::LOCAL));
+            }
+            let (IpAddr::V4(at), IpAddr::V4(to)) = (own.ip, ip) else {
+                return None;
+            };
+            let last = Ipv4Addr::from(u32::from(at) | !mask_v4(own.prefix));
+            (own.prefix < 31 && last == to).then_some((device, own, fib::BROADCAST))
+        })?;
+        Some(fib::Route {
+            table: TABLE_LOCAL,
+            to: Prefix::of(ip, if ip.is_ipv4() { 32 } else { 128 }),
+            kind,
+            protocol: fib::PROTO_KERNEL,
+            scope: fib::SCOPE_HOST,
+            metric: 0,
+            hop: Some(Hop {
+                device: device.index,
+                via: None,
+                onlink: false,
+            }),
+            source: Some(if kind == fib::LOCAL { ip } else { own.ip }),
+            mtu: None,
+        })
+    }
+
+    /// `RTN_*` of an address, of the interface `device` if one is given.
+    pub(crate) fn address_type(&self, ip: IpAddr, device: Option<u32>) -> u8 {
+        if ip.is_multicast() {
+            return fib::MULTICAST;
+        }
+        if ip == IpAddr::V4(Ipv4Addr::BROADCAST) {
+            return fib::BROADCAST;
+        }
+        self.local(ip)
+            .filter(|route| device.is_none() || route.hop.map(|hop| hop.device) == device)
+            .map_or(fib::UNICAST, |route| route.kind)
+    }
+
+    /// The address what leaves by the interface `index` for `next` comes from, where nobody
+    /// chose one: of its own the one in the network of `next`, or the first, and with none of
+    /// its own that of another.
+    pub(crate) fn source_for(&self, index: u32, next: IpAddr) -> Option<IpAddr> {
+        let devices = self.devices.borrow();
+        let fits = |own: &&Address| own.ip.is_ipv4() == next.is_ipv4();
+        let near = link_local(next);
+        let own = devices.iter().find(|device| device.index == index)?;
+        let mut all: Vec<Address> = own.addresses.iter().filter(fits).copied().collect();
+        // One that means something only on the link is for what is there.
+        all.sort_by_key(|one| (link_local(one.ip) != near, !one.reaches(next)));
+        let others = || {
+            let up = devices.iter().filter(|device| device.up);
+            up.flat_map(|device| device.addresses.iter())
+                .filter(fits)
+                .find(|one| one.scope == SCOPE_UNIVERSE)
+                .map(|one| one.ip)
+        };
+        all.first().map(|one| one.ip).or_else(others)
+    }
+
+    /// The way from here to an address.
     ///
     /// # Errors
-    /// `ENETUNREACH` with no interface that leads there, and `EHOSTUNREACH` when what is at
-    /// the other end of the one that does has no such address.
-    pub(crate) fn route(&self, dest: IpAddr) -> Result<Route, Errno> {
-        let devices = self.interfaces();
-        let up = || devices.iter().filter(|device| device.up);
-        if dest.is_loopback() {
-            let local = match dest {
-                IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::LOCALHOST),
-                IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::LOCALHOST),
-            };
-            return if up().any(Interface::loopback) {
-                Ok(Route::Here(local))
-            } else {
-                Err(Errno::ENETUNREACH)
-            };
-        }
-        // What is sent to an address of one's own goes over the loopback.
-        if self.has(dest) {
-            return if up().any(Interface::loopback) {
-                Ok(Route::Here(dest))
-            } else {
-                Err(Errno::ENETUNREACH)
-            };
-        }
-        for device in up().filter(|device| !matches!(device.link, Link::Relay)) {
-            let Some(own) = device.addresses.iter().find(|own| own.reaches(dest)) else {
-                continue;
-            };
-            return match device.peer() {
-                Some((ns, _)) if device.carrier() && ns.has(dest) => Ok(Route::There(ns, own.ip)),
-                _ => Err(Errno::EHOSTUNREACH),
-            };
-        }
-        if up().any(|device| matches!(device.link, Link::Relay)) {
-            Ok(Route::Outside)
+    /// `ENETUNREACH` with no route, or what the one there is says.
+    pub(crate) fn way(&self, flow: &Flow<'_>) -> Result<Way, Errno> {
+        let output = flow.output;
+        let route = match output {
+            // All of a link, or a place on it, is there where the sender says it is.
+            Some((index, _))
+                if flow.to == IpAddr::V4(Ipv4Addr::BROADCAST)
+                    || flow.to.is_multicast()
+                    || link_local(flow.to) && self.local(flow.to).is_none() =>
+            {
+                fib::Route::direct(flow.to, index)
+            }
+            _ => {
+                let found = self.fib.borrow().lookup(flow, |ip| self.local(ip));
+                match (found, output) {
+                    // Without a route, what has to leave by an interface goes there directly.
+                    (Err(Errno::ENETUNREACH), Some((index, _))) => {
+                        fib::Route::direct(flow.to, index)
+                    }
+                    (found, _) => found?,
+                }
+            }
+        };
+        let hop = route.hop.ok_or(Errno::ENETUNREACH)?;
+        let next = hop.via.unwrap_or(flow.to);
+        let source = route.source.or_else(|| self.source_for(hop.device, next));
+        let any = if flow.to.is_ipv4() {
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
         } else {
-            Err(Errno::ENETUNREACH)
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+        };
+        Ok(Way {
+            kind: route.kind,
+            device: hop.device,
+            next,
+            source: source.unwrap_or(any),
+            route,
+        })
+    }
+
+    /// Where a socket here reaches `dest`.
+    ///
+    /// # Errors
+    /// `ENETUNREACH` with no interface that leads there, and what a route says that refuses.
+    pub(crate) fn route(&self, dest: IpAddr, wish: Wish) -> Result<Route, Errno> {
+        // An end of a pair whose other end is gone leads nowhere.
+        self.interfaces();
+        let name = wish.device.and_then(|index| self.device(index));
+        let way = self.way(&Flow {
+            to: dest,
+            from: wish.from,
+            mark: wish.mark,
+            input: None,
+            output: name
+                .as_ref()
+                .map(|device| (device.index, device.name.as_str())),
+        })?;
+        if way.here() {
+            // What is sent to an address of one's own goes over the loopback.
+            let source = match dest {
+                IpAddr::V4(ip) if ip.is_loopback() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+                ip => ip,
+            };
+            return match self.with(1, |lo| lo.up) {
+                Some(true) => Ok(Route::Here(source)),
+                _ => Err(Errno::ENETUNREACH),
+            };
+        }
+        if way.route.hop.is_some() && way.source.is_unspecified() {
+            return Err(Errno::EADDRNOTAVAIL);
+        }
+        match self.with(way.device, |device| matches!(device.link, Link::Relay)) {
+            Some(true) => Ok(Route::Outside),
+            _ => Ok(Route::There(way.source)),
         }
     }
 
     /// Whether `ip` is an address a socket here may have: of an interface, or any of the
-    /// loopback's network. The relay's stand for the host's, which are not for the sockets
-    /// here.
+    /// loopback's network.
     pub(crate) fn has(&self, ip: IpAddr) -> bool {
         let devices = self.devices.borrow();
         devices
             .iter()
-            .filter(|device| !matches!(device.link, Link::Relay))
             .flat_map(|device| device.addresses.iter().map(move |own| (device, own)))
             .any(|(device, own)| {
                 own.ip == ip || device.loopback() && ip.is_ipv4() && own.reaches(ip)
             })
     }
 
+    /// Brings an interface up or down.
+    pub(super) fn bring(&self, index: u32, up: bool) -> Result<(), Errno> {
+        self.change(index, |device| device.set_up(up))?;
+        self.follow(index);
+        Ok(())
+    }
+
+    /// Gives an interface a hardware address, or with none that of the first of its ports, to
+    /// a bridge for which none was chosen.
+    pub(super) fn set_mac(&self, index: u32, mac: Option<Mac>) -> Result<(), Errno> {
+        let least = {
+            let devices = self.devices.borrow();
+            let ports = devices.iter().filter(|port| port.master == Some(index));
+            ports.map(|port| port.mac).min()
+        };
+        self.change(index, |device| {
+            match mac {
+                Some(mac) => (device.mac, device.mac_chosen) = (mac, true),
+                None if device.mac_chosen => return,
+                None => device.mac = least.unwrap_or(device.mac),
+            }
+            // The address it has on the link goes with it, until it is brought up.
+            if !device.up {
+                device.addresses.retain(|own| !link_local(own.ip));
+            }
+        })
+    }
+
+    /// Puts an interface in a bridge, or takes it out of the one it is in.
+    pub(super) fn set_master(&self, index: u32, master: Option<u32>) -> Result<(), Errno> {
+        if let Some(master) = master.filter(|master| *master != 0) {
+            let bridge = self.device(master).ok_or(Errno::ENODEV)?;
+            let port = self.device(index).ok_or(Errno::ENODEV)?;
+            if !matches!(bridge.link, Link::Bridge(_)) {
+                return Err(Errno::EOPNOTSUPP);
+            }
+            // A bridge in a bridge would be a loop.
+            if matches!(port.link, Link::Bridge(_)) {
+                return Err(Errno::ELOOP);
+            }
+            if port.hardware() != ARPHRD_ETHER || matches!(port.link, Link::Relay | Link::Dummy) {
+                return Err(Errno::EINVAL);
+            }
+        }
+        let master = master.filter(|master| *master != 0);
+        let was = self.change(index, |device| {
+            std::mem::replace(&mut device.master, master)
+        })?;
+        for bridge in [was, master].into_iter().flatten() {
+            if let Some(Link::Bridge(learned)) = self.with(bridge, |device| device.link.clone()) {
+                learned
+                    .known
+                    .borrow_mut()
+                    .retain(|_, (port, _)| *port != index);
+                self.set_mac(bridge, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The number another namespace has here, if it has one.
+    pub(super) fn known_id(&self, of: &Rc<Self>) -> Option<i32> {
+        let ids = self.ids.borrow();
+        let found = ids
+            .iter()
+            .find(|(_, known)| known.as_ptr() == Rc::as_ptr(of));
+        found.map(|(id, _)| *id)
+    }
+
+    /// The number another namespace has here, which it gets now if it had none.
+    pub(super) fn id_of(&self, of: &Rc<Self>) -> i32 {
+        if let Some(id) = self.known_id(of) {
+            return id;
+        }
+        let mut ids = self.ids.borrow_mut();
+        ids.retain(|_, known| known.strong_count() > 0);
+        let id = (0..)
+            .find(|id| !ids.contains_key(id))
+            .expect("a free number");
+        ids.insert(id, Rc::downgrade(of));
+        id
+    }
+
+    /// Gives another namespace the number `id`, or with a negative one a free one.
+    pub(super) fn name_id(&self, of: &Rc<Self>, id: i32) -> Result<(), Errno> {
+        if self.known_id(of).is_some() {
+            return Err(Errno::EEXIST);
+        }
+        if id < 0 {
+            self.id_of(of);
+            return Ok(());
+        }
+        let mut ids = self.ids.borrow_mut();
+        ids.retain(|_, known| known.strong_count() > 0);
+        if ids.contains_key(&id) {
+            return Err(Errno::ENOSPC);
+        }
+        ids.insert(id, Rc::downgrade(of));
+        Ok(())
+    }
+
+    pub(super) fn all_ids(&self) -> Vec<i32> {
+        let ids = self.ids.borrow();
+        let live = ids.iter().filter(|(_, known)| known.strong_count() > 0);
+        live.map(|(id, _)| *id).collect()
+    }
+
+    /// Sets what `/proc/sys/net/*/conf` has for all interfaces, for those to come, or for one.
+    pub(crate) fn configure(
+        &self,
+        of: ConfOf,
+        change: impl Fn(&mut Conf),
+        everyone: bool,
+    ) -> Result<(), Errno> {
+        let without = |ns: &Self| -> Vec<(u32, bool)> {
+            let devices = ns.devices.borrow();
+            let all = devices.iter();
+            all.map(|device| (device.index, device.conf.disable_v6))
+                .collect()
+        };
+        let before = without(self);
+        let cell = |cell: &Cell<Conf>| {
+            let mut conf = cell.get();
+            change(&mut conf);
+            cell.set(conf);
+        };
+        match of {
+            ConfOf::All => {
+                cell(&self.conf_all);
+                // Some say by it what every interface is to have, now and later.
+                if everyone {
+                    cell(&self.conf_default);
+                    for device in self.devices.borrow_mut().iter_mut() {
+                        change(&mut device.conf);
+                    }
+                }
+            }
+            ConfOf::Default => cell(&self.conf_default),
+            ConfOf::Device(index) => self.change(index, |device| change(&mut device.conf))?,
+        }
+        // Without IPv6 an interface has no address of it, and with it again one on the link.
+        let now = without(self);
+        for (index, _) in now.into_iter().filter(|one| !before.contains(one)) {
+            self.change(index, |device| {
+                if device.conf.disable_v6 {
+                    device.addresses.retain(|own| own.ip.is_ipv4());
+                } else if device.up
+                    && let Some(own) = device.own_link_local()
+                    && !(device.addresses.iter()).any(|own| own.ip.is_ipv6())
+                {
+                    device.addresses.push(own);
+                }
+            })?;
+            self.follow(index);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn conf_of(&self, of: ConfOf) -> Option<Conf> {
+        match of {
+            ConfOf::All => Some(self.conf_all.get()),
+            ConfOf::Default => Some(self.conf_default.get()),
+            ConfOf::Device(index) => self.with(index, |device| device.conf),
+        }
+    }
+
     /// Adds an interface, with the name asked for or the first free one that begins with
     /// `prefix`.
-    fn add(&self, name: Option<&str>, prefix: &str, link: Link) -> Result<u32, Errno> {
+    pub(crate) fn add(&self, name: Option<&str>, prefix: &str, link: Link) -> Result<u32, Errno> {
         let taken = |name: &str| {
             let devices = self.devices.borrow();
             devices.iter().any(|device| device.name == name)
@@ -436,6 +1137,7 @@ impl NetNs {
         let index = self.last_index.get() + 1;
         self.last_index.set(index);
         let mut made = Interface::new(&name, index, link);
+        made.conf = self.conf_default.get();
         // Locally administered, and its own in every namespace.
         let [ns, index_bytes] = [self.ino.to_le_bytes(), u64::from(index).to_le_bytes()];
         made.mac = [
@@ -451,49 +1153,54 @@ impl NetNs {
     }
 
     /// Takes an interface away, and the other end of a pair with it.
-    fn remove(&self, index: u32) -> Result<(), Errno> {
+    pub(crate) fn remove(&self, index: u32) -> Result<(), Errno> {
         let link = self
             .with(index, |device| device.link.clone())
             .ok_or(Errno::ENODEV)?;
-        let Link::Veth(pair, which) = link else {
-            if !matches!(link, Link::Dummy) {
-                return Err(Errno::EOPNOTSUPP);
-            }
-            self.devices
-                .borrow_mut()
-                .retain(|device| device.index != index);
-            return Ok(());
-        };
-        if let Some((ns, other)) = pair.end(1 - which) {
-            ns.devices
-                .borrow_mut()
-                .retain(|device| device.index != other);
+        if matches!(link, Link::Loopback | Link::Relay) {
+            return Err(Errno::EOPNOTSUPP);
         }
-        self.devices
-            .borrow_mut()
-            .retain(|device| device.index != index);
+        if let Link::Veth(pair, which) = link
+            && let Some((ns, other)) = pair.end(1 - which)
+        {
+            ns.drop_device(other);
+        }
+        self.drop_device(index);
         Ok(())
     }
 
+    fn drop_device(&self, index: u32) {
+        let _ = self.set_master(index, None);
+        let mut devices = self.devices.borrow_mut();
+        devices.retain(|device| device.index != index);
+        for port in devices.iter_mut().filter(|port| port.master == Some(index)) {
+            port.master = None;
+        }
+        drop(devices);
+        self.follow(index);
+    }
+
     /// Moves an interface to the namespace `to`: down, and without its addresses.
-    fn move_to(&self, index: u32, to: &Rc<Self>) -> Result<u32, Errno> {
+    pub(super) fn move_to(&self, index: u32, to: &Rc<Self>) -> Result<u32, Errno> {
         if std::ptr::eq(self, Rc::as_ptr(to)) {
             return Ok(index);
         }
         let (name, link) = self
             .with(index, |device| (device.name.clone(), device.link.clone()))
             .ok_or(Errno::ENODEV)?;
-        // The loopback stays where it is, and so does what leads to the host.
-        if matches!(link, Link::Loopback | Link::Relay) {
+        // The loopback stays where it is, and so do a bridge and what leads to the host.
+        if matches!(link, Link::Loopback | Link::Relay | Link::Bridge(_)) {
             return Err(Errno::EINVAL);
         }
         if to.devices.borrow().iter().any(|device| device.name == name) {
             return Err(Errno::EEXIST);
         }
+        self.set_master(index, None)?;
         let mut devices = self.devices.borrow_mut();
         let at = devices.iter().position(|device| device.index == index);
         let mut device = devices.remove(at.expect("it was found"));
         drop(devices);
+        self.follow(index);
         device.set_up(false);
         device.addresses.clear();
         // It keeps its index where that is free.
@@ -503,7 +1210,12 @@ impl NetNs {
         }
         to.last_index.set(to.last_index.get().max(device.index));
         if let Link::Veth(pair, which) = &device.link {
-            *pair.0[*which].borrow_mut() = (Rc::downgrade(to), device.index);
+            pair.put(*which, to, device.index);
+        }
+        if let Link::Tun(tap) = &device.link
+            && let Some(file) = tap.file()
+        {
+            file.borrow_mut().at = Some((Rc::downgrade(to), device.index));
         }
         let now = device.index;
         to.devices.borrow_mut().push(device);
@@ -512,7 +1224,7 @@ impl NetNs {
 }
 
 /// Whether an interface may be called `name`, as Linux `dev_valid_name`.
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= NAME_MAX
         && name != "."
@@ -645,11 +1357,10 @@ fn set(ns: &NetNs, interface: &Interface, request: u32, value: u32) -> Result<()
         return Err(Errno::EOPNOTSUPP);
     }
     match request {
-        SIOCSIFFLAGS => ns.change(index, |device| device.set_up(value & IFF_UP != 0)),
+        SIOCSIFFLAGS => ns.bring(index, value & IFF_UP != 0),
         SIOCSIFMTU => set_mtu(ns, index, value),
         SIOCSIFTXQLEN => ns.change(index, |device| device.queue = value),
-        // An address set this way takes the place of the first, with the prefix of its class,
-        // and brings the interface up.
+        // An address set this way takes the place of the first, with the prefix of its class.
         SIOCSIFADDR => {
             let prefix = match ip.octets()[0] {
                 0..=127 => 8,
@@ -663,9 +1374,10 @@ fn set(ns: &NetNs, interface: &Interface, request: u32, value: u32) -> Result<()
                     device
                         .addresses
                         .insert(0, Address::new(IpAddr::V4(ip), prefix));
-                    device.set_up(true);
                 }
-            })
+            })?;
+            ns.follow(index);
+            Ok(())
         }
         _ => {
             let (own, first) = interface.v4().ok_or(Errno::EADDRNOTAVAIL)?;
@@ -678,13 +1390,35 @@ fn set(ns: &NetNs, interface: &Interface, request: u32, value: u32) -> Result<()
                 for known in device.addresses.iter_mut().filter(|known| **known == first) {
                     *known = Address::new(IpAddr::V4(own), prefix);
                 }
-            })
+            })?;
+            ns.follow(index);
+            Ok(())
         }
     }
 }
 
+/// `SIOCSIFHWADDR`: gives an interface the hardware address of a `sockaddr`.
+///
+/// # Errors
+/// `EINVAL` for one of another kind or that is no address of one interface, and `EOPNOTSUPP`
+/// for an interface that keeps its own.
+pub(crate) fn set_mac_by_request(
+    ns: &NetNs,
+    device: &Interface,
+    family: u16,
+    mac: Mac,
+) -> Result<(), Errno> {
+    if device.hardware() != ARPHRD_ETHER || matches!(device.link, Link::Relay) {
+        return Err(Errno::EOPNOTSUPP);
+    }
+    if family != device.hardware() || mac[0] & 1 != 0 || mac == [0; 6] {
+        return Err(Errno::EINVAL);
+    }
+    ns.set_mac(device.index, Some(mac))
+}
+
 /// Sets an MTU: an IPv4 packet has to fit, and no more than a device takes.
-fn set_mtu(ns: &NetNs, index: u32, mtu: u32) -> Result<(), Errno> {
+pub(super) fn set_mtu(ns: &NetNs, index: u32, mtu: u32) -> Result<(), Errno> {
     ns.change(index, |device| {
         let most = if device.loopback() {
             u32::MAX >> 1
@@ -699,661 +1433,9 @@ fn set_mtu(ns: &NetNs, index: u32, mtu: u32) -> Result<(), Errno> {
     })?
 }
 
-// ---- The routing socket --------------------------------------------------------------------
-
-/// Bytes of `struct nlmsghdr`.
-const HEADER: usize = 16;
-
-const NLMSG_ERROR: u16 = 2;
-const NLMSG_DONE: u16 = 3;
-/// Message types below this one are for the socket itself and ask nothing.
-const NLMSG_MIN_TYPE: u16 = 16;
-const RTM_NEWLINK: u16 = 16;
-const RTM_DELLINK: u16 = 17;
-const RTM_GETLINK: u16 = 18;
-const RTM_SETLINK: u16 = 19;
-const RTM_NEWADDR: u16 = 20;
-const RTM_DELADDR: u16 = 21;
-const RTM_GETADDR: u16 = 22;
-
-const NLM_F_REQUEST: u16 = 0x1;
-const NLM_F_MULTI: u16 = 0x2;
-/// Asks for an answer when nothing went wrong too.
-const NLM_F_ACK: u16 = 0x4;
-/// With a request that makes something: fail if it is there, and make it if it is not.
-const NLM_F_REPLACE: u16 = 0x100;
-const NLM_F_EXCL: u16 = 0x200;
-const NLM_F_CREATE: u16 = 0x400;
-/// `NLM_F_ROOT | NLM_F_MATCH`: either asks for all there is.
-const NLM_F_DUMP: u16 = 0x300;
-
-const IFLA_ADDRESS: u16 = 1;
-const IFLA_BROADCAST: u16 = 2;
-const IFLA_IFNAME: u16 = 3;
-const IFLA_MTU: u16 = 4;
-const IFLA_LINK: u16 = 5;
-const IFLA_TXQLEN: u16 = 13;
-const IFLA_OPERSTATE: u16 = 16;
-const IFLA_LINKMODE: u16 = 17;
-const IFLA_LINKINFO: u16 = 18;
-const IFLA_NET_NS_PID: u16 = 19;
-const IFLA_NET_NS_FD: u16 = 28;
-/// In `IFLA_LINKINFO`: what kind of interface, and what only that kind has.
-const IFLA_INFO_KIND: u16 = 1;
-const IFLA_INFO_DATA: u16 = 2;
-/// In the data of a `veth`: an `ifinfomsg` and the attributes of the other end.
-const VETH_INFO_PEER: u16 = 1;
-/// The bits of an attribute's type that say how its value is laid out.
-const NLA_TYPE: u16 = 0x3fff;
-
-/// Bytes of `struct ifinfomsg` and of `struct ifaddrmsg`.
-const IFINFOMSG: usize = 16;
-const IFADDRMSG: usize = 8;
-
-const IFA_ADDRESS: u16 = 1;
-const IFA_LOCAL: u16 = 2;
-const IFA_LABEL: u16 = 3;
-const IFA_BROADCAST: u16 = 4;
-const IFA_FLAGS: u16 = 8;
-/// An address that was configured, and does not expire.
-const IFA_F_PERMANENT: u8 = 0x80;
-
-/// The header of the request a message answers.
-#[derive(Debug, Clone, Copy)]
-struct Asked {
-    seq: u32,
-    port: u32,
-}
-
-fn pad(out: &mut Vec<u8>) {
-    out.resize(out.len().next_multiple_of(4), 0);
-}
-
-/// One message: a header and a body, padded to four bytes.
-fn message(kind: u16, flags: u16, asked: Asked, body: &[u8]) -> Vec<u8> {
-    let length = u32::try_from(HEADER + body.len()).expect("a short message");
-    let mut out = Vec::with_capacity(HEADER + body.len());
-    out.extend_from_slice(&length.to_le_bytes());
-    out.extend_from_slice(&kind.to_le_bytes());
-    out.extend_from_slice(&flags.to_le_bytes());
-    out.extend_from_slice(&asked.seq.to_le_bytes());
-    out.extend_from_slice(&asked.port.to_le_bytes());
-    out.extend_from_slice(body);
-    pad(&mut out);
-    out
-}
-
-/// Appends one attribute: its length, its type and its value, padded to four bytes.
-fn attribute(out: &mut Vec<u8>, kind: u16, value: &[u8]) {
-    let length = u16::try_from(4 + value.len()).expect("a short attribute");
-    out.extend_from_slice(&length.to_le_bytes());
-    out.extend_from_slice(&kind.to_le_bytes());
-    out.extend_from_slice(value);
-    pad(out);
-}
-
-fn name_of(interface: &Interface) -> Vec<u8> {
-    [interface.name.as_bytes(), &[0]].concat()
-}
-
-/// `RTM_NEWLINK`: an `ifinfomsg` and what a link has.
-fn link(ns: &NetNs, interface: &Interface, flags: u16, asked: Asked) -> Vec<u8> {
-    let mut body = vec![0, 0];
-    body.extend_from_slice(&interface.hardware().to_le_bytes());
-    body.extend_from_slice(&interface.index.to_le_bytes());
-    body.extend_from_slice(&interface.flags().to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    attribute(&mut body, IFLA_IFNAME, &name_of(interface));
-    attribute(&mut body, IFLA_TXQLEN, &interface.queue.to_le_bytes());
-    attribute(&mut body, IFLA_OPERSTATE, &[interface.state()]);
-    attribute(&mut body, IFLA_LINKMODE, &[0]);
-    attribute(&mut body, IFLA_MTU, &interface.mtu.to_le_bytes());
-    attribute(&mut body, IFLA_ADDRESS, &interface.mac);
-    attribute(&mut body, IFLA_BROADCAST, &interface.broadcast_mac());
-    // An index means something only in the namespace it is of, so the other end is named only
-    // when it is in this one.
-    if let Some((_, peer)) = interface.peer().filter(|(of, _)| of.ino == ns.ino) {
-        attribute(&mut body, IFLA_LINK, &peer.to_le_bytes());
-    }
-    let kind = match interface.link {
-        Link::Veth(..) => Some(&b"veth\0"[..]),
-        Link::Dummy => Some(&b"dummy\0"[..]),
-        Link::Loopback | Link::Relay => None,
-    };
-    if let Some(kind) = kind {
-        let mut info = Vec::new();
-        attribute(&mut info, IFLA_INFO_KIND, kind);
-        attribute(&mut body, IFLA_LINKINFO, &info);
-    }
-    message(RTM_NEWLINK, flags, asked, &body)
-}
-
-/// `RTM_NEWADDR`: an `ifaddrmsg` and one address of an interface.
-fn address(interface: &Interface, own: &Address, asked: Asked) -> Vec<u8> {
-    let family = match own.ip {
-        IpAddr::V4(_) => socket::AF_INET,
-        IpAddr::V6(_) => socket::AF_INET6,
-    };
-    let family = u8::try_from(family).expect("a family");
-    let mut body = vec![family, own.prefix, IFA_F_PERMANENT, own.scope];
-    body.extend_from_slice(&interface.index.to_le_bytes());
-    match own.ip {
-        IpAddr::V6(ip) => attribute(&mut body, IFA_ADDRESS, &ip.octets()),
-        IpAddr::V4(ip) => {
-            attribute(&mut body, IFA_ADDRESS, &ip.octets());
-            attribute(&mut body, IFA_LOCAL, &ip.octets());
-            if let Some(broadcast) = own.broadcast {
-                attribute(&mut body, IFA_BROADCAST, &broadcast.octets());
-            }
-            attribute(&mut body, IFA_LABEL, &name_of(interface));
-        }
-    }
-    attribute(
-        &mut body,
-        IFA_FLAGS,
-        &u32::from(IFA_F_PERMANENT).to_le_bytes(),
-    );
-    message(RTM_NEWADDR, NLM_F_MULTI, asked, &body)
-}
-
-/// The attributes in `bytes`, by type and value; what is cut short ends them.
-fn attributes(mut bytes: &[u8]) -> Vec<(u16, &[u8])> {
-    let mut found = Vec::new();
-    while bytes.len() >= 4 {
-        let length = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
-        if length < 4 || length > bytes.len() {
-            break;
-        }
-        let kind = u16::from_le_bytes([bytes[2], bytes[3]]) & NLA_TYPE;
-        found.push((kind, &bytes[4..length]));
-        bytes = &bytes[length.next_multiple_of(4).min(bytes.len())..];
-    }
-    found
-}
-
-fn value_of<'a>(found: &[(u16, &'a [u8])], kind: u16) -> Option<&'a [u8]> {
-    found
-        .iter()
-        .find(|(known, _)| *known == kind)
-        .map(|(_, value)| *value)
-}
-
-fn word(value: &[u8], at: usize) -> Result<u32, Errno> {
-    let bytes = value.get(at..at + 4).ok_or(Errno::EINVAL)?;
-    Ok(u32::from_le_bytes(bytes.try_into().expect("four")))
-}
-
-/// Another network namespace, as a request names one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Named {
-    /// The one the process of this number is in.
-    Pid(u32),
-    /// The one this descriptor is open on.
-    Fd(u32),
-}
-
-/// Finds the namespace a request names, for a caller that may put an interface there.
-pub(crate) type Find<'a> = &'a dyn Fn(Named) -> Result<Rc<NetNs>, Errno>;
-
-/// What a request says of one link: an `ifinfomsg` and its attributes.
-struct LinkAsked<'a> {
-    index: u32,
-    flags: u32,
-    change: u32,
-    found: Vec<(u16, &'a [u8])>,
-}
-
-impl<'a> LinkAsked<'a> {
-    fn read(body: &'a [u8]) -> Result<Self, Errno> {
-        Ok(Self {
-            index: word(body, 4)?,
-            flags: word(body, 8)?,
-            change: word(body, 12)?,
-            found: attributes(body.get(IFINFOMSG..).ok_or(Errno::EINVAL)?),
-        })
-    }
-
-    fn name(&self) -> Result<Option<&'a str>, Errno> {
-        let Some(name) = value_of(&self.found, IFLA_IFNAME) else {
-            return Ok(None);
-        };
-        let end = name
-            .iter()
-            .position(|byte| *byte == 0)
-            .unwrap_or(name.len());
-        let name = std::str::from_utf8(&name[..end]).map_err(|_| Errno::EINVAL)?;
-        if valid_name(name) {
-            Ok(Some(name))
-        } else {
-            Err(Errno::EINVAL)
-        }
-    }
-
-    /// The interface it is about: by its index, or with none by its name.
-    fn target(&self, ns: &NetNs) -> Result<Option<Interface>, Errno> {
-        let all = ns.interfaces();
-        if self.index != 0 {
-            let found = all.into_iter().find(|device| device.index == self.index);
-            return Ok(found);
-        }
-        let name = self.name()?;
-        Ok(all
-            .into_iter()
-            .find(|device| Some(device.name.as_str()) == name))
-    }
-
-    fn elsewhere(&self, find: Find<'_>) -> Result<Option<Rc<NetNs>>, Errno> {
-        if let Some(pid) = value_of(&self.found, IFLA_NET_NS_PID) {
-            return find(Named::Pid(word(pid, 0)?)).map(Some);
-        }
-        if let Some(fd) = value_of(&self.found, IFLA_NET_NS_FD) {
-            return find(Named::Fd(word(fd, 0)?)).map(Some);
-        }
-        Ok(None)
-    }
-
-    /// Changes the interface `index` of `ns` to what is asked. A move to another namespace
-    /// is first, and the rest is done there, as on Linux.
-    fn apply(&self, ns: &Rc<NetNs>, index: u32, find: Find<'_>) -> Result<(), Errno> {
-        let (ns, index) = match self.elsewhere(find)? {
-            Some(to) => {
-                let index = ns.move_to(index, &to)?;
-                (to, index)
-            }
-            None => (Rc::clone(ns), index),
-        };
-        if let Some(mtu) = value_of(&self.found, IFLA_MTU) {
-            set_mtu(&ns, index, word(mtu, 0)?)?;
-        }
-        if let Some(mac) = value_of(&self.found, IFLA_ADDRESS) {
-            let mac = mac.try_into().map_err(|_| Errno::EINVAL)?;
-            ns.change(index, |device| device.mac = mac)?;
-        }
-        if let Some(queue) = value_of(&self.found, IFLA_TXQLEN) {
-            let queue = word(queue, 0)?;
-            ns.change(index, |device| device.queue = queue)?;
-        }
-        if let Some(name) = self.name()?.filter(|_| self.index != 0) {
-            let others = ns.interfaces();
-            if others
-                .iter()
-                .any(|device| device.name == name && device.index != index)
-            {
-                return Err(Errno::EEXIST);
-            }
-            ns.change(index, |device| name.clone_into(&mut device.name))?;
-        }
-        // With no bits named in `change`, all of them are meant, where there are any.
-        let change = if self.change == 0 {
-            self.flags
-        } else {
-            self.change
-        };
-        if change & IFF_UP != 0 {
-            ns.change(index, |device| device.set_up(self.flags & IFF_UP != 0))?;
-        }
-        Ok(())
-    }
-}
-
-/// `RTM_NEWLINK`: changes the link named, or with `NLM_F_CREATE` makes it.
-fn new_link(ns: &Rc<NetNs>, flags: u16, body: &[u8], find: Find<'_>) -> Result<(), Errno> {
-    let asked = LinkAsked::read(body)?;
-    if let Some(there) = asked.target(ns)? {
-        if flags & NLM_F_EXCL != 0 {
-            return Err(Errno::EEXIST);
-        }
-        return asked.apply(ns, there.index, find);
-    }
-    if flags & NLM_F_CREATE == 0 {
-        return Err(Errno::ENODEV);
-    }
-    let info = attributes(value_of(&asked.found, IFLA_LINKINFO).ok_or(Errno::EOPNOTSUPP)?);
-    let kind = value_of(&info, IFLA_INFO_KIND).ok_or(Errno::EOPNOTSUPP)?;
-    let plain = LinkAsked {
-        index: 0,
-        flags: asked.flags,
-        change: asked.change,
-        found: asked
-            .found
-            .iter()
-            .copied()
-            .filter(|(kind, _)| ![IFLA_NET_NS_PID, IFLA_NET_NS_FD].contains(kind))
-            .collect(),
-    };
-    let home = asked.elsewhere(find)?.unwrap_or_else(|| Rc::clone(ns));
-    match kind.strip_suffix(&[0]).unwrap_or(kind) {
-        b"dummy" => {
-            let index = home.add(asked.name()?, "dummy", Link::Dummy)?;
-            plain.apply(&home, index, find)
-        }
-        b"veth" => {
-            let data = value_of(&info, IFLA_INFO_DATA)
-                .map(attributes)
-                .unwrap_or_default();
-            let peer = value_of(&data, VETH_INFO_PEER);
-            let peer = peer.map(LinkAsked::read).transpose()?;
-            let (other_ns, other_name) = match &peer {
-                Some(peer) => (peer.elsewhere(find)?, peer.name()?),
-                None => (None, None),
-            };
-            // The other end is made where the request is, unless it says where.
-            let other_ns = other_ns.unwrap_or_else(|| Rc::clone(ns));
-            let nowhere = || RefCell::new((Weak::new(), 0));
-            let pair = Rc::new(Pair([nowhere(), nowhere()]));
-            let other = other_ns.add(other_name, "veth", Link::Veth(Rc::clone(&pair), 1))?;
-            *pair.0[1].borrow_mut() = (Rc::downgrade(&other_ns), other);
-            let own = match home.add(asked.name()?, "veth", Link::Veth(Rc::clone(&pair), 0)) {
-                Ok(own) => own,
-                Err(errno) => {
-                    other_ns
-                        .devices
-                        .borrow_mut()
-                        .retain(|device| device.index != other);
-                    return Err(errno);
-                }
-            };
-            *pair.0[0].borrow_mut() = (Rc::downgrade(&home), own);
-            let done = plain.apply(&home, own, find);
-            if done.is_err() {
-                home.remove(own)?;
-            }
-            done
-        }
-        _ => Err(Errno::EOPNOTSUPP),
-    }
-}
-
-/// `RTM_NEWADDR` and `RTM_DELADDR`: an address of the interface an `ifaddrmsg` names.
-fn change_address(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<(), Errno> {
-    let found = attributes(body.get(IFADDRMSG..).ok_or(Errno::EINVAL)?);
-    let (family, prefix, index) = (u32::from(body[0]), body[1], word(body, 4)?);
-    let given = value_of(&found, IFA_LOCAL).or_else(|| value_of(&found, IFA_ADDRESS));
-    let given = given.ok_or(if add {
-        Errno::EINVAL
-    } else {
-        Errno::EADDRNOTAVAIL
-    })?;
-    let (ip, most) = match family {
-        socket::AF_INET => {
-            let ip: [u8; 4] = given.try_into().map_err(|_| Errno::EINVAL)?;
-            (IpAddr::from(ip), 32)
-        }
-        socket::AF_INET6 => {
-            let ip: [u8; 16] = given.try_into().map_err(|_| Errno::EINVAL)?;
-            (IpAddr::from(ip), 128)
-        }
-        _ => return Err(Errno::EOPNOTSUPP),
-    };
-    if prefix > most {
-        return Err(Errno::EINVAL);
-    }
-    let mut made = Address::new(ip, prefix);
-    if ip.is_ipv4() {
-        // Linux keeps what it is told, and `ip` tells no broadcast address unless asked to.
-        made.broadcast = value_of(&found, IFA_BROADCAST)
-            .and_then(|raw| <[u8; 4]>::try_from(raw).ok())
-            .map(Ipv4Addr::from);
-    }
-    if body[3] != SCOPE_UNIVERSE {
-        made.scope = body[3];
-    }
-    ns.change(index, |device| {
-        // The relay's addresses are the host's to say.
-        if matches!(device.link, Link::Relay) {
-            return Err(Errno::EOPNOTSUPP);
-        }
-        let same = |known: &Address| known.ip == ip && known.prefix == prefix;
-        let there = device.addresses.iter().position(same);
-        match (add, there) {
-            (false, None) => return Err(Errno::EADDRNOTAVAIL),
-            (false, Some(at)) => {
-                device.addresses.remove(at);
-            }
-            (true, Some(_)) if flags & NLM_F_REPLACE == 0 => return Err(Errno::EEXIST),
-            (true, Some(at)) => device.addresses[at] = made,
-            (true, None) => device.addresses.push(made),
-        }
-        Ok(())
-    })?
-}
-
-/// `NLMSG_ERROR`: the error and the request it is about.
-fn refusal(errno: Errno, request: &[u8], asked: Asked) -> Vec<u8> {
-    let code = -errno.as_raw();
-    message(
-        NLMSG_ERROR,
-        0,
-        asked,
-        &[&code.to_le_bytes()[..], request].concat(),
-    )
-}
-
-/// What the kernel answers to one datagram a routing socket of `ns` sent it, as the datagrams
-/// the socket then reads. `port` is the socket's own address, which every answer names; `able`
-/// is whether the sender may change the interfaces, and `find` finds other namespaces for it.
-pub(crate) fn answer(
-    ns: &Rc<NetNs>,
-    mut sent: &[u8],
-    port: u32,
-    able: bool,
-    find: Find<'_>,
-) -> Vec<Vec<u8>> {
-    let mut answers = Vec::new();
-    while sent.len() >= HEADER {
-        let field = |at: usize| u32::from_le_bytes(sent[at..at + 4].try_into().expect("four"));
-        let length = field(0) as usize;
-        if length < HEADER || length > sent.len() {
-            break;
-        }
-        let half = |at: usize| u16::from_le_bytes([sent[at], sent[at + 1]]);
-        let (kind, flags) = (half(4), half(6));
-        let asked = Asked {
-            seq: field(8),
-            port,
-        };
-        let request = &sent[..length];
-        let body = &request[HEADER..];
-        sent = &sent[length.next_multiple_of(4).min(sent.len())..];
-        if flags & NLM_F_REQUEST == 0 || kind < NLMSG_MIN_TYPE {
-            continue;
-        }
-        let dump = flags & NLM_F_DUMP != 0;
-        let done = || message(NLMSG_DONE, NLM_F_MULTI, asked, &0_i32.to_le_bytes());
-        let changed = match kind {
-            RTM_GETLINK if dump => {
-                let interfaces = ns.interfaces();
-                let links = interfaces
-                    .iter()
-                    .map(|one| link(ns, one, NLM_F_MULTI, asked));
-                answers.push(links.flatten().collect());
-                answers.push(done());
-                continue;
-            }
-            // One link, by the index in the `ifinfomsg` of the request or by its name.
-            RTM_GETLINK => {
-                let found = LinkAsked::read(body).and_then(|asked| asked.target(ns));
-                match found.and_then(|found| found.ok_or(Errno::ENODEV)) {
-                    Ok(one) => {
-                        answers.push(link(ns, &one, 0, asked));
-                        Ok(())
-                    }
-                    Err(errno) => Err(errno),
-                }
-            }
-            RTM_GETADDR if dump => {
-                // The family the request names, or both; Linux dumps one after the other.
-                let wanted = u32::from(body.first().copied().unwrap_or(0));
-                let interfaces = ns.interfaces();
-                let mut addresses = Vec::new();
-                for (family, v4) in [(socket::AF_INET, true), (socket::AF_INET6, false)] {
-                    if wanted != socket::AF_UNSPEC && wanted != family {
-                        continue;
-                    }
-                    for one in &interfaces {
-                        for own in one.addresses.iter().filter(|own| own.ip.is_ipv4() == v4) {
-                            addresses.extend(address(one, own, asked));
-                        }
-                    }
-                }
-                if !addresses.is_empty() {
-                    answers.push(addresses);
-                }
-                answers.push(done());
-                continue;
-            }
-            RTM_NEWLINK | RTM_SETLINK | RTM_DELLINK | RTM_NEWADDR | RTM_DELADDR if !able => {
-                Err(Errno::EPERM)
-            }
-            RTM_NEWLINK => new_link(ns, flags, body, find),
-            RTM_SETLINK => new_link(ns, flags & !(NLM_F_CREATE | NLM_F_EXCL), body, find),
-            RTM_DELLINK => LinkAsked::read(body)
-                .and_then(|asked| asked.target(ns))
-                .and_then(|found| found.ok_or(Errno::ENODEV))
-                .and_then(|found| ns.remove(found.index)),
-            RTM_NEWADDR | RTM_DELADDR => change_address(ns, kind == RTM_NEWADDR, flags, body),
-            _ => Err(Errno::EOPNOTSUPP),
-        };
-        match changed {
-            Err(errno) => answers.push(refusal(errno, request, asked)),
-            // No error, about the header of the request alone.
-            Ok(()) if flags & NLM_F_ACK != 0 => {
-                let body = [&0_i32.to_le_bytes()[..], &request[..HEADER]].concat();
-                answers.push(message(NLMSG_ERROR, 0, asked, &body));
-            }
-            Ok(()) => {}
-        }
-    }
-    answers
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A request with no attributes: a header and a body.
-    fn ask(kind: u16, flags: u16, seq: u32, body: &[u8]) -> Vec<u8> {
-        message(kind, flags, Asked { seq, port: 0 }, body)
-    }
-
-    /// The messages of a datagram as type, flags, sequence, port and body.
-    fn messages(mut datagram: &[u8]) -> Vec<(u16, u16, u32, u32, Vec<u8>)> {
-        let mut found = Vec::new();
-        while !datagram.is_empty() {
-            let field = |at: usize| u32::from_le_bytes(datagram[at..at + 4].try_into().unwrap());
-            let length = field(0) as usize;
-            found.push((
-                u16::from_le_bytes([datagram[4], datagram[5]]),
-                u16::from_le_bytes([datagram[6], datagram[7]]),
-                field(8),
-                field(12),
-                datagram[HEADER..length].to_vec(),
-            ));
-            datagram = &datagram[length.next_multiple_of(4)..];
-        }
-        found
-    }
-
-    fn answer(sent: &[u8], port: u32) -> Vec<Vec<u8>> {
-        super::answer(&NetNs::boot(), sent, port, true, &|_| Err(Errno::ESRCH))
-    }
-
-    /// The attributes after the first `skip` bytes of a body.
-    fn after(body: &[u8], skip: usize) -> Vec<(u16, Vec<u8>)> {
-        let mut rest = &body[skip..];
-        let mut found = Vec::new();
-        while rest.len() >= 4 {
-            let length = usize::from(u16::from_le_bytes([rest[0], rest[1]]));
-            found.push((
-                u16::from_le_bytes([rest[2], rest[3]]),
-                rest[4..length].to_vec(),
-            ));
-            rest = &rest[length.next_multiple_of(4).min(rest.len())..];
-        }
-        found
-    }
-
-    #[test]
-    fn a_dump_of_links_names_both_interfaces_and_ends_with_done() {
-        let answers = answer(
-            &ask(RTM_GETLINK, NLM_F_REQUEST | NLM_F_DUMP, 7, &[0; 16]),
-            42,
-        );
-        assert_eq!(answers.len(), 2);
-        let links = messages(&answers[0]);
-        assert_eq!(links.len(), 2);
-        for ((kind, flags, seq, port, body), interface) in
-            links.iter().zip(NetNs::boot().interfaces())
-        {
-            assert_eq!(
-                (*kind, *flags, *seq, *port),
-                (RTM_NEWLINK, NLM_F_MULTI, 7, 42)
-            );
-            assert_eq!(body[4..8], interface.index.to_le_bytes());
-            let name = after(body, 16)
-                .into_iter()
-                .find(|(kind, _)| *kind == IFLA_IFNAME);
-            assert_eq!(name.expect("a name").1, name_of(&interface));
-        }
-        let done = messages(&answers[1]);
-        assert_eq!((done[0].0, done[0].2, done[0].3), (NLMSG_DONE, 7, 42));
-    }
-
-    #[test]
-    fn a_dump_of_addresses_gives_each_family_or_the_one_asked_for() {
-        let both = answer(&ask(RTM_GETADDR, NLM_F_REQUEST | NLM_F_DUMP, 1, &[0; 8]), 9);
-        let found = messages(&both[0]);
-        let families: Vec<u8> = found.iter().map(|message| message.4[0]).collect();
-        assert_eq!(families, [2, 2, 10, 10]);
-        let (prefix, scope) = (found[0].4[1], found[0].4[3]);
-        assert_eq!((prefix, scope), (8, SCOPE_HOST));
-        let local = after(&found[1].4, 8)
-            .into_iter()
-            .find(|(kind, _)| *kind == IFA_LOCAL);
-        assert_eq!(local.expect("an address").1, RELAY_V4.octets());
-        let broadcast = after(&found[1].4, 8)
-            .into_iter()
-            .find(|(kind, _)| *kind == IFA_BROADCAST);
-        assert_eq!(broadcast.expect("a broadcast address").1, [10, 0, 2, 255]);
-
-        let v6 = answer(
-            &ask(
-                RTM_GETADDR,
-                NLM_F_REQUEST | NLM_F_DUMP,
-                1,
-                &[10, 0, 0, 0, 0, 0, 0, 0],
-            ),
-            9,
-        );
-        let families: Vec<u8> = messages(&v6[0])
-            .iter()
-            .map(|message| message.4[0])
-            .collect();
-        assert_eq!(families, [10, 10]);
-    }
-
-    #[test]
-    fn what_is_not_answered_is_an_error_about_the_request() {
-        // RTM_GETROUTE.
-        let request = ask(26, NLM_F_REQUEST | NLM_F_DUMP, 3, &[0; 12]);
-        let answers = answer(&request, 5);
-        let (kind, _, seq, port, body) = messages(&answers[0]).remove(0);
-        assert_eq!((kind, seq, port), (NLMSG_ERROR, 3, 5));
-        assert_eq!(body[..4], (-Errno::EOPNOTSUPP.as_raw()).to_le_bytes());
-        assert_eq!(body[4..], request[..]);
-        // A link there is not, and one there is.
-        let mut body = [0; 16];
-        body[4] = 9;
-        let missing = answer(&ask(RTM_GETLINK, NLM_F_REQUEST, 4, &body), 5);
-        assert_eq!(messages(&missing[0])[0].0, NLMSG_ERROR);
-        body[4] = 2;
-        let found = answer(&ask(RTM_GETLINK, NLM_F_REQUEST, 4, &body), 5);
-        assert_eq!(messages(&found[0])[0].0, RTM_NEWLINK);
-        // What asks nothing gets nothing, and neither does half a header.
-        assert!(answer(&ask(NLMSG_DONE, NLM_F_REQUEST, 1, &[]), 5).is_empty());
-        assert!(answer(&ask(RTM_GETLINK, 0, 1, &[0; 16]), 5).is_empty());
-        assert!(answer(&[1, 2, 3], 5).is_empty());
-    }
 
     #[test]
     fn an_ioctl_reads_one_thing_of_an_interface_by_its_name() {
@@ -1377,119 +1459,9 @@ mod tests {
         assert_eq!(all[IFREQ..IFREQ + 5], *b"eth0\0");
     }
 
-    fn change(ns: &Rc<NetNs>, kind: u16, flags: u16, body: &[u8], to: &Rc<NetNs>) -> i32 {
-        let sent = ask(kind, NLM_F_REQUEST | NLM_F_ACK | flags, 1, body);
-        let answers = super::answer(ns, &sent, 1, true, &|_| Ok(Rc::clone(to)));
-        let (kind, _, _, _, body) = messages(&answers[0]).remove(0);
-        assert_eq!(kind, NLMSG_ERROR);
-        i32::from_le_bytes(body[..4].try_into().expect("four"))
-    }
-
-    fn of_link(index: u32, up: bool, more: &[(u16, &[u8])]) -> Vec<u8> {
-        let mut body = vec![0; 4];
-        body.extend_from_slice(&index.to_le_bytes());
-        body.extend_from_slice(&u32::from(up).to_le_bytes());
-        body.extend_from_slice(&u32::from(up).to_le_bytes());
-        for (kind, value) in more {
-            attribute(&mut body, *kind, value);
-        }
-        body
-    }
-
-    fn of_address(index: u32, ip: [u8; 4], prefix: u8) -> Vec<u8> {
-        let mut body = vec![2, prefix, 0, 0];
-        body.extend_from_slice(&index.to_le_bytes());
-        attribute(&mut body, IFA_LOCAL, &ip);
-        body
-    }
-
     #[test]
-    fn a_pair_joins_two_namespaces_once_both_ends_are_up() {
-        let (one, two) = (
-            NetNs::made(100, UserNsRef::BOOT),
-            NetNs::made(101, UserNsRef::BOOT),
-        );
-        let far = IpAddr::from([10, 1, 0, 2]);
-        assert!(matches!(
-            one.route(IpAddr::V4(Ipv4Addr::LOCALHOST)),
-            Err(Errno::ENETUNREACH)
-        ));
-        assert_eq!(
-            change(&one, RTM_NEWLINK, 0, &of_link(1, true, &[]), &two),
-            0
-        );
-        assert!(matches!(
-            one.route(IpAddr::V4(Ipv4Addr::LOCALHOST)),
-            Ok(Route::Here(_))
-        ));
-
-        let mut peer = vec![0; IFINFOMSG];
-        attribute(&mut peer, IFLA_IFNAME, b"far\0");
-        attribute(&mut peer, IFLA_NET_NS_PID, &7_u32.to_le_bytes());
-        let mut data = Vec::new();
-        attribute(&mut data, VETH_INFO_PEER, &peer);
-        let mut info = Vec::new();
-        attribute(&mut info, IFLA_INFO_KIND, b"veth\0");
-        attribute(&mut info, IFLA_INFO_DATA, &data);
-        let make = of_link(
-            0,
-            false,
-            &[(IFLA_IFNAME, b"near\0"), (IFLA_LINKINFO, &info)],
-        );
-        let create = NLM_F_CREATE | NLM_F_EXCL;
-        assert_eq!(change(&one, RTM_NEWLINK, create, &make, &two), 0);
-        assert_eq!(
-            change(&one, RTM_NEWLINK, create, &make, &two),
-            -Errno::EEXIST.as_raw()
-        );
-        let index = |ns: &NetNs| ns.interfaces().last().expect("an end").index;
-        let (near, other) = (index(&one), index(&two));
-        assert_eq!(two.interfaces().len(), 2);
-
-        for (ns, at, ip) in [(&one, near, [10, 1, 0, 1]), (&two, other, [10, 1, 0, 2])] {
-            assert_eq!(
-                change(ns, RTM_NEWADDR, create, &of_address(at, ip, 24), &two),
-                0
-            );
-        }
-        assert!(matches!(one.route(far), Err(Errno::ENETUNREACH)), "down");
-        assert_eq!(
-            change(&one, RTM_NEWLINK, 0, &of_link(near, true, &[]), &two),
-            0
-        );
-        assert!(
-            matches!(one.route(far), Err(Errno::EHOSTUNREACH)),
-            "no carrier"
-        );
-        assert_eq!(
-            change(&two, RTM_NEWLINK, 0, &of_link(other, true, &[]), &two),
-            0
-        );
-        let Ok(Route::There(ns, source)) = one.route(far) else {
-            panic!("the pair leads there");
-        };
-        assert_eq!((ns.ino, source), (101, IpAddr::from([10, 1, 0, 1])));
-        assert!(matches!(
-            one.route(IpAddr::from([10, 1, 0, 9])),
-            Err(Errno::EHOSTUNREACH)
-        ));
-        assert!(matches!(
-            one.route(IpAddr::from([8, 8, 8, 8])),
-            Err(Errno::ENETUNREACH)
-        ));
-
-        // One end goes with the namespace of the other.
-        drop((ns, two));
-        assert_eq!(one.interfaces().len(), 1);
-    }
-
-    #[test]
-    fn who_may_not_change_an_interface_is_told_so() {
+    fn who_may_not_change_an_interface_is_told_so_by_an_ioctl_too() {
         let ns = NetNs::made(100, UserNsRef::BOOT);
-        let sent = ask(RTM_NEWLINK, NLM_F_REQUEST, 1, &of_link(1, true, &[]));
-        let answers = super::answer(&ns, &sent, 1, false, &|_| Err(Errno::ESRCH));
-        let body = &messages(&answers[0])[0].4;
-        assert_eq!(body[..4], (-Errno::EPERM.as_raw()).to_le_bytes());
         let set = |able| super::request(&ns, SIOCSIFFLAGS, b"lo", IFF_UP, able);
         assert_eq!(set(false), Err(Errno::EPERM));
         assert_eq!(set(true), Ok(Vec::new()));

@@ -926,3 +926,46 @@ fn who_polls_the_mount_table_is_told_once_of_a_change() {
     assert_eq!(poll(&mut m, name), NEWS);
     assert_eq!(poll(&mut m, name), READABLE);
 }
+
+#[test]
+fn a_namespace_whose_file_is_mounted_stays_without_anyone_in_it() {
+    const CLONE_NEWNET: i64 = 0x4000_0000;
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/run", "/run/netns"]);
+    for name in ["/run/netns/a", "/run/netns/b"] {
+        assert!(m.open(root, name, open::O_RDONLY | open::O_CREAT) >= 0);
+    }
+    let maker = process(&mut m.kernel, true);
+    assert_eq!(m.raw(maker, nr::UNSHARE, &[CLONE_NEWNET]), 0);
+    let name = m.link(maker, "/proc/self/ns/net").expect("a link");
+    assert_eq!(
+        m.mount_as(maker, "/proc/self/ns/net", "/run/netns/a", "", MS_BIND),
+        0
+    );
+    let table = m.read(root, "/proc/self/mountinfo");
+    let line = table.lines().last().expect("a mount").to_owned();
+    assert!(
+        line.contains(&format!(" {name} /run/netns/a ")) && line.ends_with(" - nsfs nsfs rw"),
+        "{line}"
+    );
+    let end = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    m.kernel
+        .submit(maker, system_core::wait::Slot::Sync, end.build());
+
+    // Bound once more from there, and entered by either.
+    m.mount("/run/netns/a", "/run/netns/b", "", MS_BIND);
+    m.umount("/run/netns/a");
+    let file = m.open(root, "/run/netns/b", open::O_RDONLY);
+    assert!(file >= 0);
+    let visitor = process(&mut m.kernel, true);
+    let own = m.open(visitor, "/run/netns/b", open::O_RDONLY);
+    assert_ne!(m.link(visitor, "/proc/self/ns/net"), Ok(name.clone()));
+    assert_eq!(m.raw(visitor, nr::SETNS, &[own, CLONE_NEWNET]), 0);
+    assert_eq!(m.link(visitor, "/proc/self/ns/net"), Ok(name));
+    // One that would hold the mount namespace it is mounted in is not mounted.
+    assert_eq!(
+        m.mount_as(root, "/proc/self/ns/mnt", "/run/netns/a", "", MS_BIND),
+        errno(Errno::EINVAL)
+    );
+}

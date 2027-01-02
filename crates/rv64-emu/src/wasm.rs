@@ -178,3 +178,10 @@ pub unsafe extern "C" fn rv_run_watched(
 pub extern "C" fn rv_expand(compressed: u32) -> u32 {
     crate::expand(compressed as u16)
 }
+
+/// `x * y + z` with one rounding, to nearest even, for translated code: the instruction
+/// WebAssembly lacks.
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_fused(x: f64, y: f64, z: f64) -> f64 {
+    crate::fused::fused(x, y, z)
+}

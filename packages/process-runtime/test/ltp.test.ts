@@ -112,6 +112,9 @@ const base: readonly RootEntry[] = [
   file("opt/ltp/kconfig", fs.readFileSync(new URL("./ltp-kconfig", import.meta.url)), 0o644)
 ];
 
+/** The `ip` that the tests of network namespaces run: that of busybox makes no tunnels. */
+const IP = alpineRoot(["libcap2", "libmnl", "zlib", "zstd-libs", "libelf", "musl-fts", "iproute2-minimal"]);
+
 type Outcome = "pass" | "not applicable" | "fail";
 type Result = {
   readonly name: string;
@@ -135,6 +138,7 @@ async function run(test: LtpTest): Promise<Result> {
     const programs = [test.program, ...(helpers.get(test.name.split("/")[0] ?? "") ?? [])];
     await installRoot(root.shell, [
       ...base,
+      ...(test.name.startsWith("netns/") ? IP : []),
       ...programs.map((name) => file(`${BIN.slice(1)}/${name}`, fs.readFileSync(path.join(LTP_BIN, name)), 0o755))
     ]);
     const links = await spawn(root, ["/bin/busybox", "--install", "-s"], { path: "/bin/busybox" });
