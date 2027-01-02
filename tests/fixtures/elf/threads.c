@@ -23,6 +23,8 @@
  *   threads barrier        a fence for the other threads of the process (membarrier)
  *   threads userfault      pages a thread puts in place when another misses them (userfaultfd)
  *   threads userfollow     memory that another process sees to, or that is shared, and what was written (userfaultfd)
+ *   threads filters        filters of sockets in the classic language (SO_ATTACH_FILTER)
+ *   threads exclusive      one of the instances that watch a file is woken (EPOLLEXCLUSIVE); no descriptor at all
  *   threads protect        pages that may be read, written or run, and the faults where they may not
  */
 #ifdef __linux__
@@ -96,6 +98,7 @@
 #include <linux/bpf.h>
 #include <linux/errqueue.h>
 #include <linux/filter.h>
+#include <linux/if_packet.h>
 #include <linux/if_tun.h>
 #include <linux/landlock.h>
 #include <linux/perf_event.h>
@@ -1664,6 +1667,7 @@ static const char *named(long result) {
     case EOPNOTSUPP: return "EOPNOTSUPP";
     case ENOMEM: return "ENOMEM";
     case ENOTTY: return "ENOTTY";
+    case EMFILE: return "EMFILE";
     default: return strerror(errno);
   }
 }
@@ -2520,6 +2524,51 @@ static void perf_records(void) {
   close(fd);
 }
 
+static __attribute__((noinline)) void perf_called(unsigned long turns) {
+  for (unsigned long i = 0; i < turns; i++) spun += i;
+  __asm__ volatile("" ::: "memory");
+}
+static __attribute__((noinline)) void perf_caller(unsigned long turns) {
+  perf_called(turns);
+  spun++;
+}
+
+/* PERF_SAMPLE_CALLCHAIN. This program keeps no frame pointers, so its chains end early or nowhere: what
+ * is looked at is the first of them, and their form. */
+static void perf_chains(void) {
+  struct perf_event_attr attr = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .disabled = 1,
+                                 .sample_period = 1000000, .exclude_kernel = 1, .exclude_callchain_kernel = 1,
+                                 .sample_max_stack = 5, .sample_type = PERF_SAMPLE_IP | PERF_SAMPLE_CALLCHAIN};
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  int fd = (int)perf_join(&attr, -1);
+  struct perf_event_mmap_page *head = mmap(NULL, 9 * page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (head == MAP_FAILED) {
+    printf("chains: %s\n", named(-1));
+    return;
+  }
+  ioctl(fd, PERF_EVENT_IOC_ENABLE, 0);
+  for (int tries = 0; tries < 2000 && head->data_head < 600; tries++) perf_caller(300000);
+  ioctl(fd, PERF_EVENT_IOC_DISABLE, 0);
+  unsigned long long end = __atomic_load_n(&head->data_head, __ATOMIC_ACQUIRE), at = 0;
+  int samples = 0, formed = 0;
+  while (at < end && end <= 8 * page) {
+    struct perf_event_header *header = (void *)((char *)head + page + at);
+    unsigned long long *words = (unsigned long long *)(header + 1);
+    if (header->type == PERF_RECORD_SAMPLE) {
+      samples++;
+      if (words[1] >= 2 && words[1] <= 6 && words[2] == PERF_CONTEXT_USER && words[3] == words[0] &&
+          header->size == sizeof *header + 8 * (2 + words[1]))
+        formed++;
+    }
+    at += header->size;
+  }
+  printf("chains of calls: %s, each from where the program was: %s\n", samples > 2 ? "yes" : "no", samples == formed ? "yes" : "no");
+  munmap(head, 9 * page);
+  close(fd);
+  attr.sample_max_stack = 60000;
+  printf("longer than any: %s\n", named(perf_join(&attr, -1)));
+}
+
 /* perf_event_open: groups, threads that inherit an event, and samples. */
 static int perf_events(void) {
   struct perf_event_attr clock = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .disabled = 1, .exclude_kernel = 1,
@@ -2577,6 +2626,7 @@ static int perf_events(void) {
   struct perf_event_attr bits = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .exclude_kernel = 1, .__reserved_2 = 1};
   printf("something in a reserved field: %s\n", named(perf_join(&bits, -1)));
   perf_records();
+  perf_chains();
   return 0;
 }
 
@@ -2673,6 +2723,49 @@ static int bpf_programs(void) {
   printf(" %s", named(bpf_on(BPF_MAP_UPDATE_ELEM, array, &two, &value, 0)));
   printf(", without one: %s\n", named(bpf_on(BPF_MAP_DELETE_ELEM, array, &next, NULL, 0)));
 
+  /* A prefix, of which the longest is found. */
+  struct { unsigned length; unsigned char of[4]; } wide = {8, {10, 0, 0, 0}}, narrow = {16, {10, 1, 0, 0}}, asked = {32, {10, 1, 2, 3}},
+                                                    long_one = {33, {0}};
+  union bpf_attr trie_of = {.map_type = BPF_MAP_TYPE_LPM_TRIE, .key_size = 8, .value_size = 4, .max_entries = 2, .map_flags = BPF_F_NO_PREALLOC};
+  int trie = (int)bpf_do(BPF_MAP_CREATE, &trie_of);
+  printf("prefixes: %s, without BPF_F_NO_PREALLOC %s\n", named(trie), named(bpf_make_map(BPF_MAP_TYPE_LPM_TRIE, 8, 4, 2)));
+  unsigned short_value = 1, found = 0;
+  bpf_on(BPF_MAP_UPDATE_ELEM, trie, &wide, &short_value, 0);
+  short_value = 2;
+  bpf_on(BPF_MAP_UPDATE_ELEM, trie, &narrow, &short_value, 0);
+  bpf_on(BPF_MAP_LOOKUP_ELEM, trie, &asked, &found, 0);
+  printf("the longest is %u", found);
+  asked.of[1] = 2;
+  bpf_on(BPF_MAP_LOOKUP_ELEM, trie, &asked, &found, 0);
+  printf(", of another %u", found);
+  asked.of[0] = 11;
+  printf(", of none %s", named(bpf_on(BPF_MAP_LOOKUP_ELEM, trie, &asked, &found, 0)));
+  printf(", too long %s", named(bpf_on(BPF_MAP_UPDATE_ELEM, trie, &long_one, &short_value, 0)));
+  printf(", no room %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, trie, &asked, &short_value, 0)));
+
+  /* Maps in a map, which a program looks in one after the other. */
+  union bpf_attr outer_of = {.map_type = BPF_MAP_TYPE_ARRAY_OF_MAPS, .key_size = 4, .value_size = 4, .max_entries = 2, .inner_map_fd = (unsigned)array};
+  int outer = (int)bpf_do(BPF_MAP_CREATE, &outer_of), other = (int)bpf_make_map(BPF_MAP_TYPE_ARRAY, 4, 8, 3);
+  printf("a map of maps: %s, of none %s\n", named(outer), named(bpf_make_map(BPF_MAP_TYPE_ARRAY_OF_MAPS, 4, 4, 2)));
+  next = 0;
+  printf("nothing in it: %s", named(bpf_on(BPF_MAP_LOOKUP_ELEM, outer, &next, &found, 0)));
+  printf(", one of another length: %s", named(bpf_on(BPF_MAP_UPDATE_ELEM, outer, &next, &other, 0)));
+  printf(", one like it: %s", named(bpf_on(BPF_MAP_UPDATE_ELEM, outer, &next, &array, 0)));
+  printf(", there is its id: %s", bpf_on(BPF_MAP_LOOKUP_ELEM, outer, &next, &found, 0) == 0 && found > 0 ? "yes" : "no");
+  printf(", past its end: %s\n", named(bpf_on(BPF_MAP_UPDATE_ELEM, outer, &two, &array, 0)));
+  bpf_refused("one that may not be there", PROGRAM(INSN_FIND(outer), INSN(0xbf, 1, 0, 0, 0), INSN(0xbf, 2, 10, 0, 0), INSN(0x07, 2, 0, 0, -4),
+                                                  INSN(0x85, 0, 0, 0, BPF_FUNC_map_lookup_elem), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+  bpf_refused("one that is looked for", PROGRAM(INSN_FIND(outer), INSN(0x15, 0, 0, 4, 0), INSN(0xbf, 1, 0, 0, 0), INSN(0xbf, 2, 10, 0, 0),
+                                               INSN(0x07, 2, 0, 0, -4), INSN(0x85, 0, 0, 0, BPF_FUNC_map_lookup_elem), INSN(0xb7, 0, 0, 0, 0), INSN_END));
+
+  /* One that forgets is never full. */
+  int recent = (int)bpf_make_map(BPF_MAP_TYPE_LRU_HASH, 4, 8, 64);
+  int kept = 0;
+  for (unsigned i = 0; i < 1000; i++) kept += bpf_on(BPF_MAP_UPDATE_ELEM, recent, &i, &value, 0) == 0;
+  printf("one that forgets: %s, %d taken", named(recent), kept);
+  unsigned first = 0;
+  printf(", the first %s\n", named(bpf_on(BPF_MAP_LOOKUP_ELEM, recent, &first, &got, 0)));
+
   /* What the verifier does not let through, with every capability. */
   bpf_refused("no result", PROGRAM(INSN_END));
   bpf_refused("no end", PROGRAM(INSN(0xb7, 0, 0, 0, 0)));
@@ -2757,6 +2850,135 @@ static int bpf_programs(void) {
   printf("about a map: %s", named(bpf_do(BPF_OBJ_GET_INFO_BY_FD, &about)));
   printf(", type %u, %u %u %u\n", of_map.type, of_map.key_size, of_map.value_size, of_map.max_entries);
   printf("a command there is not: %s\n", named(bpf_do(9999, &about)));
+  return 0;
+}
+
+/* What a classic filter does with what `to` is sent, through `from`. */
+static void filter_sees(int from, int to, const char *what, struct sock_filter *insns, unsigned short count) {
+  struct sock_fprog program = {.len = count, .filter = insns};
+  int put = setsockopt(to, SOL_SOCKET, SO_ATTACH_FILTER, &program, sizeof program);
+  printf("%s: %s", what, named(put));
+  if (put == 0) {
+    char text[64];
+    ssize_t sent = send(from, "\x45""bcdefgh", 8, 0);
+    ssize_t got = recv(to, text, sizeof text, MSG_DONTWAIT);
+    printf(", sent %zd, received ", sent);
+    if (got < 0) printf("%s", named(got));
+    else printf("%zd", got);
+  }
+  printf("\n");
+}
+#define SEES(from, to, what, ...) \
+  filter_sees(from, to, what, (struct sock_filter[]){__VA_ARGS__}, sizeof((struct sock_filter[]){__VA_ARGS__}) / sizeof(struct sock_filter))
+#define KEEP(n) BPF_STMT(BPF_RET | BPF_K, n)
+#define KEEP_A BPF_STMT(BPF_RET | BPF_A, 0)
+#define LOAD(size, at) BPF_STMT(BPF_LD | BPF_ABS | (size), at)
+#define KNOWN(what) ((unsigned)SKF_AD_OFF + (what))
+
+/* SO_ATTACH_FILTER: filters in the classic language, of sockets for datagrams and of Unix sockets. */
+static int classic_filters(void) {
+  int pair[2];
+  socketpair(AF_UNIX, SOCK_DGRAM, 0, pair);
+  int from = pair[0], to = pair[1];
+  SEES(from, to, "nothing is kept", KEEP(0));
+  SEES(from, to, "three bytes are", KEEP(3));
+  SEES(from, to, "more than there are", KEEP(0xffffffff));
+  SEES(from, to, "a byte", LOAD(BPF_B, 0), BPF_STMT(BPF_ALU | BPF_RSH | BPF_K, 4), KEEP_A);
+  SEES(from, to, "the order of the network", LOAD(BPF_H, 1), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x6263, 0, 1), KEEP(5), KEEP(6));
+  SEES(from, to, "past the end", LOAD(BPF_W, 5), KEEP(5));
+  SEES(from, to, "the length less two", BPF_STMT(BPF_LD | BPF_LEN | BPF_W, 0), BPF_STMT(BPF_ALU | BPF_SUB | BPF_K, 2), KEEP_A);
+  SEES(from, to, "the length of a header", BPF_STMT(BPF_LDX | BPF_MSH | BPF_B, 0), BPF_STMT(BPF_MISC | BPF_TXA, 0),
+       BPF_STMT(BPF_ALU | BPF_DIV | BPF_K, 5), KEEP_A);
+  SEES(from, to, "a slot", BPF_STMT(BPF_LD | BPF_IMM, 7), BPF_STMT(BPF_ST, 3), BPF_STMT(BPF_LD | BPF_IMM, 0),
+       BPF_STMT(BPF_LD | BPF_MEM, 3), KEEP_A);
+  SEES(from, to, "a division by an X of nothing", BPF_STMT(BPF_LD | BPF_IMM, 7), BPF_STMT(BPF_ALU | BPF_DIV | BPF_X, 0), KEEP(5));
+  SEES(from, to, "to whom it is", LOAD(BPF_W, KNOWN(SKF_AD_PKTTYPE)), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PACKET_HOST, 0, 1), KEEP(4), KEEP(0));
+  SEES(from, to, "the processor", LOAD(BPF_W, KNOWN(SKF_AD_CPU)), BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 4096, 0, 1), KEEP(0), KEEP(4));
+
+  SEES(from, to, "no return", BPF_STMT(BPF_LD | BPF_IMM, 7));
+  SEES(from, to, "a jump out", BPF_STMT(BPF_JMP | BPF_JA, 1), KEEP(1));
+  SEES(from, to, "a branch out", BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 7), KEEP(1));
+  SEES(from, to, "a division by nothing", BPF_STMT(BPF_ALU | BPF_DIV | BPF_K, 0), KEEP(1));
+  SEES(from, to, "a long shift", BPF_STMT(BPF_ALU | BPF_LSH | BPF_K, 32), KEEP(1));
+  SEES(from, to, "a slot nothing wrote", BPF_STMT(BPF_LD | BPF_MEM, 1), KEEP(1));
+  SEES(from, to, "a slot there is not", BPF_STMT(BPF_ST, 16), KEEP(1));
+  SEES(from, to, "an instruction there is not", BPF_STMT(0xff, 0), KEEP(1));
+  SEES(from, to, "what is not known", LOAD(BPF_W, KNOWN(SKF_AD_MAX)), KEEP(1));
+  struct sock_fprog none = {.len = 0, .filter = (struct sock_filter[]){KEEP(1)}}, nowhere = {.len = 1, .filter = (void *)8};
+  printf("no instructions: %s", named(setsockopt(to, SOL_SOCKET, SO_ATTACH_FILTER, &none, sizeof none)));
+  printf(", none there: %s", named(setsockopt(to, SOL_SOCKET, SO_ATTACH_FILTER, &nowhere, sizeof nowhere)));
+  printf(", a short struct: %s\n", named(setsockopt(to, SOL_SOCKET, SO_ATTACH_FILTER, &none, 8)));
+  int yes = 1;
+  printf("taken away: %s", named(setsockopt(to, SOL_SOCKET, SO_DETACH_FILTER, &yes, sizeof yes)));
+  printf(", and again: %s\n", named(setsockopt(to, SOL_SOCKET, SO_DETACH_FILTER, &yes, sizeof yes)));
+  setsockopt(to, SOL_SOCKET, SO_LOCK_FILTER, &yes, sizeof yes);
+  SEES(from, to, "one on a socket that is locked", KEEP(1));
+  close(from);
+  close(to);
+
+  socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair);
+  SEES(pair[0], pair[1], "of records", KEEP(3));
+  close(pair[0]);
+  close(pair[1]);
+
+  /* The header of a datagram is before it, and counts. */
+  from = socket(AF_INET, SOCK_DGRAM, 0);
+  to = socket(AF_INET, SOCK_DGRAM, 0);
+  struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  socklen_t length = sizeof at;
+  bind(to, (struct sockaddr *)&at, sizeof at);
+  getsockname(to, (struct sockaddr *)&at, &length);
+  connect(from, (struct sockaddr *)&at, sizeof at);
+  SEES(from, to, "to this port", LOAD(BPF_H, 2), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ntohs(at.sin_port), 0, 1), KEEP(12), KEEP(0));
+  SEES(from, to, "to another", LOAD(BPF_H, 2), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ntohs(at.sin_port), 0, 1), KEEP(0), KEEP(12));
+  SEES(from, to, "its length is in it", LOAD(BPF_H, 4), BPF_STMT(BPF_ALU | BPF_SUB | BPF_K, 1), KEEP_A);
+  SEES(from, to, "what it is of", LOAD(BPF_W, KNOWN(SKF_AD_PROTOCOL)), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x0800, 0, 1), KEEP(10), KEEP(0));
+  close(from);
+  close(to);
+  return 0;
+}
+
+static int exclusive_pipe[2], exclusive_woken;
+
+static void *exclusive_waiter(void *ready) {
+  int set = epoll_create1(0);
+  struct epoll_event event = {.events = EPOLLIN | EPOLLET | EPOLLEXCLUSIVE};
+  epoll_ctl(set, EPOLL_CTL_ADD, exclusive_pipe[0], &event);
+  __atomic_add_fetch((int *)ready, 1, __ATOMIC_SEQ_CST);
+  if (epoll_wait(set, &event, 1, 20000) == 1) __atomic_add_fetch(&exclusive_woken, 1, __ATOMIC_SEQ_CST);
+  close(set);
+  return NULL;
+}
+
+/* EPOLLEXCLUSIVE: of the instances that watch a file, one is woken. And no descriptor at all. */
+static int exclusive_events(void) {
+  enum { WAITERS = 4 };
+  pthread_t threads[WAITERS];
+  int ready = 0;
+  char byte;
+  pipe(exclusive_pipe);
+  for (int i = 0; i < WAITERS; i++) pthread_create(&threads[i], NULL, exclusive_waiter, &ready);
+  while (__atomic_load_n(&ready, __ATOMIC_SEQ_CST) < WAITERS) usleep(1000);
+  usleep(200000);
+  for (int i = 0; i < WAITERS; i++) {
+    write(exclusive_pipe[1], "x", 1);
+    usleep(200000);
+    printf("after event %d: %d woken\n", i + 1, __atomic_load_n(&exclusive_woken, __ATOMIC_SEQ_CST));
+    read(exclusive_pipe[0], &byte, 1);
+  }
+  for (int i = 0; i < WAITERS; i++) pthread_join(threads[i], NULL);
+
+  struct rlimit before, none;
+  getrlimit(RLIMIT_NOFILE, &before);
+  none = before;
+  none.rlim_cur = 0;
+  setrlimit(RLIMIT_NOFILE, &none);
+  long opened = open("/dev/null", O_RDONLY);
+  printf("no descriptor may be open: open %s", named(opened));
+  printf(", dup %s", named(dup(0)));
+  printf(", F_DUPFD %s", named(fcntl(0, F_DUPFD, 0)));
+  printf(", pipe %s\n", named(pipe(exclusive_pipe)));
+  setrlimit(RLIMIT_NOFILE, &before);
   return 0;
 }
 
@@ -7616,6 +7838,8 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();
+  if (strcmp(mode, "filters") == 0) return classic_filters();
+  if (strcmp(mode, "exclusive") == 0) return exclusive_events();
   if (strcmp(mode, "perfevents") == 0) return perf_events();
   if (strcmp(mode, "bpf") == 0) return bpf_programs();
   if (strcmp(mode, "auxv") == 0) return own_auxv();

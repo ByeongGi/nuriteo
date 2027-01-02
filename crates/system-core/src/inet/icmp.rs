@@ -255,7 +255,7 @@ impl Stack<'_> {
             }
             let mut record = Record::new(body.to_vec(), Some(SockAddr::Inet(from)), Vec::new());
             record.told = s.told_of(ip.dst, device.index, ip.ttl, ip.tos, self.host.now());
-            self.give(&mut s, &[], record);
+            self.give(&mut s, device, &[], record);
         }
     }
 
@@ -293,7 +293,7 @@ impl Stack<'_> {
             };
             let mut record = Record::new(data, Some(SockAddr::Inet(from)), Vec::new());
             record.told = s.told_of(ip.dst, device.index, ip.ttl, ip.tos, self.host.now());
-            self.give(&mut s, &[], record);
+            self.give(&mut s, device, &[], record);
         }
         any
     }

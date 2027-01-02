@@ -578,7 +578,7 @@ impl Cx<'_> {
             }
             Syscall::NuriteoPerfSample(a) => {
                 let task = cx.task;
-                cx.sys().perf_sample(task, a.pc.cast_unsigned());
+                cx.sys().perf_sample(task, a.pc.cast_unsigned(), a.calls);
                 Ok(0)
             }
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),

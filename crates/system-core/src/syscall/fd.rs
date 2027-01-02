@@ -408,16 +408,21 @@ impl Cx<'_> {
     }
 
     pub(super) fn dup(&mut self, fd: Fd) -> SysResult {
-        self.dup_from(fd, 0, Cloexec::Keep)
+        self.dup_from(fd, None, Cloexec::Keep)
     }
 
-    fn dup_from(&mut self, fd: Fd, min: u32, cloexec: Cloexec) -> SysResult {
+    fn dup_from(&mut self, fd: Fd, min: Option<u32>, cloexec: Cloexec) -> SysResult {
         let file = self.file_raw(fd)?;
         let limit = self.fd_limit();
-        let new = self
-            .proc_mut()
-            .fds
-            .insert_lowest(FdEntry { file, cloexec }, min, limit)?;
+        // What `F_DUPFD` says of a lowest one past the limit; `dup` has none and is `EMFILE`.
+        if min.is_some_and(|min| u64::from(min) >= limit) {
+            return Err(Errno::EINVAL);
+        }
+        let new = self.proc_mut().fds.insert_lowest(
+            FdEntry { file, cloexec },
+            min.unwrap_or(0),
+            limit,
+        )?;
         Ok(i64::from(new.as_u32()))
     }
 
@@ -479,7 +484,7 @@ impl Cx<'_> {
             return Err(Errno::EBADF);
         }
         match cmd {
-            FcntlCmd::DupFd { min, cloexec } => self.dup_from(fd, min, cloexec),
+            FcntlCmd::DupFd { min, cloexec } => self.dup_from(fd, Some(min), cloexec),
             FcntlCmd::GetFd => Ok(match self.proc().fds.get(fd)?.cloexec {
                 Cloexec::Close => i64::from(fcntl::FD_CLOEXEC),
                 Cloexec::Keep => 0,

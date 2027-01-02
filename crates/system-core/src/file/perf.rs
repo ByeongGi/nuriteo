@@ -30,6 +30,7 @@ pub(crate) mod bit {
     pub(crate) const PRECISE: u64 = 3 << 15;
     pub(crate) const MMAP_DATA: u64 = 1 << 17;
     pub(crate) const SAMPLE_ID_ALL: u64 = 1 << 18;
+    pub(crate) const EXCLUDE_CHAIN_USER: u64 = 1 << 22;
     pub(crate) const MMAP2: u64 = 1 << 23;
     pub(crate) const COMM_EXEC: u64 = 1 << 24;
     pub(crate) const USE_CLOCKID: u64 = 1 << 25;
@@ -60,14 +61,17 @@ pub(crate) mod sample {
     pub(crate) const TIME: u64 = 1 << 2;
     pub(crate) const ADDR: u64 = 1 << 3;
     pub(crate) const READ: u64 = 1 << 4;
+    pub(crate) const CALLCHAIN: u64 = 1 << 5;
     pub(crate) const ID: u64 = 1 << 6;
     pub(crate) const CPU: u64 = 1 << 7;
     pub(crate) const PERIOD: u64 = 1 << 8;
     pub(crate) const STREAM_ID: u64 = 1 << 9;
     pub(crate) const IDENTIFIER: u64 = 1 << 16;
-    /// Call chains, registers, stacks and what a processor says of an access are not taken.
+    /// Registers, stacks and what a processor says of an access are not taken.
     pub(crate) const ALL: u64 =
-        IP | TID | TIME | ADDR | READ | ID | CPU | PERIOD | STREAM_ID | IDENTIFIER;
+        IP | TID | TIME | ADDR | READ | CALLCHAIN | ID | CPU | PERIOD | STREAM_ID | IDENTIFIER;
+    /// `PERF_CONTEXT_USER`: what follows in a call chain is the program's.
+    pub(crate) const CONTEXT_USER: u64 = (-512_i64).cast_unsigned();
     /// Up to `PERF_SAMPLE_WEIGHT_STRUCT`, the last Linux has.
     pub(crate) const KNOWN: u64 = (1 << 25) - 1;
 }
@@ -118,6 +122,8 @@ pub(crate) struct Attr {
     /// Samples, or with [`bit::WATERMARK`] bytes, before whoever waits is woken.
     pub(crate) wakeup: u32,
     pub(crate) clock: i32,
+    /// The most calls a chain has, or 0 for what is usual.
+    pub(crate) depth: u16,
 }
 
 impl Attr {
@@ -145,6 +151,7 @@ impl Attr {
             bits: long(40),
             wakeup: short(48),
             clock: short(92).cast_signed(),
+            depth: u16::from_le_bytes([whole[108], whole[109]]),
         };
         // `__reserved_2` and `__reserved_3`.
         let reserved = whole[110..112].iter().chain(&whole[116..120]);
@@ -365,6 +372,17 @@ impl Event {
         self.attr.samples() && matches!(self.source, Source::Clock | Source::Instructions)
     }
 
+    /// How many calls its samples have.
+    pub(crate) fn depth(&self) -> u64 {
+        let chains = self.attr.sample & sample::CALLCHAIN != 0;
+        let wanted = chains && !self.attr.has(bit::EXCLUDE_CHAIN_USER);
+        if wanted {
+            u64::from(self.attr.depth)
+        } else {
+            0
+        }
+    }
+
     /// How far apart its samples are, for the runner that takes them.
     pub(crate) fn spacing(&self) -> Spacing {
         let period = self.attr.period;
@@ -450,6 +468,8 @@ pub(crate) enum Spacing {
 pub(crate) struct Plan {
     pub(crate) nanos: u64,
     pub(crate) instructions: u64,
+    /// The most calls it gives with the place, from the last that was made; 0 for none.
+    pub(crate) depth: u64,
 }
 
 impl Plan {

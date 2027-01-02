@@ -49,9 +49,15 @@ struct Item {
     seen: (u64, u64),
     /// Place on the ready list, or `None` when the item is not on it.
     queued: Option<u64>,
+    /// When it was added, among the items of every instance.
+    added: u64,
 }
 
 impl Item {
+    fn exclusive(&self) -> bool {
+        self.events & epoll::EPOLLEXCLUSIVE != 0
+    }
+
     fn edge(&self) -> bool {
         self.events & epoll::EPOLLET != 0
     }
@@ -93,7 +99,8 @@ impl Epoll {
             .position(|item| item.fd == fd && std::ptr::eq(item.file.as_ptr(), Rc::as_ptr(file)))
     }
 
-    pub(crate) fn add(&mut self, fd: Fd, file: &Rc<OpenFile>, events: u32, data: u64) {
+    /// `added` orders the items of every instance that are `EPOLLEXCLUSIVE`.
+    pub(crate) fn add(&mut self, fd: Fd, file: &Rc<OpenFile>, events: u32, data: u64, added: u64) {
         let queues = match &file.kind {
             super::FileKind::Epoll(_) => None,
             kind => kind.queues().map(|queues| queues.id),
@@ -106,6 +113,7 @@ impl Epoll {
             data,
             seen: (0, 0),
             queued: None,
+            added,
         });
         let index = self.items.len() - 1;
         self.modify(index, file, events, data);
@@ -126,7 +134,7 @@ impl Epoll {
 
     /// Whether the item at `index` was added with `EPOLLEXCLUSIVE`.
     pub(crate) fn exclusive(&self, index: usize) -> bool {
-        self.items[index].events & epoll::EPOLLEXCLUSIVE != 0
+        self.items[index].exclusive()
     }
 
     pub(crate) fn modify(&mut self, index: usize, file: &OpenFile, events: u32, data: u64) {
@@ -148,20 +156,29 @@ impl Epoll {
     /// the ready list unless it is already on it, as Linux `ep_poll_callback` does at wakeup
     /// time. Whether the file is ready is checked when a wait reports, so the list keeps the
     /// order files woke in, not the order a later wait happened to look at them.
-    pub(crate) fn join(&mut self, key: WaitKey) {
+    ///
+    /// Whoever waits for the instance does not wait for the file of an `EPOLLEXCLUSIVE` item:
+    /// what is returned is when the first of those that are concerned was added, for
+    /// [`crate::wait::WaitQueues::fire`] to pick one instance.
+    pub(crate) fn join(&mut self, key: WaitKey) -> Option<u64> {
         let (id, side) = match key {
             WaitKey::Readable(id) => (id, READ_SIDE),
             WaitKey::Writable(id) => (id, WRITE_SIDE),
-            _ => return,
+            _ => return None,
         };
         let mut tail = self.tail;
+        let mut first: Option<u64> = None;
         for item in &mut self.items {
+            if item.exclusive() && item.queues == Some(id) && item.events & side != 0 {
+                first = Some(first.map_or(item.added, |first| first.min(item.added)));
+            }
             if item.queued.is_none() && item.queues == Some(id) && item.events & side != 0 {
                 tail += 1;
                 item.queued = Some(tail);
             }
         }
         self.tail = tail;
+        first
     }
 
     /// Reports up to `max` ready items as `(events, data)`, consuming edges and one-shots.
@@ -225,8 +242,26 @@ impl Epoll {
     /// Keys that fire when a watched file, or the interest list itself, changes.
     pub(crate) fn wait_keys(&self, keys: &mut Vec<WaitKey>) {
         keys.push(WaitKey::Readable(self.queues.id));
-        for file in self.items.iter().filter_map(|item| item.file.upgrade()) {
+        for item in &self.items {
+            let Some(file) = item.file.upgrade() else {
+                continue;
+            };
+            let before = keys.len();
             file.kind.wait_keys(keys);
+            if item.exclusive() {
+                let mut at = before;
+                while let Some(key) = keys.get(at) {
+                    let id = match key {
+                        WaitKey::Readable(id) | WaitKey::Writable(id) => Some(*id),
+                        _ => None,
+                    };
+                    if id.is_some() && id == item.queues {
+                        keys.remove(at);
+                    } else {
+                        at += 1;
+                    }
+                }
+            }
         }
     }
 

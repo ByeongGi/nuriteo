@@ -321,6 +321,7 @@ tmpfs의 할당량(`usrquota`)은 없다. 설정 `CONFIG_TMPFS_QUOTA`가 없는 
 - **준비 상태는 밑의 객체에 속한다.** 대기 키의 `FileId`는 열린 파일이 아니라 파이프, eventfd, epoll 같은 객체를 가리킨다. 재운 `read` 중에 디스크립터가 닫혀도 Linux처럼 그 파일은 호출이 끝날 때까지 유지된다.
 - **깨움을 잃지 않는다.** 커널이 단일 스레드이므로 준비 상태 확인과 대기열 등록 사이에 다른 처리기가 끼어들지 않는다.
 - **`epoll`의 보고 순서는 Linux의 준비 목록 순서를 따른다.** 프로그램이 그 순서를 본다.
+- **`EPOLLEXCLUSIVE`는 하나만 깨운다.** 같은 파일을 이렇게 보는 epoll이 여럿이면 누가 기다리고 있는 것 가운데 먼저 넣은 하나만 깨우고, 그냥 보는 epoll과 `poll`은 모두 깨운다(`wait.rs`의 `fire`). Linux와 다른 점은 하나다. 깨우지 않은 epoll도 나중에 `epoll_wait`을 부르거나 시한이 다하면 아직 남은 것을 알린다. Linux는 그때도 알리지 않는다.
 - **시간 제한이 없는 대기를 끊는 수단은 시그널과 프로세스 종료다.** 전송 계층에는 시간 제한이 없다.
 
 ### 6.6 소켓
@@ -540,7 +541,8 @@ Linux와 다른 점은 둘이다. id와 능력은 스레드가 아니라 프로�
   - 소프트웨어 이벤트: `CPU_CLOCK`과 `TASK_CLOCK`은 스레드가 돈 시간(ns), `CONTEXT_SWITCHES`는 스레드가 멈춰 기다린 횟수다. 페이지 폴트와 이주, 정렬 폴트는 여기서 일어나지 않으므로 0에 머문다. `BPF_OUTPUT`은 `ENOENT`다.
   - 하드웨어 이벤트: `INSTRUCTIONS`는 에뮬레이터가 돌린 명령 수다. 에뮬레이터가 시간 조각을 나누려고 이미 세던 수를 시스템 콜과 조각 끝에 채널에 적을 뿐이라 접근이나 명령마다 드는 비용은 없다. `CPU_CYCLES`는 같은 수다(`rdcycle`과 같다). 클록 수를 아는 프로세서가 없어 명령 하나를 한 클록으로 친 것이다. 캐시, 분기, 추적점, 중단점, raw 이벤트는 그것이 없는 기계처럼 `ENOENT`다. 카운터가 모자라는 일이 없어 번갈아 세지 않는다.
   - 그룹, 모든 읽기 형식, `inherit`, `enable_on_exec`, 프로세서별 이벤트, `PERF_FLAG_FD_OUTPUT`, `PR_TASK_PERF_EVENTS_ENABLE`과 `DISABLE`이 된다. 모든 프로세스(pid -1)는 `CAP_PERFMON`이 있거나 `perf_event_paranoid`가 1보다 작아야 한다. 커널을 세려면 2보다 작아야 한다(`EACCES`). `PERF_FLAG_PID_CGROUP`은 `EOPNOTSUPP`다.
-  - 표본: 두 시계와 명령 수가 `mmap`한 고리에 `PERF_RECORD_SAMPLE`을 적는다. 커널은 프로그램의 메모리를 보지 않으므로 기록을 모아 두고 실행기가 고리에 옮긴다. 간격은 10µs나 명령 10000개보다 촘촘하지 않다. 시계의 표본 하나는 Linux처럼 늘 한 주기를 뜻한다. 워커가 한참 멈췄다 돌아와 여러 주기가 지나 있어도 표본은 하나이고, 지나간 주기의 몫을 그 자리에 몰아주지 않는다. 표본에는 IP, TID, TIME, ADDR, READ, ID, CPU, PERIOD, STREAM_ID, IDENTIFIER가 담기고 `MMAP`, `MMAP2`, `COMM`, `FORK`, `EXIT` 기록이 따라간다. 호출 사슬(`perf record -g`), 레지스터, 스택, 분기 기록은 `EOPNOTSUPP`다. 실행기가 명령 몇 개를 묶어 번역하므로 IP는 묶음의 경계에 놓인다.
+  - 표본: 두 시계와 명령 수가 `mmap`한 고리에 `PERF_RECORD_SAMPLE`을 적는다. 커널은 프로그램의 메모리를 보지 않으므로 기록을 모아 두고 실행기가 고리에 옮긴다. 간격은 10µs나 명령 10000개보다 촘촘하지 않다. 시계의 표본 하나는 Linux처럼 늘 한 주기를 뜻한다. 워커가 한참 멈췄다 돌아와 여러 주기가 지나 있어도 표본은 하나이고, 지나간 주기의 몫을 그 자리에 몰아주지 않는다. 표본에는 IP, TID, TIME, ADDR, READ, CALLCHAIN, ID, CPU, PERIOD, STREAM_ID, IDENTIFIER가 담기고 `MMAP`, `MMAP2`, `COMM`, `FORK`, `EXIT` 기록이 따라간다. 레지스터, 스택, 분기 기록은 `EOPNOTSUPP`다. 실행기가 명령 몇 개를 묶어 번역하므로 IP는 묶음의 경계에 놓인다.
+  - 호출 사슬(`perf record -g`): 실행기가 riscv64 Linux와 같은 방법으로 프레임 포인터(`s0`)를 따라가고 커널은 받은 주소를 기록에 넣는다. 프로그램의 메모리에는 무엇이든 있을 수 있으므로 정렬되지 않았거나 읽을 수 없는 주소에서 멈추고, 페이지를 들여오지 않으며, `sample_max_stack`(비우면 `perf_event_max_stack`의 127, 넘으면 `EOVERFLOW`)보다 길게 따라가지 않는다. `-fno-omit-frame-pointer` 없이 만든 프로그램의 사슬은 Linux에서처럼 짧거나 틀린다. 그런 프로그램에 쓰는 `--call-graph dwarf`는 스택을 통째로 담아야 해서 없다.
 
 ### 6.11 System V IPC
 
@@ -681,12 +683,15 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 | 프로그램 | 어디서 도나 |
 | --- | --- |
-| `SOCKET_FILTER` | TCP가 아닌 소켓이 받는 것(`SO_ATTACH_BPF`, `SO_DETACH_BPF`, `SO_LOCK_FILTER`). 고전 BPF의 `SO_ATTACH_FILTER`도 같은 자리에서 돈다(`socket/filter.rs`) |
+| `SOCKET_FILTER` | TCP가 아닌 소켓이 받는 것(`SO_ATTACH_BPF`, `SO_DETACH_BPF`, `SO_LOCK_FILTER`) |
+| 고전 BPF | 같은 자리(`SO_ATTACH_FILTER`) |
 | `CGROUP_DEVICE` | 장치를 열고 만들 때 |
 | `CGROUP_SOCK` | 소켓을 만들 때(`INET_SOCK_CREATE`) |
 | `CGROUP_SOCK_ADDR` | `bind`, `connect`, UDP `sendmsg`(IPv4와 IPv6). 주소와 포트를 바꿀 수 있다 |
 
-맵은 `HASH`, `ARRAY`, `PERCPU_HASH`, `PERCPU_ARRAY`다. 키는 512바이트, 값은 1MiB까지이고 모든 맵을 합해 64MiB까지다(`ENOMEM`). 헬퍼는 맵의 찾기·고치기·지우기, 시각, 난수, 프로세서 번호, `get_current_uid_gid`(제어 그룹), `skb_load_bytes`(소켓)다. `BPF_MAP_FREEZE`, `BPF_OBJ_GET_INFO_BY_FD`, id로 찾기와 세기, `BPF_PROG_TEST_RUN`(소켓 필터), `/sys/fs/bpf`에 붙이는 `bpf` 파일 시스템의 핀이 있다.
+고전 BPF는 eBPF로 옮기지 않고 따로 검사하고 돌린다(`bpf/classic.rs`). 점프가 앞으로만 가므로 명령 수(4096개까지)만큼 걸으면 끝나고, 검사는 Linux `bpf_check_classic`의 규칙이다. 받은 것의 끝을 넘어 읽으면 프로그램이 끝나고 버린다. `SKF_AD_*`로 프로토콜, 인터페이스, 프로세서, 난수, netlink 속성을 묻는다. 표시(mark), 큐, 해시, VLAN은 0이다. `SKF_NET_OFF`와 `SKF_LL_OFF`는 소켓이 받는 것 앞의 헤더를 읽는 것인데 여기에는 그 헤더가 없으므로 붙일 때 `EOPNOTSUPP`로 거절한다. 붙인 프로그램을 돌려받는 `SO_GET_FILTER`는 없다(`ENOPROTOOPT`).
+
+맵은 `HASH`, `ARRAY`, `PERCPU_HASH`, `PERCPU_ARRAY`, `LRU_HASH`, `LRU_PERCPU_HASH`, `LPM_TRIE`, `ARRAY_OF_MAPS`, `HASH_OF_MAPS`다. 가득 찬 LRU 맵은 가장 오래 쓰지 않은 하나를 잊는다. Linux는 어림으로 여럿을 한 번에 잊으므로 무엇이 남는지는 조금 다르다. 맵 안의 맵은 한 겹이고, 만들 때 보인 맵과 모양이 같은 것만 들어가며, 검증기는 꺼낸 맵도 있는지 먼저 보게 한다. 키는 512바이트, 값은 1MiB까지이고 모든 맵을 합해 64MiB까지다(`ENOMEM`). 헬퍼는 맵의 찾기·고치기·지우기, 시각, 난수, 프로세서 번호, `get_current_uid_gid`(제어 그룹), `skb_load_bytes`(소켓)다. `BPF_MAP_FREEZE`, `BPF_OBJ_GET_INFO_BY_FD`, id로 찾기와 세기, `BPF_PROG_TEST_RUN`(소켓 필터), `/sys/fs/bpf`에 붙이는 `bpf` 파일 시스템의 핀이 있다.
 
 **없는 것과 그 답.**
 
@@ -694,10 +699,10 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 | --- | --- | --- |
 | `CGROUP_SKB` | 붙일 때 `EOPNOTSUPP` | 한 네임스페이스 안의 연결은 패킷이 아니라 바이트 큐 둘이어서 셀 것이 없다. 올리는 것은 된다: runc와 podman의 라이브러리가 그룹에 프로그램을 붙일 수 있는지 이것으로 알아본다. 패킷을 들여다보는 프로그램은 올라가지 않는다(`EACCES`) |
 | XDP, tc | `EINVAL` | 위와 같다 |
-| TCP 소켓의 `SO_ATTACH_BPF` | `EOPNOTSUPP` | 위와 같다 |
+| TCP 소켓의 `SO_ATTACH_BPF`와 `SO_ATTACH_FILTER` | `EOPNOTSUPP` | 위와 같다 |
 | kprobe, 추적점, `perf_event`, LSM, struct_ops | `EINVAL` | 프로그램이 들여다볼 Linux의 함수와 구조체가 없다 |
-| `RINGBUF` | `EINVAL` | 읽는 쪽이 `mmap`한 메모리를 커널과 함께 고친다. 커널은 프로그램의 메모리를 보지 않는다 |
-| LRU, LPM, 맵 안의 맵, `MMAPABLE` | `EINVAL` | 아직 쓰는 것을 보지 못했다 |
+| `RINGBUF` | `EINVAL` | 이것을 쓰는 프로그램(libbpf-tools, `bpftrace`, systemd)은 kprobe, 추적점, LSM, `cgroup/sysctl`에 붙어 사건을 보내는데 그 종류가 여기 없다. 맵만 있으면 비어 있는 고리를 기다릴 뿐이다 |
+| `MMAPABLE` | `EINVAL` | 커널은 프로그램의 메모리를 보지 않는다 |
 | BTF, 링크(`BPF_LINK_CREATE`), 묶음 명령, 프로그램 사이의 호출 | `EINVAL` | 위의 네 종류는 이것 없이 올라간다. libbpf가 스스로 물러선다 |
 | 다른 종류의 `BPF_PROG_TEST_RUN` | `EOPNOTSUPP` | Linux는 524(`ENOTSUPP`)다 |
 
