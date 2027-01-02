@@ -152,7 +152,12 @@ pub(crate) fn dispatch(
         }
         Syscall::Msgsnd(a) => cx.msgsnd(a),
         Syscall::IoGetevents(a) => cx.io_getevents(a.ctx_id, a.min_nr, a.events, a.timeout),
+        Syscall::NuriteoNextMask(a) => {
+            cx.next_mask(a.mask.ok_or(Errno::EFAULT)?);
+            Ok(0)
+        }
         Syscall::IoUringEnter(a) => cx.io_uring_enter(a.fd, a.ring_addr, a.given),
+        Syscall::IoUringRegister(a) => cx.io_uring_register(a.fd, a.opcode, a.value, a.given),
         Syscall::NuriteoUringTake(a) => cx.uring_take(a.fd, a.ring_addr, a.want, a.out, a.timeout),
         Syscall::NuriteoSharedMap(a) => cx.shared_map(a),
         Syscall::NuriteoSharedRefill(a) => cx.shared_refill(a.page),
@@ -285,11 +290,15 @@ impl Cx<'_> {
             Syscall::Fsync(a) => cx.fsync(a.fd),
             Syscall::IoSetup(a) => cx.io_setup(a.nr_events, a.id),
             Syscall::IoDestroy(a) => cx.io_destroy(a.ctx_id),
+            Syscall::IoCancel(a) => cx.io_cancel(a.ctx_id, a.iocb),
             Syscall::IoSubmit(a) => cx.io_submit(a.ctx_id, a.events),
-            Syscall::IoUringSetup(a) => {
-                cx.io_uring_setup(a.sq_entries, a.cq_entries, a.ring_addr, a.sqes_addr)
-            }
-            Syscall::IoUringRegister(a) => cx.io_uring_register(a.fd, a.opcode, a.value),
+            Syscall::IoUringSetup(a) => cx.io_uring_setup(
+                a.sq_entries,
+                a.cq_entries,
+                a.ring_addr,
+                a.sqes_addr,
+                a.setup,
+            ),
             Syscall::SyncFileRange(a) => cx.sync_file_range(a.fd, a.offset, a.nbytes, a.flags),
             Syscall::Fdatasync(a) => cx.fsync(a.fd),
             Syscall::Sync => cx.sync(),
@@ -645,6 +654,8 @@ impl Cx<'_> {
             | Syscall::Msgsnd(_)
             | Syscall::IoGetevents(_)
             | Syscall::IoUringEnter(_)
+            | Syscall::NuriteoNextMask(_)
+            | Syscall::IoUringRegister(_)
             | Syscall::NuriteoUringTake(_)
             | Syscall::NuriteoSharedMap(_)
             | Syscall::NuriteoSharedRefill(_)

@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 253 |
+| 커널 | 254 |
 | 실행기 | 37 |
-| 없음 | 33 |
+| 없음 | 32 |
 
 ## 시스템 콜
 
@@ -20,9 +20,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 |---|---|---|---|
 | 0 | `io_setup` | 커널 | an AIO context for nr_events under id, which is the address of a page the caller mapped for it: Linux's id is an address that libaio reads |
 | 1 | `io_destroy` | 커널 | removes the context; whoever waits for its events gets EINVAL |
-| 2 | `io_submit` | 커널 | the caller has done the operations: events are the finished struct io_event, 32 bytes each, to queue. Returns the room left; with no events it only asks |
-| 3 | `io_cancel` | 실행기 |  |
-| 4 | `io_getevents` | 커널 | struct io_event, 32 bytes each, as many as fit in events; waits for min_nr of them or for the timeout, which is relative. Returns the bytes written, 32 an event |
+| 2 | `io_submit` | 커널 | the caller has done the operations: events are the finished struct io_event, 32 bytes each, to queue. Returns the room left; with no events it only asks. One event alone whose last 32 bits are 1 is an IOCB_CMD_POLL to start: after data and obj the descriptor, one more than the eventfd to count on or 0, and the events to look for, 32 bits each. Returns 0 |
+| 3 | `io_cancel` | 커널 | ends the operation submitted from iocb, which the kernel has only of a poll: EINPROGRESS, and its event comes. Any other is over by then, EINVAL |
+| 4 | `io_getevents` | 커널 | struct io_event, 32 bytes each, as many as fit in events; waits for min_nr of them or for the timeout, which is relative, under the mask of nuriteo_next_mask if the caller kept one. Returns the bytes written, 32 an event |
 | 5 | `setxattr` | 커널 | sets an attribute in user.*, or as root in trusted.* and security.*; system.* is EOPNOTSUPP. Attributes are kept in memory, not in the stores |
 | 6 | `lsetxattr` | 커널 | sets an attribute in user.*, or as root in trusted.* and security.*; system.* is EOPNOTSUPP. Attributes are kept in memory, not in the stores of a symbolic link itself |
 | 7 | `fsetxattr` | 커널 | sets an attribute in user.*, or as root in trusted.* and security.*; system.* is EOPNOTSUPP. Attributes are kept in memory, not in the stores of an open file |
@@ -296,13 +296,13 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 289 | `pkey_alloc` | 없음 |  |
 | 290 | `pkey_free` | 없음 |  |
 | 291 | `statx` | 커널 |  |
-| 292 | `io_pgetevents` | 없음 |  |
+| 292 | `io_pgetevents` | 실행기 |  |
 | 293 | `rseq` | 없음 |  |
 | 294 | `kexec_file_load` | 없음 |  |
 | 424 | `pidfd_send_signal` | 커널 | kill of the process of a pidfd, or with a siginfo the signal rt_sigqueueinfo would send |
-| 425 | `io_uring_setup` | 커널 | a ring of sq_entries submissions and cq_entries completions, powers of two, whose memory the caller mapped at ring_addr and sqes_addr of the program: the kernel only remembers the addresses, for whoever uses the descriptor next. The descriptor is close-on-exec |
+| 425 | `io_uring_setup` | 커널 | a ring of sq_entries submissions and cq_entries completions, powers of two, whose memory the caller mapped at ring_addr and sqes_addr of the program: the kernel only remembers the addresses, for whoever uses the descriptor next. setup is the IORING_SETUP_* flags, of which the kernel goes by IORING_SETUP_R_DISABLED. The descriptor is close-on-exec |
 | 426 | `io_uring_enter` | 커널 | the submitting half: given is the submitted entries, each the frame of the call that does its work, and ring_addr the address the caller has for the rings (ESTALE when it is not the ring's). They are started before it returns. Returns how many were taken, with bit 32 set when completions wait and bit 33 when operations still run |
-| 427 | `io_uring_register` | 커널 | IORING_REGISTER_EVENTFD (and _ASYNC) with the eventfd as value, IORING_UNREGISTER_EVENTFD; 0x100, 0x101 and 0x102 answer where the rings and the entries are mapped and how many there are. The rest is EINVAL |
+| 427 | `io_uring_register` | 커널 | the IORING_REGISTER_* operations: eventfds, files with their updates, tags and range of free places, buffers, restrictions and enabling, rings of buffers with their state, and a cancel that waits for its result. given is what Linux reads from memory, laid out by the host. From 0x100 on are the host's own: where the rings are, what is registered, buffers for a group, closing or installing a registered file, and a message to another ring. The rest is EINVAL |
 | 428 | `open_tree` | 커널 | an O_PATH descriptor of path, or with OPEN_TREE_CLONE of a copy of the mount there (AT_RECURSIVE: and of those in it) that is in no namespace until move_mount puts it somewhere, and goes with the descriptor otherwise |
 | 429 | `move_mount` | 커널 | puts a mount, or a tree open_tree or fsmount made, on another place; with MOVE_MOUNT_BENEATH under the mount that is there, and with MOVE_MOUNT_SET_GROUP into its peer group |
 | 430 | `fsopen` | 커널 | a filesystem of one of the types mount knows, to be made by fsconfig; reading the descriptor gives what went wrong in words |
@@ -394,6 +394,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | `SOL_SOCKET` | 19 | `SO_SNDLOWAT` | 없음 | 커널 |
 | `SOL_SOCKET` | 20 | `SO_RCVTIMEO` | 커널 | 커널 |
 | `SOL_SOCKET` | 21 | `SO_SNDTIMEO` | 커널 | 커널 |
+| `SOL_SOCKET` | 28 | `SO_PEERNAME` | 없음 | 커널 |
 | `SOL_SOCKET` | 30 | `SO_ACCEPTCONN` | 없음 | 커널 |
 | `SOL_SOCKET` | 32 | `SO_SNDBUFFORCE` | `EPERM` | 없음 |
 | `SOL_SOCKET` | 33 | `SO_RCVBUFFORCE` | `EPERM` | 없음 |
@@ -411,6 +412,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | `IPPROTO_TCP` | 4 | `TCP_KEEPIDLE` | 커널 | 커널 |
 | `IPPROTO_TCP` | 5 | `TCP_KEEPINTVL` | 커널 | 커널 |
 | `IPPROTO_TCP` | 6 | `TCP_KEEPCNT` | 커널 | 커널 |
+| `IPPROTO_TCP` | 18 | `TCP_USER_TIMEOUT` | 커널 | 커널 |
 | `IPPROTO_IPV6` | 1 | `IPV6_ADDRFORM` | 커널 | 없음 |
 | `IPPROTO_IPV6` | 20 | `IPV6_ADD_MEMBERSHIP` | 커널 | 없음 |
 | `IPPROTO_IPV6` | 21 | `IPV6_DROP_MEMBERSHIP` | 커널 | 없음 |
@@ -421,7 +423,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 없는 옵션이다. 여기에 없는 수준(`IPPROTO_UDP` 따위)의 옵션도 모두 없다.
 
-- `SOL_SOCKET`: `SO_BSDCOMPAT`(14), `SO_BINDTODEVICE`(25), `SO_ATTACH_FILTER`(26), `SO_DETACH_FILTER`(27), `SO_PEERNAME`(28), `SO_TIMESTAMP`(29), `SO_PEERSEC`(31), `SO_PASSSEC`(34), `SO_TIMESTAMPNS`(35), `SO_MARK`(36), `SO_TIMESTAMPING`(37), `SO_RXQ_OVFL`(40), `SO_WIFI_STATUS`(41), `SO_PEEK_OFF`(42), `SO_NOFCS`(43), `SO_LOCK_FILTER`(44), `SO_SELECT_ERR_QUEUE`(45), `SO_BUSY_POLL`(46), `SO_MAX_PACING_RATE`(47), `SO_BPF_EXTENSIONS`(48), `SO_INCOMING_CPU`(49), `SO_ATTACH_BPF`(50), `SO_ATTACH_REUSEPORT_CBPF`(51), `SO_ATTACH_REUSEPORT_EBPF`(52), `SO_CNX_ADVICE`(53), `SO_MEMINFO`(55), `SO_INCOMING_NAPI_ID`(56), `SO_COOKIE`(57), `SO_PEERGROUPS`(59), `SO_ZEROCOPY`(60), `SO_TXTIME`(61), `SO_BINDTOIFINDEX`(62), `SO_TIMESTAMP_NEW`(63), `SO_TIMESTAMPNS_NEW`(64), `SO_TIMESTAMPING_NEW`(65), `SO_RCVTIMEO_NEW`(66), `SO_SNDTIMEO_NEW`(67), `SO_DETACH_REUSEPORT_BPF`(68), `SO_PREFER_BUSY_POLL`(69), `SO_BUSY_POLL_BUDGET`(70), `SO_NETNS_COOKIE`(71), `SO_BUF_LOCK`(72), `SO_RESERVE_MEM`(73), `SO_TXREHASH`(74), `SO_RCVMARK`(75), `SO_PASSPIDFD`(76), `SO_PEERPIDFD`(77), `SO_DEVMEM_LINEAR`(78), `SO_DEVMEM_DMABUF`(79), `SO_DEVMEM_DONTNEED`(80), `SO_RCVPRIORITY`(82), `SO_PASSRIGHTS`(83), `SO_INQ`(84)
+- `SOL_SOCKET`: `SO_BSDCOMPAT`(14), `SO_BINDTODEVICE`(25), `SO_ATTACH_FILTER`(26), `SO_DETACH_FILTER`(27), `SO_TIMESTAMP`(29), `SO_PEERSEC`(31), `SO_PASSSEC`(34), `SO_TIMESTAMPNS`(35), `SO_MARK`(36), `SO_TIMESTAMPING`(37), `SO_RXQ_OVFL`(40), `SO_WIFI_STATUS`(41), `SO_PEEK_OFF`(42), `SO_NOFCS`(43), `SO_LOCK_FILTER`(44), `SO_SELECT_ERR_QUEUE`(45), `SO_BUSY_POLL`(46), `SO_MAX_PACING_RATE`(47), `SO_BPF_EXTENSIONS`(48), `SO_INCOMING_CPU`(49), `SO_ATTACH_BPF`(50), `SO_ATTACH_REUSEPORT_CBPF`(51), `SO_ATTACH_REUSEPORT_EBPF`(52), `SO_CNX_ADVICE`(53), `SO_MEMINFO`(55), `SO_INCOMING_NAPI_ID`(56), `SO_COOKIE`(57), `SO_PEERGROUPS`(59), `SO_ZEROCOPY`(60), `SO_TXTIME`(61), `SO_BINDTOIFINDEX`(62), `SO_TIMESTAMP_NEW`(63), `SO_TIMESTAMPNS_NEW`(64), `SO_TIMESTAMPING_NEW`(65), `SO_RCVTIMEO_NEW`(66), `SO_SNDTIMEO_NEW`(67), `SO_DETACH_REUSEPORT_BPF`(68), `SO_PREFER_BUSY_POLL`(69), `SO_BUSY_POLL_BUDGET`(70), `SO_NETNS_COOKIE`(71), `SO_BUF_LOCK`(72), `SO_RESERVE_MEM`(73), `SO_TXREHASH`(74), `SO_RCVMARK`(75), `SO_PASSPIDFD`(76), `SO_PEERPIDFD`(77), `SO_DEVMEM_LINEAR`(78), `SO_DEVMEM_DMABUF`(79), `SO_DEVMEM_DONTNEED`(80), `SO_RCVPRIORITY`(82), `SO_PASSRIGHTS`(83), `SO_INQ`(84)
 - `IPPROTO_IP`: `IP_HDRINCL`(3), `IP_OPTIONS`(4), `IP_ROUTER_ALERT`(5), `IP_RECVOPTS`(6), `IP_RETOPTS`(7), `IP_PKTINFO`(8), `IP_PKTOPTIONS`(9), `IP_MTU_DISCOVER`(10), `IP_RECVERR`(11), `IP_RECVTTL`(12), `IP_RECVTOS`(13), `IP_MTU`(14), `IP_FREEBIND`(15), `IP_IPSEC_POLICY`(16), `IP_XFRM_POLICY`(17), `IP_PASSSEC`(18), `IP_TRANSPARENT`(19), `IP_ORIGDSTADDR`(20), `IP_MINTTL`(21), `IP_NODEFRAG`(22), `IP_CHECKSUM`(23), `IP_BIND_ADDRESS_NO_PORT`(24), `IP_RECVFRAGSIZE`(25), `IP_RECVERR_RFC4884`(26), `IP_MULTICAST_IF`(32), `IP_MULTICAST_TTL`(33), `IP_MULTICAST_LOOP`(34), `IP_UNBLOCK_SOURCE`(37), `IP_BLOCK_SOURCE`(38), `IP_ADD_SOURCE_MEMBERSHIP`(39), `IP_DROP_SOURCE_MEMBERSHIP`(40), `IP_MSFILTER`(41), `MCAST_BLOCK_SOURCE`(43), `MCAST_UNBLOCK_SOURCE`(44), `MCAST_JOIN_SOURCE_GROUP`(46), `MCAST_LEAVE_SOURCE_GROUP`(47), `MCAST_MSFILTER`(48), `IP_MULTICAST_ALL`(49), `IP_UNICAST_IF`(50), `IP_LOCAL_PORT_RANGE`(51), `IP_PROTOCOL`(52)
-- `IPPROTO_TCP`: `TCP_SYNCNT`(7), `TCP_LINGER2`(8), `TCP_DEFER_ACCEPT`(9), `TCP_WINDOW_CLAMP`(10), `TCP_INFO`(11), `TCP_QUICKACK`(12), `TCP_CONGESTION`(13), `TCP_MD5SIG`(14), `TCP_THIN_LINEAR_TIMEOUTS`(16), `TCP_THIN_DUPACK`(17), `TCP_USER_TIMEOUT`(18), `TCP_REPAIR`(19), `TCP_REPAIR_QUEUE`(20), `TCP_QUEUE_SEQ`(21), `TCP_REPAIR_OPTIONS`(22), `TCP_FASTOPEN`(23), `TCP_TIMESTAMP`(24), `TCP_NOTSENT_LOWAT`(25), `TCP_CC_INFO`(26), `TCP_SAVE_SYN`(27), `TCP_SAVED_SYN`(28), `TCP_REPAIR_WINDOW`(29), `TCP_FASTOPEN_CONNECT`(30), `TCP_ULP`(31), `TCP_MD5SIG_EXT`(32), `TCP_FASTOPEN_KEY`(33), `TCP_FASTOPEN_NO_COOKIE`(34), `TCP_ZEROCOPY_RECEIVE`(35), `TCP_INQ`(36), `TCP_TX_DELAY`(37), `TCP_AO_ADD_KEY`(38), `TCP_AO_DEL_KEY`(39), `TCP_AO_INFO`(40), `TCP_AO_GET_KEYS`(41), `TCP_AO_REPAIR`(42), `TCP_IS_MPTCP`(43), `TCP_RTO_MAX_MS`(44), `TCP_RTO_MIN_US`(45), `TCP_DELACK_MAX_US`(46)
+- `IPPROTO_TCP`: `TCP_SYNCNT`(7), `TCP_LINGER2`(8), `TCP_DEFER_ACCEPT`(9), `TCP_WINDOW_CLAMP`(10), `TCP_INFO`(11), `TCP_QUICKACK`(12), `TCP_CONGESTION`(13), `TCP_MD5SIG`(14), `TCP_THIN_LINEAR_TIMEOUTS`(16), `TCP_THIN_DUPACK`(17), `TCP_REPAIR`(19), `TCP_REPAIR_QUEUE`(20), `TCP_QUEUE_SEQ`(21), `TCP_REPAIR_OPTIONS`(22), `TCP_FASTOPEN`(23), `TCP_TIMESTAMP`(24), `TCP_NOTSENT_LOWAT`(25), `TCP_CC_INFO`(26), `TCP_SAVE_SYN`(27), `TCP_SAVED_SYN`(28), `TCP_REPAIR_WINDOW`(29), `TCP_FASTOPEN_CONNECT`(30), `TCP_ULP`(31), `TCP_MD5SIG_EXT`(32), `TCP_FASTOPEN_KEY`(33), `TCP_FASTOPEN_NO_COOKIE`(34), `TCP_ZEROCOPY_RECEIVE`(35), `TCP_INQ`(36), `TCP_TX_DELAY`(37), `TCP_AO_ADD_KEY`(38), `TCP_AO_DEL_KEY`(39), `TCP_AO_INFO`(40), `TCP_AO_GET_KEYS`(41), `TCP_AO_REPAIR`(42), `TCP_IS_MPTCP`(43), `TCP_RTO_MAX_MS`(44), `TCP_RTO_MIN_US`(45), `TCP_DELACK_MAX_US`(46)
 - `IPPROTO_IPV6`: `IPV6_2292PKTINFO`(2), `IPV6_2292HOPOPTS`(3), `IPV6_2292DSTOPTS`(4), `IPV6_2292RTHDR`(5), `IPV6_2292PKTOPTIONS`(6), `IPV6_CHECKSUM`(7), `IPV6_2292HOPLIMIT`(8), `IPV6_NEXTHOP`(9), `IPV6_AUTHHDR`(10), `IPV6_FLOWINFO`(11), `IPV6_UNICAST_HOPS`(16), `IPV6_MULTICAST_IF`(17), `IPV6_MULTICAST_HOPS`(18), `IPV6_MULTICAST_LOOP`(19), `IPV6_ROUTER_ALERT`(22), `IPV6_MTU_DISCOVER`(23), `IPV6_MTU`(24), `IPV6_RECVERR`(25), `IPV6_JOIN_ANYCAST`(27), `IPV6_LEAVE_ANYCAST`(28), `IPV6_MULTICAST_ALL`(29), `IPV6_ROUTER_ALERT_ISOLATE`(30), `IPV6_RECVERR_RFC4884`(31), `IPV6_FLOWLABEL_MGR`(32), `IPV6_FLOWINFO_SEND`(33), `IPV6_IPSEC_POLICY`(34), `IPV6_XFRM_POLICY`(35), `IPV6_HDRINCL`(36), `MCAST_BLOCK_SOURCE`(43), `MCAST_UNBLOCK_SOURCE`(44), `MCAST_JOIN_SOURCE_GROUP`(46), `MCAST_LEAVE_SOURCE_GROUP`(47), `MCAST_MSFILTER`(48), `IPV6_RECVPKTINFO`(49), `IPV6_PKTINFO`(50), `IPV6_RECVHOPLIMIT`(51), `IPV6_HOPLIMIT`(52), `IPV6_RECVHOPOPTS`(53), `IPV6_HOPOPTS`(54), `IPV6_RTHDRDSTOPTS`(55), `IPV6_RECVRTHDR`(56), `IPV6_RECVDSTOPTS`(58), `IPV6_DSTOPTS`(59), `IPV6_RECVPATHMTU`(60), `IPV6_PATHMTU`(61), `IPV6_DONTFRAG`(62), `IPV6_USE_MIN_MTU`(63), `IPV6_RECVTCLASS`(66), `IPV6_TCLASS`(67), `IPV6_AUTOFLOWLABEL`(70), `IPV6_ADDR_PREFERENCES`(72), `IPV6_MINHOPCOUNT`(73), `IPV6_ORIGDSTADDR`(74), `IPV6_TRANSPARENT`(75), `IPV6_UNICAST_IF`(76), `IPV6_RECVFRAGSIZE`(77), `IPV6_FREEBIND`(78)

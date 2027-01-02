@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1423 |
 | 빌드한 것 | 1420 |
-| 통과 | 1138 |
+| 통과 | 1139 |
 | 해당 없음 | 202 |
-| 실패 | 63 |
+| 실패 | 62 |
 | 견주지 않음 | 17 |
 
-해당 없는 것을 빼면 1218개 가운데 1138개(93%)가 통과한다.
+해당 없는 것을 빼면 1218개 가운데 1139개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -55,7 +55,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `copy-range` | 실행기의 `copy_file_range`가 덧붙이기로 연 파일, 바꿀 수 없는 파일, 겹치는 범위를 거절하지 않는다 |
 | 1 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)가 없다 |
 | 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
-| 1 | `io-uring-buffers` | io_uring의 버퍼 등록이 없다 |
 | 1 | `modules` | 커널 모듈을 올린다 |
 | 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
 | 1 | `raw-sockets` | raw 소켓은 root도 열지 못한다 |

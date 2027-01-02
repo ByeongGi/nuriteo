@@ -554,7 +554,12 @@ impl Cx<'_> {
                         for word in words {
                             let raw = i32::from_le_bytes(word.try_into().expect("4 bytes"));
                             let fd = u32::try_from(raw).map_err(|_| Errno::EBADF)?;
-                            fds.push(self.file_raw(Fd::new(fd))?);
+                            let file = self.file_raw(Fd::new(fd))?;
+                            // It could hold the socket it is sent through.
+                            if matches!(file.kind, FileKind::Ring(_)) {
+                                return Err(Errno::EINVAL);
+                            }
+                            fds.push(file);
                         }
                     }
                     so::SCM_CREDENTIALS => self.check_credentials(body)?,

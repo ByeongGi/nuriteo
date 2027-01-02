@@ -26,6 +26,7 @@ import {
   CONTAINER_PACKAGES,
   DEBUG_PACKAGES,
   E2FS_PACKAGES,
+  FIO_PACKAGES,
   GCC_ROOT,
   GIT_PACKAGES,
   GNU_PACKAGES,
@@ -562,6 +563,7 @@ try {
     ...E2FS_PACKAGES,
     ...OPENRC_PACKAGES,
     ...URING_PACKAGES,
+    ...FIO_PACKAGES,
     ...TRACE_PACKAGES,
     ...DEBUG_PACKAGES,
     ...SQUASHFS_PACKAGES,
@@ -1302,6 +1304,27 @@ gcc -O1 -D_GNU_SOURCE -o /tmp/ur /tmp/ur.c -luring && /tmp/ur; true`;
       "probe: read 1, accept 1, a made-up operation 0\nexit\n"
   );
   console.log("  ok gcc builds a program against liburing, which reads, writes, waits and times out through a ring");
+
+  // fio keeps many reads and writes of a file under way, and checks what it reads.
+  const FIO = `cd /tmp
+try() {
+  name=$1; shift
+  fio --name=$name --filename=/tmp/fio.data --size=512k --bs=4k --rw=randrw --iodepth=16 --verify=crc32c \\
+    --verify_fatal=1 --thread "$@" > /tmp/fio.out 2>&1
+  echo "$name: $?, $(grep -c 'err= 0' /tmp/fio.out) without an error"
+  grep -q 'err= 0' /tmp/fio.out || cat /tmp/fio.out
+  rm -f /tmp/fio.data
+}
+try rings --ioengine=io_uring
+try registered --ioengine=io_uring --fixedbufs=1 --registerfiles=1
+try polled --ioengine=io_uring --sqthread_poll=1
+try aio --ioengine=libaio
+true`;
+  assert.equal(
+    await run(root, ["sh", "-c", FIO], "/bin/sh"),
+    ["rings", "registered", "polled", "aio"].map((name) => `${name}: 0, 1 without an error\n`).join("")
+  );
+  console.log("  ok fio reads, writes and verifies a file through io_uring, its registered buffers and files, and AIO");
 
   const IPCS = `cat > /tmp/mk.c <<'X'
 #include <sys/ipc.h>
