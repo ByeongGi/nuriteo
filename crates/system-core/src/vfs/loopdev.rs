@@ -1,7 +1,7 @@
 //! Loop devices: a regular file shown as the block device `/dev/loopN`, which is what a
 //! filesystem in a file is mounted from.
 
-use super::{InodeId, MountId, Vfs, Vnode, index};
+use super::{DevNumber, InodeId, MountId, Vfs, Vnode, index};
 use crate::abi::Errno;
 
 /// How many loop devices there are: `/dev/loop0` to `/dev/loop7`.
@@ -159,8 +159,16 @@ impl Vfs {
         }
     }
 
-    /// Says which loop device the filesystem of the mount `mount`, made just now, is in.
+    /// Says which loop device the filesystem of the mount `mount`, made just now, is in. Its
+    /// files are on the device of that number.
     pub(crate) fn set_loop(&mut self, mount: MountId, device: Option<u32>) {
-        self.mounts[index(mount)].device = device;
+        let made = &mut self.mounts[index(mount)];
+        made.device = device;
+        if let Some(minor) = device {
+            made.dev = DevNumber {
+                major: LOOP_MAJOR,
+                minor,
+            };
+        }
     }
 }

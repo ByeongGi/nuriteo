@@ -2811,6 +2811,7 @@ fn an_ext_image_on_a_loop_device_is_written() {
         let held = stat(kernel, root, "/tmp/disk/new");
         assert_eq!(held.st_size, 4);
         assert!(held.st_blocks > 0);
+        assert_eq!(held.st_dev, 7 << 8, "the number of the device");
 
         // One filesystem, however often the device is mounted, and read-only for all or none.
         let busy = errno(Errno::EBUSY);

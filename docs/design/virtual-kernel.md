@@ -217,7 +217,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`(그 안의 `ptmx`는 컨테이너의 `/dev/ptmx`가 가리키는 것), `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
 | `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `thread-self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `comm`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `statm`, `status` | 합성 |
-| `/sys` | 디렉터리 `fs/cgroup`(그 위에 `cgroup2`), `devices/system/cpu/`의 `online`, `possible`, `present` | 합성(sysfs) |
+| `/sys` | 디렉터리 `fs/cgroup`(그 위에 `cgroup2`), `devices/system/cpu/`의 `online`, `possible`, `present`, `block/loopN`과 그것을 가리키는 `dev/block/7:N` | 합성(sysfs) |
 
 `/proc/unsupported`는 Linux에 없는 이 커널의 파일이다. 프로그램이 청했으나 커널에 없는 것을 프로세스별로 센다(`task/unsupported.rs`). 없는 시스템 콜(`ENOSYS`), 모르는 `ioctl` 요청, 모르는 `fcntl` 명령, 모르는 `prctl` 옵션이 대상이다. 한 줄에 pid, 프로그램 이름, 종류, 번호, 시스템 콜 이름(없으면 `-`), 횟수, 마지막 호출의 인자 여섯 개가 온다. 프로세스가 끝나도 줄은 남고, 4096줄을 넘으면 넘친 횟수만 센다. riscv64 실행기가 스스로 거절한 호출은 `nuriteo_unsupported`로 알린다. ELF 테스트가 실패하면 하니스(`packages/process-runtime/test/harness.ts`의 `explain`)가 이 파일을 읽어 실패 메시지에 붙인다.
 
@@ -267,7 +267,7 @@ bind 마운트(`MS_BIND`)는 파일 시스템의 디렉터리를 다른 디렉�
 - 한 파일은 2^53에서 4096바이트를 뺀 크기까지다. 그보다 길게 만들면 `EFBIG`, 그 너머로 `lseek`하면 `EINVAL`이다. Linux의 tmpfs는 2^63-1까지지만 호스트의 수가 배정밀도라 그 위의 크기와 오프셋을 정확히 말하지 못한다. 오프셋이 있는 모든 호출(`read`, `pwrite`, `mmap`, `ftruncate`, `sendfile`, `copy_file_range`, `splice`)이 4 GiB 너머에서도 같다. `RLIMIT_FSIZE`도 그렇다.
 - 메모리에 있는 파일 시스템(`MemStore`)은 내용을 256 KiB 조각으로 나누고, 조각마다 처음 저장한 페이지부터 마지막 페이지까지만 갖는다. 저장소가 차지하는 것에는 한도가 있고 넘으면 `ENOSPC`다(아래).
 - `/`의 저장소(`Store`)는 전부터 내용을 익스텐트로 적었으므로 형식이 바뀌지 않았다. 구멍은 익스텐트가 없는 자리이고, 이미 있는 파일은 그대로 읽힌다. `st_blocks`는 한 바이트라도 저장한 블록의 수다.
-- 이미지를 마운트한 ext와 squashfs는 구멍을 알리지 않는다. 파일 전체가 데이터이고 `st_blocks`는 크기에서 온다.
+- ext 이미지는 구멍을 알리고 `st_blocks`는 이미지에서 차지하는 블록이다. squashfs는 구멍을 알리지 않는다. 파일 전체가 데이터이고 `st_blocks`는 크기에서 온다.
 - 루프 장치의 이미지는 통째로 메모리에 읽으므로 1 GiB까지만 마운트된다(`EFBIG`). 아래의 몫에 자리가 없으면 `ENOMEM`이다.
 
 **메모리의 한도.** 커널의 메모리는 wasm32라 모두 합해 4 GiB이고, 할당이 실패하면 커널이 죽는다. 그래서 프로그램이 채울 수 있는 것에 세 겹의 한도가 있다.
@@ -448,13 +448,20 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - podman(`pnpm test:elf-containers`, 몇 분이 걸려 CI에는 없다): `--network=none`으로 root와, `/etc/subuid`에 범위를 받은 사용자로 `pull`(디스크의 이미지), `run`, `run -d`, `exec`, `logs`, `diff`, `inspect`, `stop`, `rm`과 `COPY`, `RUN`, `CMD`가 있는 `build`가 된다. root의 컨테이너는 제어 그룹이 있어서 `--pids-limit`과 `pause`, `unpause`도 된다. 사용자에게는 systemd가 없으면 podman이 그룹을 만들지 않는다(Linux에서도 그렇다). 저장소는 커널의 overlay를 바로 쓰고(fuse-overlayfs가 없다), conmon과 `newuidmap`, `newgidmap`이 함께 돈다.
   - 이 셋이 커널에 더 바란 것: `openat2`의 해석 제한(`RESOLVE_BENEATH`, `RESOLVE_IN_ROOT` 등, `vfs::Scope`), 파일 능력, 스레드 하나의 마운트 네임스페이스, 첫 스레드가 아닌 스레드의 `execve`, `net.ipv4.ping_group_range`(podman이 쓴다. ICMP 소켓 자체는 없어서 범위 안에서는 `EPROTONOSUPPORT`다).
   - `--network=none`이 아니면 podman이 멈춘다. 먼저 걸리는 것은 네임스페이스 파일(`/proc/<pid>/ns/net`)을 bind로 붙이는 일이고(`EINVAL`), 그 뒤로 브리지와 netfilter(root), `pasta`나 `slirp4netns`가 쓰는 tun 장치(일반 사용자)가 없다. dockerd는 돌려 보지 않았다.
-- 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `system-storage/src/squash.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 읽기 전용으로 붙인다. ext를 읽는 범위는 다음과 같다.
-  - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호다. 체크섬은 검증하지 않는다.
+- 이미지 파일 속 파일 시스템(`system-storage/src/ext/`, `system-storage/src/squash.rs`, `syscall/mount.rs`, `vfs/image.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 붙인다. loop 장치의 ext는 읽고 쓰며, squashfs와 파일을 바로 적은 마운트는 읽기 전용이다. ext의 범위는 다음과 같다.
+  - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호, 확장 속성(inode 안과 블록)과 ACL이다. `metadata_csum`이 있으면 슈퍼블록, inode, 익스텐트 노드, 디렉터리, 확장 속성 블록의 체크섬을 검증한다. 그룹 디스크립터의 체크섬은 쓰기 시작할 때 본다.
+  - 쓰는 것은 그 전부다. 블록과 inode 비트맵, 그룹과 슈퍼블록의 집계, 체크섬(crc32c와 옛 crc16), 지운 뒤에도 열려 있는 파일의 고아 목록까지 맞춘다. 쓴 이미지는 e2fsprogs 1.47의 `e2fsck -fn`이 고칠 것이 없다고 하고, 실제 Linux가 읽기·쓰기로 붙인다.
+  - **저널에는 쓰지 않는다.** 저널은 빈 채로 두고, 마운트된 동안 슈퍼블록의 깨끗함 표시를 지운다. 이미지 파일에 쓰는 도중 탭이 닫히면 이미지는 깨끗하지 않은 상태로 남고 `fsck`가 고쳐야 한다. 재생할 것이 남은 저널(`needs_recovery`)의 이미지는 붙지 않는다(`EUCLEAN`). Linux는 재생한다. `-o ro,noload`로는 재생하지 않은 채 읽는다.
+  - 바뀐 블록은 메모리에 있다가 `sync`, `fsync`, `syncfs`, 1초마다의 정리, 프로세스의 끝, 읽기 전용 재마운트, 언마운트에서 loop 장치의 파일로 간다. 파일에 쓰지 못하면(`ENOSPC`) 그 호출이 오류를 내고 바뀐 것은 다음에 다시 쓴다. 언마운트는 오류를 알리지 못한다.
+  - Linux와 다른 점: 해시 트리 디렉터리에 이름을 넣으면 색인을 버리고 차례로 찾는 디렉터리로 만든다(ext4가 허락하는 모양이고 `e2fsck -D`가 색인을 다시 만든다). root 몫으로 남긴 블록은 `statfs`에만 보이고 다른 사용자가 써도 막지 않는다. `chattr`의 플래그는 이미지에 저장하지 않는다. 디렉터리 하나는 64 MiB까지다.
+  - 쓰기로 붙이지 않는 것은 `EROFS`다: 다중 마운트 보호(`mmp`), `ea_inode`, 쿼터, `project`, `verity`, `bigalloc`, 모르는 기능. 읽기 전용으로는 붙는다.
   - squashfs는 4.0 판만 읽는다: 슈퍼블록, inode 표, 디렉터리, 조각(fragment), 저장하지 않은 0 블록, id 표, 확장 속성, 장치와 파이프와 소켓. 압축은 gzip(`flate2`의 순수 Rust 구현인 `zlib-rs`), zstd(`ruzstd`), lz4(직접 쓴 블록 해독기)다. xz, lzma, lzo로 압축한 이미지는 `EINVAL`이다: 관리되는 작은 순수 Rust 해독기가 없다. 이미지는 아무나 만든 것일 수 있으므로 길이와 위치를 모두 확인하고, 잘못된 곳은 `EIO`나 없는 파일로 보인다.
-  - 붙이지 않는 이미지는 `EINVAL`이다: 재생할 저널이 남은 것(`needs_recovery`), 인라인 데이터, 암호화, 대소문자 무시 디렉터리, `meta_bg`, 압축. `ext2`로는 저널과 ext4 기능이 없는 이미지만, `ext3`으로는 저널이 있고 ext4 기능이 없는 이미지만 붙는다.
-  - 쓰기는 전부 `EROFS`다. 쓰기용으로 붙이려 하면 `EACCES`라서 `mount`가 읽기 전용으로 다시 시도한다. `remount,rw`는 `EROFS`다.
+  - 붙이지 않는 이미지는 `EINVAL`이다: 인라인 데이터, 암호화, 대소문자 무시 디렉터리, `meta_bg`, 압축. `ext2`로는 저널과 ext4 기능이 없는 이미지만, `ext3`으로는 저널이 있고 ext4 기능이 없는 이미지만 붙는다.
+  - squashfs, 읽기 전용 loop 장치, 파일을 바로 적은 마운트를 쓰기용으로 붙이려 하면 `EACCES`라서 `mount`가 읽기 전용으로 다시 시도한다. ext의 `remount,rw`도 그렇다.
+  - 한 장치의 파일 시스템은 하나다. 같은 장치를 다시 붙이면 같은 파일 시스템이 보이고, 읽기 전용 여부가 다르면 `EBUSY`다. 파일의 `st_dev`는 그 장치의 번호다.
   - 이미지 바이트는 붙일 때 한 번 읽어 메모리에 둔다. 붙인 뒤 원본 파일을 고쳐도 보이지 않고, 이미지 크기만큼 메모리를 쓴다.
-  - 확장 속성, ACL, 한 파일의 다른 하드 링크 이름(`name_to_handle_at`가 쓰는 경로 복원은 찾아 들어간 이름 하나만 안다)은 읽지 않는다. squashfs, FAT, ISO 9660은 없다.
+  - 이미지는 아무나 만든 것일 수 있다. 바이트를 아무렇게나 망가뜨린 이미지에 읽고 쓰는 시험(`tests/ext_write.rs`)이 커널이 죽지 않음을 확인한다.
+  - 한 파일의 다른 하드 링크 이름(`name_to_handle_at`가 쓰는 경로 복원은 찾아 들어간 이름 하나만 안다)은 읽지 않는다. FAT과 ISO 9660은 없다.
 - overlayfs(`vfs/overlay.rs`, `syscall/overlay.rs`): `mount -t overlay`가 여러 디렉터리(층)를 하나로 보인다. 옛 `mount`와 새 마운트 API(`fsconfig`의 `lowerdir+`)를 모두 받는다. 기대하는 답은 Linux 7.2에서 같은 시험 프로그램을 돌려 얻었다.
   - 오버레이는 파일을 갖지 않는다. 찾아본 파일마다 어느 층의 어느 파일인지를 적은 노드만 두고, 읽고 쓰는 일은 그 층의 파일 시스템에 시킨다. 층마다 아무에게도 보이지 않는 마운트를 하나씩 쥐므로, 층이 있던 마운트를 떼어도 오버레이는 남는다. 아래층은 tmpfs, 저장되는 루트, ext와 squashfs 이미지, 다른 오버레이(두 겹까지)가 된다. `/proc` 같은 것은 층이 되지 못하고, 오버레이는 위층이 되지 못한다(`EINVAL`).
   - 아래층의 것을 바꾸기 전에 위층으로 옮겨 적는다(copy-up). 쓰기로 열 때, 모드·소유자·시각·확장 속성을 바꿀 때, 링크하거나 이름을 바꿀 때다. `workdir` 안의 `work`에서 만들고 `rename`으로 옮기므로 반만 적힌 파일은 보이지 않는다. 파일의 번호와 이미 열어 둔 디스크립터는 그대로이고, 그 디스크립터는 새 내용을 읽는다. 아래층의 하드 링크는 이름마다 따로 옮겨진다.
@@ -478,9 +485,11 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - `/sys/fs/fuse/connections`(fusectl)는 없다. 커널의 overlay는 FUSE의 디렉터리를 층으로 받지 않는다(`EINVAL`).
   - 서버가 `splice`로 답하면 실행기가 파이프의 것을 읽어 한 번에 쓴다. Linux에서 `vmsplice`로 넣은 머리말은 여전히 서버의 메모리여서, libfuse는 파일이 먼저 끝나면 그 길이를 나중에 고친다. 여기서는 복사이므로 머리말의 길이가 실제보다 크면 실행기가 고쳐 쓴다.
 - loop 장치(`vfs/loopdev.rs`, `syscall/loopdev.rs`): `/dev/loop0`~`/dev/loop7`은 블록 장치(7, N)이고 `/dev/loop-control`(10, 237)이 빈 장치 번호를 알려 준다. 둘 다 root만 연다.
-  - `LOOP_CTL_GET_FREE`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`와 `BLKGETSIZE64`, `BLKGETSIZE`, `BLKSSZGET`, `BLKROGET`을 받는다. busybox `mount`와 `losetup`이 이것으로 파일을 붙인다.
-  - 장치는 파일의 `lo_offset`부터 `lo_sizelimit`까지를 읽기 전용으로 보여 준다. 장치에 쓰면 `EPERM`이다(`mke2fs /dev/loop0`은 안 된다. 이미지는 파일에 직접 만든다).
-  - 붙어 있는 동안 `LOOP_CLR_FD`는 Linux처럼 자동 해제만 표시하고, 마지막 마운트가 떨어질 때 파일을 놓는다. 자동 해제는 마운트가 떨어질 때 일어난다(Linux는 장치의 마지막 `close`에도 한다).
+  - `LOOP_CTL_GET_FREE`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_SET_CAPACITY`, `LOOP_SET_BLOCK_SIZE`와 블록 장치의 `BLKGETSIZE64`, `BLKGETSIZE`, `BLKSSZGET`, `BLKPBSZGET`, `BLKBSZGET`, `BLKBSZSET`, `BLKIOMIN`, `BLKIOOPT`, `BLKALIGNOFF`, `BLKROTATIONAL`, `BLKROGET`, `BLKROSET`, `BLKFLSBUF`, `BLKDISCARD`, `BLKZEROOUT`, `BLKDISCARDZEROES`를 받는다. `LOOP_SET_DIRECT_IO`는 `EINVAL`이다(돌아갈 캐시가 없다). 파티션은 없다.
+  - 장치는 파일의 `lo_offset`부터 `lo_sizelimit`까지를 보여 준다. 장치에 쓴 것은 바로 파일로 가고, 장치의 끝에서 쓰면 `ENOSPC`다. `BLKDISCARD`와 `BLKZEROOUT`은 파일에 구멍을 낸다. 파일이나 장치를 읽기 전용으로 열었거나, 요청이 그렇게 말하거나, 파일을 FUSE 서버가 가진 것이면 장치는 읽기 전용이고 쓰기는 `EPERM`이다.
+  - 마운트된 장치에는 쓰지 못한다(`EBUSY`). Linux는 허락하지만 파일 시스템이 모르는 사이에 바뀐다. `O_EXCL`로 여는 것도 `EBUSY`이고, 마운트된 장치의 시작 위치와 크기는 바꾸지 못한다(`EBUSY`). 읽으면 그때까지 쓴 것이 보인다.
+  - `/sys/block/loopN`에 `dev`, `size`, `ro`, `removable`, `loop/`(`backing_file`, `offset`, `sizelimit`, `autoclear`, `dio`, `partscan`), `queue/`의 크기들이 있다. util-linux의 `lsblk`, `blkid`, `losetup`이 이것으로 장치를 늘어놓는다.
+  - `LOOP_CLR_FD`는 장치를 연 다른 파일이나 마운트가 있으면 Linux처럼 자동 해제만 표시한다. 자동 해제가 켜진 장치는 마지막 마운트가 떨어지고 마지막 디스크립터가 닫힐 때 파일을 놓는다.
   - `mknod`는 이제 root에게 블록 장치 노드도 만들어 준다. 드라이버가 없는 번호를 열면 `ENXIO`다.
 - fanotify(`file/fanotify.rs`, `vfs/fanwatch.rs`, `syscall/fanotify.rs`): 그룹은 파일을 두 가지로 알린다. 핸들로 알리는 그룹(`FAN_REPORT_FID`, `FAN_REPORT_DIR_FID`, `FAN_REPORT_NAME`)의 사건에는 디스크립터가 없고(`FAN_NOFD`) `fanotify_event_info_fid` 레코드가 뒤따른다. 핸들은 `name_to_handle_at`이 주는 것과 같다. 나머지 그룹은 파일의 디스크립터를 받는다.
   - 권한 없는 사용자도 핸들로 알리는 그룹을 만들고 파일과 디렉터리에 마크를 건다(Linux 5.13부터와 같다). 남이 한 일의 pid는 0으로 온다. 디스크립터를 받는 그룹, 마운트 마크와 파일시스템 마크(`FAN_MARK_MOUNT`, `FAN_MARK_FILESYSTEM`), `FAN_REPORT_TID`, `FAN_REPORT_PIDFD`, `FAN_UNLIMITED_QUEUE`는 `CAP_SYS_ADMIN`이 있어야 한다.
