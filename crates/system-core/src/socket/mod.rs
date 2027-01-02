@@ -14,6 +14,7 @@ pub(crate) mod net;
 pub(crate) mod netif;
 pub(crate) mod netlink;
 pub(crate) mod queue;
+pub(crate) mod room;
 pub(crate) mod rtnl;
 
 use std::cell::RefCell;
@@ -41,6 +42,10 @@ pub(crate) const TCP_RCVBUF: u32 = 131_072;
 pub(crate) const TCP_SNDBUF: u32 = 16_384;
 /// `net.unix.max_dgram_qlen`: datagrams a Unix socket queues before senders wait.
 pub(crate) const MAX_DGRAM_QLEN: usize = 10;
+
+/// What waits for a socket of messages at most, however much it asked for with
+/// `SO_RCVBUFFORCE`.
+const ROOM_MAX: usize = 64 << 20;
 
 pub(crate) type SocketRef = Rc<RefCell<Socket>>;
 
@@ -410,13 +415,18 @@ impl Socket {
         all
     }
 
+    /// Whether there is room for another message, of any size.
+    pub(crate) fn roomy(&self) -> bool {
+        self.rx.room() < (self.opts.rcvbuf as usize).min(ROOM_MAX)
+    }
+
     /// Takes a message if there is room for it; with none it is lost.
     pub(crate) fn take_record(
         &mut self,
         record: queue::Record,
         woken: &mut Vec<crate::wait::WaitKey>,
     ) {
-        if self.rx.bytes() + record.data.len() <= self.opts.rcvbuf as usize {
+        if self.rx.room() + record.data.len() <= (self.opts.rcvbuf as usize).min(ROOM_MAX) {
             self.rx.push(record);
             self.queues.wake_readers(woken);
         }

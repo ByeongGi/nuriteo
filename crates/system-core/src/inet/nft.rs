@@ -6,6 +6,7 @@
 //! An expression there is not is `ENOENT`, as Linux has it for one that no module brings.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::rc::Rc;
 
@@ -99,7 +100,8 @@ type Reg = usize;
 
 /// The registers of `nft_regs`: a verdict in the first sixteen bytes, which no rule names as
 /// data, and sixteen words.
-type Registers = [u8; 80];
+type Registers = [u8; REGISTERS];
+const REGISTERS: usize = 80;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Verdict {
@@ -172,6 +174,7 @@ enum Does {
     Refuse(Refusal),
     Nat {
         side: Side,
+        v4: bool,
         ip: Option<(Reg, Reg)>,
         ports: Option<(Reg, Reg)>,
     },
@@ -224,6 +227,15 @@ impl Expression {
             Does::Lookup { set, .. } => Some(set),
             _ => None,
         }
+    }
+
+    /// Whether what it reads and writes of the registers is there, of a set of its table.
+    pub(crate) fn reaches(&self, set: &Set) -> bool {
+        let Does::Lookup { from, to, .. } = &self.does else {
+            return true;
+        };
+        let fits = |at: Reg, size: usize| at <= REGISTERS && size <= REGISTERS - at;
+        fits(*from, set.key_len) && to.is_none_or(|to| fits(to, set.data_len))
     }
 
     /// The chain it goes on to.
@@ -282,12 +294,48 @@ pub(crate) const SET_MAP: u32 = 0x8;
 pub(crate) const INTERVAL_END: u32 = 1;
 pub(crate) const CATCH_ALL: u32 = 2;
 
-#[derive(Debug, Clone)]
-pub(crate) struct Element {
+/// Which part an element has in a set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Part {
+    /// It ends a range, and the next key is in none or in another.
+    End,
+    /// It is a key, or begins a range.
+    Key,
+    /// It is for every key that is not there.
+    Others,
+}
+
+impl Part {
+    /// By the flags of an element, of which it can have one.
+    pub(crate) fn of(flags: u32) -> Result<Self, Errno> {
+        match flags {
+            0 => Ok(Self::Key),
+            INTERVAL_END => Ok(Self::End),
+            CATCH_ALL => Ok(Self::Others),
+            _ => Err(Errno::EINVAL),
+        }
+    }
+
+    pub(crate) fn flags(self) -> u32 {
+        match self {
+            Self::Key => 0,
+            Self::End => INTERVAL_END,
+            Self::Others => CATCH_ALL,
+        }
+    }
+}
+
+/// By what an element is known in its set, in the order the keys have.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Place {
     pub(crate) key: Vec<u8>,
+    pub(crate) part: Part,
     /// The last key of a range of concatenations.
     pub(crate) end: Option<Vec<u8>>,
-    pub(crate) flags: u32,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Element {
     pub(crate) data: Option<Data>,
     pub(crate) userdata: Option<Vec<u8>>,
 }
@@ -298,39 +346,55 @@ pub(crate) struct Set {
     pub(crate) handle: u64,
     pub(crate) flags: u32,
     pub(crate) key_len: usize,
+    /// The bytes of what a map has for a key: none of a verdict.
+    pub(crate) data_len: usize,
     /// The attributes it was made with, but for its table, name, number and handle.
     pub(crate) raw: Vec<(u16, Vec<u8>)>,
     /// The sizes of the parts of a concatenation.
     pub(crate) fields: Vec<usize>,
-    pub(crate) elements: Vec<Element>,
+    pub(crate) elements: BTreeMap<Place, Element>,
+    /// How many of them are ranges of concatenations, which are looked through one by one.
+    pub(crate) ranges: usize,
 }
 
 impl Set {
     /// Finds `key`, and what the map has for it.
     fn find(&self, key: &[u8]) -> Option<&Element> {
-        let key = &key[..self.key_len];
-        let all = self.elements.iter();
-        let normal = all.clone().filter(|element| element.flags & CATCH_ALL == 0);
-        let found = if self.elements.iter().any(|element| element.end.is_some()) {
-            normal.clone().find(|element| self.holds(element, key))
-        } else if self.flags & SET_INTERVAL != 0 {
-            // The last that begins at or before the key, unless that ends a range.
-            (normal.filter(|element| element.key.as_slice() <= key))
-                .max_by(|a, b| {
-                    // Where one range ends and another begins, it is in the other.
-                    let begins = |one: &Element| one.flags & INTERVAL_END == 0;
-                    (&a.key, begins(a)).cmp(&(&b.key, begins(b)))
-                })
-                .filter(|element| element.flags & INTERVAL_END == 0)
-        } else {
-            normal.clone().find(|element| element.key == key)
+        let key = key.get(..self.key_len)?;
+        let at = |key: &[u8], part| Place {
+            key: key.to_vec(),
+            part,
+            end: None,
         };
-        found.or_else(|| all.clone().find(|element| element.flags & CATCH_ALL != 0))
+        let found = if self.ranges > 0 {
+            let all = self.elements.iter();
+            all.filter(|(place, _)| place.part == Part::Key)
+                .find(|(place, _)| self.holds(place, key))
+        } else if self.flags & SET_INTERVAL != 0 {
+            // The last that begins at or before the key, unless that ends a range. Where one
+            // range ends and another begins, it is in the other.
+            let last = self.elements.range(..=at(key, Part::Key)).next_back();
+            last.filter(|(place, _)| place.part == Part::Key)
+        } else {
+            self.elements.get_key_value(&at(key, Part::Key))
+        };
+        found
+            .map(|(_, element)| element)
+            .or_else(|| self.elements.get(&at(&[], Part::Others)))
+    }
+
+    /// What it takes to look something up, in steps.
+    pub(crate) fn steps(&self) -> usize {
+        if self.ranges > 0 {
+            1 + self.elements.len() / 4
+        } else {
+            1
+        }
     }
 
     /// Whether every part of `key` is in the range of the same part of an element.
-    fn holds(&self, element: &Element, key: &[u8]) -> bool {
-        let end = element.end.as_ref().unwrap_or(&element.key);
+    fn holds(&self, place: &Place, key: &[u8]) -> bool {
+        let end = place.end.as_ref().unwrap_or(&place.key);
         let mut at = 0;
         let whole = [self.key_len];
         let fields = if self.fields.is_empty() {
@@ -341,7 +405,9 @@ impl Set {
         fields.iter().all(|size| {
             let part = at..(at + size).min(key.len());
             at += size.next_multiple_of(4);
-            element.key[part.clone()] <= key[part.clone()] && key[part.clone()] <= end[part]
+            let of = |whole: &'_ [u8]| whole.get(part.clone()).unwrap_or(&[]).to_vec();
+            let (first, last) = (of(&place.key), of(end));
+            (first..=last).contains(&of(key))
         })
     }
 }
@@ -356,9 +422,34 @@ pub(crate) struct Table {
     pub(crate) last: u64,
     pub(crate) chains: Vec<Chain>,
     pub(crate) sets: Vec<Set>,
+    /// Where each chain and each set is, by name: as [`Ruleset::settle`] found them.
+    places: (BTreeMap<String, usize>, BTreeMap<String, usize>),
 }
 
 impl Table {
+    pub(crate) fn new(family: u8, name: String, handle: u64) -> Self {
+        Self {
+            family,
+            name,
+            handle,
+            flags: 0,
+            userdata: None,
+            last: 0,
+            chains: Vec::new(),
+            sets: Vec::new(),
+            places: Default::default(),
+        }
+    }
+
+    /// The chain and the set of a name for a rule that is run.
+    fn chain_known(&self, name: &str) -> Option<&Chain> {
+        self.chains.get(*self.places.0.get(name)?)
+    }
+
+    fn set_known(&self, name: &str) -> Option<&Set> {
+        self.sets.get(*self.places.1.get(name)?)
+    }
+
     pub(crate) fn chain(&self, name: &str) -> Option<&Chain> {
         self.chains.iter().find(|chain| chain.name == name)
     }
@@ -385,6 +476,9 @@ pub(crate) struct Ruleset {
     pub(crate) generation: u32,
     pub(crate) last: u64,
     pub(crate) tables: Vec<Table>,
+    /// The chains at a hook, by the places of their tables and their own there, in the order
+    /// they are called in: as [`Ruleset::settle`] found them.
+    based: Vec<(usize, usize)>,
 }
 
 /// What a packet is, to the rules.
@@ -428,23 +522,42 @@ enum Step {
 pub(crate) const DEPTH: usize = 16;
 
 impl Ruleset {
+    /// Notes where everything is, once all changes are made: packets are not to look for it.
+    pub(crate) fn settle(&mut self) {
+        let mut based = Vec::new();
+        for (at, table) in self.tables.iter_mut().enumerate() {
+            let chains = table.chains.iter().enumerate();
+            let chains = chains.map(|(at, chain)| (chain.name.clone(), at));
+            let sets = table.sets.iter().enumerate();
+            table.places = (
+                chains.collect(),
+                sets.map(|(at, set)| (set.name.clone(), at)).collect(),
+            );
+            let chains = table.chains.iter().enumerate();
+            based.extend(chains.filter_map(|(chain, one)| {
+                let priority = one.base.as_ref()?.priority;
+                Some((priority, (at, chain)))
+            }));
+        }
+        based.sort_by_key(|(priority, _)| *priority);
+        self.based = based.into_iter().map(|(_, place)| place).collect();
+    }
+
     /// The chains called at `hook`, in the order they are.
     fn called(&self, hook: Hook, v4: bool) -> Vec<(&Table, &Chain, &Base)> {
-        let tables = self.tables.iter();
-        let mut called: Vec<_> = tables
-            .filter(|table| table.sees(v4) && table.flags & 1 == 0)
-            .flat_map(|table| table.chains.iter().map(move |chain| (table, chain)))
-            .filter_map(|(table, chain)| Some((table, chain, chain.base.as_ref()?)))
-            .filter(|(_, _, base)| base.hook == hook)
-            .collect();
-        called.sort_by_key(|(_, _, base)| base.priority);
-        called
+        let based = self.based.iter().filter_map(|(table, chain)| {
+            let table = self.tables.get(*table)?;
+            let chain = table.chains.get(*chain)?;
+            Some((table, chain, chain.base.as_ref()?))
+        });
+        based
+            .filter(|(table, _, base)| base.hook == hook && table.sees(v4) && table.flags & 1 == 0)
+            .collect()
     }
 
     /// Whether there is any chain at a hook: with none nothing is followed.
     pub(crate) fn idle(&self) -> bool {
-        let mut chains = self.tables.iter().flat_map(|table| &table.chains);
-        !chains.any(|chain| chain.base.is_some())
+        self.based.is_empty()
     }
 
     /// Asks the chains at `hook` in turn with `ask`: those before NAT, NAT, and those after.
@@ -483,13 +596,19 @@ pub(crate) enum Asked<'a> {
     Nat(&'a [(&'a Table, &'a Chain, &'a Base)]),
 }
 
-/// Runs a chain over a packet. `mark` is the packet's, which rules read and set.
+/// The expressions one packet is asked at a hook at most. That no chain leads to more is seen
+/// when the rules are made ([`super::nfnl`]); this is for what that would miss.
+pub(crate) const STEPS_MAX: usize = 1 << 20;
+
+/// Runs a chain over a packet. `mark` is the packet's, which rules read and set, and `steps`
+/// are those taken.
 pub(crate) fn run(
     table: &Table,
     chain: &Chain,
     base: &Base,
     seen: &Seen<'_>,
     mark: &mut u32,
+    steps: &mut usize,
 ) -> Fate {
     let mut stack: Vec<(&Chain, usize)> = Vec::new();
     let (mut chain, mut at) = (chain, 0);
@@ -503,8 +622,16 @@ pub(crate) fn run(
             continue;
         };
         at += 1;
-        let mut registers: Registers = [0; 80];
+        *steps += 1;
+        if *steps > STEPS_MAX {
+            return Fate::Drop;
+        }
+        let mut registers: Registers = [0; REGISTERS];
         for expression in &rule.expressions {
+            *steps += 1;
+            if let Does::Lookup { set, .. } = &expression.does {
+                *steps += table.set_known(set).map_or(0, Set::steps);
+            }
             match expression.does.run(table, seen, mark, &mut registers) {
                 Step::Next | Step::Verdict(Verdict::Continue) => {}
                 Step::Break | Step::Verdict(Verdict::Break) => break,
@@ -522,7 +649,7 @@ pub(crate) fn run(
                         }
                         stack.push((chain, at));
                     }
-                    let next = verdict.chain().and_then(|name| table.chain(name));
+                    let next = verdict.chain().and_then(|name| table.chain_known(name));
                     let Some(next) = next else { return Fate::Drop };
                     (chain, at) = (next, 0);
                     break;
@@ -533,10 +660,13 @@ pub(crate) fn run(
 }
 
 fn put(registers: &mut Registers, at: Reg, value: &[u8]) {
-    let end = (at + value.len().next_multiple_of(4)).min(registers.len());
-    registers[at..end].fill(0);
-    let end = (at + value.len()).min(registers.len());
-    registers[at..end].copy_from_slice(&value[..end - at]);
+    let Some(room) = registers.get_mut(at..) else {
+        return;
+    };
+    let length = value.len().min(room.len());
+    let whole = length.next_multiple_of(4).min(room.len());
+    room[..whole].fill(0);
+    room[..length].copy_from_slice(&value[..length]);
 }
 
 /// A name of an interface as rules compare it: sixteen bytes.
@@ -612,7 +742,7 @@ impl Does {
                 to,
                 invert,
             } => {
-                let found = table.set(set).and_then(|set| set.find(&r[*from..]));
+                let found = (table.set_known(set)).and_then(|set| set.find(r.get(*from..)?));
                 if found.is_some() == *invert {
                     return Step::Break;
                 }
@@ -700,11 +830,16 @@ impl Does {
             }
             Self::Count(counter) => {
                 let (packets, bytes) = counter.get();
-                counter.set((packets + 1, bytes + seen.packet.len() as u64));
+                let more = seen.packet.len() as u64;
+                counter.set((packets.wrapping_add(1), bytes.wrapping_add(more)));
             }
             Self::Nothing => {}
             Self::Refuse(how) => return Step::Fate(Fate::Refuse(*how)),
-            Self::Nat { side, ip, ports: p } => {
+            // A table for both families may have rules for the addresses of either.
+            Self::Nat { v4, .. } if *v4 != seen.ip.src.is_ipv4() => {}
+            Self::Nat {
+                side, ip, ports: p, ..
+            } => {
                 let address = |at: Reg| {
                     if seen.ip.src.is_ipv4() {
                         IpAddr::from(<[u8; 4]>::try_from(&r[at..at + 4]).expect("four"))
@@ -736,8 +871,12 @@ fn spend(
     burst: u64,
 ) -> bool {
     let (last, had) = bucket.get();
-    let most = (per_unit.max(1) + burst).saturating_mul(1_000_000);
-    let gone = (now.tv_sec - last.tv_sec) * 1_000_000 + (now.tv_nsec - last.tv_nsec) / 1000;
+    let most = (per_unit.max(1).saturating_add(burst)).saturating_mul(1_000_000);
+    let gone = now
+        .tv_sec
+        .saturating_sub(last.tv_sec)
+        .saturating_mul(1_000_000);
+    let gone = gone.saturating_add((now.tv_nsec - last.tv_nsec) / 1000);
     let gone = u64::try_from(gone).unwrap_or(0);
     let gained = gone.saturating_mul(per_unit) / unit.max(1);
     let has = had.saturating_add(gained).min(most);
@@ -835,9 +974,15 @@ fn wide(value: &[u8]) -> Result<u64, Errno> {
     Ok(u64::from_be_bytes(bytes.try_into().expect("eight")))
 }
 
+/// A name, with the zero at its end `NFT_NAME_MAXLEN` bytes at most.
+const NAME_MAX: usize = 256;
+
 pub(crate) fn text(value: &[u8]) -> Result<String, Errno> {
     let end = value.iter().position(|byte| *byte == 0);
     let text = &value[..end.unwrap_or(value.len())];
+    if text.len() >= NAME_MAX {
+        return Err(Errno::ERANGE);
+    }
     String::from_utf8(text.to_vec()).map_err(|_| Errno::EINVAL)
 }
 
@@ -848,7 +993,8 @@ fn register(raw: u32, size: usize) -> Result<Reg, Errno> {
         8..=23 => (raw as usize - 4) * 4,
         _ => return Err(Errno::ERANGE),
     };
-    if at < 16 || at + size > 80 {
+    // The size is what a program says, and can be any.
+    if at < 16 || size > REGISTERS - at {
         return Err(Errno::ERANGE);
     }
     Ok(at)
@@ -1107,7 +1253,7 @@ fn read(name: &str, raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Res
             Does::Limit {
                 bucket: Rc::new(Cell::new((
                     Timespec::default(),
-                    (per_unit + burst).saturating_mul(1_000_000),
+                    per_unit.saturating_add(burst).saturating_mul(1_000_000),
                 ))),
                 per_unit,
                 unit,
@@ -1144,6 +1290,7 @@ fn read(name: &str, raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Res
             };
             Does::Nat {
                 side,
+                v4: size == 4,
                 ip: pair(3, 4, size)?,
                 ports: pair(5, 6, 2)?,
             }

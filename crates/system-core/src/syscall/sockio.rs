@@ -18,7 +18,8 @@ use crate::socket::addr::{SockAddr, canonical, family_of, parse_v4, parse_v6};
 use crate::socket::conn::{self, v6};
 use crate::socket::net::{Proto, RELAY_BUFFER};
 use crate::socket::netif::{NetNs, Route};
-use crate::socket::queue::Record;
+use crate::socket::queue::{RECORD, Record};
+use crate::socket::room::Share;
 use crate::socket::rtnl::{self, Named, Picture};
 use crate::socket::{
     Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef, Told, Ucred,
@@ -651,8 +652,16 @@ impl Cx<'_> {
         Ok(count(data.len()))
     }
 
-    /// What the kernel itself says on a netlink socket.
-    pub(super) fn netlink_tell(&mut self, sock: &SocketRef, mut data: Vec<u8>) {
+    /// What the kernel itself says on a netlink socket, if there is room for it.
+    pub(super) fn netlink_tell(&mut self, sock: &SocketRef, data: Vec<u8>) {
+        if sock.borrow().roomy() {
+            self.netlink_answer(sock, data, None);
+        } else {
+            self.netlink_lost(sock);
+        }
+    }
+
+    fn netlink_answer(&mut self, sock: &SocketRef, mut data: Vec<u8>, share: Option<Share>) {
         let Some(kept) = self.filtered(sock, &[], &data) else {
             return;
         };
@@ -668,7 +677,15 @@ impl Cx<'_> {
             uid: 0,
             gid: 0,
         });
+        record.share = share;
         s.rx.push(record);
+        s.queues.wake_readers(self.woken);
+    }
+
+    /// Something said to a netlink socket found no room: its reader is told that it missed some.
+    fn netlink_lost(&mut self, sock: &SocketRef) {
+        let mut s = sock.borrow_mut();
+        s.error = Some(Errno::ENOBUFS);
         s.queues.wake_readers(self.woken);
     }
 
@@ -843,8 +860,27 @@ impl Cx<'_> {
             self.tell_news(before);
             answers
         };
-        for answer in answers {
-            self.netlink_tell(sock, answer);
+        if !sock.borrow().roomy() {
+            self.netlink_lost(sock);
+            return Ok(count(data.len()));
+        }
+        // Linux makes the rest of a long answer as what there is of it is read. Here one that
+        // began is there whole, and what the socket has no room for is of what all have.
+        for answer in answers.all {
+            let share = if sock.borrow().roomy() {
+                None
+            } else {
+                let share = ns.rooms.answers.take(answer.len() + RECORD);
+                if share.is_none() {
+                    self.netlink_lost(sock);
+                    return Ok(count(data.len()));
+                }
+                share
+            };
+            self.netlink_answer(sock, answer, share);
+        }
+        if answers.lost {
+            self.netlink_lost(sock);
         }
         Ok(count(data.len()))
     }

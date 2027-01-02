@@ -1059,6 +1059,11 @@ impl Cx<'_> {
         {
             return Err(Errno::ENFILE);
         }
+        let sets = match node {
+            Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(..)) => true,
+            Vnode::Proc(_, node) => node.changes().is_some(),
+            _ => false,
+        };
         let file = Rc::new(OpenFile {
             _counted: self.vfs.count_file(),
             flags: Cell::new(flags),
@@ -1068,10 +1073,11 @@ impl Cx<'_> {
             created: Cell::new(false),
             tree: Cell::new(None),
             generation: self.generation(node),
-            opener: matches!(node, Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(..))).then(|| {
+            opener: sets.then(|| {
                 Box::new(crate::file::Opener {
                     cred: self.fs_cred(),
-                    cgroup_ns: Rc::clone(&self.me().ns.cgroup),
+                    spaces: self.me().ns.clone(),
+                    pid_ns: Rc::clone(&self.proc().pid_ns),
                 })
             }),
             quiet: self.opens == Opens::ForEvent,

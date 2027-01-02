@@ -30,8 +30,11 @@ use crate::abi::{Errno, Timespec};
 use crate::host::Host;
 use crate::socket::addr::{SockAddr, canonical};
 use crate::socket::net::{ConnId, Net, Proto};
-use crate::socket::netif::{Interface, Link, NetNs, RELAY_INDEX, Way, count, link_local};
+use crate::socket::netif::{
+    ENTRY_BYTES, Interface, Link, NetNs, RELAY_INDEX, Way, count, link_local,
+};
 use crate::socket::queue::Record;
+use crate::socket::room::{Room, Share};
 use crate::socket::{Kind, Socket};
 use crate::syscall::udp_header;
 use crate::time::add;
@@ -44,10 +47,19 @@ use nft::{Asked, Fate, Hook, Refusal, Seen};
 use packet::{BROADCAST, ETH, ETH_ARP, ETH_IPV4, ETH_IPV6, ICMP, ICMPV6, Ip, Mac, TCP, UDP};
 use track::{Range, Side, Tracked};
 
-/// The frames that are carried at once; the rest wait for a tick.
-const BUDGET: usize = 20_000;
-/// The frames that may wait, past which the next are lost.
-const FRAMES_MAX: usize = 65_536;
+/// The steps that are taken at once to carry frames; the rest wait for a tick. To look at one
+/// expression of a rule is one, and to carry a frame as many as [`FRAME_STEPS`].
+const BUDGET: usize = 320_000;
+const FRAME_STEPS: usize = 16;
+/// The frames that may wait, past which the next are lost, and the bytes of all of them.
+const FRAMES_MAX: usize = 16_384;
+const FRAMES_BYTES_MAX: usize = 32 << 20;
+/// The links one frame may go over without being looked at as a packet, past which it is
+/// taken to go around: bridges that are joined twice have more of it with each round, and
+/// there is no spanning tree that would keep them from it.
+const HOPS_MAX: u8 = 32;
+/// The bytes the tag of a VLAN adds to a frame.
+const TAG: usize = 4;
 /// The index of the loopback in every namespace.
 const LOOPBACK: u32 = 1;
 /// How long a bridge remembers behind which port an address is.
@@ -60,10 +72,13 @@ const ASK_LATER: i64 = 5;
 const ASKS: u32 = 3;
 /// The packets that wait for the address of a neighbour, and the neighbours there may be.
 const WAITING_MAX: usize = 64;
-const NEIGHBOURS_MAX: usize = 1024;
+const WAITING_BYTES_MAX: usize = 65_536;
+pub(crate) const NEIGHBOURS_MAX: usize = 1024;
 /// How long the fragments of a packet wait for the rest, and how many packets may.
 const REASSEMBLY: i64 = 30;
 const PARTS_MAX: usize = 64;
+/// The bytes of all of them, `net.ipv4.ipfrag_high_thresh`.
+const PARTS_BYTES_MAX: usize = 4 << 20;
 
 fn seconds(tv_sec: i64) -> Timespec {
     Timespec { tv_sec, tv_nsec: 0 }
@@ -108,7 +123,7 @@ impl Nud {
 }
 
 /// Who has an address on the link of an interface.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct Neighbour {
     pub(crate) mac: Option<Mac>,
     pub(crate) state: Nud,
@@ -116,7 +131,7 @@ pub(crate) struct Neighbour {
     until: Option<Timespec>,
     tries: u32,
     /// What is to be sent to it once it is found.
-    waiting: VecDeque<Vec<u8>>,
+    waiting: VecDeque<(Vec<u8>, Share)>,
 }
 
 impl Neighbour {
@@ -137,9 +152,13 @@ struct Parts {
     until: Timespec,
     /// The first bytes, to the end of the header.
     header: Vec<u8>,
+    /// What each carries, by where in the whole it begins; no two have a byte in common.
     pieces: BTreeMap<usize, Vec<u8>>,
     /// How long the whole is, once its last part is here.
     length: Option<usize>,
+    /// What they take.
+    share: Share,
+    bytes: usize,
 }
 
 /// The packets of which not all fragments are here: by their ends, protocol and number.
@@ -147,64 +166,94 @@ struct Parts {
 pub(crate) struct Reassembly(BTreeMap<(IpAddr, IpAddr, u8, u32), Parts>);
 
 impl Reassembly {
-    /// Takes a fragment, and gives the whole packet if it was the last that was missing.
-    fn take(&mut self, bytes: &[u8], ip: &Ip, now: Timespec) -> Option<Vec<u8>> {
+    /// Takes a fragment, and gives the whole packet if it was the last that was missing. One
+    /// that is there already is of no use; one that says something else of the same place, or
+    /// of the end, has the whole given up, as on Linux.
+    fn take(&mut self, room: &Rc<Room>, bytes: &[u8], ip: &Ip, now: Timespec) -> Option<Vec<u8>> {
+        /// What a piece is counted as besides its bytes.
+        const PIECE: usize = 64;
         let (id, at, more) = ip.fragment?;
         self.0.retain(|_, parts| parts.until > now);
         let key = (ip.src, ip.dst, ip.proto, id);
-        if !self.0.contains_key(&key) && self.0.len() >= PARTS_MAX {
-            self.0.pop_first();
+        let piece = bytes.get(ip.body..ip.end)?;
+        let end = at + piece.len();
+        // An IPv6 one without the header that says it is a fragment.
+        let header = if ip.src.is_ipv4() {
+            ip.body
+        } else {
+            packet::V6
+        };
+        if piece.is_empty()
+            || end > packet::PACKET_MAX - header
+            || more && !piece.len().is_multiple_of(8)
+        {
+            self.0.remove(&key);
+            return None;
+        }
+        let more_bytes = piece.len() + PIECE;
+        while !self.0.contains_key(&key) && self.0.len() >= PARTS_MAX
+            || self.0.values().map(|parts| parts.bytes).sum::<usize>() + more_bytes
+                > PARTS_BYTES_MAX
+        {
+            self.forget_oldest();
         }
         let parts = self.0.entry(key).or_insert_with(|| Parts {
             until: add(now, seconds(REASSEMBLY)),
             header: Vec::new(),
             pieces: BTreeMap::new(),
             length: None,
+            share: room.share(),
+            bytes: 0,
         });
-        let piece = &bytes[ip.body..ip.end];
-        if at + piece.len() > 65_535 || more && !piece.len().is_multiple_of(8) {
+        if parts.pieces.get(&at).is_some_and(|known| known == piece) {
+            return None;
+        }
+        let before = parts.pieces.range(..end).next_back();
+        let overlaps = before.is_some_and(|(from, known)| from + known.len() > at);
+        let past = match parts.length {
+            Some(length) => end > length || !more,
+            None => !more && parts.pieces.range(end..).next().is_some(),
+        };
+        if overlaps || past || !parts.share.fit(parts.bytes + more_bytes) {
             self.0.remove(&key);
             return None;
         }
+        parts.bytes += more_bytes;
         if at == 0 {
-            // An IPv6 one without the header that says it is a fragment.
-            let header = if ip.src.is_ipv4() {
-                ip.body
-            } else {
-                packet::V6
-            };
             parts.header = bytes[..header].to_vec();
         }
         if !more {
-            parts.length = Some(at + piece.len());
+            parts.length = Some(end);
         }
         parts.pieces.insert(at, piece.to_vec());
-        let length = parts.length.filter(|_| !parts.header.is_empty())?;
-        let mut body = Vec::with_capacity(length);
-        for (at, piece) in &parts.pieces {
-            if *at > body.len() {
-                return None;
-            }
-            // Where two say something of the same place, the first has it.
-            body.extend_from_slice(piece.get(body.len() - at..).unwrap_or(&[]));
-        }
-        if body.len() != length {
+        let there: usize = parts.pieces.values().map(Vec::len).sum();
+        // None overlap, so as many bytes as the whole has are all of them.
+        if parts.header.is_empty() || parts.length != Some(there) {
             return None;
         }
-        let parts = self.0.remove(&key).expect("it was found");
+        let parts = self.0.remove(&key)?;
         let mut whole = parts.header;
-        whole.extend_from_slice(&body);
+        for piece in parts.pieces.values() {
+            whole.extend_from_slice(piece);
+        }
         if ip.src.is_ipv4() {
             let total = u16::try_from(whole.len()).ok()?;
             whole[2..4].copy_from_slice(&total.to_be_bytes());
             whole[4..8].fill(0);
         } else {
-            let total = u16::try_from(body.len()).ok()?;
+            let total = u16::try_from(there).ok()?;
             whole[4..6].copy_from_slice(&total.to_be_bytes());
             whole[6] = ip.proto;
         }
         packet::seal_header(&mut whole);
         Some(whole)
+    }
+
+    fn forget_oldest(&mut self) {
+        let oldest = self.0.iter().min_by_key(|(_, parts)| parts.until);
+        if let Some(key) = oldest.map(|(key, _)| *key) {
+            self.0.remove(&key);
+        }
     }
 }
 
@@ -219,12 +268,20 @@ struct Frame {
     /// Of what comes from the namespace itself: its connection and its mark.
     tracked: Option<Tracked>,
     mark: u32,
+    /// The links it went over since it was sent.
+    hops: u8,
 }
 
 /// What is on its way, in every namespace.
 #[derive(Debug, Default)]
 pub(crate) struct Wire {
     frames: VecDeque<Frame>,
+    /// The bytes of them all.
+    bytes: usize,
+    /// The links the frame went over that is carried now.
+    hops: u8,
+    /// What was done for it, in steps.
+    steps: usize,
     conns: BTreeMap<ConnId, Conn>,
     /// The connections by the namespace they are of, 0 for those outside the machine, and
     /// their two ends, the one that is here first.
@@ -233,8 +290,8 @@ pub(crate) struct Wire {
     dirty: BTreeSet<ConnId>,
     /// The connections of the host's relay, by the one here whose bytes each carries.
     outside: BTreeMap<ConnId, ConnId>,
-    /// When something is to be done in a namespace.
-    alarms: Vec<(Timespec, Weak<NetNs>)>,
+    /// When something is to be done next in a namespace, by its number.
+    alarms: BTreeMap<u64, (Timespec, Weak<NetNs>)>,
     /// There was more to carry than could be at once.
     late: Option<Timespec>,
     last_conn: u32,
@@ -250,14 +307,24 @@ impl Wire {
     /// When something is to be done next.
     pub(crate) fn next(&self) -> Option<Timespec> {
         let conns = self.conns.values().filter_map(Conn::timer);
-        let alarms = self.alarms.iter().map(|(at, _)| *at);
+        let alarms = self.alarms.values().map(|(at, _)| *at);
         conns.chain(alarms).chain(self.late).min()
     }
 
-    fn push(&mut self, frame: Frame) {
-        if self.frames.len() < FRAMES_MAX {
+    fn push(&mut self, mut frame: Frame) {
+        let bytes = self.bytes + frame.bytes.len();
+        frame.hops = if frame.link { self.hops + 1 } else { 0 };
+        let goes = frame.hops <= HOPS_MAX;
+        if goes && self.frames.len() < FRAMES_MAX && bytes <= FRAMES_BYTES_MAX {
+            self.bytes = bytes;
             self.frames.push_back(frame);
         }
+    }
+
+    fn pop(&mut self) -> Option<Frame> {
+        let frame = self.frames.pop_front()?;
+        self.bytes -= frame.bytes.len();
+        Some(frame)
     }
 
     /// Has what a program wrote to a tunnel come in by its interface.
@@ -269,6 +336,7 @@ impl Wire {
             bytes,
             tracked: None,
             mark: 0,
+            hops: 0,
         });
     }
 }
@@ -361,12 +429,14 @@ impl Stack<'_> {
         while self.net.wire.late.is_none() {
             if let Some(conn) = self.net.wire.dirty.pop_first() {
                 self.pump(conn);
-            } else if let Some(frame) = self.net.wire.frames.pop_front() {
+            } else if let Some(frame) = self.net.wire.pop() {
+                self.net.wire.hops = frame.hops;
                 self.receive(frame);
+                self.net.wire.hops = 0;
             } else {
                 break;
             }
-            left -= 1;
+            left = left.saturating_sub(FRAME_STEPS + std::mem::take(&mut self.net.wire.steps));
             if left == 0 {
                 let soon = Timespec {
                     tv_sec: 0,
@@ -382,21 +452,24 @@ impl Stack<'_> {
         let now = self.now;
         let wire = &mut self.net.wire;
         wire.late.take_if(|at| *at <= now);
-        let (due, rest) = std::mem::take(&mut wire.alarms)
-            .into_iter()
-            .partition(|(at, _)| *at <= now);
-        wire.alarms = rest;
-        let mut seen = BTreeSet::new();
-        for (_, ns) in due {
-            if let Some(ns) = ns.upgrade().filter(|ns| seen.insert(ns.ino)) {
-                self.follow_neighbours(&ns);
-            }
+        let due: Vec<Weak<NetNs>> = wire
+            .alarms
+            .extract_if(.., |_, (at, _)| *at <= now)
+            .map(|(_, (_, ns))| ns)
+            .collect();
+        for ns in due.iter().filter_map(Weak::upgrade) {
+            self.follow_neighbours(&ns);
         }
         self.expire_conns();
     }
 
+    /// Has the neighbours of a namespace looked after at `at`, if not before.
     fn alarm(&mut self, ns: &Rc<NetNs>, at: Timespec) {
-        self.net.wire.alarms.push((at, Rc::downgrade(ns)));
+        let alarms = &mut self.net.wire.alarms;
+        let known = alarms
+            .entry(ns.ino)
+            .or_insert_with(|| (at, Rc::downgrade(ns)));
+        known.0 = known.0.min(at);
     }
 
     // ---- What is sent ----------------------------------------------------------------------
@@ -520,6 +593,7 @@ impl Stack<'_> {
                 bytes: parcel.bytes.clone(),
                 tracked: parcel.tracked,
                 mark: parcel.mark,
+                hops: 0,
             });
             if way.here() {
                 return Ok(());
@@ -584,10 +658,19 @@ impl Stack<'_> {
         }
     }
 
-    /// Puts a frame on the link of an interface.
+    /// Puts a frame on the link of an interface. One that is too long for it, or for the other
+    /// end of a pair, is lost: who sends packets cuts them before.
     fn put(&mut self, ns: &Rc<NetNs>, out: &Interface, frame: Vec<u8>) {
+        let fits = |mtu: u32| frame.len() <= ETH + mtu as usize + TAG;
+        if !fits(out.mtu) {
+            out.stats.sent(false, 0);
+            return;
+        }
         let sent = match &out.link {
             Link::Veth(..) => match out.peer().filter(|_| out.carrier()) {
+                Some((peer, index)) if !peer.device(index).is_some_and(|end| fits(end.mtu)) => {
+                    false
+                }
                 Some((peer, index)) => {
                     self.net.wire.push(Frame {
                         ns: Rc::downgrade(&peer),
@@ -596,6 +679,7 @@ impl Stack<'_> {
                         bytes: frame.clone(),
                         tracked: None,
                         mark: 0,
+                        hops: 0,
                     });
                     true
                 }
@@ -637,15 +721,16 @@ impl Stack<'_> {
             if known.len() >= NEIGHBOURS_MAX {
                 known.retain(|_, (_, until)| *until > now);
             }
-            if known.len() < NEIGHBOURS_MAX || known.contains_key(&source) {
-                known.insert(source, (from, until));
+            let there = known.contains_key(&source);
+            let full = known.len() >= NEIGHBOURS_MAX;
+            drop(known);
+            if there || !full && ns.room_for(ENTRY_BYTES) {
+                learned.known.borrow_mut().insert(source, (from, until));
             }
         }
-        let interfaces = ns.interfaces();
-        let ports = interfaces
-            .iter()
-            .filter(|port| port.master == Some(bridge.index));
-        let own = to == bridge.mac || ports.clone().any(|port| port.mac == to);
+        let ports = ns.ports(bridge.index);
+        self.net.wire.steps += ports.len();
+        let own = to == bridge.mac || ports.iter().any(|port| port.mac == to);
         if from.is_some() && (own || many) {
             self.net.wire.push(Frame {
                 ns: Rc::downgrade(ns),
@@ -654,6 +739,7 @@ impl Stack<'_> {
                 bytes: frame.to_vec(),
                 tracked: None,
                 mark: 0,
+                hops: 0,
             });
         }
         if own {
@@ -661,7 +747,7 @@ impl Stack<'_> {
         }
         let behind = learned.known.borrow().get(&to).copied();
         let behind = behind.filter(|(_, until)| *until > now && !many);
-        for port in ports.filter(|port| port.up && Some(port.index) != from) {
+        for port in (ports.iter()).filter(|port| port.up && Some(port.index) != from) {
             if behind.is_none_or(|(index, _)| index == port.index) {
                 self.put(ns, port, frame.to_vec());
             }
@@ -680,15 +766,29 @@ impl Stack<'_> {
     ) -> Option<Mac> {
         let key = (out.index, next);
         let until = add(self.now, seconds(ASK_AGAIN));
+        let waits = |bytes: &[u8]| {
+            let share = ns.rooms.packets.take(bytes.len())?;
+            Some((bytes.to_vec(), share))
+        };
         let mut all = ns.neighbours.borrow_mut();
         if let Some(known) = all.get_mut(&key) {
             match (known.state, known.mac) {
                 (Nud::Incomplete, _) => {
-                    if known.waiting.len() >= WAITING_MAX {
+                    let held = |known: &Neighbour| {
+                        let all = known.waiting.iter().map(|(bytes, _)| bytes.len());
+                        all.sum::<usize>()
+                    };
+                    while known.waiting.len() >= WAITING_MAX
+                        || !known.waiting.is_empty()
+                            && held(known) + bytes.len() > WAITING_BYTES_MAX
+                    {
                         known.waiting.pop_front();
                         out.stats.sent(false, 0);
                     }
-                    known.waiting.push_back(bytes.to_vec());
+                    match waits(bytes) {
+                        Some(one) => known.waiting.push_back(one),
+                        None => out.stats.sent(false, 0),
+                    }
                     return None;
                 }
                 (Nud::Stale, Some(mac)) => {
@@ -704,20 +804,21 @@ impl Stack<'_> {
         }
         if all.len() >= NEIGHBOURS_MAX {
             all.retain(|_, known| !matches!(known.state, Nud::Stale | Nud::Failed));
-            if all.len() >= NEIGHBOURS_MAX {
-                out.stats.sent(false, 0);
-                return None;
-            }
+        }
+        let full = all.len() >= NEIGHBOURS_MAX;
+        drop(all);
+        if full || !ns.room_for(ENTRY_BYTES) {
+            out.stats.sent(false, 0);
+            return None;
         }
         let asked = Neighbour {
             mac: None,
             state: Nud::Incomplete,
             until: Some(until),
             tries: 0,
-            waiting: VecDeque::from([bytes.to_vec()]),
+            waiting: waits(bytes).into_iter().collect(),
         };
-        all.insert(key, asked);
-        drop(all);
+        ns.neighbours.borrow_mut().insert(key, asked);
         self.alarm(ns, until);
         self.ask(ns, out, next);
         None
@@ -760,9 +861,10 @@ impl Stack<'_> {
     ) {
         let key = (device.index, ip);
         let until = add(self.now, seconds(REACHABLE));
+        let has_room = ns.room_for(ENTRY_BYTES);
         let mut all = ns.neighbours.borrow_mut();
         let there = all.contains_key(&key);
-        if !there && (!make || all.len() >= NEIGHBOURS_MAX) {
+        if !there && (!make || !has_room || all.len() >= NEIGHBOURS_MAX) {
             return;
         }
         let known = all.entry(key).or_insert_with(|| Neighbour::known(mac));
@@ -784,7 +886,7 @@ impl Stack<'_> {
         if sure {
             self.alarm(ns, until);
         }
-        for bytes in waiting {
+        for (bytes, _) in waiting {
             self.transmit(ns, device, ip, false, bytes);
         }
     }
@@ -816,13 +918,21 @@ impl Stack<'_> {
                 Nud::Stale | Nud::Failed | Nud::NoArp | Nud::Permanent => known.until = None,
             }
         }
+        let next = ns
+            .neighbours
+            .borrow()
+            .values()
+            .filter_map(|one| one.until)
+            .min();
+        if let Some(next) = next {
+            self.alarm(ns, next);
+        }
         for (index, ip) in again {
-            self.alarm(ns, add(now, seconds(ASK_AGAIN)));
             if let Some(out) = ns.device(index) {
                 self.ask(ns, &out, ip);
             }
         }
-        for bytes in lost {
+        for (bytes, _) in lost {
             if let Some(parcel) = Parcel::of(bytes) {
                 self.trouble(ns, &parcel, Trouble::Host);
             }
@@ -840,7 +950,7 @@ impl Stack<'_> {
         if !(device.conf.arp_notify || ns.conf_all.get().arp_notify) {
             return;
         }
-        for own in &device.addresses {
+        for own in device.addresses.iter() {
             if let IpAddr::V4(ip) = own.ip {
                 let told = packet::Arp {
                     asks: true,
@@ -882,6 +992,7 @@ impl Stack<'_> {
             return;
         };
         count(&device.stats.rx, frame.bytes.len());
+        self.net.wire.steps += ns.steps();
         if !frame.link {
             let Some(mut parcel) = Parcel::of(frame.bytes) else {
                 return;
@@ -897,14 +1008,12 @@ impl Stack<'_> {
         };
         if to != device.mac && to[0] & 1 == 0 {
             // For a port of the bridge, or for nobody here.
-            let ports = ns.interfaces();
-            let mut ports = ports
-                .iter()
-                .filter(|port| port.master == Some(device.index));
-            if !ports.any(|port| port.mac == to) {
+            if !ns.ports(device.index).iter().any(|port| port.mac == to) {
                 return;
             }
         }
+        // What is answered or sent on from here on is another frame.
+        self.net.wire.hops = 0;
         let body = &frame.bytes[ETH..];
         match kind {
             ETH_ARP => self.arp(&ns, &device, body),
@@ -958,7 +1067,8 @@ impl Stack<'_> {
         }
         if ip.fragment.is_some() && !ns.rules.borrow().idle() {
             // A connection is known by what only the first has.
-            let whole = (ns.parts.borrow_mut()).take(&parcel.bytes, ip, self.now);
+            let whole =
+                (ns.parts.borrow_mut()).take(&ns.rooms.packets, &parcel.bytes, ip, self.now);
             let Some(whole) = whole.and_then(Parcel::of) else {
                 return;
             };
@@ -1044,7 +1154,12 @@ impl Stack<'_> {
     /// A packet is for this namespace.
     fn arrive(&mut self, ns: &Rc<NetNs>, device: &Interface, mut parcel: Parcel) {
         if parcel.ip.fragment.is_some() {
-            let whole = (ns.parts.borrow_mut()).take(&parcel.bytes, &parcel.ip, self.now);
+            let whole = (ns.parts.borrow_mut()).take(
+                &ns.rooms.packets,
+                &parcel.bytes,
+                &parcel.ip,
+                self.now,
+            );
             let Some(whole) = whole.and_then(Parcel::of) else {
                 return;
             };
@@ -1147,6 +1262,7 @@ impl Stack<'_> {
         output: Option<&Interface>,
     ) -> Judged {
         let rules = Rc::clone(&ns.rules.borrow());
+        let mut steps = 0;
         if rules.idle() {
             return Judged::Goes;
         }
@@ -1174,7 +1290,7 @@ impl Stack<'_> {
         let v4 = parcel.ip.src.is_ipv4();
         let mut judged = Judged::Goes;
         rules.walk(hook, v4, &mut |asked| {
-            let run = |parcel: &mut Parcel, table, chain, base| {
+            let mut run = |parcel: &mut Parcel, table, chain, base| {
                 let mut mark = parcel.mark;
                 let fate = nft::run(
                     table,
@@ -1192,6 +1308,7 @@ impl Stack<'_> {
                         way: &to_way,
                     },
                     &mut mark,
+                    &mut steps,
                 );
                 parcel.mark = mark;
                 fate
@@ -1267,6 +1384,7 @@ impl Stack<'_> {
             }
             false
         });
+        self.net.wire.steps += steps;
         judged
     }
 
@@ -1339,7 +1457,12 @@ impl Stack<'_> {
             return;
         }
         if parcel.ip.fragment.is_some() {
-            let whole = (ns.parts.borrow_mut()).take(&parcel.bytes, &parcel.ip, self.now);
+            let whole = (ns.parts.borrow_mut()).take(
+                &ns.rooms.packets,
+                &parcel.bytes,
+                &parcel.ip,
+                self.now,
+            );
             let Some(whole) = whole.and_then(Parcel::of) else {
                 return;
             };

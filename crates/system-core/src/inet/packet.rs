@@ -35,6 +35,9 @@ fn word(bytes: &[u8], at: usize) -> u32 {
     u32::from_be_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
 }
 
+/// The bytes a packet can have, and where its last fragment ends at most.
+pub(crate) const PACKET_MAX: usize = 65_535;
+
 /// A frame with its Ethernet header.
 pub(crate) fn frame(dst: Mac, src: Mac, kind: u16, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(ETH + body.len());
@@ -211,7 +214,7 @@ fn pseudo(src: IpAddr, dst: IpAddr, proto: u8, length: usize) -> u32 {
         (IpAddr::V6(src), IpAddr::V6(dst)) => add(&src.octets()) + add(&dst.octets()),
         _ => 0,
     };
-    addresses + u32::from(proto) + u32::try_from(length).expect("a packet")
+    addresses + u32::from(proto) + u32::from(u16::try_from(length).unwrap_or(u16::MAX))
 }
 
 /// Where the checksum is in what is carried, for the protocols that have one.
@@ -460,7 +463,8 @@ impl Arp {
     }
 }
 
-/// Cuts `packet` into fragments of at most `mtu` bytes; `id` tells them from others'.
+/// Cuts `packet` into fragments of at most `mtu` bytes; `id` tells them from others'. None of
+/// one that is a fragment itself and would end past what a packet can have.
 pub(crate) fn fragments(packet: &[u8], mtu: usize, id: u32) -> Vec<Vec<u8>> {
     let Some(ip) = Ip::read(packet) else {
         return Vec::new();
@@ -478,20 +482,23 @@ pub(crate) fn fragments(packet: &[u8], mtu: usize, id: u32) -> Vec<Vec<u8>> {
         return Vec::new();
     }
     let (_, first, more_after) = ip.fragment.unwrap_or((0, 0, false));
+    if first + body.len() > PACKET_MAX {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for (index, part) in body.chunks(room).enumerate() {
         let at = first + index * room;
         let more = more_after || at - first + part.len() < body.len();
         let mut one = packet[..ip.body].to_vec();
         if v4 {
-            let length = u16::try_from(header + part.len()).expect("below the mtu");
-            let place = u16::try_from(at / 8).expect("in a packet") | u16::from(more) << 13;
+            let length = u16::try_from(header + part.len()).unwrap_or(u16::MAX);
+            let place = u16::try_from(at / 8).unwrap_or(0) | u16::from(more) << 13;
             one[2..4].copy_from_slice(&length.to_be_bytes());
             one[4..6].copy_from_slice(&id.to_be_bytes()[2..]);
             one[6..8].copy_from_slice(&place.to_be_bytes());
         } else {
-            let length = u16::try_from(header - V6 + part.len()).expect("below the mtu");
-            let place = u16::try_from(at).expect("in a packet") | u16::from(more);
+            let length = u16::try_from(header - V6 + part.len()).unwrap_or(u16::MAX);
+            let place = u16::try_from(at).unwrap_or(0) | u16::from(more);
             one[4..6].copy_from_slice(&length.to_be_bytes());
             one[6] = FRAGMENT;
             one.extend_from_slice(&[ip.proto, 0]);

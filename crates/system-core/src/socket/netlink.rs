@@ -49,9 +49,16 @@ pub(crate) fn message(kind: u16, flags: u16, asked: Asked, body: &[u8]) -> Vec<u
     out
 }
 
-/// Appends one attribute: its length, its type and its value, padded to four bytes.
+/// The most bytes of a value: the length of an attribute is of sixteen bits.
+pub(crate) const VALUE_MAX: usize = u16::MAX as usize - 4;
+
+/// Appends one attribute: its length, its type and its value, padded to four bytes. What is
+/// made of what a program gave is kept under [`VALUE_MAX`] where it is taken; were one missed,
+/// the value is cut, which a reader can live with and the kernel too.
 pub(crate) fn attribute(out: &mut Vec<u8>, kind: u16, value: &[u8]) {
-    let length = u16::try_from(4 + value.len()).expect("a short attribute");
+    debug_assert!(value.len() <= VALUE_MAX, "a value that was not bounded");
+    let value = &value[..value.len().min(VALUE_MAX)];
+    let length = u16::try_from(4 + value.len()).expect("no more than that");
     out.extend_from_slice(&length.to_le_bytes());
     out.extend_from_slice(&kind.to_le_bytes());
     out.extend_from_slice(value);
@@ -83,6 +90,36 @@ pub(crate) fn value_of<'a>(found: &[(u16, &'a [u8])], kind: u16) -> Option<&'a [
 pub(crate) fn word(value: &[u8], at: usize) -> Result<u32, Errno> {
     let bytes = value.get(at..at + 4).ok_or(Errno::EINVAL)?;
     Ok(u32::from_le_bytes(bytes.try_into().expect("four")))
+}
+
+/// What the kernel answers to the requests of one datagram, as the datagrams that are read.
+#[derive(Debug, Default)]
+pub(crate) struct Answers {
+    pub(crate) all: Vec<Vec<u8>>,
+    bytes: usize,
+    /// There was more than is kept, as where Linux has no room left with the socket.
+    pub(crate) lost: bool,
+}
+
+/// What is answered to one datagram at most before the rest of its requests are left: each may
+/// ask for all there is, and it has room for thousands.
+const ANSWERS_MAX: usize = 4 << 20;
+
+impl Answers {
+    pub(crate) fn push(&mut self, one: Vec<u8>) {
+        self.bytes += one.len();
+        self.all.push(one);
+    }
+
+    pub(crate) fn extend(&mut self, more: impl IntoIterator<Item = Vec<u8>>) {
+        more.into_iter().for_each(|one| self.push(one));
+    }
+
+    /// Whether another request may be answered; if not it is noted that one was lost.
+    pub(crate) fn room(&mut self) -> bool {
+        self.lost = self.bytes >= ANSWERS_MAX;
+        !self.lost
+    }
 }
 
 /// `NLMSG_ERROR`: the error and the request it is about.
