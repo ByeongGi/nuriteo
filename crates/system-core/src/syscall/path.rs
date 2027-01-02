@@ -236,13 +236,15 @@ impl Cx<'_> {
         let process = self.proc_mut();
         process.memory = Some((size, resident));
         process.max_resident = process.max_resident.max(resident);
-        let touched = u64::try_from(touched).ok();
-        if let Some(touched) = touched {
-            process.touched = Some((touched.min(resident), resident));
+        let mut grown = None;
+        if let Ok(touched) = u64::try_from(touched) {
+            let touched = touched.min(resident);
+            let before = process.touched.replace((touched, resident));
+            grown = Some(touched.saturating_sub(before.map_or(0, |(before, _)| before)));
             process.touched_cpu = used;
         }
         let pid = self.pid;
-        self.sys().charge(pid, touched.is_some());
+        self.sys().charge(pid, grown);
         Ok(0)
     }
 
@@ -427,10 +429,13 @@ impl Cx<'_> {
             }
             (FileType::Regular, Vnode::Proc(at, proc)) => {
                 let info = self.system_info();
-                {
-                    let data = self.walker().proc_content(at, proc, &info);
-                    FileKind::Proc(at, proc, data.into())
-                }
+                let data = self.walker().proc_content(at, proc, &info);
+                let mut file = crate::file::bell::ProcFile::from(data);
+                file.listener = self.bell_of(proc).map(|key| {
+                    let id = self.new_file_id();
+                    self.vfs.watches.listen(key, id)
+                });
+                FileKind::Proc(at, proc, file)
             }
             (FileType::CharDev, Vnode::Inode(id)) => match self.open_tty(id, attr.rdev, flags) {
                 Some(kind) => kind?,

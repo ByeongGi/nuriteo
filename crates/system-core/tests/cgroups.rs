@@ -20,6 +20,21 @@ const IN_MODIFY: i64 = 2;
 const MS: i64 = 1_000_000;
 const MIB: i64 = 1024 * 1024;
 
+const POLLIN: i16 = 1;
+const POLLPRI: i16 = 2;
+const POLLERR: i16 = 8;
+
+/// What `poll` says of `fd` at once, asked for `POLLIN` and `POLLPRI`.
+fn poll(kernel: &mut Kernel, task: TaskId, fd: i64) -> i16 {
+    let mut slot = [0; 8];
+    slot[..4].copy_from_slice(&i32::try_from(fd).expect("a descriptor").to_le_bytes());
+    slot[4..6].copy_from_slice(&(POLLIN | POLLPRI).to_le_bytes());
+    let mut frame = FrameBuilder::new(nr::PPOLL, 1);
+    frame.inout(0, &slot).arg(1, 1).input(2, &[0; 16]);
+    let (_, out) = call(kernel, task, &frame);
+    i16::from_le_bytes([out[6], out[7]])
+}
+
 struct Machine {
     kernel: Kernel,
     clock: TestClock,
@@ -661,4 +676,102 @@ fn who_watches_the_events_of_a_group_learns_of_them() {
     m.set("a/cgroup.kill", "1");
     assert!(news(&mut m), "nobody is left");
     assert_eq!(m.get("a/cgroup.events"), "populated 0\nfrozen 1");
+}
+
+#[test]
+fn a_file_of_a_group_is_urgent_until_it_is_read_after_it_changed() {
+    const NEWS: i16 = POLLIN | POLLPRI | POLLERR;
+    let mut m = Machine::new();
+    m.mkdir("a");
+    let root = m.root;
+    let open = |m: &mut Machine, path: &str| {
+        let fd = call(&mut m.kernel, root, &openat(&at(path), open::O_RDONLY, 0)).0;
+        assert!(fd >= 0, "{path}");
+        fd
+    };
+    let read = |m: &mut Machine, fd: i64| {
+        let mut frame = FrameBuilder::new(nr::PREAD64, 1);
+        frame.arg(0, fd).output(1, 256).arg(2, 256).arg(3, 0);
+        let (count, out) = call(&mut m.kernel, root, &frame);
+        String::from_utf8(out[..usize::try_from(count).expect("read")].to_vec()).expect("text")
+    };
+    let events = open(&mut m, "a/cgroup.events");
+    let pids = open(&mut m, "a/pids.events");
+    assert_eq!(poll(&mut m.kernel, root, events), NEWS, "before it is read");
+    assert_eq!(read(&mut m, events), "populated 0\nfrozen 0\n");
+    assert_eq!(poll(&mut m.kernel, root, events), POLLIN);
+    read(&mut m, pids);
+    let job = m.program("a");
+    for _ in 0..2 {
+        assert_eq!(poll(&mut m.kernel, root, events), NEWS, "until it is read");
+    }
+    assert_eq!(read(&mut m, events), "populated 1\nfrozen 0\n");
+    assert_eq!(poll(&mut m.kernel, root, events), POLLIN);
+    assert_eq!(poll(&mut m.kernel, root, pids), POLLIN);
+    m.set("a/pids.max", "1");
+    assert_eq!(m.fork(job), errno(Errno::EAGAIN));
+    assert_eq!(poll(&mut m.kernel, root, pids), NEWS);
+    assert_eq!(read(&mut m, pids), "max 1\n");
+}
+
+#[test]
+fn who_takes_more_over_memory_high_is_held_for_a_while() {
+    let mut m = Machine::new();
+    m.mkdir("a");
+    m.set("a/memory.high", "8M");
+    let (job, other) = (m.program("a"), m.program("a"));
+    m.memory(job, 4 * MIB, 4 * MIB);
+    assert!(m.answers(job));
+    m.memory(job, 16 * MIB, 16 * MIB);
+    assert_eq!(m.field("a/memory.events", "high"), 1);
+    assert!(!m.answers(job), "it is held");
+    assert!(m.answers(other), "the others are not");
+    assert!(m.runs(job), "and nothing ends");
+    assert_eq!(m.get("a/cgroup.events"), "populated 1\nfrozen 0");
+    m.pass(1900 * MS);
+    assert_eq!(m.kernel.completions().count(), 0);
+    m.pass(200 * MS);
+    assert_eq!(m.kernel.completions().count(), 1, "two seconds is the most");
+    // One that takes no more is not held again.
+    m.memory(job, 16 * MIB, 16 * MIB);
+    assert_eq!(m.field("a/memory.events", "high"), 2);
+    assert!(m.answers(job));
+}
+
+#[test]
+fn who_watches_a_directory_of_groups_learns_of_what_is_made_and_removed() {
+    let mut m = Machine::new();
+    m.mkdir("a");
+    let root = m.root;
+    let fd = m.raw(root, nr::INOTIFY_INIT1, &[i64::from(open::O_NONBLOCK)]);
+    for (path, wd) in [("a", 1), ("a/b/cgroup.events", 2)] {
+        if wd == 2 {
+            m.mkdir("a/b");
+        }
+        let mut frame = FrameBuilder::new(nr::INOTIFY_ADD_WATCH, 1);
+        frame.arg(0, fd).input(1, &cstr(&at(path))).arg(2, 0xfff);
+        assert_eq!(call(&mut m.kernel, root, &frame).0, wd);
+    }
+    assert_eq!(m.rmdir("a/b"), 0);
+    let mut frame = FrameBuilder::new(nr::READ, 1);
+    frame.arg(0, fd).output(1, 512).arg(2, 512);
+    let (count, out) = call(&mut m.kernel, root, &frame);
+    let mut told = Vec::new();
+    let mut rest = &out[..usize::try_from(count).expect("events")];
+    while !rest.is_empty() {
+        let word = |from: usize| u32::from_le_bytes(rest[from..from + 4].try_into().expect("4"));
+        told.push((word(0), word(4)));
+        rest = &rest[16 + word(12) as usize..];
+    }
+    const ISDIR: u32 = 0x4000_0000;
+    let (create, delete, delete_self, ignored) = (0x100, 0x200, 0x400, 0x8000);
+    assert_eq!(
+        told,
+        [
+            (1, create | ISDIR),
+            (2, delete_self),
+            (2, ignored),
+            (1, delete | ISDIR)
+        ]
+    );
 }
