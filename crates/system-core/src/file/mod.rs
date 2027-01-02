@@ -212,7 +212,13 @@ impl FileKind {
 
     /// Whether epoll may watch the file; Linux refuses files without a poll operation.
     pub(crate) fn pollable(&self) -> bool {
-        self.queues().is_some() || matches!(self, Self::Epoll(_) | Self::Bpf(Object::Map(_)))
+        self.queues().is_some()
+            || matches!(
+                self,
+                Self::Epoll(_)
+                    | Self::Bpf(Object::Map(_))
+                    | Self::Device(_, Device::Random | Device::Urandom)
+            )
     }
 
     /// Adds the keys that fire when the file's readiness may change.
@@ -386,14 +392,13 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
     };
     // The last descriptor of the description is closed: its `flock` lock goes, and the record
     // locks it owns.
-    if let Vnode::Inode(inode) = vfs.canon_node(file.kind.vnode()) {
-        let whole = vfs.locks.flock(inode, description, None);
-        let records = vfs
-            .locks
-            .release(inode, crate::vfs::locks::Owner::Description(description));
-        if whole || records {
-            woken.push(WaitKey::Lock(inode));
-        }
+    let node = vfs.canon_node(file.kind.vnode());
+    let whole = vfs.locks.flock(node, description, None);
+    let records = vfs
+        .locks
+        .release(node, crate::vfs::locks::Owner::Description(description));
+    if whole || records {
+        woken.push(WaitKey::Lock(node));
     }
     if !matches!(file.kind, FileKind::Path(_)) {
         let mask = if file.access().writable() {

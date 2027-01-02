@@ -251,8 +251,16 @@ impl Cx<'_> {
     }
 
     /// `tee`: copies up to `len` bytes of what the pipe `source` holds into the pipe `target`.
-    /// The bytes stay in `source`. Linux shares the pages; a program sees the same.
-    pub(super) fn tee(&mut self, source: Fd, target: Fd, len: i64, flags: u32) -> CallResult {
+    /// The bytes stay in `source`, unless this is a `splice`, which `moves` them. Linux shares
+    /// the pages; a program sees the same.
+    pub(super) fn tee(
+        &mut self,
+        source: Fd,
+        target: Fd,
+        len: i64,
+        flags: u32,
+        moves: bool,
+    ) -> CallResult {
         const SPLICE_F_NONBLOCK: u32 = 2;
         const SPLICE_F_ALL: u32 = 0xf;
         if flags & !SPLICE_F_ALL != 0 {
@@ -283,7 +291,7 @@ impl Cx<'_> {
         let waits = flags & SPLICE_F_NONBLOCK == 0
             && !from_file.flags.get().has(open::O_NONBLOCK)
             && !to_file.flags.get().has(open::O_NONBLOCK);
-        let (from, mut to) = (from.borrow(), to.borrow_mut());
+        let (mut from, mut to) = (from.borrow_mut(), to.borrow_mut());
         if from.is_empty() {
             if from.writers == 0 {
                 return Ok(0);
@@ -312,12 +320,32 @@ impl Cx<'_> {
         }
         let data = from.peek(len);
         let copied = to.fill(&data, false);
+        if moves {
+            let was_full = from.is_full();
+            from.consume(copied);
+            if was_full && !from.is_full() {
+                from.queues.wake_writers(self.woken);
+            }
+        }
         to.queues.wake_readers(self.woken);
         let now = self.now();
         let inode = self.vfs.pipe_inode_mut(to.ino);
         inode.mtime = now;
         inode.ctime = now;
         Ok(count(copied))
+    }
+
+    /// Puts `data` back before what the pipe `fd` holds, which a `splice` read from it and could
+    /// not write where it was to go.
+    pub(super) fn pipe_unread_bytes(&mut self, fd: Fd, data: &[u8]) -> SysResult {
+        let file = self.file(fd)?;
+        let (FileKind::PipeRead(pipe, _) | FileKind::PipeBoth(pipe)) = &file.kind else {
+            return Err(Errno::EBADF);
+        };
+        let mut pipe = pipe.borrow_mut();
+        pipe.unread(data);
+        pipe.queues.wake_readers(self.woken);
+        Ok(0)
     }
 
     /// `FIONREAD` on a pipe: unread bytes.

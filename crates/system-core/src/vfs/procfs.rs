@@ -92,6 +92,13 @@ enum FixedFile {
     BpfDisabled,
     /// The number `perf_event_open` knows a source of events by.
     EventSource(u32),
+    /// What is so of this kernel and cannot be changed.
+    Number(u32),
+    /// What the kernel was started with: nothing.
+    Cmdline,
+    /// The names of the device numbers in use, and of the controllers of cgroups version 1.
+    Devices,
+    Cgroups,
 }
 
 /// What a file under `/proc` that can be written changes.
@@ -113,6 +120,8 @@ pub(crate) enum Change {
     Setgroups(Pid),
     /// The clocks of the time namespace the children of a process start in.
     Clocks(Pid),
+    /// The name of a thread, for which its siblings may ask.
+    Comm(Pid, TaskId),
 }
 
 /// The files of `/proc/sysvipc`.
@@ -127,6 +136,9 @@ pub(crate) enum SysvIpc {
 /// value under `/proc/sys` is one this kernel goes by, and those that can be written it goes
 /// by from then on.
 const FIXED: &[(&str, Option<FixedFile>)] = &[
+    ("/proc/cgroups", Some(FixedFile::Cgroups)),
+    ("/proc/cmdline", Some(FixedFile::Cmdline)),
+    ("/proc/devices", Some(FixedFile::Devices)),
     ("/proc/filesystems", Some(FixedFile::Filesystems)),
     ("/proc/key-users", Some(FixedFile::KeyUsers)),
     ("/proc/keys", Some(FixedFile::Keys)),
@@ -394,6 +406,24 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         "/proc/sys/vm/unprivileged_userfaultfd",
         Some(FixedFile::Settings(&[Setting::UnprivilegedUserfaultfd])),
     ),
+    // A program is at the addresses its file asks for, and the rest at the same ones each time.
+    (
+        "/proc/sys/kernel/randomize_va_space",
+        Some(FixedFile::Number(0)),
+    ),
+    // One that runs as another user leaves no core.
+    (
+        "/proc/sys/fs/protected_hardlinks",
+        Some(FixedFile::Number(1)),
+    ),
+    ("/proc/sys/fs/suid_dumpable", Some(FixedFile::Number(0))),
+    // As many mappings as there is room for, none of them refused for what the others have.
+    (
+        "/proc/sys/vm/max_map_count",
+        Some(FixedFile::Number(i32::MAX.cast_unsigned())),
+    ),
+    ("/proc/sys/vm/mmap_min_addr", Some(FixedFile::Number(4096))),
+    ("/proc/sys/vm/overcommit_memory", Some(FixedFile::Number(1))),
     ("/proc/sysvipc", None),
     ("/proc/sysvipc/msg", Some(FixedFile::SysvIpc(SysvIpc::Msg))),
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
@@ -424,6 +454,19 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/sys/fs/bpf", None),
     (CGROUP_AT, None),
 ];
+
+/// `/proc/devices`: the major numbers of `/dev`.
+const DEVICES: &str = "Character devices:
+  1 mem
+  5 /dev/tty
+  5 /dev/console
+  5 /dev/ptmx
+ 10 misc
+136 pts
+
+Block devices:
+  7 loop
+";
 
 /// The size of Linux's random pool in bits.
 pub(crate) const ENTROPY_BITS: i32 = 256;
@@ -560,6 +603,10 @@ pub(crate) enum PidNode {
     Statm,
     /// `comm`: the name of the process.
     Comm,
+    /// `limits`: its resource limits.
+    Limits,
+    /// `io`: what it read and wrote.
+    Io,
     /// `coredump_filter`: which memory a core dump has.
     CoredumpFilter,
     /// `oom_score`: which process ends first when its control group is out of memory.
@@ -597,6 +644,13 @@ pub(crate) enum PidNode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum TaskFile {
     Dir,
+    /// `/proc/<tid>`, which is not listed and has what a process's directory has.
+    Whole,
+    /// `/proc/<tid>/task`.
+    Siblings,
+    /// The processes that are children of the thread: here, of its process for the first one.
+    Children,
+    Io,
     Comm,
     Maps,
     Mem,
@@ -625,14 +679,21 @@ impl TaskFile {
             Self::Mounts => 8,
             Self::MountInfo => 9,
             Self::Ns => 10,
+            Self::Whole => 11,
+            Self::Siblings => 12,
+            Self::Children => 13,
+            Self::Io => 14,
             Self::NsLink(kind) => 16 + kind as u64,
         }
     }
 }
 
-const TASK_ENTRIES: [(&[u8], TaskFile); 10] = [
+/// What is a thread's own. The other files of its directory are those of its process.
+const TASK_ENTRIES: [(&[u8], TaskFile); 12] = [
+    (b"children", TaskFile::Children),
     (b"comm", TaskFile::Comm),
     (b"cwd", TaskFile::Cwd),
+    (b"io", TaskFile::Io),
     (b"maps", TaskFile::Maps),
     (b"mem", TaskFile::Mem),
     (b"mountinfo", TaskFile::MountInfo),
@@ -642,6 +703,22 @@ const TASK_ENTRIES: [(&[u8], TaskFile); 10] = [
     (b"stat", TaskFile::Stat),
     (b"status", TaskFile::Status),
 ];
+
+/// What only the directory of a process has.
+const OF_PROCESS: [&[u8]; 4] = [
+    b"coredump_filter",
+    b"task",
+    b"timens_offsets",
+    b"timerslack_ns",
+];
+
+/// What the directory of a thread has that is its process's.
+fn shared_entries() -> impl Iterator<Item = &'static (&'static [u8], PidNode)> {
+    let own = |name| TASK_ENTRIES.iter().any(|(known, _)| *known == name);
+    PID_ENTRIES
+        .iter()
+        .filter(move |(name, _)| !own(*name) && !OF_PROCESS.contains(name))
+}
 
 const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"cpuinfo", ProcInfo::Cpuinfo),
@@ -653,7 +730,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 30] = [
+const PID_ENTRIES: [(&[u8], PidNode); 32] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -667,6 +744,8 @@ const PID_ENTRIES: [(&[u8], PidNode); 30] = [
     (b"fd", PidNode::Fds),
     (b"fdinfo", PidNode::FdInfos),
     (b"gid_map", PidNode::GidMap),
+    (b"io", PidNode::Io),
+    (b"limits", PidNode::Limits),
     (b"maps", PidNode::Maps),
     (b"mem", PidNode::Mem),
     (b"mountinfo", PidNode::MountInfo),
@@ -786,6 +865,15 @@ impl ProcNode {
         Self::Pid(pid, node)
     }
 
+    /// Whether this tells what is in the memory of a process, which one that ended has not.
+    pub(crate) fn is_of_memory(self) -> bool {
+        let strings = matches!(
+            self,
+            Self::Pid(_, PidNode::Cmdline | PidNode::Environ | PidNode::Auxv)
+        );
+        strings || self.maps().is_some()
+    }
+
     pub(crate) fn is_detailed(self) -> bool {
         matches!(self, Self::Pid(_, PidNode::Smaps))
     }
@@ -827,6 +915,10 @@ impl ProcNode {
             Self::Pid(pid, PidNode::FdInfo(_)) => Self::Pid(pid, PidNode::FdInfos),
             Self::Pid(pid, PidNode::NsLink(_)) => Self::Pid(pid, PidNode::Ns),
             Self::Pid(pid, PidNode::Task(_, TaskFile::Dir)) => Self::Pid(pid, PidNode::Tasks),
+            Self::Pid(_, PidNode::Task(_, TaskFile::Whole)) => Self::Root,
+            Self::Pid(pid, PidNode::Task(id, TaskFile::Siblings)) => {
+                Self::Pid(pid, PidNode::Task(id, TaskFile::Whole))
+            }
             Self::Pid(pid, PidNode::Task(id, TaskFile::NsLink(_))) => {
                 Self::Pid(pid, PidNode::Task(id, TaskFile::Ns))
             }
@@ -894,6 +986,17 @@ impl ProcNode {
         self == Self::Fixed(Fixed::cgroup_place())
     }
 
+    /// Whether nothing is made or removed here, whatever the mode bits let one do.
+    pub(crate) fn is_immutable(self) -> bool {
+        matches!(
+            self,
+            Self::Pid(
+                _,
+                PidNode::Dir | PidNode::Task(_, TaskFile::Dir | TaskFile::Whole)
+            )
+        )
+    }
+
     /// The process it is about.
     pub(crate) fn process(self) -> Option<Pid> {
         match self {
@@ -908,6 +1011,10 @@ impl ProcNode {
             Self::Fixed(fixed) => fixed,
             Self::Pid(pid, PidNode::CoredumpFilter) => return Some(Change::CoreFilter(pid)),
             Self::Pid(pid, PidNode::OomScoreAdj) => return Some(Change::OomAdj(pid)),
+            Self::Pid(pid, PidNode::Comm) => return Some(Change::Comm(pid, TaskId::main(pid))),
+            Self::Pid(pid, PidNode::Task(id, TaskFile::Comm)) => {
+                return Some(Change::Comm(pid, id));
+            }
             Self::Pid(pid, PidNode::UidMap) => return Some(Change::IdMap(pid, IdKind::User)),
             Self::Pid(pid, PidNode::GidMap) => return Some(Change::IdMap(pid, IdKind::Group)),
             Self::Pid(pid, PidNode::Setgroups) => return Some(Change::Setgroups(pid)),
@@ -948,7 +1055,10 @@ impl ProcNode {
             Self::Pid(_, PidNode::NsLink(kind) | PidNode::Task(_, TaskFile::NsLink(kind))) => {
                 kind.entry().as_bytes().to_vec()
             }
-            Self::Pid(_, PidNode::Task(id, TaskFile::Dir)) => id.as_u32().to_string().into_bytes(),
+            Self::Pid(_, PidNode::Task(id, TaskFile::Dir | TaskFile::Whole)) => {
+                id.as_u32().to_string().into_bytes()
+            }
+            Self::Pid(_, PidNode::Task(_, TaskFile::Siblings)) => b"task".to_vec(),
             Self::Pid(_, PidNode::Task(_, file)) => TASK_ENTRIES
                 .iter()
                 .find(|(_, known)| *known == file)
@@ -972,7 +1082,10 @@ impl ProcNode {
                 | PidNode::FdInfos
                 | PidNode::Ns
                 | PidNode::Tasks
-                | PidNode::Task(_, TaskFile::Dir | TaskFile::Ns),
+                | PidNode::Task(
+                    _,
+                    TaskFile::Dir | TaskFile::Ns | TaskFile::Whole | TaskFile::Siblings,
+                ),
             ) => FileType::Directory,
             Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
             Self::Fixed(_) => FileType::Regular,
@@ -1006,6 +1119,8 @@ impl ProcNode {
                 | PidNode::Stat
                 | PidNode::Statm
                 | PidNode::Comm
+                | PidNode::Limits
+                | PidNode::Io
                 | PidNode::Timerslack
                 | PidNode::CoredumpFilter
                 | PidNode::OomScore
@@ -1069,8 +1184,10 @@ impl PidNode {
             Self::Exe => 3,
             Self::Fds => 4,
             Self::Fd(_) => 5,
-            Self::FdInfos => 0x10a,
-            Self::FdInfo(_) => 0x10b,
+            Self::FdInfos => 0x10f,
+            Self::FdInfo(_) => 0x110,
+            Self::Limits => 0x112,
+            Self::Io => 0x113,
             Self::Stat => 6,
             Self::Environ => 7,
             Self::Mounts => 8,
@@ -1085,7 +1202,7 @@ impl PidNode {
             Self::Timerslack => 0x102,
             Self::Mem => 0x104,
             Self::CoredumpFilter => 0x105,
-            Self::OomScore => 0x10d,
+            Self::OomScore => 0x111,
             Self::OomScoreAdj => 0x10e,
             Self::Ns => 14,
             Self::Cgroup => 15,
@@ -1103,7 +1220,8 @@ impl PidNode {
 }
 
 fn parse_number(name: &[u8]) -> Option<u32> {
-    if name.is_empty() || name.len() > 10 || !name.iter().all(u8::is_ascii_digit) {
+    let canonical = name == b"0" || !name.starts_with(b"0");
+    if name.is_empty() || !canonical || name.len() > 10 || !name.iter().all(u8::is_ascii_digit) {
         return None;
     }
     std::str::from_utf8(name).ok()?.parse().ok()
@@ -1279,9 +1397,12 @@ impl Walker<'_> {
         let kind = node.kind();
         let perm = match node {
             ProcNode::Root
-            | ProcNode::Pid(_, PidNode::Dir | PidNode::Tasks | PidNode::Task(_, TaskFile::Dir)) => {
-                0o555
-            }
+            | ProcNode::Pid(
+                _,
+                PidNode::Dir
+                | PidNode::Tasks
+                | PidNode::Task(_, TaskFile::Dir | TaskFile::Whole | TaskFile::Siblings),
+            ) => 0o555,
             ProcNode::Fixed(fixed) if fixed.file().is_none() => 0o555,
             ProcNode::Fixed(_) if node.changes() == Some(Change::DropCaches) => 0o200,
             ProcNode::Fixed(_) if node.changes().is_some() => 0o644,
@@ -1311,7 +1432,15 @@ impl Walker<'_> {
                 | PidNode::Task(_, TaskFile::Cwd | TaskFile::Root | TaskFile::NsLink(_)),
             ) => 0o777,
             ProcNode::Pid(_, PidNode::Ns | PidNode::Task(_, TaskFile::Ns)) => 0o511,
-            ProcNode::Pid(_, PidNode::Environ | PidNode::Auxv | PidNode::Pagemap) => 0o400,
+            ProcNode::Pid(
+                _,
+                PidNode::Environ
+                | PidNode::Auxv
+                | PidNode::Pagemap
+                | PidNode::Io
+                | PidNode::Task(_, TaskFile::Io),
+            ) => 0o400,
+            ProcNode::Pid(_, PidNode::Comm | PidNode::Task(_, TaskFile::Comm)) => 0o644,
             ProcNode::Pid(_, PidNode::Mem | PidNode::Task(_, TaskFile::Mem)) => 0o600,
             ProcNode::Info(_)
             | ProcNode::Pid(
@@ -1324,7 +1453,7 @@ impl Walker<'_> {
                 | PidNode::Stat
                 | PidNode::OomScore
                 | PidNode::Statm
-                | PidNode::Comm
+                | PidNode::Limits
                 | PidNode::Timerslack
                 | PidNode::Status
                 | PidNode::Cgroup
@@ -1351,6 +1480,12 @@ impl Walker<'_> {
             nlink: match node {
                 // A group that was removed: its directory is of no name any more.
                 ProcNode::Cgroup(group, _) if !self.cg_exists(group) => 0,
+                // Its own two and the `..` of each thread's.
+                ProcNode::Pid(pid, PidNode::Tasks | PidNode::Task(_, TaskFile::Siblings)) => {
+                    self.process(pid).map_or(2, |process| {
+                        2 + u32::try_from(process.tasks.len()).unwrap_or(u32::MAX - 2)
+                    })
+                }
                 _ if kind == FileType::Directory => 2,
                 _ => 1,
             },
@@ -1422,7 +1557,7 @@ impl Walker<'_> {
                 // A thread is there by its number too, though it is not listed.
                 let id = TaskId::from_raw(number);
                 let pid = self.tasks.pid_of(id)?;
-                Some(ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)))
+                Some(ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Whole)))
             }
             ProcNode::Pid(pid, PidNode::Dir) => {
                 self.process(pid)?;
@@ -1448,7 +1583,7 @@ impl Walker<'_> {
                 self.process(pid)?.fds.get(crate::abi::Fd::new(fd)).ok()?;
                 Some(ProcNode::Pid(pid, PidNode::FdInfo(fd)))
             }
-            ProcNode::Pid(pid, PidNode::Tasks) => {
+            ProcNode::Pid(pid, PidNode::Tasks | PidNode::Task(_, TaskFile::Siblings)) => {
                 let id = TaskId::from_raw(self.viewer(mount).named(parse_number(name)?));
                 let found = self.process(pid)?.tasks.contains(&id);
                 found.then_some(ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)))
@@ -1457,10 +1592,20 @@ impl Walker<'_> {
                 .into_iter()
                 .find(|kind| kind.entry().as_bytes() == name)
                 .map(|kind| ProcNode::Pid(pid, PidNode::Task(id, TaskFile::NsLink(kind)))),
-            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)) => TASK_ENTRIES
-                .iter()
-                .find(|(known, _)| *known == name)
-                .map(|(_, file)| ProcNode::Pid(pid, PidNode::Task(id, *file))),
+            ProcNode::Pid(pid, PidNode::Task(id, dir @ (TaskFile::Dir | TaskFile::Whole))) => {
+                self.tasks.task(id)?;
+                if dir == TaskFile::Whole && name == b"task" {
+                    return Some(ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Siblings)));
+                }
+                let own = TASK_ENTRIES.iter().find(|(known, _)| *known == name);
+                let node = own.map(|(_, file)| PidNode::Task(id, *file)).or_else(|| {
+                    let mut shared = shared_entries();
+                    shared
+                        .find(|(known, _)| *known == name)
+                        .map(|(_, node)| *node)
+                })?;
+                Some(ProcNode::Pid(pid, node))
+            }
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
                 if fixed.path() == NET_AT {
                     let interfaces = self.own_net().interfaces();
@@ -1551,7 +1696,7 @@ impl Walker<'_> {
                         .collect()
                 })
             }
-            ProcNode::Pid(pid, PidNode::Tasks) => {
+            ProcNode::Pid(pid, PidNode::Tasks | PidNode::Task(_, TaskFile::Siblings)) => {
                 let viewer = self.viewer(mount);
                 self.process(pid).map_or_else(Vec::new, |process| {
                     process
@@ -1564,10 +1709,17 @@ impl Walker<'_> {
                         .collect()
                 })
             }
-            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)) => TASK_ENTRIES
-                .iter()
-                .map(|(_, file)| entry(ProcNode::Pid(pid, PidNode::Task(id, *file))))
-                .collect(),
+            ProcNode::Pid(pid, PidNode::Task(id, dir @ (TaskFile::Dir | TaskFile::Whole))) => {
+                let siblings = (dir == TaskFile::Whole).then_some(TaskFile::Siblings);
+                TASK_ENTRIES
+                    .iter()
+                    .map(|(_, file)| *file)
+                    .chain(siblings)
+                    .map(|file| PidNode::Task(id, file))
+                    .chain(shared_entries().map(|(_, node)| *node))
+                    .map(|node| entry(ProcNode::Pid(pid, node)))
+                    .collect()
+            }
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
                 let interfaces = if fixed.path() == NET_AT {
                     self.own_net().interfaces()
@@ -1719,6 +1871,8 @@ impl Walker<'_> {
             | PidNode::Stat
             | PidNode::Statm
             | PidNode::Comm
+            | PidNode::Limits
+            | PidNode::Io
             | PidNode::Timerslack
             | PidNode::CoredumpFilter
             | PidNode::OomScore
@@ -1775,7 +1929,27 @@ impl Walker<'_> {
                         .collect()
                 };
                 match node {
+                    PidNode::Cmdline if process.is_zombie() => Vec::new(),
                     PidNode::Cmdline => strings(&process.image.argv),
+                    PidNode::Limits => limits(&process.limits).into_bytes(),
+                    PidNode::Io => {
+                        let threads = process.tasks.iter().filter_map(|id| self.tasks.task(*id));
+                        let all = threads.fold(process.ended_io, |sum, task| sum.plus(task.io));
+                        all.text().into_bytes()
+                    }
+                    PidNode::Task(id, TaskFile::Io) => {
+                        let task = self.tasks.task(id);
+                        task.map_or_else(Vec::new, |task| task.io.text().into_bytes())
+                    }
+                    PidNode::Task(id, TaskFile::Children) if id == TaskId::main(pid) => {
+                        let viewer = self.viewer(mount);
+                        let children = process.children.iter();
+                        children
+                            .flat_map(|child| {
+                                format!("{} ", viewer.number(child.as_u32())).into_bytes()
+                            })
+                            .collect()
+                    }
                     PidNode::Comm => {
                         let mut name = self.tasks.comm(process);
                         name.push(b'\n');
@@ -1856,6 +2030,9 @@ impl Walker<'_> {
                     | PidNode::Task(
                         _,
                         TaskFile::Dir
+                        | TaskFile::Whole
+                        | TaskFile::Siblings
+                        | TaskFile::Children
                         | TaskFile::Maps
                         | TaskFile::Mem
                         | TaskFile::Cwd
@@ -1983,7 +2160,10 @@ impl Walker<'_> {
             Some(FixedFile::PerfMemory) => line(&516),
             // As on Linux from boot; here it stays so.
             Some(FixedFile::BpfDisabled) => line(&2),
-            Some(FixedFile::EventSource(number)) => line(&number),
+            Some(FixedFile::EventSource(number) | FixedFile::Number(number)) => line(&number),
+            Some(FixedFile::Cmdline) => b"\n".to_vec(),
+            Some(FixedFile::Devices) => DEVICES.as_bytes().to_vec(),
+            Some(FixedFile::Cgroups) => b"#subsys_name\thierarchy\tnum_cgroups\tenabled\n".to_vec(),
             Some(FixedFile::Cpus) if info.cpus <= 1 => b"0\n".to_vec(),
             Some(FixedFile::Cpus) => format!("0-{}\n", info.cpus - 1).into_bytes(),
         }
@@ -2077,6 +2257,8 @@ impl RunState {
     fn of(process: &Process, leader: Option<&Task>, halted: bool) -> Self {
         match process.life {
             Life::Zombie(_) => Self::Zombie,
+            // Its first thread ended and others go on.
+            _ if leader.is_none() => Self::Zombie,
             _ if halted => Self::Traced,
             Life::Stopped => Self::Stopped,
             // Its runner waits for the memory of its parent: the program itself is copied, on
@@ -2239,6 +2421,7 @@ impl Facts<'_> {
             Life::Zombie(status) => status.wstatus(),
             Life::Running | Life::Stopped => 0,
         };
+        let nice = self.leader.map_or(0, |task| task.sched.nice);
         let fields: [String; 52] = [
             self.viewer.number(id).to_string(),
             format!("({})", String::from_utf8_lossy(&self.comm())),
@@ -2248,7 +2431,13 @@ impl Facts<'_> {
             self.seen(process.sid).to_string(),
             self.tty_nr.to_string(),
             self.tpgid.to_string(),
-            "4194304".to_string(),
+            // `PF_RANDOMIZE`, which Linux's user processes have, and `PF_EXITING`.
+            if matches!(process.life, Life::Zombie(_)) {
+                "4194308"
+            } else {
+                "4194304"
+            }
+            .to_string(),
             "0".to_string(),
             "0".to_string(),
             "0".to_string(),
@@ -2257,8 +2446,8 @@ impl Facts<'_> {
             ticks(self.cpu.system).to_string(),
             ticks(process.children_cpu.user()).to_string(),
             ticks(process.children_cpu.system).to_string(),
-            "20".to_string(),
-            "0".to_string(),
+            (20 + nice).to_string(),
+            nice.to_string(),
             self.threads().to_string(),
             "0".to_string(),
             ticks(add(process.start, self.ahead)).to_string(),
@@ -2308,7 +2497,8 @@ impl Facts<'_> {
     fn status_of(&self, id: u32) -> String {
         let process = self.process;
         let pid = self.seen(process.pid);
-        let cred = &process.cred;
+        let cred = self.leader.and_then(|task| task.cred.as_ref());
+        let cred = cred.unwrap_or(&process.cred);
         let caps = cred.caps;
         let mut out = String::new();
         let mut line = |key: &str, value: &dyn std::fmt::Display| {
@@ -2767,11 +2957,54 @@ fn stat(boot: Timespec, info: &SystemInfo) -> Vec<u8> {
     }
     write!(
         out,
-        "intr 0\nctxt 0\nbtime {}\nprocesses {}\nprocs_running {}\nprocs_blocked 0\n",
+        "intr 0\nctxt 0\nbtime {}\nprocesses {}\nprocs_running {}\nprocs_blocked 0\nsoftirq 0 0 0 0 0 0 0 0 0 0 0\n",
         boot.tv_sec, info.last_id, info.running
     )
     .expect("write to string");
     out.into_bytes()
+}
+
+/// `/proc/<pid>/limits`: a table whose columns tools take apart by their width.
+fn limits(limits: &crate::task::Limits) -> String {
+    const ROWS: [(&str, u32, &str); 16] = [
+        ("Max cpu time", rlimit::RLIMIT_CPU, "seconds"),
+        ("Max file size", rlimit::RLIMIT_FSIZE, "bytes"),
+        ("Max data size", rlimit::RLIMIT_DATA, "bytes"),
+        ("Max stack size", rlimit::RLIMIT_STACK, "bytes"),
+        ("Max core file size", rlimit::RLIMIT_CORE, "bytes"),
+        ("Max resident set", rlimit::RLIMIT_RSS, "bytes"),
+        ("Max processes", rlimit::RLIMIT_NPROC, "processes"),
+        ("Max open files", rlimit::RLIMIT_NOFILE, "files"),
+        ("Max locked memory", rlimit::RLIMIT_MEMLOCK, "bytes"),
+        ("Max address space", rlimit::RLIMIT_AS, "bytes"),
+        ("Max file locks", rlimit::RLIMIT_LOCKS, "locks"),
+        ("Max pending signals", rlimit::RLIMIT_SIGPENDING, "signals"),
+        ("Max msgqueue size", rlimit::RLIMIT_MSGQUEUE, "bytes"),
+        ("Max nice priority", rlimit::RLIMIT_NICE, ""),
+        ("Max realtime priority", rlimit::RLIMIT_RTPRIO, ""),
+        ("Max realtime timeout", rlimit::RLIMIT_RTTIME, "us"),
+    ];
+    let mut out = format!(
+        "{:<25} {:<20} {:<20} {:<10}\n",
+        "Limit", "Soft Limit", "Hard Limit", "Units"
+    );
+    let shown = |value: u64| match value {
+        crate::abi::RLIM_INFINITY => "unlimited".to_string(),
+        value => value.to_string(),
+    };
+    for (name, resource, unit) in ROWS {
+        let Some(limit) = limits.get(resource) else {
+            continue;
+        };
+        let (soft, hard) = (shown(limit.rlim_cur), shown(limit.rlim_max));
+        let unit = if unit.is_empty() {
+            String::new()
+        } else {
+            format!("{unit:<10}")
+        };
+        writeln!(out, "{name:<25} {soft:<20} {hard:<20} {unit}").expect("write to string");
+    }
+    out
 }
 
 fn uptime(info: &SystemInfo, ahead: Timespec) -> Vec<u8> {

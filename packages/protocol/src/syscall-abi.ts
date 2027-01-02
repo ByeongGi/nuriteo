@@ -368,7 +368,12 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_perf_take": 0x8029,
   "nuriteo_perf_mapped": 0x802b,
   "nuriteo_bpf_reply": 0x802c,
-  "nuriteo_perf_sample": 0x802e
+  "nuriteo_perf_sample": 0x802e,
+  "nuriteo_pipe_splice": 0x8048,
+  "nuriteo_pipe_unread": 0x8049,
+  "nuriteo_map_stale": 0x804a,
+  "nuriteo_map_over": 0x804b,
+  "nuriteo_vfork_wait": 0x804c
 });
 
 export const ERRNO = Object.freeze({
@@ -767,7 +772,11 @@ export const SYSCALL_FLAGS = Object.freeze({
     "NS_GET_NSTYPE": 46851,
     "NS_GET_OWNER_UID": 46852,
     "NS_GET_MNTNS_ID": 2148054789,
-    "USERFAULTFD_IOC_NEW": 43520
+    "USERFAULTFD_IOC_NEW": 43520,
+    "FIOSETOWN": 35073,
+    "SIOCSPGRP": 35074,
+    "FIOGETOWN": 35075,
+    "SIOCGPGRP": 35076
   }),
   "magic": Object.freeze({
     "TMPFS_MAGIC": 16914836,

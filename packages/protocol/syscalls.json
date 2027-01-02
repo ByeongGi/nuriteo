@@ -470,7 +470,11 @@
       "NS_GET_NSTYPE": 46851,
       "NS_GET_OWNER_UID": 46852,
       "NS_GET_MNTNS_ID": 2148054789,
-      "USERFAULTFD_IOC_NEW": 43520
+      "USERFAULTFD_IOC_NEW": 43520,
+      "FIOSETOWN": 35073,
+      "SIOCSPGRP": 35074,
+      "FIOGETOWN": 35075,
+      "SIOCGPGRP": 35076
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3108,6 +3112,32 @@
               },
               "written": "all"
             },
+            "FIOSETOWN": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "SIOCSPGRP": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "FIOGETOWN": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "SIOCGPGRP": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
             "TCGETS": {
               "dir": "out",
               "size": {
@@ -4139,7 +4169,7 @@
         },
         {
           "name": "whence",
-          "type": "whence",
+          "type": "uint",
           "dir": "in"
         }
       ],
@@ -5328,7 +5358,7 @@
       "args": [
         {
           "name": "clockid",
-          "type": "clock_id",
+          "type": "int",
           "dir": "in"
         },
         {
@@ -5351,7 +5381,7 @@
       "args": [
         {
           "name": "clockid",
-          "type": "clock_id",
+          "type": "int",
           "dir": "in"
         },
         {
@@ -11176,6 +11206,148 @@
         {
           "name": "pc",
           "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_pipe_splice",
+      "nr": 32840,
+      "extension": true,
+      "status": "implemented",
+      "doc": "splice between two pipes: tee, but what goes to fd_out leaves fd_in",
+      "args": [
+        {
+          "name": "fd_in",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "fd_out",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "len",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "moved"
+    },
+    {
+      "name": "nuriteo_pipe_unread",
+      "nr": 32841,
+      "extension": true,
+      "status": "implemented",
+      "doc": "puts bytes read from the pipe fd back before what it holds: what a splice read and its other end did not take",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "count"
+          }
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_map_stale",
+      "nr": 32842,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the parts of the caller's shared mappings whose files were written since it last asked, each as two 64-bit addresses: where the part begins and where it ends. nuriteo_sigtake says with a 16 in the handler of no signal that there are any. Returns the bytes written",
+      "args": [
+        {
+          "name": "parts",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "parts"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_map_over",
+      "nr": 32843,
+      "extension": true,
+      "status": "implemented",
+      "doc": "where the caller has what fd reads or writes next, or at offset unless that is negative, mapped to be written: the parts as nuriteo_map_stale has them, as many as there is room for. Returns the bytes written",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "parts",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "parts"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_vfork_wait",
+      "nr": 32844,
+      "extension": true,
+      "status": "implemented",
+      "doc": "waits until the child pid, made with CLONE_VFORK, executes a program or ends, as the parent does on Linux though here the child has a memory of its own. Only the caller's death ends it earlier",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
           "dir": "in"
         }
       ],

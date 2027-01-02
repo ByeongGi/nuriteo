@@ -39,10 +39,18 @@ impl Cx<'_> {
                 })
                 .map(|process| process.pid)
                 .collect(),
-            pid if pid > 0 => vec![Pid::new(pid.cast_unsigned())]
-                .into_iter()
-                .filter(|pid| self.tasks.get(*pid).is_some())
-                .collect(),
+            // As Linux: the id of any thread names its process.
+            pid if pid > 0 => {
+                let pid = Pid::new(pid.cast_unsigned());
+                match self.tasks.get(pid) {
+                    Some(_) => vec![pid],
+                    None => self
+                        .tasks
+                        .pid_of(TaskId::from_raw(pid.as_u32()))
+                        .into_iter()
+                        .collect(),
+                }
+            }
             pid => {
                 let pgid = if pid == 0 {
                     self.proc().pgid
@@ -141,7 +149,7 @@ impl Cx<'_> {
         let me = self.proc();
         // Linux `kill_ok_by_cred`: the sender's real or effective user is the target's real or
         // saved one, or the sender is root.
-        let (from, to) = (&me.cred, &process.cred);
+        let (from, to) = (self.my_cred(), &process.cred);
         let same_user = [from.uid, from.ruid]
             .iter()
             .any(|uid| *uid == to.ruid || *uid == to.suid);
@@ -406,7 +414,8 @@ impl Cx<'_> {
             let perf = u64::from(self.sys().owes_perf(pid, task));
             let cut = u64::from(self.proc().maps.is_cut());
             // Nothing too is said: the frame may hold what the last call put there.
-            let owed = owes + 2 * cut + 4 * u64::from(counts) + 8 * perf;
+            let stale = u64::from(self.proc().maps.is_stale());
+            let owed = owes + 2 * cut + 4 * u64::from(counts) + 8 * perf + 16 * stale;
             out[..8].copy_from_slice(&owed.to_le_bytes());
             return Ok(0);
         };

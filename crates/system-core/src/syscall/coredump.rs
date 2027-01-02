@@ -208,7 +208,7 @@ impl Cx<'_> {
         let process = self.proc();
         let mut info = [0; PRPSINFO];
         info[1] = b'R';
-        info[3] = process.nice.to_le_bytes()[0];
+        info[3] = self.me().sched.nice.to_le_bytes()[0];
         put(
             &mut info,
             16,

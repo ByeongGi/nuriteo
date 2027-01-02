@@ -381,6 +381,11 @@ impl Cx<'_> {
             .iter()
             .copied()
             .filter(|child| wanted(*child) && self.selects(select, *child))
+            .filter(|child| {
+                // Of one that ended only its end is still to come.
+                let ended = self.tasks.get(*child).is_some_and(Process::is_zombie);
+                options & wait::WEXITED != 0 || !ended
+            })
             .collect();
         let (traces, traced) = self.wait_traced(select, options, consume);
         if eligible.is_empty() && !traces {

@@ -181,6 +181,15 @@ impl Cx<'_> {
                 ns.set_setgroups(data)?;
             }
             Change::Clocks(pid) => self.set_clocks(pid, data)?,
+            // As Linux `comm_write`: of the writer's own process, and what is too long is cut.
+            Change::Comm(pid, task) => {
+                let entry = self.tasks.task_mut(task).ok_or(Errno::ESRCH)?;
+                if pid != self.pid {
+                    return Err(Errno::EINVAL);
+                }
+                let name = data.split(|byte| *byte == 0).next().unwrap_or_default();
+                entry.comm = Some(name[..name.len().min(15)].to_vec());
+            }
         }
         Ok(())
     }
@@ -489,13 +498,59 @@ impl Cx<'_> {
         getgroups(&groups, size, list)
     }
 
-    pub(super) fn clock_gettime(&mut self, clock: ClockId, out: &mut [u8]) -> SysResult {
-        self.clock(clock).encode(out);
+    /// The CPU time a clock `clock_getcpuclockid` or `pthread_getcpuclockid` gave counts: the
+    /// complement of a process or a thread, and below it which time of it (Linux
+    /// `posix_cpu_clock_get`).
+    fn cpu_clock(&self, id: i32) -> Result<Timespec, Errno> {
+        const KIND: i32 = 3;
+        const PER_THREAD: i32 = 4;
+        const USED: i32 = 0;
+        const USER: i32 = 1;
+        const SCHEDULED: i32 = 2;
+        let now = self.host.monotonic();
+        let of = self.pid_in((!(id >> 3)).cast_unsigned());
+        let used = if id & PER_THREAD == 0 {
+            let process = match of {
+                0 => self.proc(),
+                _ if of == self.task.as_u32() => self.proc(),
+                _ => self.tasks.get(Pid::new(of)).ok_or(Errno::EINVAL)?,
+            };
+            self.tasks.cpu_time(process, now)
+        } else {
+            let task = TaskId::from_raw(of);
+            match of {
+                0 => self.me().cpu.used(now),
+                _ if self.tasks.pid_of(task) != Some(self.pid) => return Err(Errno::EINVAL),
+                _ => self.tasks.task(task).ok_or(Errno::EINVAL)?.cpu.used(now),
+            }
+        };
+        match id & KIND {
+            USED | SCHEDULED => Ok(used.total),
+            USER => Ok(used.user()),
+            // The clock of a device, by its descriptor: there is none.
+            _ => Err(Errno::EINVAL),
+        }
+    }
+
+    pub(super) fn clock_gettime(&mut self, clock: i32, out: &mut [u8]) -> SysResult {
+        let now = if clock < 0 {
+            self.cpu_clock(clock)?
+        } else {
+            self.clock(ClockId::decode(i64::from(clock))?)
+        };
+        now.encode(out);
         Ok(0)
     }
 
-    pub(super) fn clock_getres(&mut self, clock: ClockId, out: Option<&mut [u8]>) -> SysResult {
-        let res = match clock {
+    pub(super) fn clock_getres(&mut self, clock: i32, out: Option<&mut [u8]>) -> SysResult {
+        if clock < 0 {
+            self.cpu_clock(clock)?;
+            if let Some(out) = out {
+                HIGH_RES.encode(out);
+            }
+            return Ok(0);
+        }
+        let res = match ClockId::decode(i64::from(clock))? {
             ClockId::RealtimeCoarse | ClockId::MonotonicCoarse => COARSE_RES,
             _ => HIGH_RES,
         };

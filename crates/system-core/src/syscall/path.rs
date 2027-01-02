@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{
-    CallResult, Cx, Opens, Require, Stop, SysResult, count, follow_unless, nonempty,
-    readfile_flags, writefile_flags,
+    CallResult, Cx, Opens, Stop, SysResult, count, follow_unless, nonempty, readfile_flags,
+    writefile_flags,
 };
 use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
@@ -320,6 +320,8 @@ impl Cx<'_> {
             FileType::Directory if want & MAY_WRITE != 0 && self.opens != Opens::ForEvent => {
                 return Err(Errno::EISDIR);
             }
+            // What has no blocks of its own is not read past the page cache.
+            FileType::Directory if flags.has(open::O_DIRECT) => return Err(Errno::EINVAL),
             FileType::Directory
             | FileType::Regular
             | FileType::CharDev
@@ -551,6 +553,7 @@ impl Cx<'_> {
         if walker.entry(parent.dir, name).is_some() {
             return Err(Errno::EEXIST);
         }
+        self.vfs.require_writable_mount(parent.dir)?;
         if let Vnode::Proc(_, crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) =
             parent.dir
         {
@@ -628,16 +631,22 @@ impl Cx<'_> {
         if kind == FileType::Directory {
             return Err(Errno::EISDIR);
         }
-        let Vnode::Inode(id) = node else {
-            return Err(Errno::EINVAL);
-        };
         if kind != FileType::Regular {
             return Err(Errno::EINVAL);
         }
         self.vfs.require_writable_mount(node)?;
+        if let Vnode::Proc(_, proc) = node
+            && proc.is_immutable()
+        {
+            return Err(Errno::EPERM);
+        }
         if !self.walker().permits(node, MAY_WRITE) {
             return Err(Errno::EACCES);
         }
+        let Vnode::Inode(id) = node else {
+            // What is in a file of `/proc` is not cut, and Linux says nothing of it.
+            return Ok(0);
+        };
         self.landlock(node, found_in, access::TRUNCATE)?;
         if self.is_executed(node) {
             return Err(Errno::ETXTBSY);
@@ -996,10 +1005,11 @@ impl Cx<'_> {
         if self.walker().entry(dir, name).is_some() {
             return Err(Errno::EEXIST);
         }
-        dir.require_creatable()?;
         if trailing_slash {
             return Err(Errno::ENOENT);
         }
+        self.vfs.require_writable_mount(dir)?;
+        dir.require_creatable()?;
         Ok(name.clone())
     }
 
@@ -1038,6 +1048,7 @@ impl Cx<'_> {
         if self.vfs.mount_of(source) != self.vfs.mount_of(parent.dir) {
             return Err(Errno::EXDEV);
         }
+        self.may_link(source)?;
         let walker = self.walker();
         let attr = walker.attr(source);
         if self.landlocked() {
@@ -1067,8 +1078,22 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `faccessat` and, with `flags`, `faccessat2`; every process has one user, so `AT_EACCESS`
-    /// changes nothing.
+    /// `protected_hardlinks`: of another's file, which one could not keep after its owner
+    /// removed it, there is a link only when it is plain and one may read and write it.
+    fn may_link(&self, source: Vnode) -> Result<(), Errno> {
+        let (walker, cred) = (self.walker(), self.fs_cred());
+        let attr = walker.attr(source);
+        let runs_as_group = attr.perm & 0o2010 == 0o2010;
+        let plain =
+            attr.kind == FileType::Regular && attr.perm & mode::S_ISUID == 0 && !runs_as_group;
+        if cred.owns(attr.uid) || (plain && walker.permits(source, MAY_READ | MAY_WRITE)) {
+            Ok(())
+        } else {
+            Err(Errno::EPERM)
+        }
+    }
+
+    /// `faccessat` and, with `flags`, `faccessat2`.
     pub(super) fn faccessat(
         &mut self,
         dirfd: DirFd,
@@ -1081,7 +1106,7 @@ impl Cx<'_> {
         // file as well: the check runs as that user, as Linux runs it under other credentials.
         let cred = self.cred();
         if !has(at::AT_EACCESS) {
-            self.proc_mut().cred = cred.real();
+            *self.cred_mut() = cred.real();
         }
         let allowed = self
             .resolve_or_empty(
@@ -1106,7 +1131,7 @@ impl Cx<'_> {
                 self.group_lets_open(attr.kind, attr.rdev, mode.bits())?;
                 Ok(0)
             });
-        self.proc_mut().cred = cred;
+        *self.cred_mut() = cred;
         allowed
     }
 
@@ -1141,6 +1166,12 @@ impl Cx<'_> {
     }
 
     pub(super) fn utimensat(&mut self, a: UtimensatArgs<'_>) -> SysResult {
+        let omitted =
+            |times: [Timespec; 2]| times.iter().all(|time| time.tv_nsec == utime::UTIME_OMIT);
+        // Nothing is to change: the file is not even looked for.
+        if a.times.is_some_and(omitted) {
+            return Ok(0);
+        }
         let times = match a.times {
             Some(times) if times.iter().any(|time| !nsec_valid(time.tv_nsec)) => {
                 return Err(Errno::EINVAL);
@@ -1155,7 +1186,10 @@ impl Cx<'_> {
             None if a.flags.has(at::AT_SYMLINK_NOFOLLOW) || a.flags.has(at::AT_EMPTY_PATH) => {
                 return Err(Errno::EINVAL);
             }
-            None => self.dirfd_node(a.dirfd, Require::Any)?,
+            None => match a.dirfd {
+                DirFd::Fd(fd) => self.file(fd)?.kind.vnode(),
+                DirFd::Cwd => unreachable!("refused above"),
+            },
             Some(path) => self.resolve_or_empty(
                 a.dirfd,
                 path.as_bytes(),
@@ -1163,9 +1197,6 @@ impl Cx<'_> {
                 follow,
             )?,
         };
-        if times.is_some_and(|times| times.iter().all(|time| time.tv_nsec == utime::UTIME_OMIT)) {
-            return Ok(0);
-        }
         if matches!(node, Vnode::Inode(_)) {
             self.vfs.require_writable_mount(node)?;
             // Of an append-only file the times may only become now.

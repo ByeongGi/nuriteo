@@ -373,3 +373,22 @@ fn sync_file_range_checks_what_linux_checks() {
     assert_eq!(k.ret(&range(r, 0, 0, 0)), errno(Errno::ESPIPE));
     assert_eq!(k.ret(&range(99, 0, 0, 0)), errno(Errno::EBADF));
 }
+
+#[test]
+fn a_splice_between_pipes_takes_what_it_moves() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let (to_r, to_w) = k.pipe(0);
+    assert_eq!(k.ret(&write(w, b"abcdef")), 6);
+    let mut splice = FrameBuilder::new(nr::NURITEO_PIPE_SPLICE, 1);
+    splice.arg(0, r).arg(1, to_w).arg(2, 4).arg(3, 0);
+    assert_eq!(k.ret(&splice), 4);
+    // What the other end did not take goes back before the rest.
+    let mut unread = FrameBuilder::new(nr::NURITEO_PIPE_UNREAD, 1);
+    unread.arg(0, r).input(1, b"cd").arg(2, 2);
+    assert_eq!(k.ret(&unread), 0);
+    let reply = k.done(k.main, &read(r, 16));
+    assert_eq!((reply.ret, &reply.output()[..4]), (4, &b"cdef"[..]));
+    let reply = k.done(k.main, &read(to_r, 16));
+    assert_eq!((reply.ret, &reply.output()[..4]), (4, &b"abcd"[..]));
+}

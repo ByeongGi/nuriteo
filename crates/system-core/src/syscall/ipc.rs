@@ -47,6 +47,8 @@ const IPC_STAT: i32 = 2;
 /// The limits, and with `MSG_INFO`, `SEM_INFO` and `SHM_INFO` what is in use; they return the
 /// highest index in use, which is the highest id here.
 const IPC_INFO: i32 = 3;
+/// The mark of a segment that goes with its last attachment.
+const SHM_DEST: u32 = 0o1000;
 /// `IPC_STAT` of the object at an index, which returns its id; an index is an id here. The
 /// `_ANY` ones ask no permission.
 const MSG_STAT: i32 = 11;
@@ -612,7 +614,7 @@ impl Cx<'_> {
                     int(mine().map(|(_, queue)| queue.bytes).sum()),
                 )
             } else {
-                ((mnb / 1024).saturating_mul(mni / 1024), mnb, mnb)
+                (mnb.saturating_mul(mni) / 1024, mnb, mnb)
             };
             let limits = [pool, map, max, mnb, mni, 16, tql];
             a.stat.fill(0);
@@ -1146,6 +1148,8 @@ impl Cx<'_> {
                 }
                 // Its key names nothing from now on; those attached keep it until they let go.
                 segment.removed = true;
+                segment.perm.key = 0;
+                segment.perm.mode |= SHM_DEST;
                 for file in self.ipc.reap() {
                     self.vfs.release(Vnode::Inode(file));
                 }

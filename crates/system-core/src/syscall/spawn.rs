@@ -1,6 +1,6 @@
 //! `nuriteo_spawn`: `posix_spawn` semantics in one call, and the executable formats it loads.
 
-use super::{CallResult, Cx, Stop, SysResult};
+use super::{CallResult, Cx, Require, Stop, SysResult};
 use crate::abi::inotify;
 use crate::abi::{
     Cloexec, DirFd, Errno, Fd, FileAction, NuriteoExecArgs, NuriteoForkArgs, NuriteoSpawnArgs,
@@ -16,12 +16,15 @@ use crate::task::settings::Setting;
 use crate::task::signal::{Action, SigSet, Signal};
 use crate::task::userns::IdKind;
 use crate::task::{Birth, Child, ExitStatus, ImageKind, Pid, ProcessImage, TaskId};
-use crate::vfs::{CgFile, FileType, Follow, MAY_EXEC, MAY_WRITE, NsKind, ProcNode, Vnode};
+use crate::vfs::{
+    CgFile, FileType, Follow, MAY_EXEC, MAY_READ, MAY_WRITE, NsKind, ProcNode, Vnode,
+};
+use crate::wait::WaitKey;
 
 /// Bytes of an executable the kernel reads to classify it, as Linux `BINPRM_BUF_SIZE`.
 const HEAD: usize = 256;
 /// Interpreters a `#!` chain may go through before `ELOOP`.
-const MAX_INTERPRETERS: usize = 4;
+const MAX_INTERPRETERS: usize = 5;
 
 /// What the head of an executable says about how to run it.
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +44,7 @@ enum Format {
 
 const CLONE_FS: u32 = 0x200;
 const CLONE_FILES: u32 = 0x400;
+const CLONE_VFORK: u32 = 0x4000;
 const CLONE_PARENT: u32 = 0x8000;
 const CLONE_SYSVSEM: u32 = 0x4_0000;
 const CLONE_CLEAR_SIGHAND: u64 = 1 << 32;
@@ -96,6 +100,7 @@ impl Cx<'_> {
         let parent = self.proc();
         let (cwd, root) = (self.cwd(), self.root());
         let child = Child {
+            maker: self.task,
             image: ProcessImage::default(),
             exe: None,
             birth: Birth::default(),
@@ -109,7 +114,7 @@ impl Cx<'_> {
             joins: None,
             shares_place: false,
             apart: self.apart().cloned(),
-            cred: None,
+            cred: self.me().cred.clone(),
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
             keys: self.me().keys.inherited(),
@@ -151,6 +156,15 @@ impl Cx<'_> {
             for (_, entry) in copy.into_entries() {
                 self.release(entry);
             }
+        }
+    }
+
+    /// `nuriteo_vfork_wait`.
+    pub(super) fn vfork_wait(&self, child: i32) -> CallResult {
+        let pid = Pid::new(self.pid_in_signed(child).cast_unsigned());
+        match self.tasks.live(pid) {
+            Some(process) if process.awaited => Err(Stop::Block(vec![WaitKey::Vfork(pid)])),
+            _ => Ok(0),
         }
     }
 
@@ -210,6 +224,7 @@ impl Cx<'_> {
             file,
             gained,
             name,
+            secret,
         } = loaded;
         // Held before the descriptors close: one of them may be all there is of the file.
         self.vfs.acquire(file);
@@ -264,8 +279,8 @@ impl Cx<'_> {
         };
         process.cred.caps = cred.caps.after_exec(&who, gained.caps);
         // A program that runs as someone other than who started it, or may do more, is not for
-        // that user to look into: Linux `suid_dumpable` 0.
-        process.dumpable = !set_id && process.cred.caps.permitted & !held == 0;
+        // that user to look into: Linux `suid_dumpable` 0. Nor is one whose file is not to be read.
+        process.dumpable = !secret && !set_id && process.cred.caps.permitted & !held == 0;
         process.aio.clear();
         (process.cred.fsuid, process.cred.fsgid) = (process.cred.uid, process.cred.gid);
         process.image = image.clone();
@@ -321,6 +336,7 @@ impl Cx<'_> {
             ..parent.image.clone()
         };
         let child = Child {
+            maker: self.task,
             image: image.clone(),
             exe,
             birth,
@@ -370,6 +386,9 @@ impl Cx<'_> {
             self.vfs.acquire(exe);
         }
         let pid = Pid::new(task.as_u32());
+        if let Some(process) = self.tasks.get_mut(pid) {
+            process.awaited = low & CLONE_VFORK != 0;
+        }
         self.ipc.fork(self.pid, pid);
         // The other namespaces it leaves as it would by itself, before it runs.
         let caller = (self.pid, self.task);
@@ -388,7 +407,8 @@ impl Cx<'_> {
                 self.userfault_forked(pid);
                 self.sys().perf_cloned(parent, task);
                 self.sys().cloned(parent, task);
-                if self.tasks.trace.is_traced(task) || self.proc().maps.is_cut() {
+                let maps = &self.proc().maps;
+                if self.tasks.trace.is_traced(task) || maps.is_cut() || maps.is_stale() {
                     self.sys().settle(pid);
                 }
                 Ok(i64::from(pid.as_u32()))
@@ -515,6 +535,9 @@ impl Cx<'_> {
         let (mask, ns) = (me.mask, me.ns.clone());
         let (seccomp, landlock) = (me.seccomp.clone(), me.landlock.clone());
         let (sched, slack) = (me.sched.clone(), me.slack);
+        if let Some(cred) = self.me_mut().cred.take() {
+            self.proc_mut().cred = cred;
+        }
         // The process is from here on where the thread is that goes on.
         if let Some(apart) = self.me_mut().apart.take() {
             let process = self.proc_mut();
@@ -546,7 +569,10 @@ impl Cx<'_> {
         let process = self.proc_mut();
         process.barriers = 0;
         std::mem::take(&mut process.watched).end();
-        self.woken.push(crate::wait::WaitKey::Fence);
+        self.woken.push(WaitKey::Fence);
+        if std::mem::take(&mut self.proc_mut().awaited) {
+            self.woken.push(WaitKey::Vfork(pid));
+        }
         let seconds = self.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
@@ -625,11 +651,30 @@ impl Cx<'_> {
         unknown: Unknown,
     ) -> Result<Loaded, Errno> {
         let mut scripts = Vec::new();
+        // What the program is told it was called by, which for a descriptor is where its
+        // interpreter would find it.
+        let called = match dirfd {
+            DirFd::Fd(fd) if path.is_empty() => format!("/dev/fd/{}", fd.as_u32()).into_bytes(),
+            DirFd::Fd(fd) if !path.starts_with(b"/") => {
+                [format!("/dev/fd/{}/", fd.as_u32()).as_bytes(), path].concat()
+            }
+            _ => path.to_vec(),
+        };
+        // And does not find where the descriptor closes before it looks.
+        let closes = match dirfd {
+            DirFd::Fd(fd) if !path.starts_with(b"/") => {
+                self.proc().fds.get(fd)?.cloexec == Cloexec::Close
+            }
+            _ => false,
+        };
         // The name is of the path as it was called: a symbolic link's own, and a script's.
-        let name = crate::task::comm_of_path(path);
+        let name = crate::task::comm_of_path(&called);
         let mut path = path.to_vec();
         for depth in 0..=MAX_INTERPRETERS {
-            let (node, found_in) = self.locate_at(dirfd, &path, Follow::Yes)?;
+            let (node, found_in) = match dirfd {
+                DirFd::Fd(_) if path.is_empty() => (self.dirfd_node(dirfd, Require::Any)?, None),
+                _ => self.locate_at(dirfd, &path, Follow::Yes)?,
+            };
             let walker = self.walker();
             let attr = walker.attr(node);
             if attr.kind != FileType::Regular || attr.perm & 0o111 == 0 {
@@ -657,10 +702,14 @@ impl Cx<'_> {
                     if depth == MAX_INTERPRETERS {
                         return Err(Errno::ELOOP);
                     }
+                    if closes && depth == 0 {
+                        return Err(Errno::ENOENT);
+                    }
+                    let script = if depth == 0 { called.clone() } else { path };
                     let rest = argv.into_iter().skip(1);
                     argv = std::iter::once(interpreter.clone())
                         .chain(arg)
-                        .chain(std::iter::once(path))
+                        .chain(std::iter::once(script))
                         .chain(rest)
                         .collect();
                     path = interpreter;
@@ -669,7 +718,10 @@ impl Cx<'_> {
                     continue;
                 }
                 Format::Wasm => ImageKind::Wasm,
-                Format::Elf => ImageKind::Elf,
+                Format::Elf => {
+                    self.check_elf(node, &head)?;
+                    ImageKind::Elf
+                }
                 Format::Other if unknown == Unknown::Refuse => return Err(Errno::ENOEXEC),
                 Format::Builtin | Format::Other => ImageKind::Script,
             };
@@ -720,6 +772,7 @@ impl Cx<'_> {
             };
             let image = ProcessImage {
                 path: walker.shown_path(named),
+                called,
                 argv,
                 envp,
                 kind,
@@ -730,6 +783,7 @@ impl Cx<'_> {
                 file: node,
                 gained,
                 name,
+                secret: !walker.permits(node, MAY_READ),
             });
         }
         unreachable!("the last depth returns ELOOP")
@@ -747,6 +801,73 @@ impl Cx<'_> {
     }
 
     /// The first bytes of a regular file.
+    /// What Linux `load_elf_binary` refuses of a riscv64 program while the old one can still be
+    /// told of it: program headers that are not there, and an interpreter that is none. The
+    /// rest the runner finds, as does one of another machine.
+    fn check_elf(&mut self, node: Vnode, head: &[u8]) -> Result<(), Errno> {
+        const HEADER: usize = 64;
+        const PROGRAM_HEADER: usize = 56;
+        const EXEC_OR_DYN: std::ops::RangeInclusive<u16> = 2..=3;
+        const PT_INTERP: u32 = 3;
+        const PATH_MAX: u64 = 4096;
+        if !is_riscv64(head) {
+            return Ok(());
+        }
+        let half = |at: usize| u16::from_le_bytes([head[at], head[at + 1]]);
+        let (kind, size, count) = (half(16), usize::from(half(54)), usize::from(half(56)));
+        let table = PROGRAM_HEADER * count;
+        if !EXEC_OR_DYN.contains(&kind) || size != PROGRAM_HEADER || table == 0 || table > 1 << 16 {
+            return Err(Errno::ENOEXEC);
+        }
+        let long = |bytes: &[u8], at: usize| {
+            u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
+        };
+        let headers = self.part(node, long(head, 32), table)?;
+        let Some(named) = headers
+            .chunks_exact(PROGRAM_HEADER)
+            .find(|header| header[..4] == PT_INTERP.to_le_bytes())
+        else {
+            return Ok(());
+        };
+        let length = long(named, 32);
+        if !(2..=PATH_MAX).contains(&length) {
+            return Err(Errno::ENOEXEC);
+        }
+        let length = usize::try_from(length).expect("a short path");
+        let path = self.part(node, long(named, 8), length)?;
+        let Some((0, path)) = path.split_last() else {
+            return Err(Errno::ENOEXEC);
+        };
+        let path = path.split(|byte| *byte == 0).next().unwrap_or(path);
+        let (linker, _) = self.locate_at(DirFd::Cwd, path, Follow::Yes)?;
+        let walker = self.walker();
+        let attr = walker.attr(linker);
+        let closed = self.vfs.mount_entry(attr.mount).flags & crate::abi::statfs::ST_NOEXEC != 0;
+        if attr.kind != FileType::Regular || closed || !walker.permits(linker, MAY_EXEC) {
+            return Err(Errno::EACCES);
+        }
+        let head = self.head(linker)?;
+        if head.len() < HEADER {
+            return Err(Errno::EIO);
+        }
+        if !is_riscv64(&head) {
+            return Err(Errno::ELIBBAD);
+        }
+        Ok(())
+    }
+
+    /// The `length` bytes at `offset` of an executable, which is none without them.
+    fn part(&mut self, node: Vnode, offset: u64, length: usize) -> Result<Vec<u8>, Errno> {
+        let Vnode::Inode(id) = node else {
+            return Err(Errno::EACCES);
+        };
+        let mut bytes = vec![0; length];
+        if self.vfs.read(id, offset, &mut bytes)? < length {
+            return Err(Errno::ENOEXEC);
+        }
+        Ok(bytes)
+    }
+
     fn head(&mut self, node: Vnode) -> Result<Vec<u8>, Errno> {
         let Vnode::Inode(id) = node else {
             return Err(Errno::EACCES);
@@ -804,6 +925,8 @@ struct Loaded {
     gained: Gained,
     /// What the process is called from then on.
     name: Vec<u8>,
+    /// Whether who runs it may not read its file.
+    secret: bool,
 }
 
 /// What `load` does with a file in no format the kernel knows.
@@ -817,6 +940,16 @@ enum Unknown {
 
 /// The exit status of a process whose new image could not be started, as shells report it.
 const CANNOT_RUN: u8 = 126;
+
+/// Whether `head` is that of an ELF file for the machine the runner has.
+fn is_riscv64(head: &[u8]) -> bool {
+    const CLASS64: u8 = 2;
+    const EM_RISCV: [u8; 2] = 243_u16.to_le_bytes();
+    head.len() >= 64
+        && head.starts_with(b"\x7fELF")
+        && head[4] == CLASS64
+        && head[18..20] == EM_RISCV
+}
 
 /// Reads the format from the head of an executable, as Linux `binfmt_script` parses `#!`.
 fn classify(head: &[u8]) -> Result<Format, Errno> {

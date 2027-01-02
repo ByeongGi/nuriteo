@@ -803,8 +803,8 @@ export type SpawnAction =
 
 /** What \`nuriteo_spawn\` gives the child besides its path. An attribute left out keeps the parent's. */
 export type SpawnBlock = {
-  readonly argv: readonly string[];
-  readonly envp?: readonly string[];
+  readonly argv: readonly Path[];
+  readonly envp?: readonly Path[];
   readonly actions?: readonly SpawnAction[];
   /** Process group to join; 0 makes the child the leader of a new group. */
   readonly pgroup?: number;

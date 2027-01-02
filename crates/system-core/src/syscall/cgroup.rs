@@ -318,7 +318,11 @@ impl Cx<'_> {
     /// `oom_score_adj` of `pid`: lower than it was let be takes the right over resources.
     pub(super) fn set_oom_adj(&mut self, pid: Pid, data: &[u8]) -> Result<(), Errno> {
         let text = std::str::from_utf8(data).map_err(|_| Errno::EINVAL)?;
-        let adj: i32 = text.trim().parse().map_err(|_| Errno::EINVAL)?;
+        let adj: i32 = text
+            .trim_end_matches('\0')
+            .trim()
+            .parse()
+            .map_err(|_| Errno::EINVAL)?;
         if !(-1000..=1000).contains(&adj) {
             return Err(Errno::EINVAL);
         }

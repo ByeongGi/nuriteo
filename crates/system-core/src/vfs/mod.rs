@@ -260,6 +260,12 @@ impl Vnode {
     }
 }
 
+/// Whether `dir` has no name that is too long, only names that are not there: Linux looks a
+/// name up in `/proc` among those it makes, without asking how long one may be.
+fn is_proc(dir: Vnode) -> bool {
+    matches!(dir, Vnode::Proc(_, node) if !matches!(node, ProcNode::Cgroup(..)))
+}
+
 /// The type bits of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileType {
@@ -528,7 +534,7 @@ pub(crate) fn store_errno(err: system_storage::Error) -> Errno {
     }
 }
 
-fn stored_time(time: Timespec) -> system_storage::Timespec {
+pub(crate) fn stored_time(time: Timespec) -> system_storage::Timespec {
     system_storage::Timespec {
         sec: time.tv_sec,
         nsec: u32::try_from(time.tv_nsec).expect("normalized nanoseconds"),
@@ -1505,6 +1511,10 @@ impl Vfs {
     pub(crate) fn require_unflagged(&self, node: Vnode, against: u32) -> Result<(), Errno> {
         match node {
             Vnode::Inode(id) if self.flags(id) & against != 0 => Err(Errno::EPERM),
+            Vnode::Proc(_, proc) if against & flag::IMMUTABLE != 0 && proc.is_immutable() => {
+                Err(Errno::EPERM)
+            }
+            Vnode::Anon(AnonNode::Ns(..)) if against & flag::IMMUTABLE != 0 => Err(Errno::EPERM),
             _ => Ok(()),
         }
     }
@@ -1837,7 +1847,9 @@ impl Walker<'_> {
         let last = match *last {
             b"." => Last::Dot,
             b".." => Last::DotDot,
-            name if name.len() > limits::NAME_MAX => return Err(Errno::ENAMETOOLONG),
+            name if name.len() > limits::NAME_MAX && !is_proc(dir) => {
+                return Err(Errno::ENAMETOOLONG);
+            }
             name => Last::Name(name.to_vec()),
         };
         Ok(Parent {
@@ -1855,9 +1867,14 @@ impl Walker<'_> {
         // A process another user's `hidepid` closes, or one that closes itself.
         if let Vnode::Proc(mount, node) = dir
             && let Some(pid) = node.process()
-            && self.is_hidden(mount, pid, 1)
         {
-            return Err(Errno::EPERM);
+            // One that was open when its process ended leads nowhere.
+            if self.tasks.get(pid).is_none() {
+                return Err(Errno::ESRCH);
+            }
+            if self.is_hidden(mount, pid, 1) {
+                return Err(Errno::EPERM);
+            }
         }
         self.require(dir, MAY_EXEC)
     }
@@ -1915,7 +1932,7 @@ impl Walker<'_> {
         match part {
             b"." => Ok(dir),
             b".." => self.up(dir),
-            name if name.len() > limits::NAME_MAX => Err(Errno::ENAMETOOLONG),
+            name if name.len() > limits::NAME_MAX && !is_proc(dir) => Err(Errno::ENAMETOOLONG),
             name => {
                 let child = self.entry(dir, name).ok_or(Errno::ENOENT)?;
                 match self.link(child) {

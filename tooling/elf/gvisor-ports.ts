@@ -37,6 +37,7 @@ const replace =
 
 /** The changes to each source, by its name under `test/syscalls/linux`. */
 const PORTS: Readonly<Record<string, readonly Port[]>> = {
+  "fault.cc": [arm("*pc = uc->uc_mcontext.pc;", "  *pc = uc->uc_mcontext.__gregs[0];\n  return 1;\n")],
   "pidfd_test.cc": [replace("#elif defined(__aarch64__)", "#elif defined(__aarch64__) || defined(__riscv)")],
   "vdso_clock_gettime.cc": [
     audited,

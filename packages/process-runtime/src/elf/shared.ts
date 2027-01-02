@@ -303,6 +303,12 @@ export function fileBehind(
   });
 }
 
+/** Whether what is mapped at `addr` was mapped to be read and never written. */
+export function onlyReads(host: ElfHost, addr: number): boolean {
+  const holds = (entry: Entry): boolean => addr >= entry.addr && addr < entry.addr + entry.length;
+  return withTable(host, false, (entries) => entries.some((entry) => holds(entry) && !entry.writable)) ?? false;
+}
+
 /** `msync` with `MS_INVALIDATE`: what the file holds now shows in the mappings in `[addr, addr + length)`. */
 export function refreshShared(host: ElfHost, addr: number, length: number): void {
   const end = addr + pageUp(length);

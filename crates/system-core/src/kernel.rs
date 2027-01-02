@@ -533,7 +533,10 @@ impl Kernel {
             .walk(cwd, &image.path, &mut hops)
             .and_then(|parent| walker.lookup(&parent, crate::vfs::Follow::Yes, &mut hops));
         let exe = found.ok().filter(|node| node.inode().is_some());
+        let maker = self.tasks.task(TaskId::main(parent));
+        let sched = maker.map_or_else(Default::default, |task| task.sched.inherited());
         let child = Child {
+            maker: TaskId::main(parent),
             image,
             exe,
             birth: Birth::default(),
@@ -551,7 +554,7 @@ impl Kernel {
             seccomp: crate::task::seccomp::Seccomp::Off,
             landlock: crate::task::landlock::Domain::default(),
             keys: crate::task::keys::Rings::default(),
-            sched: crate::syscall::sched::Sched::default(),
+            sched,
             slack: crate::task::Slack::default(),
             auxv: std::rc::Rc::from([]),
             memory: None,
@@ -589,6 +592,7 @@ impl Kernel {
         }
         let (mask, seccomp) = (entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
+        let cred = entry.cred.clone();
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
         let (spaces, apart) = (entry.ns.clone(), entry.apart.clone());
         let now = self.host.monotonic();
@@ -597,6 +601,7 @@ impl Kernel {
         // A thread starts under the filters and in the Landlock domain of the one that made it.
         let made = self.tasks.task_mut(thread).expect("just added");
         made.seccomp = seccomp;
+        made.cred = cred;
         made.landlock = landlock;
         made.keys = keys;
         made.comm = comm;

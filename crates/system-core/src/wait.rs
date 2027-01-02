@@ -8,7 +8,7 @@ use crate::abi::{Fd, Timespec, frame_output};
 use crate::file::OpenFile;
 use crate::file::epoll::Epoll;
 use crate::task::{Pid, TaskId};
-use crate::vfs::InodeId;
+use crate::vfs::{InodeId, Vnode};
 
 /// One of a task's two request slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -104,7 +104,7 @@ pub struct FutexKey {
 
 /// One condition a parked call waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum WaitKey {
+pub(crate) enum WaitKey {
     /// The object may have become readable.
     Readable(FileId),
     /// The object may have become writable.
@@ -116,13 +116,15 @@ pub enum WaitKey {
     /// The futex word was woken.
     Futex(FutexKey),
     /// A record lock on the inode was dropped or weakened.
-    Lock(InodeId),
+    Lock(Vnode),
     /// A process opened the named pipe, or began to wait in its open.
     Fifo(InodeId),
     /// A fanotify group answered whether the call may go on.
     Answer(FileId),
     /// A thread passed a barrier, or is gone.
     Fence,
+    /// The child its parent waits for since `vfork` executed a program, or ended.
+    Vfork(Pid),
     /// The page the task reached for may be there.
     Fault(TaskId),
     /// The System V queue or semaphore set with this id changed or was removed.

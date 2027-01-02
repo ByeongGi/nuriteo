@@ -40,6 +40,7 @@ export function parseLaunch(value: unknown): Launch {
       argv: strings(fields["argv"], "argv"),
       envp: strings(fields["envp"], "envp"),
       kind: imageKind(fields["kind"]),
+      ...(typeof fields["called"] === "string" ? { called: fields["called"] } : {}),
       ...(typeof fields["resume"] === "number" ? { resume: fields["resume"] } : {})
     },
     shared,

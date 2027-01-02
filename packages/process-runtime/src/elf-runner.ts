@@ -2,6 +2,7 @@ import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { syncSys } from "../../protocol/src/sys/index.ts";
 import type { Sys } from "../../protocol/src/sys/index.ts";
+import { unescaped } from "../../protocol/src/sys/runtime.ts";
 import { Killed } from "./runner.ts";
 import type { Program, ProgramContext } from "./runner.ts";
 import { rightOfFault } from "./elf/userfault.ts";
@@ -137,11 +138,11 @@ function startStack(
     bytes[sp + data.byteLength] = 0;
     return sp;
   };
-  const execfn = push(encoder.encode(path));
+  const execfn = push(unescaped(path));
   const platform = push(encoder.encode(PLATFORM));
   const random = push(sys.getrandom(15, 0));
-  const args = argv.map((arg) => push(encoder.encode(arg)));
-  const vars = envp.map((entry) => push(encoder.encode(entry)));
+  const args = argv.map((arg) => push(unescaped(arg)));
+  const vars = envp.map((entry) => push(unescaped(entry)));
   const [uid, euid, gid, egid] = [sys.getuid(), sys.geteuid(), sys.getgid(), sys.getegid()];
   // A file that gave a user capabilities is as little the user's to steer as a set-user-ID one.
   const gained = uid !== 0 && sys.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) === 0;
@@ -299,7 +300,10 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   }
   // A page is left above what is there: the last page of a mapping takes accesses a closer look
   // (elf/rights.ts), and the first frames of a program are among those it uses most.
-  machine.setNumber(REG.sp, startStack(machine, stackTop - PAGE, image.argv, image.envp, loaded, sys, image.path));
+  machine.setNumber(
+    REG.sp,
+    startStack(machine, stackTop - PAGE, image.argv, image.envp, loaded, sys, image.called ?? image.path)
+  );
   [loaded.program, loaded.interpreter].forEach((parts, index) => {
     const path = files[index];
     if (path === undefined) return;

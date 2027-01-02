@@ -10,7 +10,7 @@ use crate::abi::{
 };
 use crate::file::{Device, FileKind, OpenFile};
 use crate::task::ns::NsFile;
-use crate::vfs::{Backing, FileType, Fs, Vnode};
+use crate::vfs::{Backing, Change, FileType, Fs, Vnode};
 
 /// Largest chunk the host fills per `random` call; browsers cap `getRandomValues` at 64 KiB.
 pub(super) const RANDOM_CHUNK: usize = 65_536;
@@ -99,6 +99,25 @@ impl Cx<'_> {
     fn read_at(&mut self, file: &OpenFile, buf: &mut [u8], offset: u64) -> Result<usize, Errno> {
         match &file.kind {
             FileKind::Regular(id) => self.vfs.read(*id, offset, buf),
+            // Nothing tells of a process that is no more.
+            FileKind::Proc(_, node, _)
+                if node
+                    .process()
+                    .is_some_and(|pid| self.tasks.get(pid).is_none())
+                    && !node.changes().is_some_and(|change| {
+                        matches!(change, Change::IdMap(..) | Change::Setgroups(_))
+                    }) =>
+            {
+                Err(Errno::ESRCH)
+            }
+            FileKind::Proc(_, node, _)
+                if node.is_of_memory()
+                    && node
+                        .process()
+                        .is_some_and(|pid| self.tasks.live(pid).is_none()) =>
+            {
+                Ok(0)
+            }
             // What a setting is now, not what it was when the file was opened.
             FileKind::Proc(mount, node, _)
                 if node.is_setting() && !node.is_uuid() || node.changes().is_some() =>
@@ -290,11 +309,13 @@ impl Cx<'_> {
         let buf = &buf[..room];
         self.vfs.write(id, start, buf, now)?;
         self.drop_file_privilege(id);
+        self.shown(id, start, buf.len(), None);
         Ok((start + buf.len() as u64, buf.len()))
     }
 
-    pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {
+    pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: u32) -> SysResult {
         let file = self.file(fd)?;
+        let whence = Whence::decode(i64::from(whence))?;
         let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
         if matches!(
             file.kind,
@@ -332,6 +353,14 @@ impl Cx<'_> {
                 _,
             ) => {
                 return Err(Errno::EINVAL);
+            }
+            // Linux has most of these end where their names do; what is there is read from an
+            // offset into what is listed, so the end is past all of it.
+            (FileKind::Directory(dir), Whence::End) => {
+                let entries = self.walker().list(*dir).len();
+                i64::try_from(entries)
+                    .ok()
+                    .and_then(|end| end.checked_add(offset))
             }
             (FileKind::Directory(_) | FileKind::Proc(..), _) => return Err(Errno::EINVAL),
             (FileKind::Regular(id), whence) => {
@@ -406,8 +435,21 @@ impl Cx<'_> {
                     if !random && !file.kind.waitable() {
                         return Err(Errno::ENOTTY);
                     }
+                    if on {
+                        self.signals_with(fd, &file);
+                    }
                     set_flag(&file, open::O_ASYNC, on);
                 }
+            }
+            IoctlRequest::Fiosetown(arg) | IoctlRequest::Siocspgrp(arg)
+                if matches!(file.kind, FileKind::Socket(_)) =>
+            {
+                self.own(fd, &file, int(arg))?;
+            }
+            IoctlRequest::Fiogetown(out) | IoctlRequest::Siocgpgrp(out)
+                if matches!(file.kind, FileKind::Socket(_)) =>
+            {
+                out.copy_from_slice(&self.owned_by(&file).to_le_bytes());
             }
             IoctlRequest::Fionread(out) if Self::pipe_unread(&file).is_some() => {
                 let unread = Self::pipe_unread(&file).expect("checked by the guard");
@@ -577,6 +619,10 @@ impl Cx<'_> {
             }
             IoctlRequest::Fionread(_)
             | IoctlRequest::Fioqsize(_)
+            | IoctlRequest::Fiosetown(_)
+            | IoctlRequest::Siocspgrp(_)
+            | IoctlRequest::Fiogetown(_)
+            | IoctlRequest::Siocgpgrp(_)
             | IoctlRequest::PerfEventIocEnable(_)
             | IoctlRequest::PerfEventIocDisable(_)
             | IoctlRequest::PerfEventIocRefresh(_)
@@ -771,7 +817,7 @@ impl Cx<'_> {
 
     /// `syncfs`: commits the filesystem holding `fd`'s file, which may be any open file.
     pub(super) fn syncfs(&mut self, fd: Fd) -> SysResult {
-        let node = self.file_raw(fd)?.kind.vnode();
+        let node = self.file(fd)?.kind.vnode();
         self.syncfs_node(node)
     }
 

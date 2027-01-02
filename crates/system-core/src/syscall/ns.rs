@@ -105,7 +105,7 @@ impl Cx<'_> {
         if let Some(children) = children {
             self.proc_mut().pid_ns_children = children;
         }
-        self.proc_mut().cred = cred;
+        *self.cred_mut() = cred;
         Ok(0)
     }
 
@@ -210,7 +210,7 @@ impl Cx<'_> {
         }
         for ns in to {
             match ns {
-                NsFile::User(_) => self.proc_mut().cred = cred.clone(),
+                NsFile::User(_) => *self.cred_mut() = cred.clone(),
                 NsFile::Uts(uts) => self.me_mut().ns.uts = uts,
                 NsFile::Ipc(ipc) => self.me_mut().ns.ipc = ipc,
                 NsFile::Net(net) => self.me_mut().ns.net = net,

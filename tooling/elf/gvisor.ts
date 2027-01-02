@@ -130,10 +130,12 @@ function list(rule: string, attribute: string): string[] {
   const rest = rule.slice(from + 1);
   // An attribute ends where the next one begins, or the rule ends.
   const end = rest.slice(1).search(/\n {4}[a-z_]+ = |\n\)/u);
-  const value = rest.slice(0, end < 0 ? undefined : end + 1).replace(/select_arch\((.*?)\n {4}\)/gsu, (_, arms: string) => {
-    const arm = /riscv64 = (\[.*?\])/su.exec(arms) ?? /default = (\[.*?\])/su.exec(arms);
-    return arm?.[1] ?? "[]";
-  });
+  const value = rest
+    .slice(0, end < 0 ? undefined : end + 1)
+    .replace(/select_arch\((.*?)\n {4}\)/gsu, (_, arms: string) => {
+      const arm = /riscv64 = (\[.*?\])/su.exec(arms) ?? /default = (\[.*?\])/su.exec(arms);
+      return arm?.[1] ?? "[]";
+    });
   return [...value.matchAll(/"([^"]+)"/gu)].map(([, text]) => text ?? "");
 }
 
@@ -241,7 +243,11 @@ const MAIN = "gvisor/test/util/test_main.cc";
 async function buildLibraries(): Promise<string> {
   const archive = path.join(OUT, "libraries.a");
   if (fs.existsSync(archive)) return archive;
-  const files = ["googletest/googletest/src/gtest-all.cc", "googletest/googlemock/src/gmock-all.cc", ...abseilSources()];
+  const files = [
+    "googletest/googletest/src/gtest-all.cc",
+    "googletest/googlemock/src/gmock-all.cc",
+    ...abseilSources()
+  ];
   await pool(files, async (file) => {
     const errors = await compile(file);
     if (errors !== undefined) throw new Error(`${file} did not compile:\n${errors}`);

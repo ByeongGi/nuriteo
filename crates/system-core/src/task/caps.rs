@@ -2,9 +2,8 @@
 //!
 //! Every check that root passes asks for one capability of the effective set. A process
 //! whose effective user is root has them all until it gives some up with `capset`, and one
-//! that leaves root for good loses them, as on Linux. The sets belong to the process: a
-//! thread that changes them changes them for all its threads, where Linux keeps them per
-//! thread. A file gives capabilities to who runs it with its attribute `security.capability`.
+//! that leaves root for good loses them, as on Linux. The sets belong to the thread, as
+//! the rest of who it is does. A file gives capabilities to who runs it with its attribute `security.capability`.
 
 /// The capabilities the kernel asks for, by their Linux numbers.
 pub(crate) mod cap {
@@ -58,11 +57,34 @@ pub(crate) struct Caps {
     /// What it has after an `execve` of a program that gives nothing, whoever it is: always
     /// part of the permitted and of the inheritable set.
     pub(crate) ambient: u64,
-    /// `PR_SET_KEEPCAPS`: the permitted set outlives leaving root.
-    pub(crate) keep: bool,
+    /// `PR_SET_SECUREBITS`: what is not so of root ([`secure`]).
+    pub(crate) secure: u32,
     /// `PR_SET_NO_NEW_PRIVS`: the set-user-ID and set-group-ID bits of what it executes do
     /// nothing.
     pub(crate) no_new_privs: bool,
+}
+
+/// What only who acts as root for files has: Linux `CAP_FS_SET`.
+const OVER_FILES: u64 = 1 << cap::CHOWN
+    | 1 << cap::DAC_OVERRIDE
+    | 1 << cap::DAC_READ_SEARCH
+    | 1 << cap::FOWNER
+    | 1 << cap::FSETID
+    | 1 << cap::LINUX_IMMUTABLE
+    | 1 << cap::MKNOD;
+
+/// The `SECBIT_*`; the bit above each keeps it as it is for good.
+pub(crate) mod secure {
+    /// Root has no capabilities by being root.
+    pub(crate) const NOROOT: u32 = 1 << 0;
+    /// Changing the user changes no set.
+    pub(crate) const NO_SETUID_FIXUP: u32 = 1 << 2;
+    /// The permitted set outlives leaving root (`PR_SET_KEEPCAPS`), until an `execve`.
+    pub(crate) const KEEP_CAPS: u32 = 1 << 4;
+    /// Nothing is added to the ambient set.
+    pub(crate) const NO_CAP_AMBIENT_RAISE: u32 = 1 << 6;
+    pub(crate) const ALL: u32 = 0xff;
+    pub(crate) const LOCKS: u32 = 0xaa;
 }
 
 impl Caps {
@@ -75,7 +97,7 @@ impl Caps {
             inheritable: 0,
             bounding: ALL,
             ambient: 0,
-            keep: false,
+            secure: 0,
             no_new_privs: false,
         }
     }
@@ -85,9 +107,12 @@ impl Caps {
     /// namespace, if one is.
     #[must_use]
     pub(crate) fn after_setuid(mut self, root: Option<u32>, old: [u32; 3], new: [u32; 3]) -> Self {
+        if self.secure & secure::NO_SETUID_FIXUP != 0 {
+            return self;
+        }
         let is_root = |id: &u32| Some(*id) == root;
         if old.iter().any(is_root) && !new.iter().any(is_root) {
-            if !self.keep {
+            if self.secure & secure::KEEP_CAPS == 0 {
                 self.permitted = 0;
             }
             self.effective = 0;
@@ -102,12 +127,28 @@ impl Caps {
         self
     }
 
+    /// The sets after the user of its files changed: Linux `cap_task_fix_setuid` for
+    /// `LSM_SETID_FS`. `was` and `is` say whether the user before and after is root.
+    #[must_use]
+    pub(crate) fn after_setfsuid(mut self, was: bool, is: bool) -> Self {
+        if self.secure & secure::NO_SETUID_FIXUP != 0 {
+            return self;
+        }
+        match (was, is) {
+            (true, false) => self.effective &= !OVER_FILES,
+            (false, true) => self.effective |= self.permitted & OVER_FILES,
+            _ => {}
+        }
+        self
+    }
+
     /// The sets of the program an `execve` starts, as Linux `cap_bprm_creds_from_file`: what
     /// the file gives, within the bounding set, and what the file lets it inherit. Root gets
     /// what a file that gives everything would give. `who` has the user it runs as from then on.
     #[must_use]
     pub(crate) fn after_exec(self, who: &Exec, file: Option<FileCaps>) -> Self {
-        let is_root = |id: u32| Some(id) == who.root;
+        // With `NOROOT` no user is more than another.
+        let is_root = |id: u32| Some(id) == who.root && self.secure & secure::NOROOT == 0;
         // A set-user-ID program of root's that says which capabilities it needs gets those.
         let by_file = file.is_some() && is_root(who.effective) && !is_root(who.real);
         let (mut permitted, mut raised) = match file {
@@ -133,7 +174,7 @@ impl Caps {
             permitted,
             effective: if raised { permitted } else { ambient },
             ambient,
-            keep: false,
+            secure: self.secure & !secure::KEEP_CAPS,
             ..self
         }
     }
@@ -352,7 +393,11 @@ mod tests {
         assert_eq!(back.effective, ALL);
         let gone = root.after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
         assert_eq!((gone.permitted, gone.effective), (0, 0));
-        let kept = Caps { keep: true, ..root }.after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
+        let kept = Caps {
+            secure: secure::KEEP_CAPS,
+            ..root
+        }
+        .after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
         assert_eq!((kept.permitted, kept.effective), (ALL, 0));
     }
 

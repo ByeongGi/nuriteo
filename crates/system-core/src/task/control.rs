@@ -262,7 +262,7 @@ impl Sys<'_> {
             let cut = self
                 .tasks
                 .get(pid)
-                .is_some_and(|process| process.maps.is_cut());
+                .is_some_and(|process| process.maps.is_cut() || process.maps.is_stale());
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
             let raise = want || cut || perf || entry.fence.is_some();
             if entry.raised != raise {
@@ -520,7 +520,7 @@ impl Sys<'_> {
         self.vfs.leases.retain(|lease| {
             let kept = lease.is_of_open_file();
             if !kept {
-                woken.push(WaitKey::Lock(lease.inode));
+                woken.push(WaitKey::Lock(Vnode::Inode(lease.inode)));
             }
             kept
         });
@@ -803,7 +803,12 @@ impl Sys<'_> {
         self.perf_ended(task);
         if self.tasks.remove_task(task, now) {
             self.exit(pid, status);
-        } else if let Some(dump) = self.tasks.get(pid).and_then(|it| it.dump.as_deref()) {
+            return;
+        }
+        if let Some(heir) = heir {
+            self.orphan_by_thread(pid, task, heir);
+        }
+        if let Some(dump) = self.tasks.get(pid).and_then(|it| it.dump.as_deref()) {
             // One thread less to wait for.
             self.waits.fire(WaitKey::Signal(dump.task));
         }
@@ -852,6 +857,7 @@ impl Sys<'_> {
         let maps = std::mem::take(&mut process.maps);
         std::mem::take(&mut process.watched).end();
         self.waits.fire(WaitKey::Fence);
+        self.waits.fire(WaitKey::Vfork(pid));
         let now = self.host.monotonic();
         self.vfs.forget_process(pid);
         for task in tasks {
@@ -972,6 +978,28 @@ impl Sys<'_> {
         ns_init.unwrap_or(Pid::INIT)
     }
 
+    /// The children that the thread `task` of `pid` made are another thread's from now on: for
+    /// them, as on Linux, their parent died.
+    fn orphan_by_thread(&mut self, pid: Pid, task: TaskId, heir: TaskId) {
+        let Some(process) = self.tasks.get(pid) else {
+            return;
+        };
+        let (children, uid) = (process.children.clone(), process.cred.uid);
+        for child in children {
+            let Some(entry) = self.tasks.get_mut(child) else {
+                continue;
+            };
+            if entry.maker != Some(task) {
+                continue;
+            }
+            entry.maker = Some(heir);
+            if let Some(signal) = entry.parent_death.filter(|_| !entry.is_zombie()) {
+                let sent = info(signal, sig::SI_USER.cast_signed(), pid.as_u32(), uid);
+                self.send(Target::Process(child), signal, sent);
+            }
+        }
+    }
+
     /// Hands the children of an exiting `pid` to its subreaper, which waits for them as for
     /// its own, or to init, which reaps zombies at once, and hangs up process groups this
     /// orphans.
@@ -985,6 +1013,7 @@ impl Sys<'_> {
         for child in children {
             let entry = self.tasks.get_mut(child).expect("children exist");
             entry.parent = reaper;
+            entry.maker = Some(TaskId::main(reaper));
             // Whatever it was to send, its new parent waits for it as for any child.
             entry.exit_signal = Some(Signal::CHLD);
             let zombie = entry.is_zombie();

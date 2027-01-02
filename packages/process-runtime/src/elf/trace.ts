@@ -10,7 +10,7 @@ import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
 import { writeCore } from "./core.ts";
 import { changedFiles } from "./files.ts";
-import { mapsOf, openMaps, pagesOf } from "./host.ts";
+import { Fault, mapsOf, openMaps, pagesOf } from "./host.ts";
 import type { ElfHost } from "./host.ts";
 import { RIGHT } from "./rights.ts";
 import { PAGE } from "./space.ts";
@@ -305,21 +305,38 @@ function pieces(host: ElfHost, at: number, count: number, own: boolean): Piece[]
   const vectors = host.fields(at, count * IOVEC);
   return Array.from({ length: count }, (_, index) => {
     const base = vectors.getBigUint64(index * IOVEC, true);
-    // An address of the other process is not looked at until it is used.
-    const addr = own ? host.address(base) : Number(base);
+    // Neither address is looked at until it is used, but that one's own is of a program.
+    if (own && base >> 47n !== 0n) throw new SyscallError(NR.process_vm_readv, ERRNO.EFAULT);
+    const addr = Number(base);
     const length = Number(vectors.getBigInt64(index * IOVEC + 8, true));
     if (length < 0) throw new SyscallError(NR.process_vm_readv, ERRNO.EINVAL);
     return { addr, length };
   });
 }
 
+/** Whether `pid` is a thread of the caller's process `self`, whose memory is its own. */
+function isThread(host: ElfHost, self: number, pid: number): boolean {
+  if (pid <= 0) return false;
+  try {
+    return host.invoke(NR.tgkill, [self, pid, 0]) === 0;
+  } catch (error) {
+    if (error instanceof SyscallError && error.constructor === SyscallError) return false;
+    throw error;
+  }
+}
+
 /** `process_vm_readv` and `process_vm_writev`: the two lists of spans as calls of one span each. */
 export function processVm(host: ElfHost, writes: boolean): number {
   const [pid, count, theirCount] = [host.int(0), host.count(2), host.count(4)];
-  if (host.long(5) !== 0 || count > VECTORS || theirCount > VECTORS) return -ERRNO.EINVAL;
+  if (host.long(5) !== 0 || count > VECTORS) return -ERRNO.EINVAL;
   const mine = pieces(host, host.ptr(1), count, true);
+  // With nothing to move the rest is not looked at, and the process is looked for last.
+  if (mine.every(({ length }) => length === 0)) return 0;
+  if (theirCount > VECTORS) return -ERRNO.EINVAL;
   const theirs = pieces(host, host.ptr(3), theirCount, false);
-  const own = pid === host.tid || pid === host.invoke(NR.getpid, []);
+  if (theirs.every(({ length }) => length === 0)) return 0;
+  const self = host.invoke(NR.getpid, []);
+  const own = pid === host.tid || pid === self || isThread(host, self, pid);
   const move = (at: number, addr: number, length: number): number => {
     if (own) {
       if (writes) host.put(addr, host.span(at, length).slice());
@@ -347,7 +364,8 @@ export function processVm(host: ElfHost, writes: boolean): number {
         moved = move(piece.addr + used, addr + from, size);
       } catch (error) {
         // What was moved is moved.
-        if (done > 0 && error instanceof SyscallError && error.constructor === SyscallError) return done;
+        const fails = error instanceof Fault || (error instanceof SyscallError && error.constructor === SyscallError);
+        if (done > 0 && fails) return done;
         throw error;
       }
       if (moved < 0) return done > 0 ? done : moved;

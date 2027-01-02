@@ -87,7 +87,7 @@ const dir = (at: string, mode = 0o755): RootEntry => ({ kind: "dir", path: at, m
 const file = (at: string, bytes: Uint8Array, mode: number): RootEntry => ({ kind: "file", path: at, mode, bytes });
 const parents = RUNFILES.split("/").map((_, index, parts) => dir(parts.slice(0, index + 1).join("/")));
 const base: readonly RootEntry[] = [
-  ...alpineRoot(["musl", "busybox", "busybox-binsh"]),
+  ...alpineRoot(["musl", "busybox", "busybox-binsh", "ncurses-terminfo-base", "libncursesw", "readline", "bash"]),
   file("etc/passwd", Buffer.from("root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n"), 0o644),
   file("etc/group", Buffer.from("root:x:0:\nnogroup:x:65534:\n"), 0o644),
   ...parents
