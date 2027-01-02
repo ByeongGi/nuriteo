@@ -2508,7 +2508,7 @@ fn an_ext_image_in_a_file_is_mounted_read_only() {
     );
     assert_eq!(
         mount(kernel, root, "/tmp/disk", "none", MS_REMOUNT, None),
-        errno(Errno::EROFS)
+        errno(Errno::EACCES)
     );
     assert_eq!(
         mount(
@@ -2746,6 +2746,15 @@ fn a_loop_device_shows_a_file_as_a_block_device_to_mount() {
     assert_eq!(umount(kernel, root, "/tmp/disk", 0), 0);
     assert_eq!(
         ioctl_out(kernel, root, device, LOOP_GET_STATUS64, 232).0,
+        0,
+        "still open"
+    );
+    for open in [device, writer] {
+        assert_eq!(raw(kernel, root, nr::CLOSE, &[open]), 0);
+    }
+    let (device, _) = call(kernel, root, &openat("/dev/loop0", open::O_RDONLY, 0));
+    assert_eq!(
+        ioctl_out(kernel, root, device, LOOP_GET_STATUS64, 232).0,
         errno(Errno::ENXIO)
     );
     assert_eq!(
@@ -2788,5 +2797,211 @@ fn a_loop_device_shows_a_file_as_a_block_device_to_mount() {
     assert_eq!(
         raw(kernel, root, nr::IOCTL, &[control, LOOP_CTL_GET_FREE, 0]),
         0
+    );
+}
+
+/// A loop device with the file `path`, both open to be written.
+fn loop_with(kernel: &mut Kernel, root: TaskId, device: &str, path: &str) -> i64 {
+    const LOOP_SET_FD: i64 = 0x4c00;
+    let (fd, _) = call(kernel, root, &openat(device, open::O_RDWR, 0));
+    let (file, _) = call(kernel, root, &openat(path, open::O_RDWR, 0));
+    assert!(fd >= 0 && file >= 0);
+    assert_eq!(raw(kernel, root, nr::IOCTL, &[fd, LOOP_SET_FD, file]), 0);
+    assert_eq!(raw(kernel, root, nr::CLOSE, &[file]), 0);
+    fd
+}
+
+#[test]
+fn an_ext_image_on_a_loop_device_is_written() {
+    const MNT_DETACH: i64 = 2;
+    const LOOP_CLR_FD: i64 = 0x4c01;
+    let (mut kernel, _, root) = boot();
+    let kernel = &mut kernel;
+    mkdir(kernel, root, "/tmp/disk");
+    mkdir(kernel, root, "/tmp/again");
+    for (name, kind) in [
+        ("ext4-4k", "ext4"),
+        ("ext4-1k-journal", "ext4"),
+        ("ext2-1k", "ext2"),
+    ] {
+        store(kernel, root, "/tmp/image", &ext_image(name));
+        let device = loop_with(kernel, root, "/dev/loop0", "/tmp/image");
+        let mount_it = |kernel: &mut Kernel, target: &str, flags| {
+            mount_image(kernel, root, "/dev/loop0", target, kind, flags)
+        };
+        assert_eq!(mount_it(kernel, "/tmp/disk", 0), 0, "{name}");
+        assert_eq!(put(kernel, root, "/tmp/disk/new", "text"), 4);
+        mkdir(kernel, root, "/tmp/disk/dir");
+        assert_eq!(rmdir(kernel, root, "/tmp/disk/sub/deep"), 0);
+        let held = stat(kernel, root, "/tmp/disk/new");
+        assert_eq!(held.st_size, 4);
+        assert!(held.st_blocks > 0);
+        assert_eq!(held.st_dev, 7 << 8, "the number of the device");
+
+        // One filesystem, however often the device is mounted, and read-only for all or none.
+        let busy = errno(Errno::EBUSY);
+        assert_eq!(mount_it(kernel, "/tmp/again", MS_RDONLY), busy);
+        assert_eq!(mount_it(kernel, "/tmp/again", 0), 0);
+        assert_eq!(read_all(kernel, root, "/tmp/again/new"), "text");
+        assert_eq!(put(kernel, root, "/tmp/again/other", "more"), 4);
+        assert_eq!(read_all(kernel, root, "/tmp/disk/other"), "more");
+        let there = stat(kernel, root, "/tmp/again/new");
+        assert_eq!((there.st_dev, there.st_ino), (held.st_dev, held.st_ino));
+        assert_eq!(umount(kernel, root, "/tmp/again", 0), 0);
+
+        // The device is not written beside the filesystem, nor had alone.
+        let mut beside = FrameBuilder::new(nr::WRITE, 1);
+        beside.arg(0, device).input(1, b"x").arg(2, 1);
+        assert_eq!(call(kernel, root, &beside).0, busy);
+        let alone = openat("/dev/loop0", open::O_RDWR | open::O_EXCL, 0);
+        assert_eq!(call(kernel, root, &alone).0, busy);
+
+        // What was written is in the file after `sync`: a copy of it is mounted beside it.
+        assert_eq!(raw(kernel, root, nr::SYNC, &[]), 0);
+        let (copy, _) = call(kernel, root, &openat("/tmp/image", open::O_RDONLY, 0));
+        let mut bytes = Vec::new();
+        loop {
+            let mut read = FrameBuilder::new(nr::READ, 1);
+            read.arg(0, copy).output(1, 4096).arg(2, 4096);
+            let (got, piece) = call(kernel, root, &read);
+            assert!(got >= 0);
+            if got == 0 {
+                break;
+            }
+            bytes.extend(piece);
+        }
+        assert_eq!(raw(kernel, root, nr::CLOSE, &[copy]), 0);
+        store(kernel, root, "/tmp/copy", &bytes);
+        let other = mount_image(kernel, root, "/tmp/copy", "/tmp/again", kind, MS_RDONLY);
+        assert_eq!(other, 0);
+        assert_eq!(read_all(kernel, root, "/tmp/again/new"), "text");
+        assert_eq!(umount(kernel, root, "/tmp/again", 0), 0);
+
+        // Read-only and written again in place.
+        let again = |kernel: &mut Kernel, flags| {
+            mount(kernel, root, "/tmp/disk", "none", MS_REMOUNT | flags, None)
+        };
+        assert_eq!(again(kernel, MS_RDONLY), 0);
+        assert_eq!(
+            put(kernel, root, "/tmp/disk/none", "x"),
+            errno(Errno::EROFS)
+        );
+        assert_eq!(again(kernel, 0), 0);
+        assert_eq!(put(kernel, root, "/tmp/disk/late", "last"), 4);
+
+        // Unmounted while a file is open, and whole once that is closed.
+        let (kept, _) = call(kernel, root, &openat("/tmp/disk/late", open::O_RDWR, 0));
+        assert_eq!(umount(kernel, root, "/tmp/disk", MNT_DETACH), 0);
+        beside.arg(0, kept).input(1, b"L");
+        assert_eq!(call(kernel, root, &beside).0, 1);
+        assert_eq!(raw(kernel, root, nr::CLOSE, &[kept]), 0);
+        assert_eq!(mount_it(kernel, "/tmp/disk", MS_RDONLY), 0);
+        assert_eq!(read_all(kernel, root, "/tmp/disk/new"), "text");
+        assert_eq!(read_all(kernel, root, "/tmp/disk/other"), "more");
+        assert_eq!(read_all(kernel, root, "/tmp/disk/late"), "Last");
+        assert_eq!(
+            exists(kernel, root, "/tmp/disk/sub/deep"),
+            errno(Errno::ENOENT)
+        );
+        assert_eq!(umount(kernel, root, "/tmp/disk", 0), 0);
+        assert_eq!(raw(kernel, root, nr::IOCTL, &[device, LOOP_CLR_FD, 0]), 0);
+        assert_eq!(raw(kernel, root, nr::CLOSE, &[device]), 0);
+    }
+}
+
+#[test]
+fn a_loop_device_writes_to_its_file() {
+    const BLKROSET: i64 = 0x125d;
+    const BLKROGET: i64 = 0x125e;
+    const BLKDISCARD: i64 = 0x1277;
+    const BLKZEROOUT: i64 = 0x127f;
+    const BLKSSZGET: i64 = 0x1268;
+    const LOOP_SET_BLOCK_SIZE: i64 = 0x4c09;
+    let (mut kernel, _, root) = boot();
+    let kernel = &mut kernel;
+    store(kernel, root, "/tmp/bytes", &[b'a'; 4096]);
+    let device = loop_with(kernel, root, "/dev/loop3", "/tmp/bytes");
+    let mut write = FrameBuilder::new(nr::PWRITE64, 1);
+    write
+        .arg(0, device)
+        .input(1, b"hello")
+        .arg(2, 5)
+        .arg(3, 4094);
+    assert_eq!(call(kernel, root, &write).0, 2, "up to the end");
+    write.arg(3, 4096);
+    assert_eq!(call(kernel, root, &write).0, errno(Errno::ENOSPC));
+    let said = read_all(kernel, root, "/tmp/bytes");
+    assert_eq!((said.len(), &said[4092..]), (4096, "aahe"));
+
+    // A range that is zeros from now on: whole sectors within the device.
+    let range = |from: u64, len: u64| [from.to_le_bytes(), len.to_le_bytes()].concat();
+    for request in [BLKDISCARD, BLKZEROOUT] {
+        for (from, len) in [
+            (1, 512),
+            (0, 100),
+            (4096, 512),
+            (u64::MAX - 511, 512),
+            (0, 0),
+        ] {
+            let refused = ioctl_in(kernel, root, device, request, &range(from, len));
+            assert_eq!(refused, errno(Errno::EINVAL), "{from} {len}");
+        }
+    }
+    assert_eq!(
+        ioctl_in(kernel, root, device, BLKDISCARD, &range(0, 2048)),
+        0
+    );
+    assert_eq!(
+        ioctl_in(kernel, root, device, BLKZEROOUT, &range(2048, 512)),
+        0
+    );
+    let said = read_all(kernel, root, "/tmp/bytes");
+    assert_eq!(said.len(), 4096);
+    assert!(said[..2560].bytes().all(|byte| byte == 0));
+    assert!(said[2560..4094].bytes().all(|byte| byte == b'a'));
+
+    let sector = |size| [device, LOOP_SET_BLOCK_SIZE, size];
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &sector(1000)),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(raw(kernel, root, nr::IOCTL, &sector(4096)), 0);
+    let (_, size) = ioctl_out(kernel, root, device, BLKSSZGET, 4);
+    assert_eq!(size, 4096_i32.to_le_bytes());
+
+    // What `/sys` says of it.
+    let at = "/sys/dev/block/7:3";
+    assert_eq!(link_of(kernel, root, at), "../../block/loop3");
+    for (file, text) in [
+        ("size", "8\n"),
+        ("ro", "0\n"),
+        ("dev", "7:3\n"),
+        ("loop/backing_file", "/tmp/bytes\n"),
+        ("queue/logical_block_size", "4096\n"),
+    ] {
+        assert_eq!(
+            read_all(kernel, root, &format!("{at}/{file}")),
+            text,
+            "{file}"
+        );
+    }
+    assert_eq!(
+        exists(kernel, root, "/sys/block/loop4/loop"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(read_all(kernel, root, "/sys/block/loop4/size"), "0\n");
+
+    // Set to be read only.
+    let one = 1_i32.to_le_bytes();
+    assert_eq!(ioctl_in(kernel, root, device, BLKROSET, &one), 0);
+    assert_eq!(
+        ioctl_out(kernel, root, device, BLKROGET, 4),
+        (0, one.to_vec())
+    );
+    write.arg(3, 0);
+    assert_eq!(call(kernel, root, &write).0, errno(Errno::EPERM));
+    assert_eq!(
+        ioctl_in(kernel, root, device, BLKDISCARD, &range(0, 2048)),
+        errno(Errno::EPERM)
     );
 }

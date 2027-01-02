@@ -37,6 +37,24 @@
     "ioctl.BLKGETSIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKSSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKGETSIZE64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.LOOP_CHANGE_FD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKRASET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKRAGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.LOOP_SET_CAPACITY": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.LOOP_SET_DIRECT_IO": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.LOOP_SET_BLOCK_SIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKROSET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKFLSBUF": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKDISCARD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKIOMIN": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKIOOPT": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKALIGNOFF": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKPBSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKDISCARDZEROES": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKROTATIONAL": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKZEROOUT": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKBSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKBSZSET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
     "ioctl.FS_IOC_GETFLAGS": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
     "ioctl.FS_IOC_SETFLAGS": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
     "ioctl.FS_IOC_FSGETXATTR": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
@@ -471,6 +489,24 @@
       "BLKGETSIZE": 4704,
       "BLKSSZGET": 4712,
       "BLKGETSIZE64": 2148012658,
+      "LOOP_CHANGE_FD": 19462,
+      "BLKRASET": 4706,
+      "BLKRAGET": 4707,
+      "LOOP_SET_CAPACITY": 19463,
+      "LOOP_SET_DIRECT_IO": 19464,
+      "LOOP_SET_BLOCK_SIZE": 19465,
+      "BLKROSET": 4701,
+      "BLKFLSBUF": 4705,
+      "BLKDISCARD": 4727,
+      "BLKIOMIN": 4728,
+      "BLKIOOPT": 4729,
+      "BLKALIGNOFF": 4730,
+      "BLKPBSZGET": 4731,
+      "BLKDISCARDZEROES": 4732,
+      "BLKROTATIONAL": 4734,
+      "BLKZEROOUT": 4735,
+      "BLKBSZGET": 2148012656,
+      "BLKBSZSET": 1074270833,
       "FS_IOC_GETFLAGS": 2148034049,
       "FS_IOC_SETFLAGS": 1074292226,
       "FS_IOC_FSGETXATTR": 2149341215,
@@ -3396,6 +3432,100 @@
                 "fixed": 8
               },
               "written": "all"
+            },
+            "LOOP_CHANGE_FD": {
+              "dir": "value"
+            },
+            "BLKRASET": {
+              "dir": "value"
+            },
+            "BLKRAGET": {
+              "dir": "out",
+              "size": {
+                "fixed": 8
+              },
+              "written": "all"
+            },
+            "LOOP_SET_CAPACITY": null,
+            "LOOP_SET_DIRECT_IO": {
+              "dir": "value"
+            },
+            "LOOP_SET_BLOCK_SIZE": {
+              "dir": "value"
+            },
+            "BLKROSET": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "BLKFLSBUF": null,
+            "BLKDISCARD": {
+              "dir": "in",
+              "size": {
+                "fixed": 16
+              }
+            },
+            "BLKIOMIN": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKIOOPT": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKALIGNOFF": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKPBSZGET": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKDISCARDZEROES": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKROTATIONAL": {
+              "dir": "out",
+              "size": {
+                "fixed": 2
+              },
+              "written": "all"
+            },
+            "BLKZEROOUT": {
+              "dir": "in",
+              "size": {
+                "fixed": 16
+              }
+            },
+            "BLKBSZGET": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKBSZSET": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
             },
             "FS_IOC_GETFLAGS": {
               "dir": "out",

@@ -79,6 +79,9 @@ impl Cx<'_> {
                 statx::STATX_ATTR_APPEND | statx::STATX_ATTR_IMMUTABLE | statx::STATX_ATTR_NODUMP,
             );
         }
+        if matches!(mount.fs, Fs::Ext(_)) {
+            attributes_mask |= EXT_ATTRIBUTES;
+        }
         let mut attributes = if mount.root == node {
             u64::from(statx::STATX_ATTR_MOUNT_ROOT)
         } else {
@@ -86,7 +89,8 @@ impl Cx<'_> {
         };
         // `STATX_ATTR_*` are the inode flags of the same names.
         attributes |= u64::from(
-            self.inode_flags(node).unwrap_or(0) & (flag::IMMUTABLE | flag::APPEND | flag::NODUMP),
+            self.inode_flags(node).unwrap_or(0)
+                & (flag::IMMUTABLE | flag::APPEND | flag::NODUMP | COMPRESSED),
         );
         let stamp = |time: Timespec| {
             (
@@ -165,6 +169,22 @@ impl Cx<'_> {
                 (base.f_blocks, used, base.f_files, files)
             }
             Fs::Fuse { .. } => return self.statfs_served(id, f_type, fsid, sealed),
+            Fs::Ext(_) if let Some(space) = self.vfs.space(id) => {
+                let size = i64::try_from(space.block).expect("at most 64 KiB");
+                return Statfs {
+                    f_type,
+                    f_bsize: size,
+                    f_blocks: space.blocks,
+                    f_bfree: space.free,
+                    f_bavail: space.available,
+                    f_files: space.inodes,
+                    f_ffree: space.free_inodes,
+                    f_fsid: fsid,
+                    f_namelen: 255,
+                    f_frsize: size,
+                    f_flags: mount.flags | sealed | ST_VALID,
+                };
+            }
             // An image is full: what it holds is all it will hold.
             Fs::Ext(_) | Fs::Squashfs => {
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
@@ -436,6 +456,10 @@ impl Cx<'_> {
     }
 }
 
+/// `STATX_ATTR_COMPRESSED` and `STATX_ATTR_ENCRYPTED`, which ext2 and ext4 list.
+const EXT_ATTRIBUTES: u64 = COMPRESSED as u64 | 0x800;
+/// Nothing is compressed by ext4 either: the flag is kept and shown.
+const COMPRESSED: u32 = 0x4;
 /// `STATX_ATTR_AUTOMOUNT`, which Linux lists in every attributes mask.
 const AUTOMOUNT: u64 = 0x1000;
 /// `STATX_ATTR_DAX`, which Linux lists in every attributes mask.

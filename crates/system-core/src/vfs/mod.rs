@@ -6,6 +6,7 @@ pub(crate) mod cgroupfs;
 pub(crate) mod fanwatch;
 mod fdinfo;
 pub(crate) mod fuse;
+pub(crate) mod image;
 mod inode;
 pub(crate) mod locks;
 pub(crate) mod loopdev;
@@ -13,6 +14,7 @@ mod mounts;
 pub(crate) mod overlay;
 mod procfs;
 mod seed;
+pub(crate) mod sysblock;
 pub(crate) mod watch;
 
 use std::cell::{Cell, RefCell};
@@ -56,6 +58,8 @@ pub(crate) mod flag {
     pub(crate) const APPEND: u32 = 0x20;
     pub(crate) const NODUMP: u32 = 0x40;
     pub(crate) const NOATIME: u32 = 0x80;
+    /// Those every filesystem here has; an ext image has more, which are kept and shown.
+    pub(crate) const COMMON: u32 = IMMUTABLE | APPEND | NODUMP | NOATIME;
 }
 
 /// Identifies one entry of the mount table.
@@ -89,8 +93,8 @@ pub(crate) enum Fs {
     Memfs(Backing),
     /// `/dev`: stored like memfs, seeded with device nodes.
     Devtmpfs,
-    /// An ext2, ext3 or ext4 image, read and not written; the name is the type it was
-    /// mounted as.
+    /// An ext2, ext3 or ext4 image, which is written when it is on a loop device; the name is
+    /// the type it was mounted as.
     Ext(&'static str),
     /// A squashfs image, which is never written.
     Squashfs,
@@ -119,7 +123,7 @@ pub(crate) enum Fs {
 }
 
 impl Fs {
-    /// Whether it is an image in a file, which is read and not written.
+    /// Whether it is an image in a file.
     pub(crate) fn is_image(self) -> bool {
         matches!(self, Self::Ext(_) | Self::Squashfs)
     }
@@ -551,6 +555,11 @@ pub(crate) fn store_errno(err: system_storage::Error) -> Errno {
         Error::NameTooLong => Errno::ENAMETOOLONG,
         Error::NotPermitted => Errno::EPERM,
         Error::NoSpace => Errno::ENOSPC,
+        Error::ReadOnly => Errno::EROFS,
+        Error::TooManyLinks => Errno::EMLINK,
+        Error::TooLarge => Errno::EFBIG,
+        Error::Unsupported => Errno::EOPNOTSUPP,
+        Error::Unreplayed => Errno::EUCLEAN,
         Error::Device(device) if device.code == -Errno::ENOSPC.as_raw() => Errno::ENOSPC,
         Error::Server(errno) => Errno::from_raw(errno).unwrap_or(Errno::EIO),
         Error::Device(_) | Error::Corrupt(_) | Error::Version { .. } => Errno::EIO,
@@ -609,6 +618,9 @@ pub(crate) struct Vfs {
     sockfs: MountId,
     /// The loop devices, each with the file it has.
     loops: [Option<loopdev::Loop>; loopdev::LOOPS as usize],
+    /// How many open files there are of each.
+    loop_opens: [u32; loopdev::LOOPS as usize],
+    loop_use: [loopdev::Use; loopdev::LOOPS as usize],
     /// Open ptys by index, for `/dev/pts/N`.
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
     /// `/dev/console` once it was opened, and the terminal that prints what it is given.
@@ -705,6 +717,8 @@ impl Vfs {
             nsfs: Self::ROOT_MOUNT,
             sockfs: Self::ROOT_MOUNT,
             loops: Default::default(),
+            loop_opens: Default::default(),
+            loop_use: Default::default(),
             ptys: BTreeMap::new(),
             console: None,
             console_output: None,
@@ -881,6 +895,7 @@ impl Vfs {
             .fuse_of(id.mount)
             .and_then(|fuse| fuse.shown(id.ino))
             .map_or((id.as_u64(), 4096), |(ino, _, size)| (ino, size));
+        let blksize = self.image_block(id.mount).unwrap_or(blksize);
         Some(Attr {
             kind,
             perm: stored.perm,
@@ -898,6 +913,19 @@ impl Vfs {
             ctime: kernel_time(stored.ctime),
             btime: kernel_time(stored.btime),
         })
+    }
+
+    /// The size of a block of an ext image, which its files are stored in.
+    fn image_block(&self, id: MountId) -> Option<u32> {
+        if !matches!(self.mount_ref(id).fs, Fs::Ext(_)) {
+            return None;
+        }
+        u32::try_from(self.store(id).space()?.block).ok()
+    }
+
+    /// The room of the filesystem of the mount `id`, where it is on a device with an end.
+    pub(crate) fn space(&self, id: MountId) -> Option<system_storage::Space> {
+        self.store(id).space()
     }
 
     pub(crate) fn is_dir(&self, id: InodeId) -> bool {
@@ -1229,7 +1257,11 @@ impl Vfs {
 
     /// Notes the entry an inode that is still held just lost as its last.
     fn remember_last_link(&mut self, id: InodeId, entry: (InodeId, &[u8])) {
-        if self.exists(id) && self.links(id).is_empty() {
+        // One with more names has one still, and there may be many of them to list.
+        if !self.exists(id) || self.inode_attr(id).nlink > 1 {
+            return;
+        }
+        if self.links(id).is_empty() {
             let (id, dir) = (self.canon(id), self.canon(entry.0));
             self.last_link.insert(id, (dir, entry.1.to_vec()));
         }
@@ -1471,6 +1503,9 @@ impl Vfs {
         }
         match attr.kind {
             FileType::Regular => self.store(id.mount).stored(id.ino).unwrap_or(0) / 512,
+            _ if self.image_block(id.mount).is_some() => {
+                self.store(id.mount).stored(id.ino).unwrap_or(0) / 512
+            }
             FileType::Symlink if attr.size >= INLINE_SYMLINK => attr.size.div_ceil(4096) * 8,
             _ => 0,
         }
@@ -1573,23 +1608,43 @@ impl Vfs {
 
     /// The [`flag`]s of `id`.
     pub(crate) fn flags(&self, id: InodeId) -> u32 {
-        // This is on the way of every change: with no flags anywhere there is nothing to ask.
-        if self.flags.is_empty() {
-            return 0;
-        }
         if let Some(overlay) = self.overlay(id.mount) {
             return Self::overlay_real(&overlay, id).map_or(0, |real| self.flags(real));
+        }
+        // An ext image keeps them itself, those it was made with too.
+        if let Some(flags) = self.store(id.mount).flags(id.ino) {
+            return flags;
+        }
+        // This is on the way of every change, and mostly nothing has any.
+        if self.flags.is_empty() {
+            return 0;
         }
         self.flags.get(&self.canon(id)).copied().unwrap_or(0)
     }
 
     /// Sets the [`flag`]s of `id`, which is in the upper layer where it is of an overlay.
-    pub(crate) fn set_flags(&mut self, id: InodeId, flags: u32) {
+    ///
+    /// # Errors
+    /// `EOPNOTSUPP` for a flag its filesystem has not, or cannot change.
+    pub(crate) fn set_flags(
+        &mut self,
+        id: InodeId,
+        flags: u32,
+        now: Timespec,
+    ) -> Result<(), Errno> {
         if let Some(overlay) = self.overlay(id.mount) {
-            if let Some(real) = Self::overlay_real(&overlay, id) {
-                self.set_flags(real, flags);
-            }
-            return;
+            return match Self::overlay_real(&overlay, id) {
+                Some(real) => self.set_flags(real, flags, now),
+                None => Ok(()),
+            };
+        }
+        let store = self.store_mut(id.mount);
+        if store.flags(id.ino).is_some() {
+            let set = store.set_flags(id.ino, flags, stored_time(now));
+            return set.map_err(store_errno);
+        }
+        if flags & !flag::COMMON != 0 {
+            return Err(Errno::EOPNOTSUPP);
         }
         let id = self.canon(id);
         if flags == 0 {
@@ -1597,6 +1652,7 @@ impl Vfs {
         } else {
             self.flags.insert(id, flags);
         }
+        Ok(())
     }
 
     /// Refuses a change of `node` that one of the flags `against` forbids, root's too.
@@ -1666,6 +1722,12 @@ impl Vfs {
         name: &[u8],
         value: &[u8],
     ) -> Result<(), Errno> {
+        if self.store(id.mount).keeps_xattrs() {
+            let mut all = self.xattrs_of(id);
+            all.insert(name.to_vec(), value.to_vec());
+            let set = self.store_mut(id.mount).set_xattrs(id.ino, &all);
+            return set.map_err(store_errno);
+        }
         let held = self.xattrs.get(&id).and_then(|all| all.get(name));
         let old = held.map_or(0, |value| xattr_bytes(name, value));
         let new = xattr_bytes(name, value);
@@ -1679,6 +1741,11 @@ impl Vfs {
 
     /// Takes the extended attribute `name` from the file `id`; returns whether it had it.
     pub(super) fn drop_xattr(&mut self, id: InodeId, name: &[u8]) -> bool {
+        if self.store(id.mount).keeps_xattrs() {
+            let mut all = self.xattrs_of(id);
+            let had = all.remove(name).is_some();
+            return had && self.store_mut(id.mount).set_xattrs(id.ino, &all).is_ok();
+        }
         let Some(all) = self.xattrs.get_mut(&id) else {
             return false;
         };
@@ -1728,17 +1795,21 @@ impl Vfs {
         self.store(mount).usage().inodes
     }
 
-    /// Makes every change to the filesystems the host stores durable.
+    /// Makes every change to the filesystems the host stores durable, and those to the images
+    /// in files first.
     ///
     /// # Errors
     /// `EIO` when the device fails.
     pub(crate) fn commit(&mut self) -> Result<(), Errno> {
-        self.persistent().commit().map_err(store_errno)
+        let written = self.write_images();
+        self.persistent().commit().map_err(store_errno)?;
+        written
     }
 
-    /// Whether the filesystems the host stores hold changes not yet durable.
+    /// Whether the filesystems the host stores hold changes not yet durable, or an image some
+    /// its file does not have.
     pub(crate) fn uncommitted(&self) -> bool {
-        self.store(Self::ROOT_MOUNT).dirty()
+        self.store(Self::ROOT_MOUNT).dirty() || self.has_dirty_image()
     }
 
     /// Commits, then runs one bounded step of the store's upkeep; `true` when more remains.
@@ -1746,6 +1817,7 @@ impl Vfs {
     /// # Errors
     /// `EIO` when the device fails.
     pub(crate) fn maintain(&mut self) -> Result<bool, Errno> {
+        self.write_images()?;
         Ok(self.persistent().maintain().map_err(store_errno)?.more)
     }
 
@@ -2184,7 +2256,8 @@ impl Walker<'_> {
                     .vfs
                     .store(id.mount)
                     .read_dir(id.ino, None, usize::MAX)
-                    .expect("listing a directory");
+                    // A directory of a damaged image shows nothing.
+                    .unwrap_or_default();
                 entries.extend(stored.into_iter().map(|entry| DirEntry {
                     name: entry.name,
                     ino: entry.ino.0,

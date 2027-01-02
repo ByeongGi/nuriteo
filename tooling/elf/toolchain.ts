@@ -494,6 +494,22 @@ const ROOT_PACKAGES = {
     file: "libsmartcols-2.40.1-r1.apk",
     sha256: "7ea606fd60cccc7f4333aeda6edba27b3fb7e99af9e50974ce460cdec8d053c8"
   },
+  losetup: {
+    file: "losetup-2.40.1-r1.apk",
+    sha256: "8868ac910e9b482863fe2496554136dae88535262e5897b37927406c92426b94"
+  },
+  lsblk: {
+    file: "lsblk-2.40.1-r1.apk",
+    sha256: "a84344939f6976585403c4e479a6cd3b70c1997fd503002ace56dfa62323bdd7"
+  },
+  blkid: {
+    file: "blkid-2.40.1-r1.apk",
+    sha256: "77e2c5379e1402891cb9dee35d414d21df92d774f014f2180f454a8b5c6641c9"
+  },
+  "e2fsprogs-extra": {
+    file: "e2fsprogs-extra-1.47.0-r5.apk",
+    sha256: "312608ea662ded7496bb6b8e380c3781eff34e10203daa5ac7b9ea63b2367c13"
+  },
   bubblewrap: {
     file: "bubblewrap-0.10.0-r0.apk",
     sha256: "b3b5efceb4db560ecf334478dab59183026f12ab034a4725a069a03a30fae16a"
@@ -1281,6 +1297,26 @@ export const FUSE_ROOT: readonly RootPackage[] = [
   "openssh-server-common",
   "openssh-server",
   "sshfs"
+];
+
+/** A root that makes, mounts, writes and checks ext4 images on loop devices, as `elf-ext.test.ts` does. */
+export const EXT_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  ...E2FS_PACKAGES,
+  "e2fsprogs-extra",
+  "libattr",
+  "attr",
+  "libmount",
+  "libsmartcols",
+  "ncurses-terminfo-base",
+  "libncursesw",
+  "mount",
+  "umount",
+  "losetup",
+  "lsblk",
+  "blkid"
 ];
 
 /** curl, git with its network helpers, and pip with Python: programs that talk to servers elsewhere. */

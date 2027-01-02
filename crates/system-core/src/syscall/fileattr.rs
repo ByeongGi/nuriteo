@@ -1,9 +1,9 @@
 //! The flags of an inode that `chattr` sets: `FS_IOC_GETFLAGS` and `FS_IOC_SETFLAGS`, the
 //! `struct fsxattr` of the same, and `file_getattr` and `file_setattr`.
 //!
-//! The files here have those tmpfs has. An immutable file cannot be changed in any way nor
+//! The files here have those tmpfs has, and those of an ext image the ones ext4 has. An immutable file cannot be changed in any way nor
 //! gain or lose a name; an append-only one only grows. What nothing here acts on - an extent
-//! size, a project - is refused. Like extended attributes the flags are not kept by a store.
+//! size, a project - is refused. Only an ext image keeps the flags with its files.
 
 use super::{Cx, SysResult, follow_unless};
 use crate::abi::{AtFlags, DirFd, Errno, at};
@@ -60,9 +60,6 @@ impl Cx<'_> {
 
     pub(super) fn set_inode_flags(&mut self, node: Vnode, flags: u32) -> SysResult {
         let id = self.flagged(node)?;
-        if flags & !(flag::IMMUTABLE | flag::APPEND | flag::NODUMP | flag::NOATIME) != 0 {
-            return Err(Errno::EOPNOTSUPP);
-        }
         self.vfs.require_writable_mount(node)?;
         let cred = self.fs_cred();
         if !cred.owns(self.vfs.inode_attr(id).uid) {
@@ -73,10 +70,16 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         self.copy_up(Vnode::Inode(id))?;
-        self.vfs.set_flags(id, flags);
         let now = self.now();
+        self.vfs.set_flags(id, flags, now)?;
         self.vfs.set_attr(id, SetAttr::default(), now);
         Ok(0)
+    }
+
+    /// Sets the flags that have a name among `xflags`; the others of the file stay.
+    fn set_xflags(&mut self, node: Vnode, xflags: u32) -> SysResult {
+        let others = self.inode_flags(node)? & !flag::COMMON;
+        self.set_inode_flags(node, others | from_xflags(xflags)?)
     }
 
     /// `FS_IOC_FSGETXATTR`.
@@ -94,7 +97,7 @@ impl Cx<'_> {
         if word(attr, 4) != 0 || word(attr, 12) != 0 || word(attr, 16) != 0 {
             return Err(Errno::EOPNOTSUPP);
         }
-        self.set_inode_flags(node, from_xflags(word(attr, 0))?)
+        self.set_xflags(node, word(attr, 0))
     }
 
     fn attr_node(&self, dirfd: DirFd, path: Option<&[u8]>, flags: AtFlags) -> Result<Vnode, Errno> {
@@ -141,6 +144,6 @@ impl Cx<'_> {
         if word(attr, 8) != 0 || word(attr, 16) != 0 || word(attr, 20) != 0 {
             return Err(Errno::EOPNOTSUPP);
         }
-        self.set_inode_flags(node, from_xflags(word(attr, 0))?)
+        self.set_xflags(node, word(attr, 0))
     }
 }
