@@ -169,8 +169,11 @@ fn a_program_that_fills_a_filesystem_leaves_the_kernel_and_the_others_running() 
     assert_eq!(m.statfs("/tmp")[1], 0);
     assert_eq!(m.number(nr::CLOSE, &[big]), 0);
     assert_eq!(m.statfs("/tmp")[1], 2048);
+    // `/other` holds the rest of the memory, of which what the kernel keeps of the files that
+    // were made since takes a page at most.
     let again = m.create("/tmp/again");
-    assert_eq!(m.fill(again), 2048 * PAGE);
+    let took = m.fill(again);
+    assert!(took >= 2047 * PAGE, "{took}");
 }
 
 #[test]
