@@ -5684,7 +5684,7 @@
           "type": "bytes",
           "dir": "out",
           "size": {
-            "fixed": 512
+            "fixed": 1024
           },
           "written": "all"
         }
@@ -6734,7 +6734,7 @@
       "name": "prctl",
       "nr": 167,
       "status": "implemented",
-      "doc": "PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER (returned, not stored), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT; other options are EINVAL",
+      "doc": "PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER (returned, not stored), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT, PR_RISCV_V_SET_CONTROL, PR_RISCV_V_GET_CONTROL (what the runner of a riscv64 program goes by); other options are EINVAL",
       "args": [
         {
           "name": "option",

@@ -325,7 +325,8 @@ pub fn decode_sockaddr(bytes: &[u8]) -> Option<SocketAddr> {
 }
 
 /// Lays out `image` for the `start_process` import, all integers little-endian `u32`:
-/// `kind` (`0` script, `1` wasm, `2` ELF), the path as `len, bytes`, then `argc` and each
+/// `kind` (`0` script, `1` wasm, `2` ELF), the path and the path it was called by as
+/// `len, bytes`, then `argc` and each
 /// argument as `len, bytes`, then `envc` and each environment string as `len, bytes`, then
 /// whether the process resumes a fork (`0` or `1`) and the fork's token.
 #[must_use]
@@ -345,6 +346,7 @@ pub fn encode_image(image: &ProcessImage) -> Vec<u8> {
     };
     let mut out = kind.to_le_bytes().to_vec();
     put_bytes(&mut out, &image.path);
+    put_bytes(&mut out, &image.called);
     for strings in [&image.argv, &image.envp] {
         put(&mut out, strings.len());
         for string in strings {
@@ -372,6 +374,7 @@ mod tests {
     fn an_image_is_laid_out_as_length_prefixed_parts() {
         let image = ProcessImage {
             path: b"/bin/cat".to_vec(),
+            called: b"cat".to_vec(),
             argv: vec![b"cat".to_vec(), b"-".to_vec()],
             envp: vec![b"A=1".to_vec()],
             kind: ImageKind::Wasm,
@@ -379,6 +382,8 @@ mod tests {
         };
         let mut expected = vec![1, 0, 0, 0, 8, 0, 0, 0];
         expected.extend_from_slice(b"/bin/cat");
+        expected.extend_from_slice(&[3, 0, 0, 0]);
+        expected.extend_from_slice(b"cat");
         expected.extend_from_slice(&[2, 0, 0, 0, 3, 0, 0, 0]);
         expected.extend_from_slice(b"cat");
         expected.extend_from_slice(&[1, 0, 0, 0, b'-', 1, 0, 0, 0, 3, 0, 0, 0]);

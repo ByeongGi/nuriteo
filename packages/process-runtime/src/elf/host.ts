@@ -25,7 +25,7 @@ import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
 import { Perf, mapRecords } from "./perf.ts";
 import { MAPPED, changedFiles, filesOf, forgetFiles, noteFile, pathOf, tellMapped } from "./files.ts";
-import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
+import { CPU_STATE, HART_BLOCK, REG, VECTOR_STATE, VECTORS, VLENB } from "./machine.ts";
 import { GUARD, KIND, PROT, RIGHT } from "./rights.ts";
 import {
   fileBehind,
@@ -304,8 +304,16 @@ const KERNEL_SIGACTION = 32;
 
 /** The signal frame: a `siginfo_t`, then a `ucontext_t` as riscv64 Linux lays it out. */
 const SIGINFO_SIZE = 128;
-const UC = { stack: 16, sigmask: 40, regs: 176, fp: 432, size: 960 } as const;
+const UC = { stack: 16, sigmask: 40, regs: 176, fp: 432, reserved: 948, more: 952, size: 960 } as const;
 const FRAME_SIZE = SIGINFO_SIZE + UC.size;
+/**
+ * What follows in the frame of a thread that has used the vector registers: in the place of the
+ * eight bytes that end the `ucontext_t`, which are zero then and after it, a magic number and the
+ * size of all this; five numbers, the address of the registers, and they.
+ */
+const SC_V = { magic: 0x5346_5457, state: 8, vlenb: 40, datap: 48, registers: 56, size: 568 } as const;
+/** The most a signal takes of the stack it is delivered on, in whole 16 bytes: `AT_MINSIGSTKSZ`. */
+export const SIGNAL_FRAME = FRAME_SIZE + SC_V.size + 8;
 /** What the handler says when `nuriteo_sigtake` has no signal. */
 const OWED = { trace: 1, cut: 2, count: 4, perf: 8 } as const;
 /** `nuriteo_sigtake`'s reply: the handler, its flags and the mask to restore, then the siginfo. */
@@ -1235,13 +1243,15 @@ export class ElfHost {
         if ((flags & SIG.SA_ONSTACK) !== 0 && !this.#altstack.disabled && !this.#onAltstack(sp)) {
           sp = this.#altstack.sp + this.#altstack.size;
         }
-        frameAt = sp - FRAME_SIZE;
+        const vectors = machine.vectors === VECTORS.used;
+        const size = FRAME_SIZE + (vectors ? SC_V.size : 0);
+        frameAt = sp - size;
         frameAt -= frameAt % 16;
-        if (!this.allows(frameAt, FRAME_SIZE, RIGHT.write)) {
+        if (!this.allows(frameAt, size, RIGHT.write)) {
           framed = false;
           return result.value;
         }
-        const frame = this.held(frameAt, FRAME_SIZE);
+        const frame = this.held(frameAt, size);
         frame.fill(0);
         frame.set(reply.subarray(TAKEN.info, TAKEN.info + SIGINFO_SIZE));
         const fields = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
@@ -1256,6 +1266,15 @@ export class ElfHost {
         frame.set(state.subarray(CPU_STATE.pc, CPU_STATE.pc + 8), uc + UC.regs);
         frame.set(state.subarray(CPU_STATE.f, CPU_STATE.f + 256), uc + UC.fp);
         frame.set(state.subarray(CPU_STATE.fcsr, CPU_STATE.fcsr + 4), uc + UC.fp + 256);
+        if (vectors) {
+          const at = uc + UC.more;
+          fields.setUint32(at, SC_V.magic, true);
+          fields.setUint32(at + 4, SC_V.size, true);
+          frame.set(machine.vectorState.subarray(0, VECTOR_STATE.registers), at + SC_V.state);
+          fields.setBigUint64(at + SC_V.vlenb, BigInt(VLENB), true);
+          fields.setBigUint64(at + SC_V.datap, BigInt(frameAt + at + SC_V.registers), true);
+          frame.set(machine.vectorState.subarray(VECTOR_STATE.registers), at + SC_V.registers);
+        }
         machine.setNumber(REG.a0, result.value);
         machine.setNumber(REG.a1, frameAt);
         machine.setNumber(REG.a2, frameAt + uc);
@@ -1311,8 +1330,34 @@ export class ElfHost {
     state.set(frame.subarray(UC.regs, UC.regs + 8), CPU_STATE.pc);
     state.set(frame.subarray(UC.fp, UC.fp + 256), CPU_STATE.f);
     state.set(frame.subarray(UC.fp + 256, UC.fp + 260), CPU_STATE.fcsr);
+    const mended = this.#restoreMore(uc);
     this.invoke(NR.rt_sigprocmask, [SIG.SIG_SETMASK, input(frame.slice(UC.sigmask, UC.sigmask + 8)), 0, SIGSET_SIZE]);
+    if (!mended) this.trap(SIG.SIGSEGV, SI_KERNEL, 0n);
     return undefined;
+  }
+
+  /** What the `ucontext_t` at `uc` has past the registers of every thread; false when Linux would not take it. */
+  #restoreMore(uc: number): boolean {
+    const { machine } = this;
+    if (this.view.getUint32(uc + UC.reserved, true) !== 0) return false;
+    let at = uc + UC.more;
+    // The registers once at most, and then the end.
+    for (;;) {
+      if (!this.allows(at, 8, RIGHT.read)) return false;
+      const head = this.held(at, 8);
+      const fields = new DataView(head.buffer, head.byteOffset, 8);
+      const [magic, size] = [fields.getUint32(0, true), fields.getUint32(4, true)];
+      if (magic === 0) return size === 0;
+      if (magic !== SC_V.magic || size !== SC_V.size || machine.vectors !== VECTORS.used) return false;
+      if (!this.allows(at, SC_V.registers, RIGHT.read)) return false;
+      const saved = this.held(at, SC_V.registers);
+      const registers = Number(new DataView(saved.buffer, saved.byteOffset).getBigUint64(SC_V.datap, true));
+      const length = VECTOR_STATE.size - VECTOR_STATE.registers;
+      if (!this.allows(registers, length, RIGHT.read)) return false;
+      machine.vectorState.set(saved.subarray(SC_V.state, SC_V.vlenb));
+      machine.vectorState.set(this.held(registers, length), VECTOR_STATE.registers);
+      at += size;
+    }
   }
 
   #returnCode(): number {
@@ -2321,6 +2366,16 @@ const PRCTL_CALLS: readonly (readonly [name: string, option: number, call: (host
     }
   ]
 ];
+/** `PR_RISCV_V_SET_CONTROL` and `PR_RISCV_V_GET_CONTROL`: whether the thread may use vector instructions, and programs it runs. */
+const VECTOR_CONTROL = { set: 69, get: 70, now: 3, on: 2 } as const;
+
+/** Tells the hart what the kernel keeps of them, which is the thread's and outlives its program. */
+export function learnVectors(host: ElfHost): void {
+  const may = (host.invoke(NR.prctl, [VECTOR_CONTROL.get, 0, 0, 0, 0]) & VECTOR_CONTROL.now) === VECTOR_CONTROL.on;
+  if (!may) host.machine.vectors = VECTORS.denied;
+  else if (host.machine.vectors === VECTORS.denied) host.machine.vectors = VECTORS.allowed;
+}
+
 const PRCTLS = new Map(PRCTL_CALLS.map(([, option, call]) => [option, call]));
 
 /** The names of the `prctl` options done here, for the table of what is supported. */
@@ -5186,7 +5241,7 @@ const RISCV = { hwprobe: 258, flush_icache: 259 } as const;
 /** `struct riscv_hwprobe`: a key and its value, 8 bytes each. */
 const HWPROBE_PAIR = 16;
 /**
- * The extensions crates/rv64-emu has, by the bits Linux 6.18 gives them: with F and D, and C,
+ * The extensions crates/rv64-emu has, by the bits Linux 6.18 gives them: with F and D, C and V,
  * all of them that Linux has a bit for. Of what it has none for Zicbop, Zicsr and Zifencei are
  * there too. Not among them, as the emulator has no more than a part: Zicntr, whose `time` would
  * have to be the time, and Zkt, which promises instructions as long whatever their operands.
@@ -5195,6 +5250,7 @@ const HWPROBE_PAIR = 16;
 const HWPROBE_EXTENSIONS = {
   fd: 0,
   c: 1,
+  v: 2,
   zba: 3,
   zbb: 4,
   zbs: 5,
@@ -5202,12 +5258,22 @@ const HWPROBE_EXTENSIONS = {
   zbc: 7,
   zbkb: 8,
   zbkc: 9,
+  zvbb: 17,
+  zvbc: 18,
+  zvkb: 19,
   zfh: 27,
   zfhmin: 28,
   zihintntl: 29,
+  zvfh: 30,
+  zvfhmin: 31,
   zfa: 32,
   zicond: 35,
   zihintpause: 36,
+  zve32x: 37,
+  zve32f: 38,
+  zve64x: 39,
+  zve64f: 40,
+  zve64d: 41,
   zimop: 42,
   zca: 43,
   zcb: 44,
@@ -5236,6 +5302,8 @@ const HWPROBE: ReadonlyMap<bigint, bigint> = new Map([
   // An access across a boundary is as fast as any other, by the old key and the new.
   [5n, 3n],
   [9n, 3n],
+  // So is one of a vector.
+  [10n, 3n],
   // The block `cbo.zero` zeroes, and the one the others clean and flush.
   [6n, CACHE_BLOCK],
   [12n, CACHE_BLOCK]
@@ -5719,6 +5787,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       }
       const result = host.invoke(NR.prctl, [option, host.wide(1), host.wide(2), host.wide(3), host.wide(4)]);
       if (option === PR_SET_SECCOMP && host.long(1) === SECCOMP_MODE_STRICT) host.space.screened = true;
+      if (option === VECTOR_CONTROL.set) learnVectors(host);
       return result;
     }
   ],

@@ -2373,8 +2373,8 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ptrace: spec<Sys["ptrace"]>(
     117,
     (room, [request, pid, addr, data]) => {
-      const data_ = fitBytes(data, room - 512);
-      return [request, pid, addr, input(data_), data_.byteLength, output(512)];
+      const data_ = fitBytes(data, room - 1024);
+      return [request, pid, addr, input(data_), data_.byteLength, output(1024)];
     },
     (result) => ({ size: result.value, out: outputAt(result, 0).slice() }),
     {

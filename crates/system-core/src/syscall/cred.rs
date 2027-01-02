@@ -290,6 +290,8 @@ const PR_GET_CHILD_SUBREAPER: i32 = 37;
 const PR_SET_NO_NEW_PRIVS: i32 = 38;
 const PR_GET_NO_NEW_PRIVS: i32 = 39;
 const PR_CAP_AMBIENT: i32 = 47;
+const PR_RISCV_V_SET_CONTROL: i32 = 69;
+const PR_RISCV_V_GET_CONTROL: i32 = 70;
 const PR_CAP_AMBIENT_IS_SET: i64 = 1;
 const PR_CAP_AMBIENT_RAISE: i64 = 2;
 const PR_CAP_AMBIENT_LOWER: i64 = 3;
@@ -375,6 +377,11 @@ impl Cx<'_> {
             PR_SET_TIMERSLACK => {
                 let slack = &mut self.me_mut().slack;
                 slack.current = if arg <= 0 { slack.reset } else { arg };
+                return Ok(0);
+            }
+            PR_RISCV_V_GET_CONTROL => return Ok(self.me().vectors.raw()),
+            PR_RISCV_V_SET_CONTROL => {
+                self.me_mut().vectors = self.me().vectors.set(arg)?;
                 return Ok(0);
             }
             // Only statistical timing (0) was ever there.

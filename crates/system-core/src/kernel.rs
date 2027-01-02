@@ -581,6 +581,7 @@ impl Kernel {
             keys: crate::task::keys::Rings::default(),
             sched: crate::syscall::sched::Sched::default(),
             slack: crate::task::Slack::default(),
+            vectors: crate::task::VectorControl::default(),
             auxv: std::rc::Rc::from([]),
             memory: None,
             name: None,
@@ -618,6 +619,7 @@ impl Kernel {
         let (mask, seccomp) = (entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
+        let vectors = entry.vectors;
         let (spaces, apart) = (entry.ns.clone(), entry.apart.clone());
         let now = self.host.monotonic();
         let keys = self.sys().thread_rings(sibling);
@@ -630,6 +632,7 @@ impl Kernel {
         made.comm = comm;
         made.sched = sched;
         made.slack = slack;
+        made.vectors = vectors;
         made.ns = spaces;
         made.apart = apart;
         self.sys().perf_cloned(sibling, thread);

@@ -244,6 +244,23 @@ pub unsafe extern "C" fn rv_compute(cpu: *mut Cpu, insn: u32) -> u32 {
     u32::from(unsafe { &mut *cpu }.compute(insn))
 }
 
+/// Runs one vector load or store for translated code. Returns 0 when it is no instruction or an
+/// access faulted: interpreted again it goes on with the element that did.
+///
+/// # Safety
+///
+/// As for [`rv_run`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_vector_memory(cpu: *mut Cpu, insn: u32) -> u32 {
+    // SAFETY: as in `rv_run`.
+    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
+        return 0;
+    };
+    // SAFETY: the caller's contract.
+    let cpu = unsafe { &mut *cpu };
+    u32::from(cpu.vector_memory(memory, insn, insn & 0x20 != 0).is_ok())
+}
+
 /// A number for the page of 4 KiB at `at`, for a translator to see that code is as it was.
 /// That it is another after a change is certain when the change is within one of its 64-bit words
 /// and else as good as certain: a program that set out to find two pages with one number would

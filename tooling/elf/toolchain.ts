@@ -83,6 +83,8 @@ export function zig(): string {
 export type CompileOptions = {
   /** Links against the shared libc, to be loaded by the dynamic linker; the default is a static program. */
   readonly dynamic?: boolean;
+  /** Another target than `TARGET`, such as one with the GNU C library. */
+  readonly target?: string;
   /** More for the compiler, after the flags every program gets. */
   readonly flags?: readonly string[];
 };
@@ -96,7 +98,7 @@ export function compileRiscv(sources: readonly string[], out: string, options: C
     [
       "cc",
       "-target",
-      TARGET,
+      options.target ?? TARGET,
       "-O1",
       options.dynamic === true ? "-dynamic" : "-static",
       ...(options.flags ?? []),
