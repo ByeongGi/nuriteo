@@ -1446,6 +1446,7 @@ unshare -p -f --mount-proc /sbin/init > /dev/null 2>&1 < /dev/null; echo "init e
   // The boot of a distribution: busybox's init as pid 1 of a PID namespace runs OpenRC through
   // its runlevels, which mounts what it needs, sets the host name and starts a service under
   // start-stop-daemon; rc-status sees it, and poweroff stops it and takes the namespace down.
+  // The system log and cron are the distribution's own services.
   const BOOTED = `export PATH=$PATH:/sbin:/usr/sbin; touch /etc/fstab; echo box > /etc/hostname
 cat > /etc/init.d/ticker <<'X'
 #!/sbin/openrc-run
@@ -1459,12 +1460,14 @@ X
 chmod +x /etc/init.d/ticker
 for s in procfs devfs sysfs; do rc-update -q add $s sysinit; done
 for s in hostname bootmisc localmount; do rc-update -q add $s boot; done
+rc-update -q add syslog boot; rc-update -q add crond default
+mkdir -p /etc/crontabs /var/spool/cron /var/log; ln -sfn /etc/crontabs /var/spool/cron/crontabs
 rc-update -q add ticker default; rc-update -q add killprocs shutdown; rc-update -q add mount-ro shutdown
 cat > /etc/inittab <<'X'
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 ::wait:/sbin/openrc default
-::once:/bin/sh -c 'sleep 3; rc-status default > /tmp/status 2>&1; rc-service ticker status >> /tmp/status 2>&1; hostname >> /tmp/status; busybox poweroff'
+::once:/bin/sh -c 'sleep 3; rc-status default > /tmp/status 2>&1; rc-service ticker status >> /tmp/status 2>&1; hostname >> /tmp/status; logger -t boot up; rc-service crond restart > /dev/null 2>&1; rc-service crond status >> /tmp/status 2>&1; rc-service syslog stop > /dev/null 2>&1; rc-service syslog status >> /tmp/status 2>&1; grep -c "boot: up" /var/log/messages >> /tmp/status; busybox poweroff'
 ::shutdown:/sbin/openrc shutdown
 X
 unshare -p -f -u -m --mount-proc /sbin/init > /tmp/boot.log 2>&1 < /dev/null; echo "init ended: $?"

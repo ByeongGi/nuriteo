@@ -292,7 +292,7 @@ impl Cred {
             inheritable: 0,
             bounding: caps::ALL,
             ambient: 0,
-            keep: false,
+            secure: 0,
             ..self.caps
         };
         self.user_ns = ns;

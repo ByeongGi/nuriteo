@@ -6,7 +6,7 @@
 
 use super::{Cx, SysResult};
 use crate::abi::Errno;
-use crate::task::caps::cap;
+use crate::task::caps::{cap, secure};
 use crate::task::signal::Signal;
 use crate::task::userns::IdKind;
 use crate::task::{Groups, Pid};
@@ -410,13 +410,19 @@ impl Cx<'_> {
         let may_set = self.cred().can_here(cap::SETPCAP);
         let caps = &mut self.proc_mut().cred.caps;
         match option {
-            PR_GET_KEEPCAPS => Ok(i64::from(caps.keep)),
+            PR_GET_KEEPCAPS => Ok(i64::from(caps.is_secure(secure::KEEP_CAPS))),
             PR_SET_KEEPCAPS => {
-                caps.keep = match arg {
-                    0 => false,
-                    1 => true,
+                let others = caps.secure & !secure::KEEP_CAPS;
+                let bits = match arg {
+                    0 => others,
+                    1 => others | secure::KEEP_CAPS,
                     _ => return Err(Errno::EINVAL),
                 };
+                // Locked, it is not set again even to what it is.
+                if caps.is_secure(secure::KEEP_CAPS << 1) {
+                    return Err(Errno::EPERM);
+                }
+                caps.secure = bits;
                 Ok(0)
             }
             PR_CAPBSET_READ => Ok(i64::from(caps.bounding & cap_bit(arg)? != 0)),
@@ -427,9 +433,13 @@ impl Cx<'_> {
                 caps.bounding &= !cap_bit(arg)?;
                 Ok(0)
             }
-            PR_GET_SECUREBITS => Ok(0),
+            PR_GET_SECUREBITS => Ok(i64::from(caps.secure)),
             PR_SET_SECUREBITS if !may_set => Err(Errno::EPERM),
-            PR_SET_SECUREBITS if arg == 0 => Ok(0),
+            PR_SET_SECUREBITS => {
+                let bits = u32::try_from(arg).map_err(|_| Errno::EPERM)?;
+                *caps = caps.secured(bits).ok_or(Errno::EPERM)?;
+                Ok(0)
+            }
             PR_SET_NO_NEW_PRIVS => {
                 if arg != 1 {
                     return Err(Errno::EINVAL);
@@ -453,7 +463,10 @@ impl Cx<'_> {
                 match arg {
                     PR_CAP_AMBIENT_IS_SET => return Ok(i64::from(caps.ambient & bit != 0)),
                     PR_CAP_AMBIENT_LOWER => caps.ambient &= !bit,
-                    PR_CAP_AMBIENT_RAISE if caps.permitted & caps.inheritable & bit == 0 => {
+                    PR_CAP_AMBIENT_RAISE
+                        if caps.permitted & caps.inheritable & bit == 0
+                            || caps.is_secure(secure::NO_AMBIENT_RAISE) =>
+                    {
                         return Err(Errno::EPERM);
                     }
                     PR_CAP_AMBIENT_RAISE => caps.ambient |= bit,

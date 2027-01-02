@@ -1477,6 +1477,28 @@ heard of only when it fails:
 let go: files 0, buffers 0, again ENXIO
 `;
 
+/** Who sent what came through a Unix socket, and what else a service manager asks for. */
+const INTRODUCTIONS = `sent before anybody asked who:
+  "before": from nobody, user none, group none;
+datagrams:
+  "plain": from itself, user own, group own;
+  "claimed": from itself, user own, group own;
+  "both": from itself, user own, group own; a descriptor;
+  "no room", control cut: from itself, user own, group own;
+as a process that is not there: refused
+with a descriptor it has not: error 9
+a pidfd with each: ok
+  "pidfd": from itself, user own, group own; a pidfd, closed on exec 1, of something alive: ok;
+a stream stops where another begins:
+  "abc": from itself, user own, group own;
+  "d": from itself, user own, group own;
+  "ef": from the child, user own, group own;
+  "gh": from itself, user own, group own;
+  error 11
+devices' events: ok, listening: ok
+the boot has an id of 37 bytes, always the same: yes
+`;
+
 /** `threads aio`: Linux AIO by its system calls. */
 const AIO = `io_setup: ok
 over a context that is set: Invalid argument
@@ -1656,6 +1678,12 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["aio"], { encoding: "utf8" }).stdout, AIO, "aio on the host");
   }
+  assert.equal(await run("introductions", []), INTRODUCTIONS);
+  if (process.platform === "linux") {
+    const host = spawnSync(fixtures.threadsNative, ["introductions"], { encoding: "utf8" }).stdout;
+    assert.equal(host, INTRODUCTIONS, "introductions on the host");
+  }
+  console.log("  ok messages that say who sent them, and a pidfd of who did");
   assert.equal(await run("tunnel", []), TUNNEL);
   if (process.platform === "linux") {
     // So does one that gives its users no network of their own, or no tunnel.
