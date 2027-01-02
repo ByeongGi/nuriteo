@@ -750,6 +750,8 @@ pub mod nr {
     pub const NURITEO_BPF_REPLY: u32 = 0x802c;
     /// `nuriteo_perf_sample` (extension).
     pub const NURITEO_PERF_SAMPLE: u32 = 0x802e;
+    /// `nuriteo_map_fresh` (extension).
+    pub const NURITEO_MAP_FRESH: u32 = 0x8036;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1145,6 +1147,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_PERF_MAPPED => ("nuriteo_perf_mapped", Status::Implemented, true),
         nr::NURITEO_BPF_REPLY => ("nuriteo_bpf_reply", Status::Implemented, true),
         nr::NURITEO_PERF_SAMPLE => ("nuriteo_perf_sample", Status::Implemented, true),
+        nr::NURITEO_MAP_FRESH => ("nuriteo_map_fresh", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -8422,6 +8425,13 @@ pub struct NuriteoPerfSampleArgs<'f> {
     pub len: u32,
 }
 
+/// Arguments of `nuriteo_map_fresh`.
+#[derive(Debug)]
+pub struct NuriteoMapFreshArgs<'f> {
+    /// `parts` argument.
+    pub parts: &'f mut [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -9261,6 +9271,8 @@ pub enum Syscall<'f> {
     NuriteoBpfReply(NuriteoBpfReplyArgs<'f>),
     /// `nuriteo_perf_sample` (0x802e).
     NuriteoPerfSample(NuriteoPerfSampleArgs<'f>),
+    /// `nuriteo_map_fresh` (0x8036).
+    NuriteoMapFresh(NuriteoMapFreshArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -9578,6 +9590,7 @@ impl Syscall<'_> {
             Self::NuriteoPerfMapped(_) => nr::NURITEO_PERF_MAPPED,
             Self::NuriteoBpfReply(_) => nr::NURITEO_BPF_REPLY,
             Self::NuriteoPerfSample(_) => nr::NURITEO_PERF_SAMPLE,
+            Self::NuriteoMapFresh(_) => nr::NURITEO_MAP_FRESH,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -11110,6 +11123,9 @@ pub(super) fn decode_args<'f>(
             pc: a[0],
             calls: r.input(a[1], len(a[2]))?,
             len: uint(a[2]),
+        }),
+        nr::NURITEO_MAP_FRESH => Syscall::NuriteoMapFresh(NuriteoMapFreshArgs {
+            parts: r.output(a[0], len(a[1]))?,
         }),
         other => Syscall::Unimplemented(other),
     })

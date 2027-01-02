@@ -1010,6 +1010,17 @@ dropped 4, then 6 "456789"
 TCP_INFO 0, state 1, who listens 10
 `;
 
+/** `threads shown`: what is written to a file shows in its mappings. */
+const SHOWN = `of 2000 writes 0 not seen
+past the old end: gn
+a write over a store: sWROTE--, and the other mapping: sW
+a store over a write: sWxOTE--
+pwritev: two parts
+write: write
+sendfile: sent along
+another process: one two
+`;
+
 /** `threads filters`: what sockets get through a filter in the classic language. */
 const FILTERS = `nothing is kept: ok, sent 8, received EAGAIN
 three bytes are: ok, sent 8, received 3
@@ -2239,6 +2250,10 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux")
     assert.equal(spawnSync(fixtures.threadsNative, ["lent"], { encoding: "utf8" }).stdout, LENT, "lent on the host");
   console.log("  ok a child of vfork writes to its parent's memory, and a splice loses nothing where there is no room");
+  assert.equal(await run("shown", []), SHOWN);
+  if (process.platform === "linux")
+    assert.equal(spawnSync(fixtures.threadsNative, ["shown"], { encoding: "utf8" }).stdout, SHOWN, "shown on the host");
+  console.log("  ok what is written to a file shows in its mappings, to who wrote it at once");
   assert.equal(await run("bpf", []), "no bpf\n");
   assert.equal(await run("bpf", [], await asRoot(machine)), BPF);
   if (process.platform === "linux") {

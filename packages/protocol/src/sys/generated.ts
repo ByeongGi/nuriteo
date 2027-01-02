@@ -1288,7 +1288,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 308 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 309 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1599,6 +1599,7 @@ export type Sys = {
   nuriteo_perf_mapped(addr: number, length: number, offset: number, prot: number, path: Uint8Array): void;
   nuriteo_bpf_reply(len: number): Uint8Array;
   nuriteo_perf_sample(pc: number, calls: Uint8Array): void;
+  nuriteo_map_fresh(len: number): Uint8Array;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -3850,5 +3851,13 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [pc, input(calls_), calls_.byteLength];
     },
     () => undefined
+  ),
+  nuriteo_map_fresh: spec<Sys["nuriteo_map_fresh"]>(
+    32822,
+    (room, [len]) => {
+      const len_ = fit(len, room);
+      return [output(len_), len_];
+    },
+    (result) => written(result, 0)
   )
 };

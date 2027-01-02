@@ -18,7 +18,7 @@ use crate::socket::room::{Room, Share};
 use crate::time::add;
 
 /// The entries a namespace may have, `net.netfilter.nf_conntrack_max`.
-const ENTRIES_MAX: usize = 65_536;
+pub(super) const ENTRIES_MAX: usize = 65_536;
 
 /// `IPS_*`: what is known of a connection.
 pub(crate) const SEEN_REPLY: u32 = 1 << 1;
@@ -65,7 +65,7 @@ pub(crate) struct Entry {
     pub(crate) mark: Cell<u32>,
     pub(crate) until: Cell<Timespec>,
     /// Both ends of a TCP connection have ended, or one broke it off.
-    over: Cell<bool>,
+    pub(super) over: Cell<bool>,
 }
 
 /// `IP_CT_*` of a packet: which way it goes, and whether the connection is new.
@@ -126,6 +126,29 @@ impl Table {
     fn sweep(&self, now: Timespec) {
         (self.known.borrow_mut()).retain(|_, (entry, _)| entry.until.get() > now);
         self.swept.set(Some(now));
+    }
+
+    /// Every connection there is now, by what the packets of who began look like.
+    pub(super) fn entries(&self, now: Timespec) -> Vec<Rc<Entry>> {
+        let known = self.known.borrow();
+        let first = known.values().filter(|(_, reply)| !reply);
+        let first = first.map(|(entry, _)| entry);
+        (first.filter(|entry| entry.until.get() > now).cloned()).collect()
+    }
+
+    /// How many there are, with those whose time is up and that nobody looked for since.
+    pub(super) fn count(&self) -> usize {
+        self.known.borrow().len() / 2
+    }
+
+    /// The connection one of whose tuples this is.
+    pub(super) fn known_as(&self, tuple: &Tuple, now: Timespec) -> Option<Rc<Entry>> {
+        self.find(tuple, now).map(|found| found.entry)
+    }
+
+    /// Has the next packet of these connections begin a new one.
+    pub(super) fn forget(&self, which: impl Fn(&Entry) -> bool) {
+        (self.known.borrow_mut()).retain(|_, (entry, _)| !which(entry));
     }
 
     /// Whether there is room for one more connection, found by two tuples.

@@ -312,6 +312,7 @@ impl Cx<'_> {
         let room = self.vfs.room(id, start, buf.len().min(room))?;
         let buf = &buf[..room];
         self.vfs.write(id, start, buf, now)?;
+        self.show_written(id, start, start + buf.len() as u64);
         self.drop_file_privilege(id);
         Ok((start + buf.len() as u64, buf.len()))
     }

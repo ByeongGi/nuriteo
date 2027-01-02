@@ -330,7 +330,7 @@ impl Cx<'_> {
             birth,
             ns: self.me().ns.of_child(),
             fds: parent.fds.copy(),
-            maps: parent.maps.clone(),
+            maps: parent.maps.of_child(),
             barriers: parent.barriers,
             actions: if flags & CLONE_CLEAR_SIGHAND == 0 {
                 parent.actions.clone()

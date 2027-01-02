@@ -482,3 +482,39 @@ fn no_packet_ends_the_kernel() {
     net.reaches(task, "10.8.0.1");
     net.reaches(task, "fd08::1");
 }
+
+/// Requests about the connections a namespace has, while it goes on making them.
+#[test]
+fn no_request_for_connections_ends_the_kernel() {
+    let mut dice = Dice(0x1234_5678_9abc_def1);
+    let (mut net, one, _) = joined();
+    let batch = Batch::new().table(IPV4).output(IPV4, "filter");
+    assert_eq!(net.batch(one, &batch), vec![]);
+    let asks = net.netfilter(one);
+    let out = net.socket(one, so::AF_INET, so::SOCK_DGRAM, 0);
+    for round in 0..4000_u16 {
+        net.send(one, out, b"data", Some(("10.1.0.2", 1 + round % 50)));
+        // A tuple as it is to be, or nearly, and whatever there is besides.
+        let port = (1 + round % 50).to_be_bytes();
+        let ip = list(&[(1, &[10, 1, 0, 1]), (2, &[10, 1, 0, 2])]);
+        let proto = dice.one_of(&[17_u8, 6, 1, 58, 132]);
+        let proto = list(&[
+            (1, &[proto]),
+            (2, &port),
+            (3, &port),
+            (4, &port),
+            (7, &port),
+        ]);
+        let tuple = list(&[(1, &ip), (2, &proto)]);
+        let mut body = vec![dice.one_of(&[0, 2, 10, 7]), dice.one_of(&[0, 1]), 0, 0];
+        if dice.below(4) != 0 {
+            body.extend(list(&[(dice.one_of(&[1, 2]), &tuple[..])]));
+        }
+        body.extend(dice.attributes(2));
+        dice.spoil(&mut body);
+        let kind = u16::try_from(dice.below(8)).expect("small");
+        let flags = dice.one_of(&[1, 5, 0x301, 0x305]);
+        net.send(one, asks, &message(1 << 8 | kind, flags, 1, &body), None);
+        net.answers(one, asks);
+    }
+}

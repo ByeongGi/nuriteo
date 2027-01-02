@@ -223,3 +223,89 @@ fn a_program_is_not_written_while_it_runs_nor_run_while_it_is_written() {
     let _ = kernel.submit(child, Slot::Sync, frame.build());
     assert!(open(&mut kernel, task, "/tmp/it", open::O_WRONLY) >= 0);
 }
+
+/// Whether the runner is told of files that were written to, and the parts.
+fn fresh(kernel: &mut Kernel, task: TaskId) -> (bool, Vec<[i64; 3]>) {
+    let mut take = FrameBuilder::new(nr::NURITEO_SIGTAKE, 1);
+    take.output(0, 160);
+    let (ret, out) = call(kernel, task, &take);
+    assert_eq!(ret, 0, "no signal");
+    let mut ask = FrameBuilder::new(nr::NURITEO_MAP_FRESH, 1);
+    ask.output(0, 24 * 8).arg(1, 24 * 8);
+    let (ret, parts) = call(kernel, task, &ask);
+    let word = |bytes: &[u8]| i64::from_le_bytes(bytes.try_into().expect("eight"));
+    let parts = parts[..usize::try_from(ret).expect("a count")].chunks_exact(24);
+    let parts = parts.map(|one| [&one[..8], &one[8..16], &one[16..]].map(word));
+    (out[0] == 16, parts.collect())
+}
+
+fn pwrite(kernel: &mut Kernel, task: TaskId, fd: i64, data: &[u8], offset: i64) {
+    let mut write = FrameBuilder::new(nr::PWRITE64, 1);
+    write
+        .arg(0, fd)
+        .input(1, data)
+        .arg(2, len(data.len()))
+        .arg(3, offset);
+    assert_eq!(call(kernel, task, &write).0, len(data.len()));
+}
+
+#[test]
+fn what_is_written_to_a_file_is_told_to_who_wrote_and_to_who_maps_it() {
+    let (mut kernel, task) = boot_first();
+    let fd = file(&mut kernel, task, "/tmp/a", 4 * PAGE);
+    assert_eq!(mapped(&mut kernel, task, fd, 4, READ_ONLY), 4 * PAGE);
+    let other = fork(&mut kernel, task);
+    assert_eq!(fresh(&mut kernel, task), (false, vec![]));
+    pwrite(&mut kernel, task, fd, b"one", 10);
+    pwrite(&mut kernel, task, fd, b"two", PAGE + 20);
+    // Who wrote has each part as it is, and only once.
+    let own = vec![[AT + 10, AT + 13, 1], [AT + PAGE + 20, AT + PAGE + 23, 1]];
+    assert_eq!(fresh(&mut kernel, task), (true, own));
+    assert_eq!(fresh(&mut kernel, task), (false, vec![]));
+    // Another process has all between them, to compare with what it has.
+    let all = vec![[AT + 10, AT + PAGE + 23, 0]];
+    assert_eq!(fresh(&mut kernel, other), (true, all));
+    // What is not mapped, and what is mapped to be its own, is nobody's news.
+    pwrite(&mut kernel, task, fd, b"past", 4 * PAGE);
+    assert_eq!(fresh(&mut kernel, task), (false, vec![]));
+    assert_eq!(mapped(&mut kernel, task, fd, 4, PRIVATE), 4 * PAGE);
+    pwrite(&mut kernel, task, fd, b"one", 10);
+    assert_eq!(fresh(&mut kernel, task), (false, vec![]));
+    assert!(fresh(&mut kernel, other).0);
+}
+
+#[test]
+fn what_a_thread_wrote_and_did_not_show_has_a_limit() {
+    let (mut kernel, task) = boot_first();
+    let fd = file(&mut kernel, task, "/tmp/a", PAGE);
+    assert_eq!(mapped(&mut kernel, task, fd, 1, READ_ONLY), PAGE);
+    for at in 0..3000 {
+        pwrite(&mut kernel, task, fd, b"x", at);
+    }
+    let mut parts = Vec::new();
+    loop {
+        let (_, more) = fresh(&mut kernel, task);
+        if more.is_empty() {
+            break;
+        }
+        parts.extend(more);
+    }
+    assert_eq!(parts.len(), 1024 + 1);
+    // The rest is there in one.
+    assert_eq!(parts[1024], [AT + 1024, AT + 3000, 0]);
+}
+
+#[test]
+fn a_thread_is_not_told_of_what_another_one_wrote() {
+    let (mut kernel, task) = boot_first();
+    let fd = file(&mut kernel, task, "/tmp/a", PAGE);
+    assert_eq!(mapped(&mut kernel, task, fd, 1, READ_ONLY), PAGE);
+    let thread = kernel.create_thread(task).expect("it is there");
+    pwrite(&mut kernel, thread, fd, b"mine", 0);
+    // If it were, the writer could go on before it was shown.
+    assert_eq!(fresh(&mut kernel, task), (false, vec![]));
+    // A child made meanwhile has no such thread: it shows it itself.
+    let child = fork(&mut kernel, task);
+    assert_eq!(fresh(&mut kernel, child), (true, vec![[AT, AT + 4, 0]]));
+    assert_eq!(fresh(&mut kernel, thread), (true, vec![[AT, AT + 4, 1]]));
+}

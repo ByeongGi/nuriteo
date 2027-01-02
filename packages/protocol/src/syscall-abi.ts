@@ -375,7 +375,8 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_packet_take": 0x8031,
   "nuriteo_perf_mapped": 0x802b,
   "nuriteo_bpf_reply": 0x802c,
-  "nuriteo_perf_sample": 0x802e
+  "nuriteo_perf_sample": 0x802e,
+  "nuriteo_map_fresh": 0x8036
 });
 
 export const ERRNO = Object.freeze({

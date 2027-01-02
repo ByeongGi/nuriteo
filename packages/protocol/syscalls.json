@@ -10110,7 +10110,7 @@
       "nr": 32770,
       "extension": true,
       "status": "implemented",
-      "doc": "dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable. With no signal the handler says what else the runner is to do: 1 to call nuriteo_trace, 2 nuriteo_map_cuts, 4 nuriteo_perf_work",
+      "doc": "dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable. With no signal the handler says what else the runner is to do: 1 to call nuriteo_trace, 2 nuriteo_map_cuts, 4 nuriteo_perf_work, 16 nuriteo_map_fresh",
       "args": [
         {
           "name": "info",
@@ -11619,6 +11619,32 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_map_fresh",
+      "nr": 32822,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the parts of the caller's shared mappings whose files were written to since it last asked, each as three 64-bit numbers: where it starts, where it ends, and 1 when the calling thread is who wrote, which then must not run on before it sees what it wrote, or 0. nuriteo_sigtake says with a 16 in the handler of no signal that there are any. Returns the bytes written",
+      "args": [
+        {
+          "name": "parts",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "parts"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
     }
   ]
 }

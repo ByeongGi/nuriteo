@@ -117,6 +117,15 @@ impl Answers {
         more.into_iter().for_each(|one| self.push(one));
     }
 
+    /// What is told to one request; `all_of` has a mark after the last that there is no more.
+    pub(crate) fn tell(&mut self, told: Vec<Vec<u8>>, all_of: Option<Asked>) {
+        self.extend(told);
+        if let Some(asked) = all_of {
+            let none = 0_i32.to_le_bytes();
+            self.push(message(NLMSG_DONE, NLM_F_MULTI, asked, &none));
+        }
+    }
+
     /// Whether another request may be answered; if not it is noted that one was lost.
     pub(crate) fn room(&mut self) -> bool {
         self.lost = self.bytes >= ANSWERS_MAX;

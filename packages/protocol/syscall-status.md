@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 308 |
+| implemented | 309 |
 | enosys | 53 |
 | not_planned | 6 |
 
@@ -16,7 +16,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 |---|---|---|---|
 | 0x8000 | `nuriteo_readfile` | implemented | openat(dirfd, path, O_RDONLY | O_CLOEXEC) + fstat + read until EOF or buf is full + close, in one round trip; returns the bytes read |
 | 0x8001 | `nuriteo_spawn` | implemented | posix_spawn of dirfd-relative path with the nuriteo_spawn_attr block: file actions, process group, session, signal mask and defaults; O_CLOEXEC descriptors close; returns the child pid (design 8.2) |
-| 0x8002 | `nuriteo_sigtake` | implemented | dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable. With no signal the handler says what else the runner is to do: 1 to call nuriteo_trace, 2 nuriteo_map_cuts, 4 nuriteo_perf_work |
+| 0x8002 | `nuriteo_sigtake` | implemented | dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable. With no signal the handler says what else the runner is to do: 1 to call nuriteo_trace, 2 nuriteo_map_cuts, 4 nuriteo_perf_work, 16 nuriteo_map_fresh |
 | 0x8003 | `nuriteo_fcntl_lock` | implemented | fcntl F_GETLK, F_SETLK and F_SETLKW: POSIX record locks on a regular file, owned by the process. The flock travels by value because fcntl's third argument has no pointer form here; F_GETLK writes the conflicting lock, or l_type F_UNLCK, to out, and the other two write the lock as given F_OFD_GETLK, F_OFD_SETLK and F_OFD_SETLKW are the same locks owned by the open file description: they conflict with every other owner, go when the description's last descriptor closes, want l_pid 0, and are reported with l_pid -1 |
 | 0x8004 | `nuriteo_fork` | implemented | fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. flags are those of clone3 that the kernel carries out: the CLONE_NEW flags give the child namespaces of its own, CLONE_PARENT the parent of the caller, CLONE_CLEAR_SIGHAND default signal handlers, and CLONE_INTO_CGROUP the control group whose directory cgroup is open on. signal is what the parent is sent when the child ends, 0 for nothing. tids are the numbers the child gets, four bytes each, in its PID namespace and the ones above. Returns the child pid to the caller; the child's runner resumes the program itself |
 | 0x8032 | `nuriteo_vfork_give` | implemented | the runner of a child made with CLONE_VFORK gives its parent, which has not gone on yet, what the child changed of the memory it shares with it (CLONE_VM). Waits until the parent took what it was given before, and with no bytes only does that. Returns at once in a process no parent waits for |
@@ -68,6 +68,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x802b | `nuriteo_perf_mapped` | implemented | a part of the program or its interpreter that the caller's runner mapped before the program began, which nuriteo_mapped is not told of: length bytes at addr, from offset of the file path, with the protection prot. For the events that asked for mappings |
 | 0x802c | `nuriteo_bpf_reply` | implemented | takes what the last bpf of the caller had to say besides its result: the value or the key of a map, the log of the verifier, what a test run returned (the result, the nanoseconds and the packet), or a struct bpf_prog_info or bpf_map_info, of which that of a program has the ids of its maps and its instructions after it. Returns how many bytes of it were written; the next call goes on after them, and 0 is the end |
 | 0x802e | `nuriteo_perf_sample` | implemented | the program of the calling thread is at pc, for the events that take samples of it. calls is where the calls it is in return to, the last that was made first, as 64-bit addresses, and no more of them than nuriteo_perf_work asks for |
+| 0x8036 | `nuriteo_map_fresh` | implemented | the parts of the caller's shared mappings whose files were written to since it last asked, each as three 64-bit numbers: where it starts, where it ends, and 1 when the calling thread is who wrote, which then must not run on before it sees what it wrote, or 0. nuriteo_sigtake says with a 16 in the handler of no signal that there are any. Returns the bytes written |
 
 ## Linux calls
 

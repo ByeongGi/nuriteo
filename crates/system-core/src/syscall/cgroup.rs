@@ -9,7 +9,7 @@ use crate::task::caps::cap;
 use crate::task::cgroup::{CONTROLLERS, Group, Owner, ROOT};
 use crate::task::control::Target;
 use crate::task::signal::{Signal, info};
-use crate::task::userns::UserNsRef;
+use crate::task::userns::{UserNsRef, written};
 use crate::vfs::{CgFile, MAY_EXEC, MAY_WRITE, MountId, ProcNode, Vnode, Walker, weight_of};
 
 /// A limit as it is written: a number, or `max` for none.
@@ -168,7 +168,7 @@ impl Cx<'_> {
         opener: &Opener,
         data: &[u8],
     ) -> Result<(), Errno> {
-        let text = std::str::from_utf8(data).map_err(|_| Errno::EINVAL)?;
+        let text = written(data)?;
         let mut words = text.split_ascii_whitespace();
         let first = words.next().ok_or(Errno::EINVAL)?;
         if self.tasks.cgroups.get(group).is_none() {
@@ -317,7 +317,8 @@ impl Cx<'_> {
 
     /// `oom_score_adj` of `pid`: lower than it was let be takes the right over resources.
     pub(super) fn set_oom_adj(&mut self, pid: Pid, data: &[u8]) -> Result<(), Errno> {
-        let text = std::str::from_utf8(data).map_err(|_| Errno::EINVAL)?;
+        // Linux reads it as a string of C that is no longer than this. runc writes its zero too.
+        let text = written(&data[..data.len().min(12)])?;
         let adj: i32 = text.trim().parse().map_err(|_| Errno::EINVAL)?;
         if !(-1000..=1000).contains(&adj) {
             return Err(Errno::EINVAL);

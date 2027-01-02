@@ -34,6 +34,7 @@ import {
   mapFar,
   mapShared,
   refreshShared,
+  showOwn,
   copyBehind,
   releaseShared,
   unmapFar,
@@ -317,7 +318,7 @@ const SC_V = { magic: 0x5346_5457, state: 8, vlenb: 40, datap: 48, registers: 56
 /** The most a signal takes of the stack it is delivered on, in whole 16 bytes: `AT_MINSIGSTKSZ`. */
 export const SIGNAL_FRAME = FRAME_SIZE + SC_V.size + 8;
 /** What the handler says when `nuriteo_sigtake` has no signal. */
-const OWED = { trace: 1, cut: 2, count: 4, perf: 8 } as const;
+const OWED = { trace: 1, cut: 2, count: 4, perf: 8, fresh: 16 } as const;
 /** `nuriteo_sigtake`'s reply: the handler, its flags and the mask to restore, then the siginfo. */
 const TAKEN = { handler: 0, flags: 8, mask: 16, info: 32, size: 160 } as const;
 
@@ -1303,6 +1304,7 @@ export class ElfHost {
       else if (signal !== 0) taken += 1;
       else if (owed === 0) return taken;
       if ((owed & OWED.cut) !== 0) loseFiles(this);
+      if ((owed & OWED.fresh) !== 0) showWritten(this);
       if ((owed & OWED.perf) !== 0) this.perf.work();
       if ((owed & OWED.trace) !== 0) this.tracing.active = true;
       if ((owed & OWED.count) !== 0) this.#countMemory();
@@ -2612,6 +2614,21 @@ function loseFiles(host: ElfHost): void {
     const copy = behind.copy + tail - behind.start;
     const [bytes, base] = inWindow(copy) ? [host.window.bytes, WINDOW] : [host.bytes, 0];
     bytes.fill(0, copy - base, copy - base + start - tail);
+  }
+}
+
+/** Files the program has mapped shared were written to: the mappings show it. */
+function showWritten(host: ElfHost): void {
+  const records = host.sys.nuriteo_map_fresh(CUT * CUTS);
+  const fields = new DataView(records.buffer, records.byteOffset, records.byteLength);
+  for (let at = 0; at < records.byteLength; at += CUT) {
+    const [start, end, own] = [0, 8, 16].map((field) => Number(fields.getBigUint64(at + field, true))) as [
+      number,
+      number,
+      number
+    ];
+    if (own !== 0) showOwn(host, start, end);
+    else refreshShared(host, pageDown(start), end - pageDown(start));
   }
 }
 
