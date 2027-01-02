@@ -55,6 +55,7 @@ import {
   Tracing
 } from "./trace.ts";
 import { FILE_BEHIND, inWindow, Window, WINDOW, WINDOW_SIZE } from "./window.ts";
+import { MonotonicClock } from "./clock.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageDown, pageUp } from "./space.ts";
 import { PAGEMAP_SCAN, scanPages } from "./pagemap.ts";
@@ -568,6 +569,7 @@ export class ElfHost {
   readonly tracing: Tracing;
   /** What this thread does for the events of `perf_event_open`. */
   readonly perf: Perf;
+  readonly clock: MonotonicClock;
   /** How the call that is to be made again was cut short, or 0. */
   #restart = 0;
   /** The milliseconds a sleep or a futex wait that was cut short had left, for when it is made again. */
@@ -593,6 +595,8 @@ export class ElfHost {
    * does not copy it, and it goes when the thread does.
    */
   scratch: readonly [number, number] | undefined;
+  /** Its place among the threads that translate (`Space.joinTranslators`). */
+  translator: number | undefined;
 
   /** The io_urings this thread has used, by descriptor: where their memory is. */
   readonly rings = new Map<number, Ring>();
@@ -608,6 +612,7 @@ export class ElfHost {
     this.window = new Window(process.arena, this);
     this.tracing = new Tracing(this);
     this.perf = new Perf(this);
+    this.clock = new MonotonicClock(space);
   }
 
   get altstack(): { readonly sp: number; readonly size: number; readonly disabled: boolean } {
@@ -653,6 +658,7 @@ export class ElfHost {
       // Nothing of the emulator is on the hart's stack here: `run` has returned.
       this.space.unmap(this.block, HART_BLOCK);
       if (this.scratch !== undefined) this.space.unmap(this.scratch[0], this.scratch[1]);
+      if (this.translator !== undefined) this.space.leaveTranslators(this.translator);
       this.space.threads(-1);
       return this.#process.exit(code);
     }
@@ -4036,6 +4042,28 @@ function setsockopt(host: ElfHost): number {
   return host.invoke(NR.setsockopt, [fd, level, name, input(value), value.length]);
 }
 
+const askClock = pass(NR.clock_gettime, "i", { out: 16 });
+
+/** `clock_gettime`: the clock everything is measured by without the kernel, unless a filter is to see the call. */
+function clockGettime(host: ElfHost): ReturnType<Call> {
+  if (host.int(0) !== CLOCK_MONOTONIC || host.space.screened || host.tracing.active) return askClock(host);
+  const time = host.fields(host.ptr(1), 16, RIGHT.write);
+  const now = host.clock.now(() => {
+    askClock(host);
+    return time.getBigInt64(0, true) * NANOS + time.getBigInt64(8, true);
+  });
+  time.setBigInt64(0, now / NANOS, true);
+  time.setBigInt64(8, now % NANOS, true);
+  return 0;
+}
+
+const enterNamespace = pass(NR.setns, "i", "u");
+function setns(host: ElfHost): ReturnType<Call> {
+  const entered = enterNamespace(host);
+  host.clock.forget();
+  return entered;
+}
+
 /** `PERF_ATTR_SIZE_VER0`, the shortest `struct perf_event_attr`, and the longest taken. */
 const PERF_ATTR = { shortest: 64, longest: 4096, size: 4 } as const;
 
@@ -5658,10 +5686,11 @@ function hwprobe(host: ElfHost): number {
  */
 function flushIcache(host: ElfHost): number {
   const [start, end, flags] = [host.near(0), host.near(1), host.uint(2)];
-  // The one flag is to flush for this thread alone, which here is no less.
   if ((flags & ~1) !== 0) return -ERRNO.EINVAL;
-  if (start < end) host.space.changing(start, end);
-  else host.space.invalidateCode();
+  if (start >= end) host.space.invalidateCode();
+  else if (!host.space.changing(start, end)) return 0;
+  // No thread runs what was there once this returns, unless the flush is for this one alone.
+  if ((flags & 1) === 0) host.space.outrunTranslated();
   return 0;
 }
 
@@ -6015,7 +6044,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.semop, (host) => semop(host, false)],
   [NR.semtimedop, (host) => semop(host, true)],
   [NR.nanosleep, (host) => sleep(host, host.ptr(0), host.ptr(1), (time) => host.invoke(NR.nanosleep, [time, 0]))],
-  [NR.clock_gettime, pass(NR.clock_gettime, "i", { out: 16 })],
+  [NR.clock_gettime, clockGettime],
   [NR.clock_getres, pass(NR.clock_getres, "i", { out: 16, nullable: true })],
   [
     NR.clock_nanosleep,
@@ -6162,7 +6191,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.keyctl, keyctl],
   [NR.landlock_restrict_self, pass(NR.landlock_restrict_self, "i", "u")],
   [NR.unshare, pass(NR.unshare, "u")],
-  [NR.setns, pass(NR.setns, "i", "u")],
+  [NR.setns, setns],
   [NR.name_to_handle_at, nameToHandleAt],
   [NR.fanotify_init, (host) => host.invoke(NR.fanotify_init, [host.uint(0), openFlagsIn(host.uint(1))])],
   [NR.fanotify_mark, pass(NR.fanotify_mark, "i", "u", "l", "i", "path?")],
