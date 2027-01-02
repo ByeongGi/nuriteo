@@ -410,10 +410,10 @@ class Unit {
 
   /**
    * Goes on at the address in the `pc` local, which only the lookup table at memory index
-   * `cache` can say anything about: in this unit, `slot` of the table of units, when the entry
-   * says so, and out through the chain when not.
+   * `cache` can say anything about: in this unit, when the entry says so, and out through the
+   * chain when not.
    */
-  indirect(cache: number, slot: number): this {
+  indirect(cache: number): this {
     this.get(L.pc)
       .op(0xa7)
       .const32(1)
@@ -423,11 +423,16 @@ class Unit {
       .const32(4)
       .op(0x74);
     this.const32(cache).op(0x6a).tee(L.slot).memory(0x29, 0).get(L.pc).op(0x51);
-    this.get(L.slot).memory(0x28, 8).const32(slot).op(0x46).op(0x71).if();
+    this.get(L.slot).memory(0x28, 8).slot().op(0x46).op(0x71).if();
     this.get(L.count).get(L.fuel).op(0x4e).if().leave(LEFT.dispatch).end();
     this.get(L.slot).memory(0x28, 12).set(L.entry);
     this.code.byte(0x0c).u32(this.count - 1 - this.index + this.depth);
     return this.end().leave(LEFT.chain);
+  }
+
+  /** Pushes the unit's slot in the table of units, which is no part of its code (see `Jit.#make`). */
+  slot(): this {
+    return this.op(0x23, 0);
   }
 
   get #access(): Access {
@@ -1505,6 +1510,20 @@ function milliseconds(run: () => void): number {
   return performance.now() - started;
 }
 
+/** Told of every unit compiled: a name its bytes have, the module, and how many bytes. */
+export type Keep = (name: string, module: WebAssembly.Module, bytes: number) => void;
+
+/** A name for `bytes` that others seldom have. Nothing is found by it: see `CodeKeeper`. */
+function nameOf(bytes: Uint8Array): string {
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >>> 2);
+  let [a, b] = [0x811c_9dc5, 0x9e37_79b9];
+  for (const word of words) {
+    a = Math.imul(a ^ word, 0x0100_0193);
+    b = Math.imul((b << 13) | (b >>> 19), 5) ^ word;
+  }
+  return `${bytes.byteLength} ${a >>> 0} ${b >>> 0}`;
+}
+
 export class Jit {
   readonly #machine: Machine;
   readonly #space: Space;
@@ -1512,6 +1531,7 @@ export class Jit {
   readonly #chain: boolean;
   /** How units reach shared memory, once the process holds some. */
   readonly #reach: Reach;
+  readonly #keep: Keep | undefined;
   /** Whether units multiply and add with the engine's own instruction. */
   readonly #fused: boolean;
   readonly #table: WebAssembly.Table;
@@ -1557,6 +1577,7 @@ export class Jit {
       readonly patience?: number;
       readonly twoMemories?: boolean;
       readonly fused?: boolean;
+      readonly keep?: Keep;
     } = {}
   ): Jit | undefined {
     const cache = host.space.map(SCRATCH_BYTES);
@@ -1570,7 +1591,8 @@ export class Jit {
       options.samplePeriod ?? SAMPLE_PERIOD,
       options.patience ?? 1,
       options.twoMemories ?? hasTwoMemories(),
-      options.fused ?? hasFused()
+      options.fused ?? hasFused(),
+      options.keep
     );
   }
 
@@ -1582,8 +1604,10 @@ export class Jit {
     period: number,
     patience: number,
     twoMemories: boolean,
-    fused: boolean
+    fused: boolean,
+    keep: Keep | undefined
   ) {
+    this.#keep = keep;
     this.#fused = fused;
     this.#machine = machine;
     this.#space = space;
@@ -1972,18 +1996,20 @@ export class Jit {
           unit
             .const64(next)
             .setX(rd(insn))
-            .indirect(base + this.#cache, slot);
+            .indirect(base + this.#cache);
         } else if (kind === "ecall") unit.leaveAt(next, LEFT.ecall);
         else unit.leaveAt(pc, LEFT.interpret);
       }
       // A block that ran into the next one's start, or stopped at the length limit or at bytes that are no instruction.
       if (open && starts.get(block.end) !== index + 1) unit.goto(block.end);
     });
-    const module = this.#assemble(unit, blocks.length, slot);
+    const bytes = this.#assemble(unit, blocks.length);
     let run: UnitFunction;
     try {
-      const instance = new WebAssembly.Instance(new WebAssembly.Module(module), {
+      const module = new WebAssembly.Module(bytes);
+      const instance = new WebAssembly.Instance(module, {
         e: {
+          s: slot,
           m: this.#machine.memory,
           t: this.#table,
           ...(unit.reach === "calls" ? this.#machine.far : {}),
@@ -1992,6 +2018,7 @@ export class Jit {
         }
       });
       run = instance.exports["f"] as UnitFunction;
+      this.#keep?.(nameOf(bytes), module, bytes.byteLength);
     } catch (error) {
       if (error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError) {
         throw new Error(`the translation of ${seed.toString(16)} is not valid: ${error.message}`, { cause: error });
@@ -2000,12 +2027,12 @@ export class Jit {
     }
     if (slot >= this.#table.length) this.#table.grow(Math.max(256, this.#table.length));
     this.#table.set(slot, run as unknown as (...args: unknown[]) => unknown);
-    this.stats.bytes += module.byteLength;
-    return { slot, run, bytes: module.byteLength };
+    this.stats.bytes += bytes.byteLength;
+    return { slot, run, bytes: bytes.byteLength };
   }
 
   /** The module around a unit's code: the registers in, the dispatch, and the registers out. */
-  #assemble(unit: Unit, count: number, slot: number): Uint8Array<ArrayBuffer> {
+  #assemble(unit: Unit, count: number): Uint8Array<ArrayBuffer> {
     const body = new Bytes();
     // Locals: 31 registers and 6 temporaries of 64 bits, 5 of 32 bits, one double, and those the unit asked for.
     const { more } = unit;
@@ -2096,9 +2123,9 @@ export class Jit {
       body
         .byte(0x36, 0, 0, 0x20)
         .u32(L.wa)
-        .byte(0x45, 0x04, VOID, 0x41)
-        .signed(LEFT.sample + slot)
-        .byte(0x0f, 0x0b);
+        .byte(0x45, 0x04, VOID, 0x23, 0, 0x41)
+        .signed(LEFT.sample)
+        .byte(0x6a, 0x0f, 0x0b);
       body
         .byte(0x20)
         .u32(L.pc)
@@ -2127,7 +2154,7 @@ export class Jit {
       .byte(I32, I32, I32)
       .u32(1)
       .byte(I32);
-    const imports = new Bytes().u32((calls ? 5 : unit.reach === "memory" ? 3 : 2) + (unit.fuses ? 1 : 0));
+    const imports = new Bytes().u32((calls ? 6 : unit.reach === "memory" ? 4 : 3) + (unit.fuses ? 1 : 0));
     if (calls) {
       // The emulator's `rv_far_can`, `rv_far_load` and `rv_far_store`, as functions 0 to 2 (`FAR`).
       types.byte(0x60).u32(3).byte(I64, I32, I32).u32(1).byte(I32);
@@ -2154,6 +2181,8 @@ export class Jit {
     // Imported after the process's own, so it is memory `ARENA`.
     if (unit.reach === "memory") imports.name("e").name("a").byte(0x02, 0x03).u32(1).u32(ARENA_PAGES);
     imports.name("e").name("t").byte(0x01, 0x70, 0x00).u32(0);
+    // The slot, as a constant.
+    imports.name("e").name("s").byte(0x03, I32, 0x00);
     module.section(2, imports);
     module.section(3, new Bytes().u32(1).u32(0));
     module.section(
