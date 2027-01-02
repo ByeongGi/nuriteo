@@ -8,6 +8,9 @@ use super::Ucred;
 use super::addr::SockAddr;
 use crate::file::OpenFile;
 
+/// What a message is counted as besides its bytes.
+pub(crate) const RECORD: usize = 128;
+
 /// What one send delivered.
 #[derive(Debug)]
 pub(crate) struct Record {
@@ -20,6 +23,9 @@ pub(crate) struct Record {
     pub(crate) by: Option<Ucred>,
     /// What else the receiver asked to be told of it.
     pub(crate) told: Vec<super::Told>,
+    /// Of an answer of the kernel for which the socket has no room: what it takes of what
+    /// there is for such.
+    pub(crate) share: Option<super::room::Share>,
 }
 
 impl Record {
@@ -31,6 +37,7 @@ impl Record {
             fds,
             by: None,
             told: Vec::new(),
+            share: None,
         }
     }
 
@@ -72,6 +79,12 @@ impl RecvQueue {
     /// Unread bytes over every record.
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// What the messages take, with what there is of each besides its bytes: one of none takes
+    /// room too.
+    pub(crate) fn room(&self) -> usize {
+        self.bytes + self.records.len() * RECORD
     }
 
     /// Bytes that take room: the unread, and those held back.

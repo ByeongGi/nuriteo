@@ -242,7 +242,8 @@ impl Cx<'_> {
             FileKind::Proc(_, node, _) if let Some(change) = node.changes() => {
                 // As Linux, only what is written at the start is a value.
                 if offset == 0 {
-                    self.change_setting(change, buf)?;
+                    let opener = file.opener.as_deref().ok_or(Errno::EBADF)?;
+                    self.change_setting(change, opener, buf)?;
                 }
                 return Ok((offset + buf.len() as u64, buf.len()));
             }

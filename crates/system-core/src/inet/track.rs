@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use super::packet::{self, ICMP, ICMPV6, Ip, RST, TCP, UDP, echo};
 use crate::abi::Timespec;
+use crate::socket::room::{Room, Share};
 use crate::time::add;
 
 /// The entries a namespace may have, `net.netfilter.nf_conntrack_max`.
@@ -108,14 +109,30 @@ pub(crate) struct Range {
 #[derive(Debug, Default)]
 pub(crate) struct Table {
     known: RefCell<BTreeMap<Tuple, (Rc<Entry>, bool)>>,
+    /// What they take of what all namespaces have for such things.
+    share: RefCell<Option<Share>>,
     last: Cell<u32>,
     swept: Cell<Option<Timespec>>,
 }
 
 impl Table {
+    pub(crate) fn within(room: &Rc<Room>) -> Self {
+        Self {
+            share: RefCell::new(Some(room.share())),
+            ..Self::default()
+        }
+    }
+
     fn sweep(&self, now: Timespec) {
         (self.known.borrow_mut()).retain(|_, (entry, _)| entry.until.get() > now);
         self.swept.set(Some(now));
+    }
+
+    /// Whether there is room for one more connection, found by two tuples.
+    fn has_room(&self) -> bool {
+        let wanted = self.known.borrow().len() + 2;
+        let mut share = self.share.borrow_mut();
+        wanted <= 2 * ENTRIES_MAX && share.as_mut().is_none_or(|share| share.fit(wanted * EACH))
     }
 
     fn find(&self, tuple: &Tuple, now: Timespec) -> Option<Tracked> {
@@ -153,10 +170,20 @@ impl Table {
             self.follow(&found, bytes, ip, now);
             return Some(found);
         }
-        let late = add(self.swept.get().unwrap_or_default(), SWEEP);
-        if late <= now || self.known.borrow().len() >= 2 * ENTRIES_MAX {
+        let after = |wait| {
+            let swept = self.swept.get();
+            swept.is_none_or(|swept| add(swept, wait) <= now)
+        };
+        if after(SWEEP) {
             self.sweep(now);
-            if self.known.borrow().len() >= 2 * ENTRIES_MAX {
+        }
+        // A full table is not gone through again for every packet there is no room for.
+        if !self.has_room() {
+            if !after(SWEEP_FULL) {
+                return None;
+            }
+            self.sweep(now);
+            if !self.has_room() {
                 return None;
             }
         }
@@ -262,8 +289,16 @@ impl Table {
             });
             let span = u32::from(last.saturating_sub(first)) + 1;
             let start = if kept { u32::from(at.port()) % span } else { 0 };
-            (0..span)
-                .map(|step| first + u16::try_from((start + step) % span).expect("in the span"))
+            let rounds = std::iter::successors(Some(TRIES), |tries| Some(tries / 2));
+            let rounds = rounds.take_while(|tries| *tries >= TRIES_LEAST).enumerate();
+            // Where the next round begins differs from one connection to another.
+            let places = rounds.flat_map(|(round, tries)| {
+                let skip = entry.id.wrapping_mul(0x9e37_79b1).rotate_left(8) % span;
+                let from = u64::from(start) + round as u64 * u64::from(skip);
+                (0..tries.min(span)).map(move |step| (from + u64::from(step)) % u64::from(span))
+            });
+            places
+                .filter_map(|place| first.checked_add(u16::try_from(place).ok()?))
                 .find(|port| side == Side::Destination || !ported || free(*port))
         };
         let Some(port) = port else { return false };
@@ -281,7 +316,18 @@ impl Table {
     }
 }
 
-/// How often the entries whose time is up are looked for.
+/// The bytes one tuple of a connection is counted as.
+const EACH: usize = 192;
+/// The ports that are tried for one that is free, `NF_NAT_MAX_ATTEMPTS`: some in a row, and
+/// then half as many from another place, down to [`TRIES_LEAST`].
+const TRIES: u32 = 128;
+const TRIES_LEAST: u32 = 16;
+
+/// How often the entries whose time is up are looked for when there is no room, and otherwise.
+const SWEEP_FULL: Timespec = Timespec {
+    tv_sec: 1,
+    tv_nsec: 0,
+};
 const SWEEP: Timespec = Timespec {
     tv_sec: 30,
     tv_nsec: 0,

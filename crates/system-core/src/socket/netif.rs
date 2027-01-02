@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::rc::{Rc, Weak};
 
+use super::room::{Rooms, Share};
 use crate::abi::{Errno, Timespec, socket};
 use crate::inet::fib::{self, Fib, Flow, Hop, Prefix, TABLE_LOCAL, TABLE_MAIN};
 use crate::inet::nft::Ruleset;
@@ -58,7 +59,7 @@ const OPER_LOWER_DOWN: u8 = 7;
 const OPER_UP: u8 = 6;
 
 /// The most bytes of an interface's name, `IFNAMSIZ` less its zero byte.
-const NAME_MAX: usize = 15;
+pub(super) const NAME_MAX: usize = 15;
 /// The interfaces a namespace may have; Linux has no limit, but each costs memory.
 const DEVICES_MAX: usize = 1024;
 
@@ -336,7 +337,8 @@ pub(crate) struct Interface {
     pub(crate) master: Option<u32>,
     pub(crate) conf: Conf,
     pub(crate) stats: Rc<Stats>,
-    pub(crate) addresses: Vec<Address>,
+    /// Shared with what was looked up: an interface is copied for every packet.
+    pub(crate) addresses: Rc<Vec<Address>>,
 }
 
 /// The interface that leads to the host's relay.
@@ -347,6 +349,10 @@ impl Interface {
     pub(crate) fn is_secondary(&self, own: &Address) -> bool {
         let mut before = self.addresses.iter().take_while(|known| known.ip != own.ip);
         before.any(|known| known.beside(own))
+    }
+
+    pub(super) fn addresses_mut(&mut self) -> &mut Vec<Address> {
+        Rc::make_mut(&mut self.addresses)
     }
 
     fn new(name: &str, index: u32, link: Link) -> Self {
@@ -364,7 +370,7 @@ impl Interface {
             master: None,
             conf: Conf::default(),
             stats: Rc::default(),
-            addresses: Vec::new(),
+            addresses: Rc::default(),
         }
     }
 
@@ -481,7 +487,7 @@ impl Interface {
             && let Some(own) = self.own_link_local()
             && !(self.addresses.iter()).any(|known| link_local(known.ip))
         {
-            self.addresses.push(own);
+            self.addresses_mut().push(own);
         }
         if up && !self.up && self.loopback() {
             for (ip, prefix) in [
@@ -489,13 +495,13 @@ impl Interface {
                 (IpAddr::V6(Ipv6Addr::LOCALHOST), 128),
             ] {
                 if !self.addresses.iter().any(|known| known.ip == ip) {
-                    self.addresses.push(Address::new(ip, prefix));
+                    self.addresses_mut().push(Address::new(ip, prefix));
                 }
             }
         }
         // IPv6 addresses go when an interface does down, and IPv4 ones stay.
         if !up {
-            self.addresses.retain(|address| address.ip.is_ipv4());
+            self.addresses_mut().retain(|address| address.ip.is_ipv4());
         }
         self.up = up;
     }
@@ -603,18 +609,27 @@ pub(crate) struct NetNs {
     /// What holds for every interface, and what one made later starts with.
     pub(crate) conf_all: Cell<Conf>,
     pub(crate) conf_default: Cell<Conf>,
+    /// What all namespaces have together for what programs leave with them, and what this one
+    /// has of it for what is set up, and for its rules.
+    pub(crate) rooms: Rooms,
+    share: RefCell<Share>,
+    pub(crate) rules_share: RefCell<Share>,
 }
+
+/// The bytes things are counted as: about what they take.
+const DEVICE_BYTES: usize = 1024;
+pub(crate) const ENTRY_BYTES: usize = 128;
 
 impl NetNs {
     /// The namespace there is from boot.
     pub(crate) fn boot() -> Rc<Self> {
-        let ns = Self::made(NsKind::Net.boot_ino(), UserNsRef::BOOT);
+        let ns = Self::made(NsKind::Net.boot_ino(), UserNsRef::BOOT, Rooms::default());
         let mut relay = Interface::new("eth0", RELAY_INDEX, Link::Relay);
         relay.mac = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56];
-        relay.addresses = vec![
+        relay.addresses = Rc::new(vec![
             Address::new(IpAddr::V4(RELAY_V4), 24),
             Address::new(IpAddr::V6(RELAY_V6), 64),
-        ];
+        ]);
         {
             let mut devices = ns.devices.borrow_mut();
             devices.push(relay);
@@ -648,7 +663,7 @@ impl NetNs {
     }
 
     /// A new namespace, with a loopback that is down.
-    pub(crate) fn made(ino: u64, owner: UserNsRef) -> Rc<Self> {
+    pub(crate) fn made(ino: u64, owner: UserNsRef, rooms: Rooms) -> Rc<Self> {
         Rc::new(Self {
             ino,
             owner,
@@ -658,12 +673,51 @@ impl NetNs {
             fib: RefCell::default(),
             neighbours: RefCell::default(),
             rules: RefCell::default(),
-            tracks: track::Table::default(),
+            tracks: track::Table::within(&rooms.tables),
             parts: RefCell::default(),
             ids: RefCell::default(),
             conf_all: Cell::default(),
             conf_default: Cell::default(),
+            share: RefCell::new(rooms.tables.share()),
+            rules_share: RefCell::new(rooms.tables.share()),
+            rooms,
         })
+    }
+
+    /// Whether there is room for `more` bytes of interfaces, addresses, routes, neighbours and
+    /// the like, besides those there are.
+    pub(crate) fn room_for(&self, more: usize) -> bool {
+        let devices = self.devices.borrow();
+        let of_device = |device: &Interface| {
+            let learned = match &device.link {
+                Link::Bridge(bridge) => bridge.known.borrow().len(),
+                _ => 0,
+            };
+            DEVICE_BYTES + (device.addresses.len() + learned) * ENTRY_BYTES
+        };
+        let fib = self.fib.borrow();
+        let entries = fib.routes.len()
+            + 2 * fib.rules.len()
+            + self.neighbours.borrow().len()
+            + self.ids.borrow().len();
+        let all = devices.iter().map(of_device).sum::<usize>() + entries * ENTRY_BYTES;
+        self.share.borrow_mut().fit(all + more)
+    }
+
+    /// The ports of a bridge.
+    pub(crate) fn ports(&self, bridge: u32) -> Vec<Interface> {
+        // An end of a pair whose other end is gone is none.
+        let there =
+            |port: &Interface| !matches!(port.link, Link::Veth(..)) || port.peer().is_some();
+        let devices = self.devices.borrow();
+        let ports = devices.iter().filter(|port| port.master == Some(bridge));
+        ports.filter(|port| there(port)).cloned().collect()
+    }
+
+    /// What it takes to find a packet's way here, in steps.
+    pub(crate) fn steps(&self) -> usize {
+        let fib = self.fib.borrow();
+        (self.devices.borrow().len() + fib.routes.len()) / 16 + fib.rules.len()
     }
 
     pub(crate) fn is_boot(&self) -> bool {
@@ -991,7 +1045,7 @@ impl NetNs {
             }
             // The address it has on the link goes with it, until it is brought up.
             if !device.up {
-                device.addresses.retain(|own| !link_local(own.ip));
+                (device.addresses_mut()).retain(|own| !link_local(own.ip));
             }
         })
     }
@@ -1056,6 +1110,9 @@ impl NetNs {
         if self.known_id(of).is_some() {
             return Err(Errno::EEXIST);
         }
+        if !self.room_for(ENTRY_BYTES) {
+            return Err(Errno::ENOMEM);
+        }
         if id < 0 {
             self.id_of(of);
             return Ok(());
@@ -1113,12 +1170,12 @@ impl NetNs {
         for (index, _) in now.into_iter().filter(|one| !before.contains(one)) {
             self.change(index, |device| {
                 if device.conf.disable_v6 {
-                    device.addresses.retain(|own| own.ip.is_ipv4());
+                    (device.addresses_mut()).retain(|own| own.ip.is_ipv4());
                 } else if device.up
                     && let Some(own) = device.own_link_local()
                     && !(device.addresses.iter()).any(|own| own.ip.is_ipv6())
                 {
-                    device.addresses.push(own);
+                    device.addresses_mut().push(own);
                 }
             })?;
             self.follow(index);
@@ -1143,6 +1200,9 @@ impl NetNs {
         };
         if self.devices.borrow().len() >= DEVICES_MAX {
             return Err(Errno::ENOSPC);
+        }
+        if !self.room_for(DEVICE_BYTES) {
+            return Err(Errno::ENOMEM);
         }
         let name = match name {
             Some(name) if taken(name) => return Err(Errno::EEXIST),
@@ -1213,6 +1273,12 @@ impl NetNs {
         if to.devices.borrow().iter().any(|device| device.name == name) {
             return Err(Errno::EEXIST);
         }
+        if to.devices.borrow().len() >= DEVICES_MAX {
+            return Err(Errno::ENOSPC);
+        }
+        if !to.room_for(DEVICE_BYTES) {
+            return Err(Errno::ENOMEM);
+        }
         self.set_master(index, None)?;
         let mut devices = self.devices.borrow_mut();
         let at = devices.iter().position(|device| device.index == index);
@@ -1220,7 +1286,7 @@ impl NetNs {
         drop(devices);
         self.follow(index);
         device.set_up(false);
-        device.addresses.clear();
+        device.addresses = Rc::default();
         // It keeps its index where that is free.
         let taken = to.devices.borrow().iter().any(|other| other.index == index);
         if taken {
@@ -1387,10 +1453,10 @@ fn set(ns: &NetNs, interface: &Interface, request: u32, value: u32) -> Result<()
             };
             ns.change(index, |device| {
                 let first = device.v4().map(|(_, first)| first);
-                device.addresses.retain(|known| Some(*known) != first);
+                (device.addresses_mut()).retain(|known| Some(*known) != first);
                 if !ip.is_unspecified() {
                     device
-                        .addresses
+                        .addresses_mut()
                         .insert(0, Address::new(IpAddr::V4(ip), prefix));
                 }
             })?;
@@ -1405,7 +1471,7 @@ fn set(ns: &NetNs, interface: &Interface, request: u32, value: u32) -> Result<()
             }
             let prefix = u8::try_from(ones).expect("at most 32");
             ns.change(index, |device| {
-                for known in device.addresses.iter_mut().filter(|known| **known == first) {
+                for known in (device.addresses_mut().iter_mut()).filter(|known| **known == first) {
                     *known = Address::new(IpAddr::V4(own), prefix);
                 }
             })?;
@@ -1479,7 +1545,7 @@ mod tests {
 
     #[test]
     fn who_may_not_change_an_interface_is_told_so_by_an_ioctl_too() {
-        let ns = NetNs::made(100, UserNsRef::BOOT);
+        let ns = NetNs::made(100, UserNsRef::BOOT, Rooms::default());
         let set = |able| super::request(&ns, SIOCSIFFLAGS, b"lo", IFF_UP, able);
         assert_eq!(set(false), Err(Errno::EPERM));
         assert_eq!(set(true), Ok(Vec::new()));
