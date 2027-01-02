@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { compileRiscv } from "../../../tooling/elf/toolchain.ts";
+import { compileRiscv, EXTENDED_CPU } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import type { ElfHost } from "../src/elf/host.ts";
 import type { Jit } from "../src/elf/jit.ts";
@@ -28,11 +28,11 @@ export type Process = {
   readonly stack: number;
 };
 
-/** Compiles `tests/fixtures/elf/<name>.c`, which starts at `bench`. */
-export function benchProgram(name: string): Uint8Array {
-  const out = `${ROOT}target/elf-fixtures/${name}`;
+/** Compiles `tests/fixtures/elf/<name>.c`, which starts at `bench`; `extended` for a processor with all extensions. */
+export function benchProgram(name: string, extended = false): Uint8Array {
+  const out = `${ROOT}target/elf-fixtures/${name}${extended ? "-extended" : ""}`;
   compileRiscv([`${ROOT}tests/fixtures/elf/${name}.c`], out, {
-    flags: ["-O2", "-Wl,--image-base=0x100000", "-Wl,--entry=bench"]
+    flags: ["-O2", "-Wl,--image-base=0x100000", "-Wl,--entry=bench", ...(extended ? [`-mcpu=${EXTENDED_CPU}`] : [])]
   });
   return new Uint8Array(fs.readFileSync(out));
 }
