@@ -106,10 +106,9 @@ impl Cx<'_> {
         }
         device.offset = offset;
         device.limit = limit;
-        // To look for partitions is kept to be asked for: none are shown.
-        let settable = LO_FLAGS_AUTOCLEAR | LO_FLAGS_PARTSCAN;
-        let set = u32_at(status, info::FLAGS) & settable;
-        device.flags = (device.flags & !settable) | set;
+        // To look for partitions is kept to be asked for: none are shown. It is not taken back.
+        let set = u32_at(status, info::FLAGS) & (LO_FLAGS_AUTOCLEAR | LO_FLAGS_PARTSCAN);
+        device.flags = (device.flags & !LO_FLAGS_AUTOCLEAR) | set;
         device
             .name
             .copy_from_slice(&status[info::FILE_NAME..info::FILE_NAME + LO_NAME_SIZE]);

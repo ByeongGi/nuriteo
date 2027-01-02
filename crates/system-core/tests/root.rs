@@ -2820,6 +2820,8 @@ fn an_ext_image_on_a_loop_device_is_written() {
         assert_eq!(read_all(kernel, root, "/tmp/again/new"), "text");
         assert_eq!(put(kernel, root, "/tmp/again/other", "more"), 4);
         assert_eq!(read_all(kernel, root, "/tmp/disk/other"), "more");
+        let there = stat(kernel, root, "/tmp/again/new");
+        assert_eq!((there.st_dev, there.st_ino), (held.st_dev, held.st_ino));
         assert_eq!(umount(kernel, root, "/tmp/again", 0), 0);
 
         // The device is not written beside the filesystem, nor had alone.

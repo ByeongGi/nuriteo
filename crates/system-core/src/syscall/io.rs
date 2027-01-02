@@ -797,10 +797,15 @@ impl Cx<'_> {
         {
             return Err(Errno::EINVAL);
         }
-        match file.kind {
-            FileKind::Regular(_) | FileKind::Directory(_) => Ok(0),
-            _ => Err(Errno::ESPIPE),
+        if !matches!(file.kind, FileKind::Regular(_) | FileKind::Directory(_)) {
+            return Err(Errno::ESPIPE);
         }
+        // `SYNC_FILE_RANGE_WRITE`. An image has more than the range written, and nothing else
+        // has a device that what is written could be late for.
+        if flags & 2 != 0 {
+            self.vfs.write_images()?;
+        }
+        Ok(0)
     }
 
     pub(super) fn fdatasync(&mut self, fd: Fd) -> SysResult {
