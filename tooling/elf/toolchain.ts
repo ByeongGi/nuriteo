@@ -106,6 +106,17 @@ export function compileRiscv(sources: readonly string[], out: string, options: C
   );
 }
 
+/** An object file of eBPF programs, as libbpf loads them. */
+export function compileBpf(source: string, out: string): void {
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const cache = path.join(TOOLCHAIN, "zig-cache");
+  run(zig(), ["cc", "-target", "bpfel-freestanding", "-O2", "-g", "-c", source, "-o", out], {
+    ...process.env,
+    ZIG_GLOBAL_CACHE_DIR: cache,
+    ZIG_LOCAL_CACHE_DIR: cache
+  });
+}
+
 /** The bytes of `member` in an apk: gzip streams one after another, each a tar without a common end. */
 function apkMember(apk: Uint8Array, member: string): Uint8Array {
   const tar = zlib.gunzipSync(apk);
@@ -333,6 +344,31 @@ const ROOT_PACKAGES = {
   "squashfs-tools": {
     file: "squashfs-tools-4.6.1-r1.apk",
     sha256: "00dd1432a651d89f5729f5de21d948bba02fdd943a3bb7ed43f84e0648b38f5c"
+  },
+  /** What counts and samples with `perf_event_open`, and what it loads. */
+  perf: {
+    file: "perf-6.6.31-r0.apk",
+    sha256: "436c3d828874e231d47bc710eb51a252a38e7556966b4fc39e54515d6f9ccc89",
+    community: true
+  },
+  libtraceevent: {
+    file: "libtraceevent-1.8.2-r0.apk",
+    sha256: "474f1c6f7749912254fae55abe963a51d033d995302cf4537512dd61fcf3a56d",
+    community: true
+  },
+  numactl: {
+    file: "numactl-2.0.18-r0.apk",
+    sha256: "25aa90b1653b5e595fa4275cdc3cf1357435f2658c3bf1902366f19ec7e8d75c"
+  },
+  slang: {
+    file: "slang-2.3.3-r3.apk",
+    sha256: "fcdd4fb9bd41079b4fe23245bcc062526d16f76cd23d5f06adff9227098ef786"
+  },
+  /** What loads and shows BPF programs and maps. */
+  bpftool: {
+    file: "bpftool-6.6.31-r0.apk",
+    sha256: "8f5594ad11d8a51be71ba78ae29f902ffa5d2443c2247bd9e5fa5581510fa762",
+    community: true
   },
   /** A container runtime, and what it loads beside `libcap2`. */
   crun: {
@@ -822,10 +858,6 @@ const ROOT_PACKAGES = {
     sha256: "727be17a8be30dad86f7f5a088fef85b87e810e623beb5e3309f24d6095990e6",
     community: true
   },
-  numactl: {
-    file: "numactl-2.0.18-r0.apk",
-    sha256: "25aa90b1653b5e595fa4275cdc3cf1357435f2658c3bf1902366f19ec7e8d75c"
-  },
   fio: {
     file: "fio-3.36-r0.apk",
     sha256: "cb4c832261b956ef3220d5bc2609fb33efcfa007ea51c635c6d90e7da5bb6568",
@@ -949,6 +981,12 @@ export const FIO_PACKAGES: readonly RootPackage[] = ["libaio", "numactl", "fio"]
 
 /** What watches files: `inotifywait` and `fsnotifywait` of inotify-tools, and entr, which runs a command when one changes. */
 export const WATCH_PACKAGES: readonly RootPackage[] = ["inotify-tools-libs", "inotify-tools", "entr"];
+
+/**
+ * perf and bpftool. They also need `libcrypto3` of `COREUTILS_PACKAGES`, libelf and libdw of
+ * `TRACE_PACKAGES`, and Python of `DEBUG_PACKAGES`.
+ */
+export const PERF_PACKAGES: readonly RootPackage[] = ["libtraceevent", "numactl", "slang", "perf", "bpftool"];
 
 /** strace, which shows the system calls of a program as it makes them, and what it loads. */
 export const TRACE_PACKAGES: readonly RootPackage[] = ["libbz2", "xz-libs", "libelf", "musl-fts", "libdw", "strace"];

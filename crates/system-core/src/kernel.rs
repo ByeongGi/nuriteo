@@ -453,13 +453,21 @@ impl Kernel {
             },
         );
         let Some(receiver) = receiver else { return };
+        let header = crate::syscall::udp_header(from.port(), port, data.len());
+        let host = self.host.as_mut();
+        let kept = crate::syscall::filtered(host, &receiver.borrow(), &header, data, 0);
+        let Some(kept) = kept else { return };
         let mut woken = Vec::new();
         {
             let mut r = receiver.borrow_mut();
             if r.rx.bytes() + data.len() > r.opts.rcvbuf as usize {
                 return;
             }
-            let record = Record::new(data.to_vec(), Some(SockAddr::Inet(from)), Vec::new());
+            let record = Record::new(
+                data[..kept].to_vec(),
+                Some(SockAddr::Inet(from)),
+                Vec::new(),
+            );
             r.rx.push(record);
             r.queues.wake_readers(&mut woken);
         }
@@ -616,6 +624,7 @@ impl Kernel {
         made.slack = slack;
         made.ns = spaces;
         made.apart = apart;
+        self.sys().perf_cloned(sibling, thread);
         self.sys().cloned(sibling, thread);
         Some(thread)
     }

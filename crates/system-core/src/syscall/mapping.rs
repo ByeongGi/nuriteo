@@ -14,6 +14,8 @@ const NOTHING: u32 = 0;
 const PRIVATE: u32 = 1;
 const READ_ONLY: u32 = 2;
 const WRITABLE: u32 = 3;
+/// Added to the kind of a mapping the program may run.
+const RUNS: u32 = 1 << 8;
 /// The descriptor that says the file is the one mapped at `behind`.
 const BEHIND: i32 = -2;
 /// The bytes of one record of `nuriteo_map_cuts`.
@@ -41,7 +43,7 @@ impl Cx<'_> {
         if addr == end || !aligned(addr) || !aligned(end) || !aligned(offset) {
             return Err(Errno::EINVAL);
         }
-        let sharing = match a.kind {
+        let sharing = match a.kind & !RUNS {
             PRIVATE => Sharing::Private,
             READ_ONLY => Sharing::ReadOnly,
             WRITABLE => Sharing::Writable,
@@ -68,6 +70,9 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         self.forget_mappings(addr, end);
+        let (task, place) = (self.task, (addr, end - addr, offset));
+        let kind = (a.kind & RUNS != 0, sharing != Sharing::Private);
+        self.sys().perf_mapped(task, place, &file, kind);
         self.proc_mut().maps.add(addr, end, offset, file, sharing);
         let there = self.vfs.inode_attr(id).size.saturating_sub(offset);
         Ok(there.min(end - addr).cast_signed())
@@ -78,6 +83,8 @@ impl Cx<'_> {
         for file in self.proc_mut().maps.remove(start, end) {
             self.sys().release(file);
         }
+        let pid = self.pid;
+        self.sys().perf_unmapped(pid, start, end);
     }
 
     /// `nuriteo_map_read`: what the file mapped at `addr` holds there, up to the end of the

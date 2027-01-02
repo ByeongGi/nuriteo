@@ -860,6 +860,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::socket::SO_SNDLOWAT, libc::SO_SNDLOWAT as u32, "SO_SNDLOWAT");
     assert_eq!(abi::socket::SO_RCVTIMEO, libc::SO_RCVTIMEO as u32, "SO_RCVTIMEO");
     assert_eq!(abi::socket::SO_SNDTIMEO, libc::SO_SNDTIMEO as u32, "SO_SNDTIMEO");
+    assert_eq!(abi::socket::SO_DETACH_FILTER, libc::SO_DETACH_FILTER as u32, "SO_DETACH_FILTER");
     assert_eq!(abi::socket::SO_ACCEPTCONN, libc::SO_ACCEPTCONN as u32, "SO_ACCEPTCONN");
     assert_eq!(abi::socket::SO_PEERNAME, libc::SO_PEERNAME as u32, "SO_PEERNAME");
     assert_eq!(abi::socket::SO_SNDBUFFORCE, libc::SO_SNDBUFFORCE as u32, "SO_SNDBUFFORCE");
@@ -900,6 +901,8 @@ fn flag_values_match_libc() {
     assert_eq!(abi::socket::SHUT_RD, libc::SHUT_RD as u32, "SHUT_RD");
     assert_eq!(abi::socket::SHUT_WR, libc::SHUT_WR as u32, "SHUT_WR");
     assert_eq!(abi::socket::SHUT_RDWR, libc::SHUT_RDWR as u32, "SHUT_RDWR");
+    assert_eq!(abi::socket::SO_LOCK_FILTER, libc::SO_LOCK_FILTER as u32, "SO_LOCK_FILTER");
+    assert_eq!(abi::socket::SO_ATTACH_BPF, libc::SO_ATTACH_BPF as u32, "SO_ATTACH_BPF");
     assert_eq!(abi::inotify::IN_ACCESS, libc::IN_ACCESS as u32, "IN_ACCESS");
     assert_eq!(abi::inotify::IN_MODIFY, libc::IN_MODIFY as u32, "IN_MODIFY");
     assert_eq!(abi::inotify::IN_ATTRIB, libc::IN_ATTRIB as u32, "IN_ATTRIB");

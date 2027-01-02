@@ -33,6 +33,7 @@ use crate::socket::net::{ConnId, Net, Proto};
 use crate::socket::netif::{Interface, Link, NetNs, RELAY_INDEX, Way, count, link_local};
 use crate::socket::queue::Record;
 use crate::socket::{Kind, Socket};
+use crate::syscall::udp_header;
 use crate::time::add;
 use crate::vfs::Vfs;
 use crate::wait::WaitKey;
@@ -1117,7 +1118,18 @@ impl Stack<'_> {
             let told = s.told_of(ip.dst, device.index, ip.ttl, ip.tos, self.host.now());
             let mut record = Record::new(data.to_vec(), Some(SockAddr::Inet(scoped)), Vec::new());
             record.told = told;
-            s.take_record(record, self.woken);
+            let header = udp_header(from.port(), to.port(), data.len());
+            self.give(&mut s, &header, record);
+        }
+    }
+
+    /// Gives a socket what came for it, as its filter lets it through; `header` is what the
+    /// filter sees before it.
+    fn give(&mut self, sock: &mut Socket, header: &[u8], mut record: Record) {
+        let kept = crate::syscall::filtered(self.host, sock, header, &record.data, 0);
+        if let Some(kept) = kept {
+            record.data.truncate(kept);
+            sock.take_record(record, self.woken);
         }
     }
 

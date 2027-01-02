@@ -1,9 +1,17 @@
-//! The filter of a socket, `SO_ATTACH_FILTER`: a classic BPF program that reads what came for
-//! the socket and says how much of it the socket gets. The instructions are those of
-//! [`crate::task::seccomp`], and those that read a packet.
+//! The filter of a socket: a program that reads what came for the socket and says how much of it
+//! the socket gets. That of `SO_ATTACH_FILTER` is classic BPF, whose instructions are those of
+//! [`crate::task::seccomp`], and those that read a packet; that of `SO_ATTACH_BPF` is eBPF.
+
+use std::rc::Rc;
 
 use crate::abi::Errno;
 use crate::task::seccomp::{Insn, Reads, check, read, run};
+
+#[derive(Debug, Clone)]
+pub(crate) enum Reader {
+    Classic(Rc<Filter>),
+    Extended(Rc<crate::bpf::Program>),
+}
 
 #[derive(Debug)]
 pub(crate) struct Filter(Vec<Insn>);
@@ -16,11 +24,14 @@ impl Filter {
         Ok(Self(program))
     }
 
-    /// Cuts `packet` to what the socket gets of it. Says whether that is anything.
-    pub(crate) fn pass(&self, packet: &mut Vec<u8>) -> bool {
+    /// How many bytes of `packet` the socket gets, or `None` for nothing of it.
+    pub(crate) fn kept(&self, packet: &[u8]) -> Option<usize> {
         let most = run(&self.0, packet, Reads::Packet);
-        packet.truncate(usize::try_from(most).unwrap_or(usize::MAX));
-        most != 0
+        (most != 0).then(|| {
+            packet
+                .len()
+                .min(usize::try_from(most).unwrap_or(usize::MAX))
+        })
     }
 }
 
@@ -53,12 +64,11 @@ mod tests {
         .expect("a filter");
         let mut packet = vec![0; 30];
         packet[0] = 0x45;
-        assert!(!filter.pass(&mut packet.clone()));
+        assert_eq!(filter.kept(&packet), None);
         packet[22..24].copy_from_slice(&[1, 2]);
-        assert!(filter.pass(&mut packet));
-        assert_eq!(packet.len(), 22);
+        assert_eq!(filter.kept(&packet), Some(22));
         // One that reads past the end takes nothing.
-        assert!(!filter.pass(&mut vec![0x45; 21]));
+        assert_eq!(filter.kept(&[0x45; 21]), None);
     }
 
     #[test]

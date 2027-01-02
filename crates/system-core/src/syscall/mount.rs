@@ -55,7 +55,7 @@ const UMOUNT_NOFOLLOW: i32 = 8;
 const MOST_IMAGE: u64 = 1 << 30;
 
 /// The types of filesystem there are to be mounted.
-pub(super) const TYPES: [&[u8]; 13] = [
+pub(super) const TYPES: [&[u8]; 14] = [
     b"tmpfs",
     b"ramfs",
     b"ext2",
@@ -66,10 +66,23 @@ pub(super) const TYPES: [&[u8]; 13] = [
     b"sysfs",
     b"cgroup2",
     b"mqueue",
+    b"bpf",
     b"devtmpfs",
     b"devpts",
     b"overlay",
 ];
+
+/// The mode of the root of a `bpf` filesystem.
+fn bpf_options(asked: &Asked) -> Result<u32, Errno> {
+    let mut perm = 0o1777;
+    for (name, value) in &asked.options {
+        match &name[..] {
+            b"mode" => perm = number(value, 8)? & 0o1777,
+            _ => return Err(Errno::EINVAL),
+        }
+    }
+    Ok(perm)
+}
 
 /// The `ST_*` flags of a mount made with `flags`.
 fn mount_flags(flags: i64) -> i64 {
@@ -412,6 +425,7 @@ impl Cx<'_> {
     pub(super) fn check_options(&self, asked: &Asked) -> Result<(), Errno> {
         match &asked.fstype[..] {
             b"tmpfs" | b"ramfs" => options(asked, self.host.memory_bytes()).map(|_| ()),
+            b"bpf" => bpf_options(asked).map(|_| ()),
             b"proc" => self.proc_view(ProcView::default(), asked).map(|_| ()),
             b"overlay" => super::overlay::check(asked),
             _ => Ok(()),
@@ -437,6 +451,12 @@ impl Cx<'_> {
                 let owner = (uid.unwrap_or(cred.uid), gid.unwrap_or(cred.gid));
                 let now = self.now();
                 self.vfs.tmpfs(found.perm, owner, limits, now)
+            }
+            b"bpf" => {
+                let found = bpf_options(asked)?;
+                let cred = self.cred();
+                let (owner, now) = ((cred.uid, cred.gid), self.now());
+                self.vfs.bpf_fs(found, owner, now)
             }
             b"ext2" => self.image(asked, "ext2")?,
             b"ext3" => self.image(asked, "ext3")?,
@@ -530,7 +550,7 @@ impl Cx<'_> {
             b"sysfs" => spaces.net.owner.clone(),
             b"cgroup2" => spaces.cgroup.owner.clone(),
             b"mqueue" => spaces.ipc.owner.clone(),
-            b"ext2" | b"ext3" | b"ext4" | b"squashfs" | b"devtmpfs" => UserNsRef::BOOT,
+            b"ext2" | b"ext3" | b"ext4" | b"squashfs" | b"devtmpfs" | b"bpf" => UserNsRef::BOOT,
             _ => return Ok(()),
         };
         if self.cred().can_in(&of, cap::SYS_ADMIN) {

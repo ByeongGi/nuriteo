@@ -90,7 +90,7 @@ impl Cx<'_> {
             FileKind::UserFault(faults) => return self.userfault_read(fd, &file, faults, bufs),
             FileKind::TimerFd(timer) => return self.timerfd_read(fd, &file, timer, bufs),
             FileKind::SignalFd(signals) => return self.signalfd_read(fd, &file, signals, bufs),
-            FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) | FileKind::Program(_) => {
+            FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) | FileKind::Bpf(_) => {
                 return Err(Errno::EINVAL.into());
             }
             FileKind::FsContext(context) => {
@@ -100,7 +100,7 @@ impl Cx<'_> {
                 scatter(message.as_bytes(), bufs);
                 return Ok(count(message.len().min(room)));
             }
-            FileKind::Perf(counter) => return Ok(self.perf_read(counter, bufs)?),
+            FileKind::Perf(event) => return Ok(self.perf_read(event, bufs)?),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
             FileKind::Tun(_, tun) => return self.tun_read(fd, &file, tun, bufs),
@@ -172,7 +172,7 @@ impl Cx<'_> {
             | FileKind::Ring(_)
             | FileKind::Landlock(_)
             | FileKind::FsContext(_)
-            | FileKind::Program(_)
+            | FileKind::Bpf(_)
             | FileKind::Ns(_) => {
                 return Err(Errno::EINVAL.into());
             }

@@ -255,7 +255,7 @@ impl Stack<'_> {
             }
             let mut record = Record::new(body.to_vec(), Some(SockAddr::Inet(from)), Vec::new());
             record.told = s.told_of(ip.dst, device.index, ip.ttl, ip.tos, self.host.now());
-            s.take_record(record, self.woken);
+            self.give(&mut s, &[], record);
         }
     }
 
@@ -278,8 +278,8 @@ impl Stack<'_> {
             let kind = parcel.bytes.get(ip.body).copied().unwrap_or(0);
             let unwanted = match ip.proto {
                 // Of ICMP only the types below 32 can be refused.
-                ICMP => kind < 32 && s.filter[0] >> kind & 1 != 0,
-                ICMPV6 => s.filter[usize::from(kind >> 5)] >> (kind & 31) & 1 != 0,
+                ICMP => kind < 32 && s.unwanted[0] >> kind & 1 != 0,
+                ICMPV6 => s.unwanted[usize::from(kind >> 5)] >> (kind & 31) & 1 != 0,
                 _ => false,
             };
             if unwanted {
@@ -293,7 +293,7 @@ impl Stack<'_> {
             };
             let mut record = Record::new(data, Some(SockAddr::Inet(from)), Vec::new());
             record.told = s.told_of(ip.dst, device.index, ip.ttl, ip.tos, self.host.now());
-            s.take_record(record, self.woken);
+            self.give(&mut s, &[], record);
         }
         any
     }
