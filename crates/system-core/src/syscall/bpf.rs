@@ -8,10 +8,11 @@ use std::rc::Rc;
 use super::{Cx, SysResult, count};
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, open};
 use crate::bpf::attached::{ALLOW_MULTI, ALLOW_OVERRIDE, REPLACE, access};
-use crate::bpf::classic::{About, Classic};
+use crate::bpf::classic::About;
 use crate::bpf::{Env, Kind, Map, MapKind, Object, Program, Request, Shape, flag, hook, run, skb};
 use crate::file::FileKind;
 use crate::host::Host;
+use crate::socket::filter::Reader;
 use crate::task::caps::cap;
 use crate::vfs::{CgFile, DevNumber, FileType, Follow, Fs, MAY_READ, MAY_WRITE, ProcNode, Vnode};
 
@@ -99,28 +100,19 @@ fn is_gpl(license: &[u8]) -> bool {
     )
 }
 
-/// What says which packets a socket gets, and how much of them.
-#[derive(Debug, Clone)]
-pub(crate) enum Filter {
-    /// `SO_ATTACH_BPF`.
-    Program(Rc<Program>),
-    /// `SO_ATTACH_FILTER`.
-    Classic(Rc<Classic>),
-}
-
 /// What a filter of a socket says of `packet`: how much of it is kept, or `None` for nothing.
 /// `interface` is the index and the type of the one it came by.
 pub(crate) fn filtered(
     host: &mut dyn Host,
-    filter: &Filter,
+    filter: &Reader,
     packet: &[u8],
     protocol: u16,
     interface: Option<(u32, u32)>,
     cpu: u32,
 ) -> Option<usize> {
     let program = match filter {
-        Filter::Program(program) => program,
-        Filter::Classic(classic) => {
+        Reader::Extended(program) => program,
+        Reader::Classic(classic) => {
             let mut random = [0; 4];
             host.random(&mut random);
             let about = About {

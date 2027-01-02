@@ -379,6 +379,21 @@ pub trait FileStore {
         Err(Error::Unsupported)
     }
 
+    /// The flags of `ino` as `chattr` names them (`FS_*_FL`), of a store that keeps them.
+    fn flags(&self, _ino: Ino) -> Option<u32> {
+        None
+    }
+
+    /// Makes `flags` the flags of `ino`, in a store that keeps them. What a program may only read
+    /// stays as it is.
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] for a flag the store does not have or cannot change, or that a
+    /// file of this kind has not.
+    fn set_flags(&mut self, _ino: Ino, _flags: u32, _now: Timespec) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
+
     /// Creates `name` in `parent`.
     ///
     /// # Errors

@@ -39,6 +39,7 @@ import {
   PERF_PACKAGES,
   SQUASHFS_PACKAGES,
   TRACE_PACKAGES,
+  TUNNEL_PACKAGES,
   URING_PACKAGES,
   SCREEN_PACKAGES,
   VIM_PACKAGES,
@@ -328,6 +329,88 @@ nsenter -t $there -n sh -c 'ip addr add 10.9.0.2/24 dev inner; ip link set inner
 ${connect("10.9.0.2 80")}
 kill $there; wait
 ls /sys/class/net | xargs
+`;
+
+/**
+ * Two namespaces at a bridge, a third behind a veth pair of its own, and the rules of a firewall
+ * between them, by iproute2, iputils and nft. Linux prints the same.
+ */
+const NETWORKS = `exec 2>&1; export PATH=/${NAMESPACE_BIN}:$PATH:/usr/sbin:/sbin
+mkdir -p /var/run; N="ip netns exec"
+ip netns add left; ip netns add right; ip netns list | cut -d ' ' -f 1 | sort | xargs
+ip link add br0 type bridge; ip addr add 10.5.0.1/24 dev br0; ip addr add fd05::1/64 dev br0 nodad; ip link set br0 up
+for at in 2:left 3:right; do n=\${at%:*}; ns=\${at#*:}
+  ip link add port$n type veth peer name eth0 netns $ns; ip link set port$n master br0 up; ip -n $ns link set lo up
+  ip -n $ns addr add 10.5.0.$n/24 dev eth0; ip -n $ns addr add fd05::$n/64 dev eth0 nodad; ip -n $ns link set eth0 up; ip -n $ns route add default via 10.5.0.1; done
+echo "-- the bridge"
+ping() { from=$1; shift; $N $from ping -c 1 -W 1 "$@" > /tmp/said; grep -o "1 received" /tmp/said || echo "no answer"; }
+ping left 10.5.0.3; ping right fd05::2; ping left 10.5.0.9; ip -n left neigh show 10.5.0.3 | cut -d ' ' -f 1-4
+($N right sh -c 'echo over TCP | nc -l -p 80') & sleep 0.3; $N left nc -w 2 10.5.0.3 80 < /dev/null; wait
+echo "-- another network"
+ip netns add out; ip link add v0 type veth peer name eth0 netns out; ip addr add 192.168.7.1/24 dev v0; ip link set v0 up; ip -n out addr add 192.168.7.2/24 dev eth0; ip -n out link set eth0 up
+ip -n left route get 192.168.7.2 | head -1 | cut -d ' ' -f 1-5; ping left 192.168.7.2; echo 1 > /proc/sys/net/ipv4/ip_forward
+ping left 192.168.7.2
+nft -f - <<'R'
+table ip nat {
+  chain pre { type nat hook prerouting priority dstnat; fib daddr type local tcp dport 8080 dnat to 10.5.0.3:80; }
+  chain out { type nat hook output priority dstnat; fib daddr type local tcp dport 8080 dnat to 10.5.0.3:80; }
+  chain post { type nat hook postrouting priority srcnat; ip saddr 10.5.0.0/24 ip daddr != 10.5.0.0/24 masquerade; }
+}
+table inet fw {
+  set shut { type inet_service; flags interval; elements = { 90-99 }; }
+  chain forward { type filter hook forward priority filter; policy accept; ct state established,related accept; tcp dport @shut counter reject with tcp reset; icmp type echo-request counter; }
+}
+R
+echo "-- rules"; ping left 192.168.7.2
+($N right sh -c 'echo by the published port | nc -l -p 80') & sleep 0.3; $N out nc -w 2 192.168.7.1 8080 < /dev/null; wait
+($N right sh -c 'echo from the host too | nc -l -p 80') & sleep 0.3; nc -w 2 192.168.7.1 8080 < /dev/null; wait
+$N left nc -w 2 192.168.7.2 95 < /dev/null 2> /dev/null || echo refused
+nft list chain inet fw forward | grep counter | sed 's/^\\s*//; s/bytes [0-9]*/bytes N/'; nft list set inet fw shut | grep elements | xargs
+nft add rule inet fw forward jump nowhere 2>&1 | head -1
+nft flush ruleset; echo 0 > /proc/sys/net/ipv4/ip_forward
+ip link del br0; ip link del v0; ip netns del left; ip netns del right; ip netns del out; ip netns list | wc -l
+`;
+const NETWORKS_OUTPUT = `left right
+-- the bridge
+1 received
+1 received
+no answer
+10.5.0.3 dev eth0 lladdr
+over TCP
+-- another network
+192.168.7.2 via 10.5.0.1 dev eth0
+no answer
+no answer
+-- rules
+1 received
+by the published port
+from the host too
+refused
+tcp dport @shut counter packets 1 bytes N reject with tcp reset
+icmp type echo-request counter packets 1 bytes N
+elements = { 90-99 }
+Error: Could not process rule: No such file or directory
+0
+`;
+
+/** slirp4netns at the other end of a tap interface: a user's network, with no rights outside it. */
+const TUNNELS = `exec 2>&1; export PATH=/${NAMESPACE_BIN}:$PATH:/usr/sbin:/sbin
+mkdir -p /var/run
+ip netns add lone
+ip netns exec lone sleep 60 & sleep 0.3
+slirp4netns --configure --mtu=1500 --disable-host-loopback --netns-type=path /var/run/netns/lone tap0 > /tmp/slirp 2>&1 & slirp=$!
+for t in $(seq 50); do ip -n lone route 2> /dev/null | grep -q default && break; sleep 0.1; done
+ip -n lone route | cut -d ' ' -f 1-5
+ip netns exec lone ping -c 1 -W 2 10.0.2.2 | grep -o "1 received"
+ip -n lone tuntap list | cut -d ' ' -f 1,2
+kill $slirp; wait $slirp; ip -n lone link show tap0 2> /dev/null || echo "gone with it"
+ip netns del lone; killall sleep; wait
+`;
+const TUNNELS_OUTPUT = `default via 10.0.2.2 dev tap0
+10.0.2.0/24 dev tap0 proto kernel
+1 received
+tap0: tap
+gone with it
 `;
 
 /**
@@ -842,6 +925,7 @@ try {
     ...CONTAINER_PACKAGES,
     ...KEY_PACKAGES,
     ...WATCH_PACKAGES,
+    ...TUNNEL_PACKAGES,
     ...PERF_PACKAGES
   ];
   const entries = [
@@ -851,6 +935,11 @@ try {
     ...alpineRoot(NAMESPACE_PACKAGES).flatMap((entry) => {
       if (/^(usr\/lib\/libmnl|lib\/lib(mount|smartcols))/u.test(entry.path)) return [entry];
       if (!NAMESPACE_PROGRAM.test(entry.path)) return [];
+      return [{ ...entry, path: `${NAMESPACE_BIN}/${entry.path.split("/").at(-1)}` }];
+    }),
+    ...alpineRoot(["gmp", "jansson", "libnftnl", "nftables", "iputils-ping"]).flatMap((entry) => {
+      if (entry.path.startsWith("usr/lib/")) return [entry];
+      if (!/bin\/(nft|ping)$/u.test(entry.path)) return [];
       return [{ ...entry, path: `${NAMESPACE_BIN}/${entry.path.split("/").at(-1)}` }];
     }),
     { kind: "dir", path: GNU_BIN, mode: 0o755 } as const,
@@ -1829,6 +1918,13 @@ writes where root does: no
   assert.equal(await run(root, ["sh", "-c", VETH], "/bin/sh"), "inner lo\nover the pair\neth0 lo\n");
   console.log(
     `  ok a user's containers by unshare and bubblewrap, and network namespaces alone and joined by a veth pair (${Math.round(performance.now() - started)} ms)`
+  );
+
+  started = performance.now();
+  assert.equal(await run(root, ["sh", "-c", NETWORKS], "/bin/sh"), NETWORKS_OUTPUT);
+  assert.equal(await run(root, ["sh", "-c", TUNNELS], "/bin/sh"), TUNNELS_OUTPUT);
+  console.log(
+    `  ok networks by ip netns: a bridge, routes, nft's filter and addresses, and slirp4netns at a tap interface (${Math.round(performance.now() - started)} ms)`
   );
 
   // The wall clock is this machine's own: root sets it, and everyone and every new file is of that time.

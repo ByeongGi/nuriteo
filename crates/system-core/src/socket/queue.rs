@@ -10,11 +10,13 @@ use crate::file::OpenFile;
 /// What one send delivered.
 #[derive(Debug)]
 pub(crate) struct Record {
-    data: Vec<u8>,
+    pub(crate) data: Vec<u8>,
     /// Bytes a stream read already took.
     start: usize,
     pub(crate) from: Option<SockAddr>,
     pub(crate) fds: Vec<Rc<OpenFile>>,
+    /// What else the receiver asked to be told of it.
+    pub(crate) told: Vec<super::Told>,
 }
 
 impl Record {
@@ -24,6 +26,7 @@ impl Record {
             start: 0,
             from,
             fds,
+            told: Vec::new(),
         }
     }
 
@@ -40,6 +43,7 @@ pub(crate) struct Taken {
     pub(crate) message: usize,
     pub(crate) from: Option<SockAddr>,
     pub(crate) fds: Vec<Rc<OpenFile>>,
+    pub(crate) told: Vec<super::Told>,
 }
 
 #[derive(Debug, Default)]
@@ -173,6 +177,7 @@ impl RecvQueue {
             message: data.len(),
             from: record.from.clone(),
             fds: Vec::new(),
+            told: record.told.clone(),
         };
         if peek {
             taken.fds = record.fds.clone();

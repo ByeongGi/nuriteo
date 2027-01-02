@@ -88,8 +88,7 @@ pub(crate) fn close(
                 }
                 let link = std::mem::replace(&mut child.borrow_mut().link, Link::Closed);
                 if let Link::Remote(conn) = link {
-                    net.relays.remove(&conn);
-                    host.net_reset(conn);
+                    net.reset(host, conn);
                 }
                 orphans.extend(close(&child, net, host, woken));
             }
@@ -114,17 +113,15 @@ pub(crate) fn close(
                         }
                         p.queues.wake_all(woken);
                     }
-                    (false, Kind::Dgram) => {}
+                    (false, Kind::Dgram | Kind::Raw) => {}
                 }
             }
         }
         Link::Remote(conn) | Link::Pending(Pending::Relay(conn)) => {
             if unread || abort {
-                net.relays.remove(&conn);
-                host.net_reset(conn);
-            } else if let Some(relay) = net.relays.get_mut(&conn) {
-                relay.fin = true;
-                host.net_send_ready(conn);
+                net.reset(host, conn);
+            } else {
+                net.finish(host, conn);
             }
         }
         Link::Pending(Pending::Listener(_)) | Link::Closed => {}

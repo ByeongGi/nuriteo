@@ -326,7 +326,7 @@ impl Vfs {
             AnonNode::Ns(_, ino) => {
                 let boot = (self.boot, self.boot, self.boot);
                 let owner = (Cred::ROOT.uid, Cred::ROOT.gid, 0o444);
-                (FileType::Regular, ino, owner, boot, self.anonfs)
+                (FileType::Regular, ino, owner, boot, self.nsfs)
             }
             AnonNode::Inode(_) | AnonNode::Root => {
                 let boot = (self.boot, self.boot, self.boot);

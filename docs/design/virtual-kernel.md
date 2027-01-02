@@ -329,7 +329,7 @@ tmpfs의 할당량(`usrquota`)은 없다. 설정 `CONFIG_TMPFS_QUOTA`가 없는 
 - **커널 안의 연결.** `AF_UNIX`, 그리고 루프백(`127.0.0.0/8`, `::1`)의 `AF_INET`과 `AF_INET6`을 커널 안에서 처리한다. 스트림과 데이터그램(UDP)이 있다. 게스트는 루프백, 와일드카드, Unix 주소에만 묶을 수 있다. 버퍼 크기와 `SO_RCVBUF`의 두 배 규칙은 Linux 기본값(212992)을 따른다.
 - **커널 밖으로의 연결.** 루프백이 아닌 주소로의 `connect`는 `Host::net_connect`로 가고, 커널 호스트의 중계가 받는다(9.1절). 중계가 없으면 `ENETUNREACH`다. 바깥 주소로 보낸 데이터그램은 `Host::net_datagram`으로 나가고 답은 `Kernel::net_datagram`으로 들어온다. 네트워크 게이트웨이가 있을 때만 길이 있다([네트워크 설계](network.md)). 바이트는 당겨 가는 방식이다. 게스트가 보낸 바이트가 빈 중계 버퍼에 들어오면 커널이 `net_send_ready`를 부르고 호스트가 `Kernel::net_take`로 가져간다. 중계 버퍼(`RELAY_BUFFER`, 256 KiB)가 차면 게스트의 쓰기가 기다린다. 받은 바이트는 `Kernel::net_give`로 넣는다. 커널은 게스트의 수신 버퍼에 들어가는 만큼만 받고, 호스트는 나머지를 `net_recv_ready` 뒤에 다시 낸다.
 - **바깥에서 안으로의 연결.** 커널 워커는 `Kernel::net_accept(dest, peer)`로 게스트 리스너에 연결을 만든다. 커널이 `dest`에 맞는 리스너를 Linux의 바인딩 규칙대로 고른다. 와일드카드(`0.0.0.0`, `::`)에도 묶이고, `IPV6_V6ONLY`가 없는 `::`는 IPv4 목적지도 받는다. 리스너가 없으면 `ECONNREFUSED`, 백로그가 차면 `EAGAIN`이다. 미리보기가 이 길을 쓴다(9.2절).
-- **인터페이스.** 부팅 때의 네트워크 네임스페이스에 네트워크 인터페이스가 둘 있다(`socket/netif.rs`). `lo`는 커널 안의 루프백이고(`127.0.0.1/8`, `::1/128`), `eth0`은 호스트의 중계를 대신한다. 그 주소 `10.0.2.15/24`와 `fd00::15/64`는 중계된 연결이 자기 주소로 알리는 값이다. 프로그램이 묻는 길은 둘이다. `AF_NETLINK`의 `NETLINK_ROUTE` 소켓은 `getifaddrs`와 `ip addr`가 보내는 링크 덤프(`RTM_GETLINK`)와 주소 덤프(`RTM_GETADDR`), 번호로 묻는 링크 하나에 답한다. 링크 만들기와 지우기(`veth`), 켜고 끄기, 이름과 네임스페이스 바꾸기, 주소 넣고 빼기는 `CAP_NET_ADMIN`이 있으면 된다(아래 네트워크 네임스페이스). 나머지 요청(라우팅 표)에는 `EOPNOTSUPP`를 담은 `NLMSG_ERROR`로 답한다. 소켓의 포트 번호는 프로세스 id이고, 그룹에 가입해도 소식은 오지 않는다. 소켓의 `ioctl`은 `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFNETMASK`, `SIOCGIFBRDADDR`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFNAME`, `SIOCGIFTXQLEN`에 답하고 `SIOCSIFFLAGS`, `SIOCSIFADDR`, `SIOCSIFNETMASK`, `SIOCSIFMTU`, `SIOCSIFTXQLEN`으로 바꾼다. `/proc/net/dev`와 `/sys/class/net`도 읽는 쪽 네임스페이스의 인터페이스를 보인다.
+- **인터페이스.** 부팅 때의 네트워크 네임스페이스에 네트워크 인터페이스가 둘 있다(`socket/netif.rs`). `lo`는 커널 안의 루프백이고(`127.0.0.1/8`, `::1/128`), `eth0`은 호스트의 중계를 대신한다. 그 주소 `10.0.2.15/24`와 `fd00::15/64`는 중계된 연결이 자기 주소로 알리는 값이다. 프로그램이 묻는 길은 둘이다. `AF_NETLINK`의 `NETLINK_ROUTE` 소켓은 `getifaddrs`와 `ip addr`가 보내는 링크 덤프(`RTM_GETLINK`)와 주소 덤프(`RTM_GETADDR`), 번호로 묻는 링크 하나에 답한다. 링크, 주소, 경로, 규칙, 이웃을 묻고 바꾸는 요청은 아래 네트워크 네임스페이스에 적는다. 바꾸려면 `CAP_NET_ADMIN`이 있어야 하고, 모르는 요청에는 `EOPNOTSUPP`를 담은 `NLMSG_ERROR`로 답한다. 소켓의 포트 번호는 프로세스 id이고, 그룹에 가입하면 바뀐 링크, 주소, 경로, 규칙, 이웃의 소식이 온다. 소켓의 `ioctl`은 `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFNETMASK`, `SIOCGIFBRDADDR`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFNAME`, `SIOCGIFTXQLEN`에 답하고 `SIOCSIFFLAGS`, `SIOCSIFADDR`, `SIOCSIFNETMASK`, `SIOCSIFMTU`, `SIOCSIFTXQLEN`, `SIOCSIFHWADDR`, `SIOCADDRT`, `SIOCDELRT`로 바꾼다. `/proc/net/dev`와 `/sys/class/net`도 읽는 쪽 네임스페이스의 인터페이스를 보인다.
 - **포트 사건.** `listen`과 닫힘은 호스트에 `port_event`로 알려진다. 사건은 묶인 주소를 그대로 알린다. Vite는 `localhost`에 묶고 Node는 이를 `::1`로 풀 수 있으므로, 연결하는 쪽은 `127.0.0.1`을 가정하지 않고 커널이 아는 주소를 쓴다.
 - **FIN 뒤의 RST.** 상대의 FIN을 받은 뒤 RST가 와도 읽기는 파일 끝을 돌려준다. Linux와 같다(`socket/mod.rs`).
 
@@ -430,8 +430,16 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
     - `uid_map`, `gid_map`, `projid_map`은 한 번만 쓴다. 권한 없는 사용자는 자기 id 하나만 대응시키고, `gid_map`은 `setgroups`에 `deny`를 쓴 뒤에 쓴다. 깊이는 Linux와 같은 데까지이고 넘으면 `ENOSPC`다. `/proc/sys/user/max_*_namespaces`가 사용자마다의 수를 막는다(`ENOSPC`).
     - 안에서 붙일 수 있는 것은 tmpfs, bind와, 그 네임스페이스를 주인으로 둔 `proc`(PID), `sysfs`(네트워크), `mqueue`(IPC), `cgroup2`(cgroup)다. 이미지와 `devtmpfs`는 기계의 root만 붙인다.
   - 네트워크 네임스페이스(`NetNs`): 새것에는 꺼진 `lo` 하나만 있다. 켜기 전에는 `127.0.0.1`로 연결하면 `ENETUNREACH`다. 포트, 추상 Unix 소켓 이름, `/proc/net`이 나뉘므로 같은 포트를 네임스페이스마다 열고, 한쪽의 서버는 다른 쪽에서 닿지 않는다. 소켓은 만든 네임스페이스에 남는다. 프로세스가 옮겨 가도 그렇다.
-    - `veth` 쌍은 `ip link add … type veth peer name …`으로 만들고 한쪽을 다른 네임스페이스로 보낸다(pid나 네임스페이스의 파일로). 양쪽에 주소를 주고 켜면 그 사이로 TCP와 UDP가 통한다. 패킷은 없다. 연결할 때 목적지 주소를 가진 네임스페이스를 `veth`를 따라 찾아 그곳의 소켓과 바로 잇는다.
-    - 호스트의 중계(`eth0`)는 부팅 때의 네임스페이스에만 있다. 새 네임스페이스에서 밖으로 나가려면 라우팅과 주소 변환이 있어야 하는데 둘 다 없다. 브리지, `ip route`, `ping`, `/proc/net/tcp`도 없다.
+    - 네임스페이스의 파일은 bind로 붙일 수 있고(nsfs), 붙어 있는 동안 네임스페이스가 남는다. `ip netns add`와 `ip netns exec`, podman이 이것을 쓴다.
+    - **패킷의 길**(`inet/`). 네임스페이스를 넘는 것은 진짜 패킷으로 간다. 같은 네임스페이스의 소켓끼리는 지금처럼 바로 잇고, 부팅 때의 네임스페이스에서 밖으로 나가는 것은 호스트의 중계로 간다. 패킷은 한 줄로 서고(`Wire`), 시스템 콜이 끝날 때와 타이머에 이어서 처리한다. 한 번에 2만 개까지 나르고 쉬어서, 브리지를 고리로 이어도 커널이 멈추지 않는다.
+      - 링크: `veth` 쌍, `bridge`(주소를 배우고 5분 뒤 잊는다), `dummy`, `tun`과 `tap`. 이더넷 프레임, ARP와 IPv6의 이웃 찾기, 이웃의 상태가 있다.
+      - IPv4와 IPv6: 조각내기와 모으기, TTL, 경로 표와 규칙(`ip route`, `ip rule`), `net.ipv4.ip_forward`와 `net.ipv6.conf.*.forwarding`에 따른 전달, 닿지 못할 때의 ICMP 오류. 오류는 소켓의 `SO_ERROR`가 되고 `IP_RECVERR`를 켠 소켓은 `MSG_ERRQUEUE`로 읽는다.
+      - TCP: 연결, 창과 그 배율, 혼잡 제어(느린 시작), 재전송, 재설정, 반만 닫기. 선택 확인(SACK)은 없고, 순서가 어긋난 세그먼트는 버려 다시 받는다.
+      - ICMP 소켓(`net.ipv4.ping_group_range` 안의 그룹)과 원시 소켓(`CAP_NET_RAW`).
+    - **netfilter**(`inet/nft.rs`, `inet/nfnl.rs`). `nft`와 netavark가 쓰는 nftables의 netlink를 받는다. 표의 종류는 `ip`, `ip6`, `inet`이고, 사슬은 `filter`, `nat`, `route`와 훅 다섯이다. 묶음(batch)은 모두 되거나 하나도 되지 않는다. 식은 `payload`, `meta`, `ct`, `cmp`, `bitwise`, `lookup`, `immediate`, `counter`, `limit`, `log`, `reject`, `masquerade`, `snat`과 `dnat`, `redirect`, `fib`이고, 집합은 구간과 맵, 판정 맵까지 된다. 연결 추적은 TCP, UDP, ICMP를 안다. 그 밖(flowtable, 이름 있는 객체, 시간이 지나면 빠지는 원소, 패킷 고쳐 쓰기, `iptables-nft`가 쓰는 xt 호환 식)은 그것이 없는 커널처럼 `EOPNOTSUPP`나 `ENOENT`다. iptables의 `setsockopt`도 없다.
+    - **`/dev/net/tun`**(`inet/tun.rs`, `syscall/tundev.rs`). `TUNSETIFF`로 `tun`이나 `tap` 인터페이스를 만들고 패킷을 읽고 쓴다. 파일을 닫으면 인터페이스도 없어지고, `TUNSETPERSIST`(`ip tuntap add`)면 남는다. 파일 여럿을 한 인터페이스에 붙이기(`IFF_MULTI_QUEUE`)와 체크섬을 미루는 머리(`IFF_VNET_HDR`)는 `EINVAL`이다.
+    - 호스트의 중계(`eth0`)는 부팅 때의 네임스페이스에만 있다. 다른 네임스페이스의 패킷은 `masquerade` 등으로 `eth0`의 주소를 얻어야 나가고, 그때도 같은 게이트웨이의 같은 정책을 지난다([네트워크](network.md) 3절).
+    - 없는 것: `macvlan`, `ipvlan`, `vxlan`, VLAN, 브리지의 STP, 길이 여럿인 경로, `AF_PACKET`(따라서 `tcpdump`), `/proc/net/tcp`. 바깥 브라우저에서 여는 미리보기는 `dnat` 규칙을 지나지 않으므로 `podman run -p`로 연 포트는 기계 안에서만 닿는다.
   - 시간 네임스페이스: `unshare(CLONE_NEWTIME)`은 자식이 시작할 곳만 바꾼다. 들어간 프로세스가 없을 때 `/proc/<pid>/timens_offsets`로 `CLOCK_MONOTONIC`과 `CLOCK_BOOTTIME`을 옮기며, 시계가 0보다 앞이 되면 `ERANGE`다. 기한을 절대 시각으로 주는 대기와 타이머, `/proc/uptime`, `sysinfo`가 이를 따른다.
   - cgroup 네임스페이스: 만들 때 있던 그룹이 루트로 보인다. `/proc/<pid>/cgroup`의 경로와 `/sys/fs/cgroup`이 읽는 쪽을 따르고, 밖의 그룹은 `/..`로 시작한다.
   - PID 네임스페이스(`PidNs`)는 그 안의 프로세스와 스레드에 1부터 번호를 매긴다. 커널 안의 번호는 하나뿐이고(부팅 때의 네임스페이스가 보는 번호), 네임스페이스마다 그 번호와 자기 번호의 대응표를 둔다. 프로세스는 자기 네임스페이스와 그 위의 모든 네임스페이스에서 번호를 받고, 번호는 한 네임스페이스 안에서 다시 쓰이지 않는다. 시스템 콜이 받는 pid는 부른 쪽의 번호로 읽고 돌려주는 pid는 부른 쪽의 번호로 바꾼다(`pid_in`, `pid_out`: `kill`, `wait4`, `getppid`, `setpgid`, `sched_*`, `fcntl(F_SETOWN)`, `TIOCSPGRP`, `SO_PEERCRED`, `siginfo`의 `si_pid` 등). 보이지 않는 프로세스의 번호는 0이고, 없는 번호를 가리키면 `ESRCH`다.
@@ -456,14 +464,14 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - crun(`elf-root.test.ts`): root로는 위의 제어 그룹과 장치 프로그램까지 만든다. 일반 사용자로는 사용자 네임스페이스 안에서 돌고, 넘겨받은 그룹이 있으면 그 아래에 그룹을 만들어 제한과 `pause`, `resume`까지 된다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. 컨테이너마다 세션 키링을 만든다.
   - runc(`elf-containers.test.ts`, `pnpm test:elf-root`에 들어 있다): root와 일반 사용자로 `run`이 된다.
   - podman(`pnpm test:elf-containers`, 몇 분이 걸려 CI에는 없다): `--network=none`으로 root와, `/etc/subuid`에 범위를 받은 사용자로 `pull`(디스크의 이미지), `run`, `run -d`, `exec`, `logs`, `diff`, `inspect`, `stop`, `rm`과 `COPY`, `RUN`, `CMD`가 있는 `build`가 된다. root의 컨테이너는 제어 그룹이 있어서 `--pids-limit`과 `pause`, `unpause`도 된다. 사용자에게는 systemd가 없으면 podman이 그룹을 만들지 않는다(Linux에서도 그렇다). 저장소는 커널의 overlay를 바로 쓰고(fuse-overlayfs가 없다), conmon과 `newuidmap`, `newgidmap`이 함께 돈다.
-  - 이 셋이 커널에 더 바란 것: `openat2`의 해석 제한(`RESOLVE_BENEATH`, `RESOLVE_IN_ROOT` 등, `vfs::Scope`), 파일 능력, 스레드 하나의 마운트 네임스페이스, 첫 스레드가 아닌 스레드의 `execve`, `net.ipv4.ping_group_range`(podman이 쓴다. ICMP 소켓 자체는 없어서 범위 안에서는 `EPROTONOSUPPORT`다).
-  - `--network=none`이 아니면 podman이 멈춘다. 먼저 걸리는 것은 네임스페이스 파일(`/proc/<pid>/ns/net`)을 bind로 붙이는 일이고(`EINVAL`), 그 뒤로 브리지와 netfilter(root), `pasta`나 `slirp4netns`가 쓰는 tun 장치(일반 사용자)가 없다. dockerd는 돌려 보지 않았다.
+  - 이 셋이 커널에 더 바란 것: `openat2`의 해석 제한(`RESOLVE_BENEATH`, `RESOLVE_IN_ROOT` 등, `vfs::Scope`), 파일 능력, 스레드 하나의 마운트 네임스페이스, 첫 스레드가 아닌 스레드의 `execve`, `net.ipv4.ping_group_range`(podman이 쓴다).
+  - podman의 네트워크. root는 기본 네트워크(netavark의 브리지)로 컨테이너끼리 주소로 통하고, `-p`로 연 포트에 기계와 다른 컨테이너에서 닿는다. `/etc/containers/containers.conf`에 `firewall_driver = "nftables"`가 있어야 한다. 기본값은 `iptables`를 부르고 그 식은 없다. 일반 사용자는 `--network=slirp4netns`로 같은 일을 한다. 일반 사용자의 기본값인 `pasta`는 되지 않는다. `clone(CLONE_VM | CLONE_VFORK)`으로 만든 자식이 쓴 변수를 부모가 읽는데, 여기서는 자식의 메모리가 복사본이다. 컨테이너 이름으로 찾는 DNS(aardvark-dns)와 dockerd는 돌려 보지 않았다.
 - 이미지 파일 속 파일 시스템(`system-storage/src/ext/`, `system-storage/src/squash.rs`, `syscall/mount.rs`, `vfs/image.rs`): `mount -t ext2|ext3|ext4|squashfs`가 파일이나 loop 장치에 든 파일 시스템을 붙인다. loop 장치의 ext는 읽고 쓰며, squashfs와 파일을 바로 적은 마운트는 읽기 전용이다. ext의 범위는 다음과 같다.
   - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호, 확장 속성(inode 안과 블록)과 ACL이다. `metadata_csum`이 있으면 슈퍼블록, inode, 익스텐트 노드, 디렉터리, 확장 속성 블록의 체크섬을 검증한다. 그룹 디스크립터의 체크섬은 쓰기 시작할 때 본다.
   - 쓰는 것은 그 전부다. 블록과 inode 비트맵, 그룹과 슈퍼블록의 집계, 체크섬(crc32c와 옛 crc16), 지운 뒤에도 열려 있는 파일의 고아 목록까지 맞춘다. 쓴 이미지는 e2fsprogs 1.47의 `e2fsck -fn`이 고칠 것이 없다고 하고, 실제 Linux가 읽기·쓰기로 붙인다.
   - **저널에는 쓰지 않는다.** 저널은 빈 채로 두고, 마운트된 동안 슈퍼블록의 깨끗함 표시를 지운다. 이미지 파일에 쓰는 도중 탭이 닫히면 이미지는 깨끗하지 않은 상태로 남고 `fsck`가 고쳐야 한다. 재생할 것이 남은 저널(`needs_recovery`)의 이미지는 붙지 않는다(`EUCLEAN`). Linux는 재생한다. `-o ro,noload`로는 재생하지 않은 채 읽는다.
   - 바뀐 블록은 메모리에 있다가 `sync`, `fsync`, `syncfs`, 1초마다의 정리, 프로세스의 끝, 읽기 전용 재마운트, 언마운트에서 loop 장치의 파일로 간다. 파일에 쓰지 못하면(`ENOSPC`) 그 호출이 오류를 내고 바뀐 것은 다음에 다시 쓴다. 언마운트는 오류를 알리지 못한다.
-  - Linux와 다른 점: 해시 트리 디렉터리에 이름을 넣으면 색인을 버리고 차례로 찾는 디렉터리로 만든다(ext4가 허락하는 모양이고 `e2fsck -D`가 색인을 다시 만든다). root 몫으로 남긴 블록은 `statfs`에만 보이고 다른 사용자가 써도 막지 않는다. `chattr`의 플래그는 이미지에 저장하지 않는다. 디렉터리 하나는 64 MiB까지다.
+  - Linux와 다른 점: 해시 트리 디렉터리에 이름을 넣으면 색인을 버리고 차례로 찾는 디렉터리로 만든다(ext4가 허락하는 모양이고 `e2fsck -D`가 색인을 다시 만든다). root 몫으로 남긴 블록은 `statfs`에만 보이고 다른 사용자가 써도 막지 않는다. `chattr`의 플래그는 이미지에 저장하고 새 파일이 디렉터리의 것을 물려받지만, 뜻이 있는 것은 `i`, `a`, `A`뿐이고 `e`(익스텐트)와 `j`는 바꾸지 못한다(`EOPNOTSUPP`). 디렉터리 하나는 64 MiB까지다.
   - 쓰기로 붙이지 않는 것은 `EROFS`다: 다중 마운트 보호(`mmp`), `ea_inode`, 쿼터, `project`, `verity`, `bigalloc`, 모르는 기능. 읽기 전용으로는 붙는다.
   - squashfs는 4.0 판만 읽는다: 슈퍼블록, inode 표, 디렉터리, 조각(fragment), 저장하지 않은 0 블록, id 표, 확장 속성, 장치와 파이프와 소켓. 압축은 gzip(`flate2`의 순수 Rust 구현인 `zlib-rs`), zstd(`ruzstd`), lz4(직접 쓴 블록 해독기)다. xz, lzma, lzo로 압축한 이미지는 `EINVAL`이다: 관리되는 작은 순수 Rust 해독기가 없다. 이미지는 아무나 만든 것일 수 있으므로 길이와 위치를 모두 확인하고, 잘못된 곳은 `EIO`나 없는 파일로 보인다.
   - 붙이지 않는 이미지는 `EINVAL`이다: 인라인 데이터, 암호화, 대소문자 무시 디렉터리, `meta_bg`, 압축. `ext2`로는 저널과 ext4 기능이 없는 이미지만, `ext3`으로는 저널이 있고 ext4 기능이 없는 이미지만 붙는다.
@@ -671,7 +679,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 | 프로그램 | 어디서 도나 |
 | --- | --- |
-| `SOCKET_FILTER` | UDP 소켓과 유닉스 소켓이 받는 것(`SO_ATTACH_BPF`, `SO_DETACH_BPF`, `SO_LOCK_FILTER`) |
+| `SOCKET_FILTER` | TCP가 아닌 소켓이 받는 것(`SO_ATTACH_BPF`, `SO_DETACH_BPF`, `SO_LOCK_FILTER`) |
 | 고전 BPF | 같은 자리(`SO_ATTACH_FILTER`) |
 | `CGROUP_DEVICE` | 장치를 열고 만들 때 |
 | `CGROUP_SOCK` | 소켓을 만들 때(`INET_SOCK_CREATE`) |
@@ -685,7 +693,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 | 없는 것 | 답 | 까닭 |
 | --- | --- | --- |
-| `CGROUP_SKB` | 붙일 때 `EOPNOTSUPP` | 이 커널에는 패킷이 없다. 연결은 바이트 큐 둘이다. 올리는 것은 된다: runc와 podman의 라이브러리가 그룹에 프로그램을 붙일 수 있는지 이것으로 알아본다. 패킷을 들여다보는 프로그램은 올라가지 않는다(`EACCES`) |
+| `CGROUP_SKB` | 붙일 때 `EOPNOTSUPP` | 한 네임스페이스 안의 연결은 패킷이 아니라 바이트 큐 둘이어서 셀 것이 없다. 올리는 것은 된다: runc와 podman의 라이브러리가 그룹에 프로그램을 붙일 수 있는지 이것으로 알아본다. 패킷을 들여다보는 프로그램은 올라가지 않는다(`EACCES`) |
 | XDP, tc | `EINVAL` | 위와 같다 |
 | TCP 소켓의 `SO_ATTACH_BPF`와 `SO_ATTACH_FILTER` | `EOPNOTSUPP` | 위와 같다 |
 | kprobe, 추적점, `perf_event`, LSM, struct_ops | `EINVAL` | 프로그램이 들여다볼 Linux의 함수와 구조체가 없다 |

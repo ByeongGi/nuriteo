@@ -557,6 +557,16 @@ impl Cx<'_> {
             | IoctlRequest::Blkzeroout(_)
             | IoctlRequest::Blkbszget(_)
             | IoctlRequest::Blkbszset(_)
+            | IoctlRequest::Tunsetiff(_)
+            | IoctlRequest::Tungetiff(_)
+            | IoctlRequest::Tungetfeatures(_)
+            | IoctlRequest::Tunsetpersist(_)
+            | IoctlRequest::Tunsetowner(_)
+            | IoctlRequest::Tunsetgroup(_)
+            | IoctlRequest::Tunsetoffload(_)
+            | IoctlRequest::Siocsifhwaddr(_)
+            | IoctlRequest::Siocaddrt(_)
+            | IoctlRequest::Siocdelrt(_)
             | IoctlRequest::Blkroget(_)
             | IoctlRequest::NsGetUserns
             | IoctlRequest::NsGetParent

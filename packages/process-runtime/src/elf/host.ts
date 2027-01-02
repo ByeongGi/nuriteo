@@ -400,7 +400,17 @@ const IOCTL_SHAPES = [
   ["FS_IOC_SETFLAGS", "in", 4],
   ["FS_IOC_FSGETXATTR", "out", 28],
   ["FS_IOC_FSSETXATTR", "in", 28],
-  ["RNDGETENTCNT", "out", 4]
+  ["RNDGETENTCNT", "out", 4],
+  ["TUNSETIFF", "in", 40],
+  ["TUNGETIFF", "out", 40],
+  ["TUNGETFEATURES", "out", 4],
+  ["TUNSETPERSIST", "value", 0],
+  ["TUNSETOWNER", "value", 0],
+  ["TUNSETGROUP", "value", 0],
+  ["TUNSETOFFLOAD", "value", 0],
+  ["SIOCSIFHWADDR", "in", 40],
+  ["SIOCADDRT", "in", 120],
+  ["SIOCDELRT", "in", 120]
 ] as const;
 
 const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none"; readonly size: number }> = new Map(
@@ -437,6 +447,8 @@ const NETDEVICES: ReadonlySet<number> = new Set(Object.values(NETDEVICE));
 const IFREQ = { size: 40, name: 16, address: 20 } as const;
 /** `struct ifconf`: the bytes of room, and after padding the address of the room. */
 const IFCONF = { size: 16, length: 0, buffer: 8 } as const;
+/** `struct rtentry`, and where the address of the name of the interface is in it. */
+const RTENTRY = { size: 120, device: 88 } as const;
 /** More interfaces than a machine here has. */
 const IFREQS = 16;
 
@@ -2120,6 +2132,38 @@ function netdevice(host: ElfHost, fd: number, request: number): number {
 }
 
 /**
+ * `SIOCADDRT` and `SIOCDELRT`: the interface is there by the address of its name, and for the
+ * kernel by its index.
+ */
+function changeRoute(host: ElfHost, fd: number, request: number): number {
+  const entry = host.span(host.ptr(2), RTENTRY.size, RIGHT.read).slice();
+  const fields = new DataView(entry.buffer);
+  const device = Number(fields.getBigUint64(RTENTRY.device, true));
+  if (device !== 0) {
+    const name = host.cstring(device);
+    const index = host.process.raw.invoke(
+      NR.nuriteo_netdevice,
+      [fd, NETDEVICE.SIOCGIFINDEX, input(name), 0, output(IFREQ.size), IFREQ.size],
+      ({ outputs: [answer] }) => answer?.slice(IFREQ.name, IFREQ.name + 4)
+    );
+    fields.setBigUint64(RTENTRY.device, 0n, true);
+    entry.set(index ?? [], RTENTRY.device);
+  }
+  return host.invoke(NR.ioctl, [fd, request, input(entry)]);
+}
+
+/** `TUNSETIFF`: the kernel takes the name that is asked for, and then says the one it gave. */
+function attachTun(host: ElfHost, fd: number): number {
+  const ifreq = host.span(host.ptr(2), IFREQ.size, RIGHT.write);
+  host.invoke(NR.ioctl, [fd, IOCTL.TUNSETIFF >>> 0, input(ifreq)]);
+  const named = host.process.raw.invoke(NR.ioctl, [fd, IOCTL.TUNGETIFF >>> 0, output(IFREQ.size)], (result) =>
+    result.outputs[0]?.slice(0, IFREQ.name)
+  );
+  ifreq.set(named ?? []);
+  return 0;
+}
+
+/**
  * `LOOP_SET_STATUS` and `LOOP_GET_STATUS`, whose `struct loop_info` Linux takes as another
  * layout of `struct loop_info64`. The offsets are of the fields of each that have a use here.
  */
@@ -2205,6 +2249,8 @@ function ioctl(host: ElfHost): number {
   if (request === LOOP_STATUS.set || request === LOOP_STATUS.get) return loopStatus(host, fd, request);
   if (request === PAGEMAP_SCAN) return scanPages(host, fd, host.ptr(2));
   if (USERFAULT_IOCTLS.has(request)) return userfaultRequest(host, fd, request, host.ptr(2));
+  if (request === IOCTL.TUNSETIFF >>> 0) return attachTun(host, fd);
+  if (request === IOCTL.SIOCADDRT || request === IOCTL.SIOCDELRT) return changeRoute(host, fd, request);
   const shape = IOCTLS.get(request);
   if (shape === undefined) {
     if ((host.descriptor(fd) & O.O_PATH) !== 0) return -ERRNO.EBADF;

@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use super::runs::{Run, Runs};
 use super::{
-    COMPAT_HAS_JOURNAL, EXT_ROOT, Error, ExtImage, FLAG_EXTENTS, FLAG_HUGE_FILE, FileKind,
+    COMPAT_HAS_JOURNAL, EXT_ROOT, Error, ExtImage, FLAG_EXTENTS, FLAG_HUGE_FILE, FLAGS_FIXED,
+    FLAGS_INHERITED, FLAGS_NAMED, FLAGS_OF_DIRS, FLAGS_OF_OTHERS, FLAGS_SHOWN, FileKind,
     INCOMPAT_EXTENTS, INCOMPAT_RECOVER, INCOMPAT_WRITTEN, Ino, Inode, NewInode, RO_DIR_NLINK,
     RO_LARGE_FILE, RO_WRITTEN, SetAttr, Timespec, corrupt, crc32, halves, sb, u16_at,
 };
@@ -43,6 +44,15 @@ fn low_half(value: u32) -> [u8; 2] {
 
 fn high_half(value: u32) -> [u8; 2] {
     halves(value).1.to_le_bytes()
+}
+
+/// The flags a file of a kind may have.
+fn flags_of(kind: FileKind) -> u32 {
+    match kind {
+        FileKind::Directory => u32::MAX,
+        FileKind::Regular => !FLAGS_OF_DIRS,
+        _ => FLAGS_OF_OTHERS | FLAG_EXTENTS,
+    }
 }
 
 impl ExtImage {
@@ -382,6 +392,7 @@ impl ExtImage {
             };
             raw[128..130].copy_from_slice(&extra.min(most).to_le_bytes());
         }
+        let inherited = self.inode(near)?.flags & FLAGS_INHERITED;
         let perm = u16::try_from(node.perm & 0o7777).expect("twelve bits");
         let mut inode = Inode {
             mode: bits | perm,
@@ -389,7 +400,7 @@ impl ExtImage {
             gid: node.gid,
             size: 0,
             links,
-            flags: 0,
+            flags: inherited & flags_of(kind),
             sectors: 0,
             file_acl: 0,
             file_acl_high: 0,
@@ -865,6 +876,21 @@ impl ExtImage {
         inode.gid = set.gid.unwrap_or(inode.gid);
         inode.atime = set.atime.unwrap_or(inode.atime);
         inode.mtime = set.mtime.unwrap_or(inode.mtime);
+        inode.ctime = self.now;
+        self.put_inode(number, &inode)
+    }
+
+    /// Gives an inode the flags `chattr` names.
+    pub(super) fn mark(&mut self, number: u64, flags: u32) -> Result<(), Error> {
+        let mut inode = self.inode(number)?;
+        let named = flags & FLAGS_NAMED;
+        if flags & !FLAGS_SHOWN != 0
+            || named & !flags_of(inode.kind()?) != 0
+            || (named ^ inode.flags) & FLAGS_FIXED != 0
+        {
+            return Err(Error::Unsupported);
+        }
+        inode.flags = inode.flags & !FLAGS_NAMED | named;
         inode.ctime = self.now;
         self.put_inode(number, &inode)
     }

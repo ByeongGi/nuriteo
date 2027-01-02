@@ -670,3 +670,46 @@ fn a_damaged_image_stops_nothing() {
     }
     assert!(used > 300, "only {used} of the images could be mounted");
 }
+
+#[test]
+fn the_flags_of_chattr_are_in_the_image_and_go_to_new_files() {
+    const NODUMP: u32 = 0x40;
+    const TOPDIR: u32 = 0x2_0000;
+    let mut disk = Disk::mount(fixture("ext4-4k"));
+    let node = |kind| NewInode {
+        kind,
+        perm: 0o755,
+        uid: 0,
+        gid: 0,
+    };
+    let now = at(2_000);
+    let made = disk
+        .image
+        .create(Ino::ROOT, b"flagged", node(NodeKind::Directory), now);
+    let dir = made.expect("a directory");
+    let own = disk.image.flags(dir).expect("an ext image keeps them");
+    let set = disk.image.set_flags(dir, own | NODUMP | TOPDIR, now);
+    assert_eq!(set, Ok(()));
+    let file = disk.image.create(dir, b"f", node(NodeKind::Regular), now);
+    let file = file.expect("a file");
+    let flags = disk.image.flags(file).expect("flags");
+    assert_eq!(
+        flags & (NODUMP | TOPDIR),
+        NODUMP,
+        "what is a directory's stays there"
+    );
+    for refused in [
+        flags | TOPDIR,
+        flags ^ 0x8_0000,
+        flags | 0x4000,
+        flags | 0x8000_0000,
+    ] {
+        let set = disk.image.set_flags(file, refused, now);
+        assert_eq!(set, Err(Error::Unsupported), "{refused:#x}");
+    }
+    assert_eq!(disk.image.set_flags(file, flags | 0x4, now), Ok(()));
+    disk.write_back();
+    let image = ExtImage::open(disk.device).expect("an ext image");
+    assert_eq!(image.flags(file), Some(flags | 0x4));
+    assert_eq!(image.flags(dir), Some(own | NODUMP | TOPDIR));
+}

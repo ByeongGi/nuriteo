@@ -121,6 +121,8 @@ pub(crate) enum FileKind {
     Socket(SocketRef),
     /// `/dev/fuse`: the end of a filesystem's server.
     Fuse(InodeId, Rc<fuse::Device>),
+    /// `/dev/net/tun`, and the interface it is attached to.
+    Tun(InodeId, crate::inet::tun::TunRef),
     /// A pty master, opened through the `/dev/ptmx` inode.
     PtyMaster(Rc<RefCell<Pty>>, InodeId),
     /// A pty slave, opened through `/dev/pts/N` or `/dev/tty`.
@@ -134,6 +136,7 @@ impl FileKind {
             Self::Regular(id)
             | Self::Device(id, _)
             | Self::Fuse(id, _)
+            | Self::Tun(id, _)
             | Self::PtyMaster(_, id)
             | Self::PtySlave(_, id, _) => Vnode::Inode(*id),
             Self::Directory(node) | Self::Path(node) => *node,
@@ -191,6 +194,7 @@ impl FileKind {
             Self::Perf(event) => event.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
             Self::Fuse(_, device) => device.conn().borrow().poll(),
+            Self::Tun(_, tun) => tun.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _, opened) => pty.borrow().slave_poll(*opened),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
@@ -272,6 +276,7 @@ impl FileKind {
             Self::Perf(event) => Some(event.borrow().queues),
             Self::Socket(sock) => Some(sock.borrow().queues),
             Self::Fuse(_, device) => Some(device.conn().borrow().queues),
+            Self::Tun(_, tun) => Some(tun.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
             Self::PtySlave(pty, ..) => Some(pty.borrow().slave_queues),
@@ -312,6 +317,7 @@ impl FileKind {
                 | Self::Ring(_)
                 | Self::Socket(_)
                 | Self::Fuse(..)
+                | Self::Tun(..)
                 | Self::PtyMaster(..)
                 | Self::PtySlave(..)
         )
@@ -465,6 +471,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
             }
         }
         FileKind::UserFault(file) => closed = Closed::UserFault(Rc::clone(file)),
+        FileKind::Tun(_, tun) => tun.borrow_mut().close(),
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         FileKind::Perf(event) => closed = Closed::Perf(Rc::clone(event)),
         FileKind::Device(_, Device::Loop(number)) => vfs.loop_closed(*number),

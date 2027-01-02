@@ -114,6 +114,19 @@ const FLAG_EXTENTS: u32 = 0x8_0000;
 const FLAG_INDEX: u32 = 0x1000;
 /// `i_blocks` counts blocks of the filesystem.
 const FLAG_HUGE_FILE: u32 = 0x4_0000;
+/// The flags `lsattr` shows, and those `chattr` may name: of these [`FLAGS_FIXED`] cannot be
+/// changed here.
+const FLAGS_SHOWN: u32 = 0x705b_dfff;
+const FLAGS_NAMED: u32 = 0x604b_c0ff;
+/// Extents and blocks are not made into each other; no journal is written, so no data goes to it;
+/// and there are no projects and no names without regard to case.
+const FLAGS_FIXED: u32 = FLAG_EXTENTS | 0x4000 | 0x2000_0000 | 0x4000_0000 | 0x40_0000;
+/// Flags only a directory has: `DIRSYNC` and `TOPDIR`.
+const FLAGS_OF_DIRS: u32 = 0x3_0000;
+/// Flags a file that is neither has: `NODUMP` and `NOATIME`.
+const FLAGS_OF_OTHERS: u32 = 0xc0;
+/// Flags a new file has from its directory, as Linux has it, but for the fixed ones.
+const FLAGS_INHERITED: u32 = 0x1_86cf;
 /// The data is in the inode, or a value of an extended attribute is the data.
 const FLAG_ELSEWHERE: u32 = 0x1000_0000 | 0x20_0000;
 
@@ -854,6 +867,16 @@ impl FileStore for ExtImage {
     fn set_xattrs(&mut self, ino: Ino, all: &Xattrs) -> Result<(), Error> {
         self.may_write()?;
         self.put_attributes(Self::disk(ino), all)
+    }
+
+    fn flags(&self, ino: Ino) -> Option<u32> {
+        let inode = self.inode(Self::disk(ino)).ok();
+        Some(inode.map_or(0, |inode| inode.flags & FLAGS_SHOWN))
+    }
+
+    fn set_flags(&mut self, ino: Ino, flags: u32, now: Timespec) -> Result<(), Error> {
+        self.start(now)?;
+        self.mark(Self::disk(ino), flags)
     }
 
     fn create(
