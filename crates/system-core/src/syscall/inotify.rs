@@ -8,6 +8,7 @@ use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, inotify, open};
 use crate::file::inotify::Inotify;
 use crate::file::{FileKind, OpenFile};
 use crate::task::settings::Setting;
+use crate::task::userns::Charge;
 use crate::vfs::watch::inotify_owner;
 use crate::vfs::{Follow, MAY_READ, Update};
 use crate::wait::WaitKey;
@@ -28,14 +29,15 @@ impl Cx<'_> {
         if flags & !(inotify::IN_CLOEXEC | inotify::IN_NONBLOCK) != 0 {
             return Err(Errno::EINVAL);
         }
-        let uid = self.cred().uid;
-        if self.vfs.watches.instances_of(uid) >= self.size_of(Setting::InotifyInstances) {
+        let charge = Charge::of(&self.cred());
+        let held = self.vfs.watches.instances();
+        if !charge.has_room(Setting::InotifyInstances, &self.tasks.settings, &held) {
             return Err(Errno::EMFILE);
         }
         let id = self.new_file_id();
         let most = self.size_of(Setting::InotifyEvents);
         let inotify = Rc::new(RefCell::new(Inotify::new(id, most)));
-        self.vfs.watches.add_instance(uid, &inotify);
+        self.vfs.watches.add_instance(charge, &inotify);
         let cloexec = if flags & inotify::IN_CLOEXEC != 0 {
             Cloexec::Close
         } else {
@@ -78,11 +80,11 @@ impl Cx<'_> {
             Update::Replace
         };
         let kept = mask & (inotify::IN_ALL_EVENTS | inotify::IN_ONESHOT | inotify::IN_EXCL_UNLINK);
-        let uid = self.cred().uid;
-        let most = self.size_of(Setting::InotifyWatches);
         let owner = inotify_owner(&inotify);
         // A watch there is can be changed when there is no room for another.
-        if !self.vfs.has_mark(node, &owner) && self.vfs.watches.has_marks(uid, most) {
+        if !self.vfs.has_mark(node, &owner)
+            && !(self.vfs.watches).has_room(&Charge::of(&self.cred()), &self.tasks.settings)
+        {
             return Err(Errno::ENOSPC);
         }
         let wd = self

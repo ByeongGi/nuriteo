@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1439 |
 | 빌드한 것 | 1436 |
-| 통과 | 1160 |
+| 통과 | 1162 |
 | 해당 없음 | 195 |
-| 실패 | 63 |
+| 실패 | 61 |
 | 견주지 않음 | 18 |
 
-해당 없는 것을 빼면 1241개 가운데 1160개(93%)가 통과한다.
+해당 없는 것을 빼면 1241개 가운데 1162개(94%)가 통과한다.
 
 ### 3.1 실패
 
@@ -45,12 +45,11 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 24 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 5 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
-| 1 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 3 | `device-tmpfs` | 장치의 파일 시스템으로 준 tmpfs가 장치에 아무것도 남기지 않는다. 다시 붙이면 비어 있고, 같은 것을 두 번 붙일 수 있고, 블록의 크기가 `/tmp`와 같다 |
-| 2 | `epoll` | `/proc/mounts`가 바뀐 것을 epoll이 알리지 않고 `EPOLLEXCLUSIVE`가 하나씩 깨우지 않는다 |
-| 1 | `endless-counters` | 프로세서의 카운터가 모자랄 때까지 하나에 1초씩 연다. 여기서는 모자라지 않아 40초를 넘긴다 |
 | 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
+| 1 | `epoll` | `EPOLLEXCLUSIVE`가 하나씩 깨우지 않는다 |
+| 1 | `endless-counters` | 프로세서의 카운터가 모자랄 때까지 하나에 1초씩 연다. 여기서는 모자라지 않아 40초를 넘긴다 |
 | 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
 | 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
 | 1 | `mount-expiry` | `umount2(MNT_EXPIRE)`가 표시를 남기지 않아 몇 번을 불러도 `EAGAIN`이다 |

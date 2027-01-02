@@ -1696,9 +1696,12 @@ impl Walker<'_> {
             && let Vnode::Proc(_, proc) = node
             && proc.is_setting()
         {
-            return Some(self.cred.uid) == self.cred.root()
-                && self.owns_setting(proc)
-                && proc.changes().is_some();
+            // The limits of a user namespace are for who rules over it.
+            return match proc.changes() {
+                None => false,
+                Some(Change::UserLimit(_)) => self.cred.can_here(cap::SYS_RESOURCE),
+                Some(_) => self.owns_setting(proc),
+            };
         }
         self.attr(node).permits(&self.cred, want)
     }

@@ -879,3 +879,50 @@ fn a_path_leads_only_where_openat2_lets_it() {
         assert_eq!(go(dir, "name", refused), Err(errno(Errno::EINVAL)));
     }
 }
+
+#[test]
+fn who_polls_the_mount_table_is_told_once_of_a_change() {
+    const READABLE: i16 = 1;
+    const NEWS: i16 = READABLE | 2 | 8;
+    fn poll(m: &mut Machine, fd: i64) -> i16 {
+        let mut slot = [0; 8];
+        slot[..4].copy_from_slice(&i32::try_from(fd).expect("a descriptor").to_le_bytes());
+        slot[4..6].copy_from_slice(&3_i16.to_le_bytes());
+        let mut frame = FrameBuilder::new(nr::PPOLL, 1);
+        frame.inout(0, &slot).arg(1, 1).input(2, &[0; 16]);
+        let root = m.root;
+        let (_, out) = call(&mut m.kernel, root, &frame);
+        i16::from_le_bytes([out[6], out[7]])
+    }
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/a"]);
+    let table = m.open(root, "/proc/self/mountinfo", open::O_RDONLY);
+    assert_eq!(poll(&mut m, table), READABLE, "nothing since it was opened");
+    m.mount("none", "/a", "tmpfs", 0);
+    assert_eq!(poll(&mut m, table), NEWS);
+    assert_eq!(poll(&mut m, table), READABLE, "it was told");
+    let text = |m: &mut Machine| {
+        let mut frame = FrameBuilder::new(nr::PREAD64, 1);
+        frame.arg(0, table).output(1, 4096).arg(2, 4096).arg(3, 0);
+        let (count, out) = call(&mut m.kernel, root, &frame);
+        String::from_utf8(out[..usize::try_from(count).expect("read")].to_vec()).expect("text")
+    };
+    assert!(text(&mut m).contains(" /a "));
+    // In another namespace something else is mounted.
+    let other = process(&mut m.kernel, true);
+    assert_eq!(m.raw(other, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+    assert_eq!(m.mount_as(other, "none", "/a", "tmpfs", 0), 0);
+    assert_eq!(poll(&mut m, table), READABLE);
+    m.umount("/a");
+    assert_eq!(poll(&mut m, table), NEWS);
+    assert!(!text(&mut m).contains(" /a "), "it is read anew");
+
+    let name = m.open(root, "/proc/sys/kernel/hostname", open::O_RDONLY);
+    assert_eq!(poll(&mut m, name), READABLE);
+    let mut frame = FrameBuilder::new(nr::SETHOSTNAME, 1);
+    frame.input(0, b"new").arg(1, 3);
+    assert_eq!(call(&mut m.kernel, root, &frame).0, 0);
+    assert_eq!(poll(&mut m, name), NEWS);
+    assert_eq!(poll(&mut m, name), READABLE);
+}

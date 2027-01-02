@@ -41,6 +41,7 @@
 #include <errno.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/sendfile.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -5191,6 +5192,95 @@ static void ns_link(const char *what, const char *path, const char *kind, char *
  * Namespaces: a process shows the ones it is in, a user makes and joins none, and root makes a
  * UTS namespace, whose names are its own, and goes into another's.
  */
+/** What `poll` says of `fd` within a second, asked for all a reader may be told. */
+static const char *news_of(int fd, int timeout) {
+  struct pollfd slot = {.fd = fd, .events = POLLIN | POLLPRI};
+  poll(&slot, 1, timeout);
+  if (slot.revents == POLLIN) return "readable";
+  if (slot.revents == (POLLIN | POLLPRI | POLLERR)) return "readable, and something new";
+  return slot.revents == 0 ? "nothing" : "something else";
+}
+
+/** What is at the start of a file that stays open, without its last newline. */
+static const char *read_anew(int fd) {
+  static char text[256];
+  ssize_t length = pread(fd, text, sizeof text - 1, 0);
+  text[length <= 0 ? 0 : length - 1] = 0;
+  for (char *at = text; *at != 0; at += 1) {
+    if (*at == '\n') *at = ',';
+  }
+  return text;
+}
+
+/** Files of the kernel that say when they changed: the names, the mounts and a control group. */
+static int kernel_news(void) {
+  if (unshare(CLONE_NEWNS | CLONE_NEWUTS) != 0 || mount("none", "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return 1;
+  int name = open("/proc/sys/kernel/hostname", O_RDONLY);
+  printf("the name: %s\n", news_of(name, 0));
+  sethostname("another", 7);
+  const char *said = news_of(name, 0);
+  printf("another name: %s\n", said);
+  said = news_of(name, 0);
+  printf("again: %s\n", said);
+  printf("it is: %s\n", read_anew(name));
+
+  int mounts = open("/proc/self/mountinfo", O_RDONLY);
+  printf("the mounts: %s\n", news_of(mounts, 0));
+  int set = epoll_create1(0);
+  struct epoll_event event = {.events = EPOLLPRI | EPOLLET};
+  int added = epoll_ctl(set, EPOLL_CTL_ADD, mounts, &event);
+  printf("watched: %s\n", outcome(added));
+  int found = epoll_wait(set, &event, 1, 0);
+  printf("nothing yet: %d\n", found);
+  mkdir("/tmp/news", 0755);
+  mount("none", "/tmp/news", "tmpfs", 0, NULL);
+  event.events = 0;
+  found = epoll_wait(set, &event, 1, 1000);
+  printf("one is mounted: %d, %x\n", found, event.events);
+  found = epoll_wait(set, &event, 1, 0);
+  printf("told once: %d\n", found);
+  mount("none", "/tmp/news", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL);
+  said = news_of(mounts, 0);
+  printf("one is made read-only: %s\n", said);
+  umount("/tmp/news");
+  said = news_of(mounts, 0);
+  printf("one is taken away: %s\n", said);
+  rmdir("/tmp/news");
+
+  mkdir("/sys/fs/cgroup/news", 0755);
+  int events = open("/sys/fs/cgroup/news/cgroup.events", O_RDONLY);
+  printf("a group, not read yet: %s\n", news_of(events, 0));
+  printf("it says: %s\n", read_anew(events));
+  printf("read: %s\n", news_of(events, 0));
+  int gate[2];
+  if (pipe(gate) != 0) return 1;
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    char byte;
+    int procs = open("/sys/fs/cgroup/news/cgroup.procs", O_WRONLY);
+    if (write(procs, "0", 1) != 1) _exit(1);
+    if (read(gate[0], &byte, 1) != 1) _exit(1);
+    _exit(0);
+  }
+  struct pollfd slot = {.fd = events, .events = POLLPRI};
+  poll(&slot, 1, 5000);
+  said = news_of(events, 0);
+  printf("a process is in it: %s\n", said);
+  printf("it says: %s\n", read_anew(events));
+  if (write(gate[1], "x", 1) != 1) return 1;
+  int status = 0;
+  waitpid(child, &status, 0);
+  poll(&slot, 1, 5000);
+  said = news_of(events, 0);
+  printf("it ended with %d: %s\n", WEXITSTATUS(status), said);
+  printf("it says: %s\n", read_anew(events));
+  close(events);
+  int removed = rmdir("/sys/fs/cgroup/news");
+  printf("removed: %s\n", outcome(removed));
+  return 0;
+}
+
 static int uts_namespace(int root) {
   char mine[64], other[64], want[64];
   ns_link("the link of a namespace", "/proc/self/ns/uts", "uts", mine, sizeof mine);
@@ -7044,6 +7134,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "nothing-to-do") == 0) return 0;
   if (strcmp(mode, "keys") == 0) return keyrings(argc > 2 ? argv[2] : NULL);
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
+  if (strcmp(mode, "news") == 0) return kernel_news();
   if (strcmp(mode, "uts") == 0) return uts_namespace(geteuid() == 0);
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();

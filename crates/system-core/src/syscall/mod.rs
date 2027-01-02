@@ -57,6 +57,7 @@ use std::rc::Rc;
 
 use crate::abi::nr;
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, PathArg, Syscall, Timespec, open};
+use crate::file::bell::BellKey;
 use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::host::Host;
 use crate::kernel::Kernel;
@@ -629,7 +630,7 @@ impl Cx<'_> {
                 cx.name_to_handle_at(a.dirfd, a.path.as_bytes(), a.handle, a.flags)
             }
             Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
-            Syscall::NuriteoAsleep(a) => cx.asleep(a.asleep != 0),
+            Syscall::NuriteoAsleep(a) => cx.asleep(a.asleep),
             Syscall::Userfaultfd(a) => cx.userfaultfd(a.flags),
             Syscall::NuriteoTask(a) => cx.task_lives(a.task),
             Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
@@ -940,6 +941,11 @@ impl Cx<'_> {
     }
 
     /// A new id for a pollable object.
+    /// What tells of the changes of the file `node`, when something does.
+    fn bell_of(&self, node: crate::vfs::ProcNode) -> Option<BellKey> {
+        self.walker().bell_of(node)
+    }
+
     fn new_file_id(&mut self) -> crate::wait::FileId {
         let id = crate::wait::FileId(*self.next_id);
         *self.next_id += 1;
