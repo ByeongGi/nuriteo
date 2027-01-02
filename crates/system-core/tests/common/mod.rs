@@ -402,3 +402,58 @@ impl Session {
 pub fn len(n: usize) -> i64 {
     i64::try_from(n).expect("small")
 }
+
+/// Runs `test` on a stack as small as that of the kernel in a browser, and fails when it takes
+/// more than `seconds`: what would hang or recurse without end fails then, and does not take
+/// the other tests with it.
+pub fn bounded(seconds: u64, test: impl FnOnce() + Send + 'static) {
+    const STACK: usize = 1 << 20;
+    let (done, over) = std::sync::mpsc::channel();
+    let run = move || {
+        test();
+        let _ = done.send(());
+    };
+    let thread = std::thread::Builder::new().stack_size(STACK).spawn(run);
+    let thread = thread.expect("a thread starts");
+    match over.recv_timeout(std::time::Duration::from_secs(seconds)) {
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("it takes more than {seconds} seconds")
+        }
+        _ => {
+            if let Err(panic) = thread.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    }
+}
+
+/// Numbers that look random and are the same for the same seed.
+pub struct Dice(u64);
+
+impl Dice {
+    pub fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    /// One of the numbers below `end`.
+    pub fn below(&mut self, end: usize) -> usize {
+        usize::try_from((self.next() >> 32) % end as u64).expect("small")
+    }
+
+    pub fn of<'a, T>(&mut self, all: &'a [T]) -> &'a T {
+        &all[self.below(all.len())]
+    }
+}
+
+/// How many cases a fuzz test does: `few`, or what `NURITEO_FUZZ_CASES` says.
+pub fn cases(few: u64) -> u64 {
+    let asked = std::env::var("NURITEO_FUZZ_CASES").ok();
+    asked.map_or(few, |asked| asked.parse().expect("a number"))
+}

@@ -53,6 +53,8 @@ pub struct Kernel {
     /// When the timer commits `/` and runs a step of its store's upkeep; set once a change is
     /// uncommitted or upkeep remains.
     upkeep: Option<Timespec>,
+    /// The operations of io_urings that cancels may still look at in this call.
+    ring_looks: usize,
     /// What io_uring calls left is being done.
     ringing: bool,
 }
@@ -147,6 +149,7 @@ impl Kernel {
             enosys: BTreeMap::new(),
             last_watch: 0,
             upkeep: None,
+            ring_looks: 0,
             ringing: false,
         })
     }

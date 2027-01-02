@@ -11,7 +11,7 @@ mod types;
 pub use frame::{
     FrameBuilder, Request, decode_request, frame_output, frame_ret, set_frame_nr, set_frame_ret,
 };
-pub(crate) use frame::{raw_call, same_call};
+pub(crate) use frame::{kept_frame, may_patch, raw_call, same_call};
 pub use generated::*;
 pub use types::{
     Access, AccessMode, AtFlags, ClockId, Cloexec, CloseRangeFlags, DirFd, Dup3Flags,

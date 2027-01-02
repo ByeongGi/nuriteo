@@ -11,6 +11,7 @@ use super::proto::{self, Body, Entry, Shown, init, notify, op};
 use crate::abi::{Errno, epoll as bits, open};
 use crate::task::ns::PidNs;
 use crate::task::userns::UserNsRef;
+use crate::vfs::Climb;
 use crate::wait::{Queues, WaitKey};
 
 /// The pages of one request: as many as go in a frame with the headers.
@@ -1034,6 +1035,7 @@ impl Conn {
 
     /// Whether the directory `above` is `dir`, or one `dir` is in.
     fn is_above(&self, above: Ino, mut dir: Ino) -> bool {
+        let mut climb = Climb::from(dir);
         loop {
             if above == dir {
                 return true;
@@ -1042,6 +1044,9 @@ impl Conn {
             let Some((parent, _)) = names.and_then(|names| names.first()) else {
                 return false;
             };
+            if !climb.goes(*parent) {
+                return true;
+            }
             dir = *parent;
         }
     }
