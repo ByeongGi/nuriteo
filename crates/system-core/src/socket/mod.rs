@@ -158,6 +158,10 @@ pub(crate) struct Options {
     pub(crate) passcred: bool,
     /// `SO_PEEK_OFF`: where the next `MSG_PEEK` begins; `None` is at what is next to be read.
     pub(crate) peek_off: Option<usize>,
+    /// `SO_PASSPIDFD`: each message comes with a descriptor of the process that sent it.
+    pub(crate) passpidfd: bool,
+    /// `SO_PASSSEC`. Nothing here labels anybody, so that nothing is passed.
+    pub(crate) passsec: bool,
     pub(crate) rcvbuf: u32,
     pub(crate) sndbuf: u32,
     pub(crate) rcvlowat: u32,
@@ -243,6 +247,11 @@ impl Multicast {
 }
 
 impl Options {
+    /// Whether it is to hear who sent each message.
+    pub(crate) fn asks_who(&self) -> bool {
+        self.passcred || self.passpidfd
+    }
+
     fn new(domain: Domain, kind: Kind) -> Self {
         let tcp = domain != Domain::Unix && kind == Kind::Stream;
         Self {
@@ -254,6 +263,8 @@ impl Options {
             oobinline: false,
             passcred: false,
             peek_off: None,
+            passpidfd: false,
+            passsec: false,
             rcvbuf: if tcp { TCP_RCVBUF } else { DEFAULT_BUF },
             sndbuf: if tcp { TCP_SNDBUF } else { DEFAULT_BUF },
             rcvlowat: 1,
@@ -367,6 +378,8 @@ pub(crate) struct Socket {
     pub(crate) filter: Option<filter::Reader>,
     /// `SO_LOCK_FILTER`: the filter stays as it is.
     pub(crate) filter_locked: bool,
+    /// It waits in the queue of a listener: nobody had it yet to ask who sends to it.
+    pub(crate) unaccepted: bool,
 }
 
 impl Socket {
@@ -412,6 +425,7 @@ impl Socket {
             unwanted: [0; 8],
             filter: None,
             filter_locked: false,
+            unaccepted: false,
         }
     }
 

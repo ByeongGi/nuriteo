@@ -1,11 +1,13 @@
 //! Moving bytes through sockets: `sendto`, `sendmsg`, `recvfrom`, `recvmsg`, and `read` and
 //! `write` on a socket, with `SCM_RIGHTS` descriptor passing on Unix sockets.
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
 use super::socket::{
-    NETLINK_NETFILTER, NETLINK_ROUTE, for_many, loopback_default, relay_ip, same_family, wish,
+    NETLINK_KOBJECT_UEVENT, NETLINK_NETFILTER, NETLINK_ROUTE, for_many, loopback_default, relay_ip,
+    same_family, wish,
 };
 use super::{CallResult, Cx, Stop, count};
 use crate::abi::{
@@ -48,6 +50,50 @@ const HELD_FOR: Timespec = Timespec {
 
 /// `MSG_ERRQUEUE`, which the C library's headers give and the protocol table does not.
 const MSG_ERRQUEUE: u32 = 0x2000;
+/// The descriptor of who sent a message, for `SO_PASSPIDFD`.
+const SCM_PIDFD: u32 = 4;
+
+/// The interfaces of a namespace by number.
+type Names = BTreeMap<u32, String>;
+
+/// What could be told of a network namespace at some time.
+pub(super) struct Seen {
+    ns: Rc<NetNs>,
+    picture: Picture,
+    names: Names,
+}
+
+impl Seen {
+    fn of(ns: Rc<NetNs>) -> Self {
+        let devices = ns.interfaces().into_iter();
+        Self {
+            picture: rtnl::picture(&ns),
+            names: devices.map(|device| (device.index, device.name)).collect(),
+            ns,
+        }
+    }
+}
+
+/// What the control messages of a send say, and who sends.
+#[derive(Debug, Default)]
+struct Passed {
+    files: Vec<Rc<OpenFile>>,
+    /// Who sent it, by the numbers of the kernel.
+    by: Option<Ucred>,
+    /// The sender said who it is, and is not only known.
+    said: bool,
+    /// How this one datagram goes, whatever the socket's options say.
+    way: Chosen,
+}
+
+impl Passed {
+    /// Who a message from `from` to `to` is kept to be of: nobody unless one of them asks, or
+    /// could not yet.
+    fn kept_by(&self, from: &Socket, to: &Socket) -> Option<Ucred> {
+        let asked = from.opts.asks_who() || to.opts.asks_who() || to.unaccepted;
+        self.by.filter(|_| self.said || asked)
+    }
+}
 
 /// What a receive produced besides the bytes it copied.
 #[derive(Debug, Default)]
@@ -56,20 +102,11 @@ pub(super) struct Received {
     pub(super) from: Option<SockAddr>,
     pub(super) flags: u32,
     pub(super) fds: Vec<Rc<OpenFile>>,
+    pub(super) by: Option<Ucred>,
     /// The control messages besides the descriptors.
     pub(super) told: Vec<Told>,
-    /// Who sent it, which is nobody at the end of a file.
-    pub(super) cred: Ucred,
-}
-
-/// What the control messages of a send say.
-#[derive(Debug, Default)]
-struct Ancillary {
-    fds: Vec<Rc<OpenFile>>,
-    /// Who the sender says it is.
-    cred: Option<Ucred>,
-    /// How this one datagram goes, whatever the socket's options say.
-    way: Chosen,
+    /// There was something to take, and not only the end of it.
+    pub(super) read: bool,
 }
 
 /// What `IP_PKTINFO`, `IP_TTL`, and `IP_TOS`, and those of IPv6, say of one datagram.
@@ -197,6 +234,17 @@ pub(crate) fn udp_header(from: u16, to: u16, length: usize) -> [u8; 8] {
     header
 }
 
+/// Writes control messages after the `used` bytes of those that are there, as many as fit.
+fn put_told(msg: &mut MsgOut<'_>, told: &[Told], used: &mut usize, truncated: &mut bool) {
+    for one in told {
+        let rest = msg.control.as_deref_mut();
+        let rest = rest.and_then(|control| control.get_mut(*used..));
+        let (taken, cut) = put_one(rest.unwrap_or_default(), one);
+        *used += taken;
+        *truncated |= cut;
+    }
+}
+
 impl Cx<'_> {
     /// `write`, `writev`, `sendto`, and `sendmsg` on a socket.
     pub(super) fn sock_send(
@@ -210,14 +258,13 @@ impl Cx<'_> {
         let (file, sock) = self.socket_of(fd)?;
         let nonblock = file.flags.get().has(open::O_NONBLOCK) || flags & so::MSG_DONTWAIT != 0;
         let tcp = sock.borrow().tcp();
-        let mut with = if tcp {
-            Ancillary::default()
+        let with = if tcp {
+            Passed::default()
         } else {
             self.ancillary(&sock.borrow(), control)?
         };
         if sock.borrow().domain == Domain::Unix {
             self.name_to_tell(&sock);
-            with.cred = with.cred.or_else(|| self.cred_told(&sock, dest));
         }
         let data = bufs.concat();
         let kind = sock.borrow().kind;
@@ -269,7 +316,7 @@ impl Cx<'_> {
         &mut self,
         sock: &SocketRef,
         data: &[u8],
-        mut with: Ancillary,
+        mut with: Passed,
         flags: u32,
         dest: Option<&[u8]>,
         nonblock: bool,
@@ -296,7 +343,7 @@ impl Cx<'_> {
         } else if sock.borrow().shutdown & SEND_SHUTDOWN != 0 {
             return Ok(count(done));
         } else {
-            with.fds.clear();
+            with.files.clear();
         }
         let link = match &sock.borrow().link {
             Link::Closed | Link::Listen(_) => None,
@@ -345,9 +392,10 @@ impl Cx<'_> {
                     } else {
                         sock.borrow().local.clone()
                     };
-                    let fds = std::mem::take(&mut with.fds);
-                    let record = Record::new(data[done..done + n].to_vec(), from, fds);
-                    p.rx.push(record.sent_by(with.cred));
+                    let files = std::mem::take(&mut with.files);
+                    let mut record = Record::new(data[done..done + n].to_vec(), from, files);
+                    record.by = with.kept_by(&sock.borrow(), &p);
+                    p.rx.push(record);
                     p.queues.wake_readers(self.woken);
                     done += n;
                 }
@@ -402,7 +450,7 @@ impl Cx<'_> {
         &mut self,
         sock: &SocketRef,
         data: &[u8],
-        with: Ancillary,
+        with: Passed,
         flags: u32,
         nonblock: bool,
     ) -> CallResult {
@@ -427,9 +475,10 @@ impl Cx<'_> {
         let charge = Charge::new(sock, data.len());
         let mut p = peer.borrow_mut();
         let from = sock.borrow().local.clone();
-        let mut record = Record::new(data[..kept].to_vec(), from, with.fds);
-        record.charge = Some(charge);
-        p.rx.push(record.sent_by(with.cred));
+        let by = with.kept_by(&sock.borrow(), &p);
+        let mut record = Record::new(data[..kept].to_vec(), from, with.files);
+        (record.by, record.charge) = (by, Some(charge));
+        p.rx.push(record);
         p.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
@@ -438,7 +487,7 @@ impl Cx<'_> {
         &mut self,
         sock: &SocketRef,
         data: &[u8],
-        with: Ancillary,
+        with: Passed,
         dest: Option<&[u8]>,
         nonblock: bool,
         flags: u32,
@@ -723,42 +772,140 @@ impl Cx<'_> {
         };
         data.truncate(kept);
         let mut s = sock.borrow_mut();
-        let kernel = SockAddr::Netlink { port: 0, groups: 0 };
-        s.rx.push(Record::new(data, Some(kernel), Vec::new()));
+        // To a group of devices' events a message comes from the group, and is looked at only if
+        // it is the kernel's.
+        let groups = u32::from(s.protocol == NETLINK_KOBJECT_UEVENT);
+        let kernel = SockAddr::Netlink { port: 0, groups };
+        let mut record = Record::new(data, Some(kernel), Vec::new());
+        record.by = Some(Ucred {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        });
+        s.rx.push(record);
         s.queues.wake_readers(self.woken);
     }
 
     /// What could be told of every namespace somebody hears the news of.
-    pub(super) fn picture(&self) -> Vec<(Rc<NetNs>, Picture)> {
-        let mut all: Vec<(Rc<NetNs>, Picture)> = Vec::new();
-        for sock in self.net.listening_netlinks(NETLINK_ROUTE) {
-            let ns = Rc::clone(&sock.borrow().ns);
-            if all.iter().all(|(known, _)| known.ino != ns.ino) {
-                let picture = rtnl::picture(&ns);
-                all.push((ns, picture));
+    pub(super) fn picture(&self) -> Vec<Seen> {
+        let mut all: Vec<Seen> = Vec::new();
+        for protocol in [NETLINK_ROUTE, NETLINK_KOBJECT_UEVENT] {
+            for sock in self.net.listening_netlinks(protocol) {
+                let ns = Rc::clone(&sock.borrow().ns);
+                if all.iter().all(|seen| seen.ns.ino != ns.ino) {
+                    all.push(Seen::of(ns));
+                }
             }
         }
         all
     }
 
     /// Tells the sockets that listen what changed since `before`.
-    pub(super) fn tell_news(&mut self, before: Vec<(Rc<NetNs>, Picture)>) {
-        for (ns, before) in before {
-            let news = rtnl::news(&before, &rtnl::picture(&ns));
-            for sock in self.net.listening_netlinks(NETLINK_ROUTE) {
-                let groups = match sock.borrow().local {
-                    Some(SockAddr::Netlink { groups, .. }) if sock.borrow().ns.ino == ns.ino => {
-                        groups
-                    }
-                    _ => continue,
-                };
-                for (group, message) in &news {
-                    if groups >> (group - 1) & 1 != 0 {
-                        self.netlink_tell(&sock, message.clone());
-                    }
-                }
+    pub(super) fn tell_news(&mut self, before: Vec<Seen>) {
+        for before in before {
+            let after = Seen::of(Rc::clone(&before.ns));
+            for (group, message) in rtnl::news(&before.picture, &after.picture) {
+                self.netlink_group(NETLINK_ROUTE, &after.ns, 1 << (group - 1), &message);
+            }
+            for event in self.device_events(&before.names, &after.names) {
+                self.netlink_group(NETLINK_KOBJECT_UEVENT, &after.ns, 1, &event);
             }
         }
+    }
+
+    /// What the kernel says to the sockets of a namespace that are in the group with the bit
+    /// `group`.
+    fn netlink_group(&mut self, protocol: u32, ns: &NetNs, group: u32, message: &[u8]) {
+        for sock in self.net.listening_netlinks(protocol) {
+            let hears = {
+                let s = sock.borrow();
+                s.ns.ino == ns.ino
+                    && matches!(s.local, Some(SockAddr::Netlink { groups, .. }) if groups & group != 0)
+            };
+            if hears {
+                self.netlink_tell(&sock, message.to_vec());
+            }
+        }
+    }
+
+    /// The events of devices by which programs hear of interfaces that came, went, or have
+    /// another name.
+    fn device_events(&mut self, before: &Names, after: &Names) -> Vec<Vec<u8>> {
+        let at = |name: &str| format!("/devices/virtual/net/{name}");
+        let mut all = Vec::new();
+        let mut event = |action: &str, index: u32, name: &str, old: Option<&str>| {
+            self.net.events += 1;
+            let place = at(name);
+            let mut lines = vec![
+                format!("{action}@{place}"),
+                format!("ACTION={action}"),
+                format!("DEVPATH={place}"),
+                "SUBSYSTEM=net".to_owned(),
+            ];
+            lines.extend(old.map(|old| format!("DEVPATH_OLD={}", at(old))));
+            lines.push(format!("INTERFACE={name}"));
+            lines.push(format!("IFINDEX={index}"));
+            lines.push(format!("SEQNUM={}", self.net.events));
+            all.push(lines.join("\0").into_bytes());
+            all.last_mut().expect("just put there").push(0);
+        };
+        for (index, name) in before {
+            if !after.contains_key(index) {
+                event("remove", *index, name, None);
+            }
+        }
+        for (index, name) in after {
+            match before.get(index) {
+                None => event("add", *index, name, None),
+                Some(was) if was != name => event("move", *index, name, Some(was)),
+                Some(_) => {}
+            }
+        }
+        all
+    }
+
+    /// What a program says to the others that listen for the events of devices, as udev does
+    /// when it has dealt with one.
+    fn device_event_send(
+        &mut self,
+        sock: &SocketRef,
+        data: &[u8],
+        dest: Option<SockAddr>,
+    ) -> super::SysResult {
+        let ns = Rc::clone(&sock.borrow().ns);
+        if !self.cred().can_in(&ns.owner, cap::NET_ADMIN) {
+            return Err(Errno::EPERM);
+        }
+        let Some(SockAddr::Netlink { port: to, groups }) = dest else {
+            return Ok(count(data.len()));
+        };
+        let port = match sock.borrow().local {
+            Some(SockAddr::Netlink { port, .. }) => port,
+            _ => 0,
+        };
+        let mut heard = false;
+        for other in self.net.listening_netlinks(NETLINK_KOBJECT_UEVENT) {
+            let (own, theirs) = match other.borrow().local {
+                Some(SockAddr::Netlink { port, groups }) => (port, groups),
+                _ => continue,
+            };
+            let wanted = own == to && to != 0 || theirs & groups != 0;
+            if Rc::ptr_eq(&other, sock) || other.borrow().ns.ino != ns.ino || !wanted {
+                continue;
+            }
+            heard = true;
+            let Some(kept) = self.filtered(&other, &[], data) else {
+                continue;
+            };
+            let from = Some(SockAddr::Netlink { port, groups });
+            let mut record = Record::new(data[..kept].to_vec(), from, Vec::new());
+            record.by = Some(self.sender());
+            other.borrow_mut().take_record(record, self.woken);
+        }
+        if to != 0 && !heard {
+            return Err(Errno::ECONNREFUSED);
+        }
+        Ok(count(data.len()))
     }
 
     /// A datagram of a netlink socket: the kernel reads the requests in it, and what it
@@ -773,6 +920,9 @@ impl Cx<'_> {
             Some(bytes) => Some(super::socket::netlink_addr(bytes)?),
             None => sock.borrow().remote.clone(),
         };
+        if sock.borrow().protocol == NETLINK_KOBJECT_UEVENT {
+            return self.device_event_send(sock, data, dest);
+        }
         if let Some(SockAddr::Netlink { port, .. }) = dest
             && port != 0
         {
@@ -838,7 +988,7 @@ impl Cx<'_> {
         &mut self,
         sock: &SocketRef,
         data: &[u8],
-        with: Ancillary,
+        with: Passed,
         dest: Option<&[u8]>,
         nonblock: bool,
     ) -> CallResult {
@@ -892,13 +1042,19 @@ impl Cx<'_> {
         let Some(kept) = kept else {
             return Ok(count(data.len()));
         };
-        let mut record = Record::new(data[..kept].to_vec(), from, with.fds);
+        let by = if same {
+            with.kept_by(&t, &t)
+        } else {
+            with.kept_by(&sock.borrow(), &t)
+        };
+        let mut record = Record::new(data[..kept].to_vec(), from, with.files);
         let now = self.host.now();
+        record.by = by;
         (record.at, record.told) = (Some(now), t.time_told(now).into_iter().collect());
         drop(t);
         record.charge = Some(Charge::new(sock, data.len()));
         let mut t = target.borrow_mut();
-        t.rx.push(record.sent_by(with.cred));
+        t.rx.push(record);
         t.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
@@ -916,7 +1072,7 @@ impl Cx<'_> {
     pub(super) fn name_to_tell(&mut self, sock: &SocketRef) {
         let unnamed = {
             let s = sock.borrow();
-            s.opts.passcred && s.local.is_none()
+            s.opts.asks_who() && s.local.is_none()
         };
         if unnamed {
             let name = self.net.autobind(sock);
@@ -924,32 +1080,14 @@ impl Cx<'_> {
         }
     }
 
-    /// Who the caller is, for a message that says so because its sender or its receiver is a
-    /// socket with `SO_PASSCRED`.
-    fn cred_told(&self, sock: &SocketRef, dest: Option<&[u8]>) -> Option<Ucred> {
-        let own = sock.borrow().opts.passcred;
-        let told = own || {
-            let to = match dest {
-                Some(bytes) if sock.borrow().kind == Kind::Dgram => {
-                    self.unix_dgram_target(bytes).ok()
-                }
-                _ => sock.borrow().peer(),
-            };
-            to.is_some_and(|to| !Rc::ptr_eq(&to, sock) && to.borrow().opts.passcred)
+    /// What a send's control messages pass, as Linux `__scm_send` and
+    /// `__sock_cmsg_send` check them.
+    fn ancillary(&self, sock: &Socket, mut control: &[u8]) -> Result<Passed, Errno> {
+        let mut with = Passed {
+            by: (sock.domain == Domain::Unix).then(|| self.sender()),
+            ..Passed::default()
         };
-        let cred = self.cred();
-        told.then(|| Ucred {
-            pid: self.pid.as_u32(),
-            uid: cred.ruid,
-            gid: cred.rgid,
-        })
-    }
-
-    /// What a send's control messages pass, as Linux `__scm_send` and `__sock_cmsg_send` check
-    /// them.
-    fn ancillary(&self, sock: &Socket, mut control: &[u8]) -> Result<Ancillary, Errno> {
-        let mut with = Ancillary::default();
-        let fds = &mut with.fds;
+        let fds = &mut with.files;
         while control.len() >= Cmsghdr::SIZE {
             let header = Cmsghdr::decode(control);
             let len = usize::try_from(header.cmsg_len).map_err(|_| Errno::EINVAL)?;
@@ -977,7 +1115,10 @@ impl Cx<'_> {
                             fds.push(file);
                         }
                     }
-                    so::SCM_CREDENTIALS => with.cred = Some(self.credentials(body)?),
+                    so::SCM_CREDENTIALS => {
+                        with.by = Some(self.claimed(body)?);
+                        with.said = true;
+                    }
                     _ => return Err(Errno::EINVAL),
                 }
             } else if matches!(sock.domain, Domain::Inet | Domain::Inet6) {
@@ -993,9 +1134,9 @@ impl Cx<'_> {
         Ok(with)
     }
 
-    /// `SCM_CREDENTIALS`: the sender says it has one of its own ids, or any with the right to
-    /// have them.
-    fn credentials(&self, body: &[u8]) -> Result<Ucred, Errno> {
+    /// Who a sender says it is by `SCM_CREDENTIALS`: itself, with any of the ids it has, or
+    /// with the capability for it somebody else.
+    fn claimed(&self, body: &[u8]) -> Result<Ucred, Errno> {
         if body.len() != crate::abi::Ucred::SIZE {
             return Err(Errno::EINVAL);
         }
@@ -1043,8 +1184,9 @@ impl Cx<'_> {
                 from: taken.from,
                 flags: MSG_ERRQUEUE | cut,
                 fds: Vec::new(),
+                by: None,
                 told: taken.told,
-                cred: Ucred::default(),
+                read: true,
             });
         }
         let kind = sock.borrow().kind;
@@ -1111,7 +1253,7 @@ impl Cx<'_> {
             let manner = Manner {
                 peek: peek.then_some(ahead),
                 discard: tcp && flags & so::MSG_TRUNC != 0,
-                one_sender: s.opts.passcred,
+                one_sender: s.opts.asks_who(),
             };
             let taken = s.rx.read_stream(bufs, done, manner);
             peeked(&mut s, peek, taken.bytes);
@@ -1142,8 +1284,9 @@ impl Cx<'_> {
                 from,
                 flags: 0,
                 fds: taken.fds,
+                by: taken.by,
                 told,
-                cred: taken.cred.unwrap_or(UNNAMED),
+                read: true,
             });
         }
         if done > 0 {
@@ -1232,8 +1375,9 @@ impl Cx<'_> {
                 from,
                 flags: if truncated { so::MSG_TRUNC } else { 0 },
                 fds: taken.fds,
+                by: taken.by,
                 told: taken.told,
-                cred: taken.cred.unwrap_or(UNNAMED),
+                read: true,
             });
         }
         // The end of datagrams is told only to who would wait for more.
@@ -1278,34 +1422,73 @@ impl Cx<'_> {
             (Some(_) | None, _) => 0,
         };
         let cloexec = flags & so::MSG_CMSG_CLOEXEC != 0;
+        let (opts, domain) = {
+            let sock = self.socket_of(fd)?.1;
+            let s = sock.borrow();
+            (s.opts, s.domain)
+        };
         let (mut controllen, mut truncated) = (0, false);
-        let mut control: &mut [u8] = msg.control.as_deref_mut().unwrap_or_default();
-        if self.socket_of(fd)?.1.borrow().opts.passcred {
-            let Ucred { pid, uid, gid } = received.cred;
-            let pid = if pid == 0 { 0 } else { self.pid_out(pid) };
-            let ids = [pid, self.uid_out(uid), self.gid_out(gid)].map(u32::to_le_bytes);
-            let told = (so::SOL_SOCKET, so::SCM_CREDENTIALS, ids.concat());
-            let (taken, cut) = put_told(control, &told);
-            control = &mut control[taken..];
-            controllen += taken;
-            truncated |= cut;
+        let mut first = Vec::new();
+        if opts.passcred && matches!(domain, Domain::Unix | Domain::Netlink) {
+            first.push((
+                so::SOL_SOCKET,
+                so::SCM_CREDENTIALS,
+                self.introduced(received.by, received.read),
+            ));
         }
-        let (taken, cut) = self.put_rights(control, received.fds, cloexec);
-        control = &mut control[taken..];
-        controllen += taken;
+        put_told(&mut msg, &first, &mut controllen, &mut truncated);
+        let rest = msg.control.as_deref_mut();
+        let rest = rest.and_then(|control| control.get_mut(controllen..));
+        let (used, cut) = self.put_rights(rest.unwrap_or_default(), received.fds, cloexec);
+        controllen += used;
         truncated |= cut;
-        for told in &received.told {
-            let (taken, cut) = put_told(control, told);
-            control = &mut control[taken..];
-            controllen += taken;
-            truncated |= cut;
+        // A descriptor nobody would be told of is not made.
+        let room = msg.control.as_deref().map_or(0, <[u8]>::len) - controllen;
+        if opts.passpidfd
+            && let Some(by) = received.by
+        {
+            if room < Cmsghdr::SIZE + 4 {
+                truncated = true;
+            } else {
+                let made = self.pidfd_open(by.pid.cast_signed(), 0);
+                let made = made.map_or_else(|errno| -i64::from(errno.as_raw()), i64::from);
+                let made = i32::try_from(made).expect("a descriptor");
+                let told = (so::SOL_SOCKET, SCM_PIDFD, made.to_le_bytes().to_vec());
+                put_told(&mut msg, &[told], &mut controllen, &mut truncated);
+            }
         }
+        put_told(&mut msg, &received.told, &mut controllen, &mut truncated);
         let mut out_flags = received.flags | (flags & so::MSG_CMSG_CLOEXEC);
         if truncated {
             out_flags |= so::MSG_CTRUNC;
         }
         msg.finish(namelen, controllen, out_flags);
         Ok(received.ret)
+    }
+
+    /// Who sent a message, as the receiver knows them.
+    fn introduced(&self, by: Option<Ucred>, read: bool) -> Vec<u8> {
+        // The end of a stream is from nobody: Linux says so with nothing but zeros.
+        let nobody = if read { UNNAMED } else { Ucred::default() };
+        let by = by.unwrap_or(nobody);
+        let mut bytes = vec![0; crate::abi::Ucred::SIZE];
+        crate::abi::Ucred {
+            pid: self.pid_out(by.pid).cast_signed(),
+            uid: self.uid_out(by.uid),
+            gid: self.gid_out(by.gid),
+        }
+        .encode(&mut bytes);
+        bytes
+    }
+
+    /// Who a message is from when its sender does not say: itself, by its real ids.
+    fn sender(&self) -> Ucred {
+        let cred = self.cred();
+        Ucred {
+            uid: cred.ruid,
+            gid: cred.rgid,
+            ..self.ucred()
+        }
     }
 
     /// Installs received descriptors and writes their `SCM_RIGHTS` message into `control`.
@@ -1388,7 +1571,7 @@ fn sends_more(sock: &SocketRef, nonblock: bool) -> Result<(), Stop> {
 
 /// Writes a control message at the beginning of `control`, as Linux `put_cmsg`: the bytes it
 /// takes there, and whether it was cut short.
-fn put_told(control: &mut [u8], (level, kind, value): &Told) -> (usize, bool) {
+fn put_one(control: &mut [u8], (level, kind, value): &Told) -> (usize, bool) {
     if control.len() < Cmsghdr::SIZE {
         return (0, true);
     }

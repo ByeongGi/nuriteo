@@ -446,18 +446,19 @@ impl Cx<'_> {
         let may_set = self.cred().can_here(cap::SETPCAP);
         let caps = &mut self.cred_mut().caps;
         match option {
-            PR_GET_KEEPCAPS => Ok(i64::from(caps.secure & secure::KEEP_CAPS != 0)),
+            PR_GET_KEEPCAPS => Ok(i64::from(caps.is_secure(secure::KEEP_CAPS))),
             PR_SET_KEEPCAPS => {
-                if !(0..=1).contains(&arg) {
-                    return Err(Errno::EINVAL);
-                }
-                if caps.secure & secure::KEEP_CAPS << 1 != 0 {
+                let others = caps.secure & !secure::KEEP_CAPS;
+                let bits = match arg {
+                    0 => others,
+                    1 => others | secure::KEEP_CAPS,
+                    _ => return Err(Errno::EINVAL),
+                };
+                // Locked, it is not set again even to what it is.
+                if caps.is_secure(secure::KEEP_CAPS << 1) {
                     return Err(Errno::EPERM);
                 }
-                caps.secure &= !secure::KEEP_CAPS;
-                if arg == 1 {
-                    caps.secure |= secure::KEEP_CAPS;
-                }
+                caps.secure = bits;
                 Ok(0)
             }
             PR_CAPBSET_READ => Ok(i64::from(caps.bounding & cap_bit(arg)? != 0)),
@@ -469,16 +470,10 @@ impl Cx<'_> {
                 Ok(0)
             }
             PR_GET_SECUREBITS => Ok(i64::from(caps.secure)),
+            PR_SET_SECUREBITS if !may_set => Err(Errno::EPERM),
             PR_SET_SECUREBITS => {
-                // The bit above each locks it, and is not taken back.
-                let locked = caps.secure & secure::LOCKS;
-                let asked = u32::try_from(arg)
-                    .ok()
-                    .filter(|bits| bits & !secure::ALL == 0);
-                let asked = asked.filter(|bits| {
-                    may_set && (locked >> 1) & (caps.secure ^ bits) == 0 && locked & !bits == 0
-                });
-                caps.secure = asked.ok_or(Errno::EPERM)?;
+                let bits = u32::try_from(arg).map_err(|_| Errno::EPERM)?;
+                *caps = caps.secured(bits).ok_or(Errno::EPERM)?;
                 Ok(0)
             }
             PR_SET_NO_NEW_PRIVS => {
@@ -506,7 +501,7 @@ impl Cx<'_> {
                     PR_CAP_AMBIENT_LOWER => caps.ambient &= !bit,
                     PR_CAP_AMBIENT_RAISE
                         if caps.permitted & caps.inheritable & bit == 0
-                            || caps.secure & secure::NO_CAP_AMBIENT_RAISE != 0 =>
+                            || caps.is_secure(secure::NO_AMBIENT_RAISE) =>
                     {
                         return Err(Errno::EPERM);
                     }

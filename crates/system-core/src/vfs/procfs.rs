@@ -68,6 +68,8 @@ enum FixedFile {
     Entropy,
     /// A new random UUID at every open, which the opener makes: it has the host's randomness.
     Uuid,
+    /// The UUID of this boot.
+    BootId,
     Version,
     /// The host name or the domain name of the UTS namespace, by its place there.
     UtsName(usize),
@@ -321,6 +323,7 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::PidMax])),
     ),
     ("/proc/sys/kernel/random", None),
+    ("/proc/sys/kernel/random/boot_id", Some(FixedFile::BootId)),
     (
         "/proc/sys/kernel/random/entropy_avail",
         Some(FixedFile::Entropy),
@@ -2272,6 +2275,7 @@ impl Walker<'_> {
                 | FixedFile::Keys
                 | FixedFile::KeyUsers,
             ) => Vec::new(),
+            Some(FixedFile::BootId) => uuid(self.tasks.boot_id),
             // The types there are to mount; none is on a block device.
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()

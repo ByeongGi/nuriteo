@@ -178,7 +178,7 @@ impl Cx<'_> {
             Ok(seek::SEEK_SET) => 0,
             Ok(seek::SEEK_CUR) => i64::try_from(file.offset.get()).expect("offsets fit in i64"),
             Ok(seek::SEEK_END) => {
-                let size = node.inode().map_or(0, |id| self.vfs.inode_attr(id).size);
+                let size = self.walker().attr(file.kind.vnode()).size;
                 i64::try_from(size).expect("sizes fit in i64")
             }
             _ => return Err(Errno::EINVAL.into()),

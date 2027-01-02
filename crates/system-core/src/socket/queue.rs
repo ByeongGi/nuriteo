@@ -18,10 +18,10 @@ pub(crate) struct Record {
     start: usize,
     pub(crate) from: Option<SockAddr>,
     pub(crate) fds: Vec<Rc<OpenFile>>,
+    /// Who sent it, by the numbers of the kernel: of a Unix socket.
+    pub(crate) by: Option<Ucred>,
     /// What else the receiver asked to be told of it.
     pub(crate) told: Vec<super::Told>,
-    /// Who sent it, where a Unix socket was to say: `SCM_CREDENTIALS`.
-    pub(crate) cred: Option<Ucred>,
     /// When it came, where a packet brought it.
     pub(crate) at: Option<Timespec>,
     /// What its sender's buffer holds of it until it is read.
@@ -80,16 +80,11 @@ impl Record {
             start: 0,
             from,
             fds,
+            by: None,
             told: Vec::new(),
-            cred: None,
             at: None,
             charge: None,
         }
-    }
-
-    pub(crate) fn sent_by(mut self, cred: Option<Ucred>) -> Self {
-        self.cred = cred;
-        self
     }
 
     fn unread(&self) -> &[u8] {
@@ -105,9 +100,8 @@ pub(crate) struct Taken {
     pub(crate) message: usize,
     pub(crate) from: Option<SockAddr>,
     pub(crate) fds: Vec<Rc<OpenFile>>,
+    pub(crate) by: Option<Ucred>,
     pub(crate) told: Vec<super::Told>,
-    /// Who sent it, as [`Record::cred`].
-    pub(crate) cred: Option<Ucred>,
     pub(crate) at: Option<Timespec>,
     pub(crate) charge: Option<Charge>,
 }
@@ -214,8 +208,8 @@ impl RecvQueue {
             }
             if first {
                 taken.from.clone_from(&record.from);
-                taken.cred = record.cred;
-            } else if manner.one_sender && record.cred != taken.cred {
+                taken.by = record.by;
+            } else if manner.one_sender && record.by != taken.by {
                 break;
             }
             first = false;
@@ -279,8 +273,8 @@ impl RecvQueue {
             message: data.len(),
             from: record.from.clone(),
             fds: Vec::new(),
+            by: record.by,
             told: record.told.clone(),
-            cred: record.cred,
             at: record.at,
             charge: None,
         };

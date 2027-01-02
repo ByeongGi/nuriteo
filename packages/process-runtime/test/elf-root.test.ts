@@ -183,7 +183,9 @@ echo $P > $G/user/shell/cgroup.procs
 const ROOTLESS_MANAGED = `G=/sys/fs/cgroup/user; echo $$ $(id -u) > /tmp/shell
 while test "$(cat /proc/self/cgroup)" = 0::/; do sleep 0.05; done; cat /proc/self/cgroup
 echo "+cpu +memory +pids" > $G/cgroup.subtree_control; echo 1 > $G/pids.max
-entry 'while :; do echo >> /dev/shm/n; sleep 0.05; done' false
+# It counts until it is told to stay: a shell that cannot fork ends, and pid 1 may not be the one
+# that meets the limit.
+entry 'while ! test -e /dev/shm/stay; do echo >> /dev/shm/n; sleep 0.05; done; exec sleep 1000' false
 LIMITS='"cgroupsPath": "/user/box", "resources": { "pids": { "limit": 5 }, "memory": { "limit": 33554432 }, "cpu": { "quota": 50000, "period": 100000 } }'
 sed -i "s#\\"linux\\": {#\\"linux\\": { $LIMITS,#" config.json
 status() { $C state two | grep -o '"status": "[a-z]*"'; }
@@ -193,7 +195,8 @@ $C create two; P=$(cat $G/box/cgroup.procs); $C start two; passes 2; status
 (cd $G/box; grep . pids.max memory.max cpu.max)
 $C pause two; status; a=$(count); sleep 0.4; test "$(count)" = "$a" && echo held
 $C resume two; passes $a; status
-$C exec two sh -c 'for i in 1 2 3 4 5 6; do sleep 1 & done; wait'; cat $G/box/pids.events
+touch /proc/$P/root/dev/shm/stay; while test "$(cat /proc/$P/comm)" != sleep; do sleep 0.05; done
+$C exec two sh -c 'for i in 1 2 3 4 5 6; do sleep 1 & done; wait'; cat $G/box/pids.events; grep '^oom_kill ' $G/box/memory.events
 $C kill two KILL; while test -d /proc/$P/root/dev; do sleep 0.05; done; status; $C delete two
 ls $G | grep -c box; true
 `;
@@ -208,6 +211,7 @@ held
 "status": "running"
 sh: can't fork: Resource temporarily unavailable
 max 1
+oom_kill 0
 "status": "stopped"
 0
 `;
@@ -1699,7 +1703,10 @@ unshare -p -f --mount-proc /sbin/init > /dev/null 2>&1 < /dev/null; echo "init e
   // The boot of a distribution: busybox's init as pid 1 of a PID namespace runs OpenRC through
   // its runlevels, which mounts what it needs, sets the host name and starts a service under
   // start-stop-daemon; rc-status sees it, and poweroff stops it and takes the namespace down.
+  // The system log and cron are the distribution's own services; the log is of the group wheel,
+  // which comes with a package that is not in this root.
   const BOOTED = `export PATH=$PATH:/sbin:/usr/sbin; touch /etc/fstab; echo box > /etc/hostname
+grep -q ^wheel: /etc/group || echo wheel:x:10:root >> /etc/group
 cat > /etc/init.d/ticker <<'X'
 #!/sbin/openrc-run
 description="writes a line every second"
@@ -1712,12 +1719,14 @@ X
 chmod +x /etc/init.d/ticker
 for s in procfs devfs sysfs; do rc-update -q add $s sysinit; done
 for s in hostname bootmisc localmount; do rc-update -q add $s boot; done
+rc-update -q add syslog boot; rc-update -q add crond default
+mkdir -p /etc/crontabs /var/spool/cron /var/log; ln -sfn /etc/crontabs /var/spool/cron/crontabs
 rc-update -q add ticker default; rc-update -q add killprocs shutdown; rc-update -q add mount-ro shutdown
 cat > /etc/inittab <<'X'
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 ::wait:/sbin/openrc default
-::once:/bin/sh -c 'sleep 3; rc-status default > /tmp/status 2>&1; rc-service ticker status >> /tmp/status 2>&1; hostname >> /tmp/status; busybox poweroff'
+::once:/bin/sh -c 'sleep 3; rc-status default > /tmp/status 2>&1; rc-service ticker status >> /tmp/status 2>&1; hostname >> /tmp/status; logger -t boot up; rc-service crond restart > /dev/null 2>&1; rc-service crond status >> /tmp/status 2>&1; rc-service syslog stop > /dev/null 2>&1; rc-service syslog status >> /tmp/status 2>&1; grep -c "boot: up" /var/log/messages >> /tmp/status; busybox poweroff'
 ::shutdown:/sbin/openrc shutdown
 X
 unshare -p -f -u -m --mount-proc /sbin/init > /tmp/boot.log 2>&1 < /dev/null; echo "init ended: $?"
@@ -1728,7 +1737,8 @@ ps -o comm | grep -c sleep; rm /etc/inittab /etc/fstab; true`;
     await run(root, ["sh", "-c", BOOTED], "/bin/sh"),
     "init ended: 130\nOpenRC 0.54 is starting up\nSetting hostname ... [ ok ]\nStarting ticker ... [ ok ]\n" +
       "Stopping ticker ... [ ok ]\nKilling remaining processes ... [ ok ]\nRequesting system poweroff\n" +
-      "Runlevel: default\n ticker [ started ]\n * status: started\nbox\nticked\n0\n0\n"
+      "Runlevel: default\n crond [ started ]\n ticker [ started ]\n * status: started\nbox\n" +
+      " * status: started\n * status: stopped\n1\nticked\n0\n0\n"
   );
   console.log("  ok busybox init boots OpenRC as pid 1: runlevels, a service started and stopped, poweroff");
 

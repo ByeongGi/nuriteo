@@ -92,6 +92,7 @@ const IFA_PROTO: u16 = 11;
 const PROTO_LOOPBACK: u8 = 1;
 const PROTO_LINK: u8 = 3;
 /// An address that was configured, and does not expire.
+const IFA_F_SECONDARY: u8 = 0x1;
 const IFA_F_PERMANENT: u8 = 0x80;
 const IFA_F_NOPREFIXROUTE: u32 = 0x200;
 
@@ -253,7 +254,13 @@ fn address(interface: &Interface, own: &Address, asked: Asked) -> Vec<u8> {
         }
     }
     let more = if own.no_route { IFA_F_NOPREFIXROUTE } else { 0 };
-    let flags = u32::from(IFA_F_PERMANENT) | more;
+    let second = if interface.is_secondary(own) {
+        IFA_F_SECONDARY
+    } else {
+        0
+    };
+    body[2] |= second;
+    let flags = u32::from(IFA_F_PERMANENT | second) | more;
     attribute(&mut body, IFA_FLAGS, &flags.to_le_bytes());
     // Valid and preferred for ever, and made and changed at no known time.
     let times = [u32::MAX, u32::MAX, 0, 0].map(u32::to_le_bytes).concat();
@@ -512,6 +519,7 @@ fn change_address(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<(), 
         None => u32::from(body[2]),
     };
     made.no_route = asked & IFA_F_NOPREFIXROUTE != 0;
+    let mut gone = Vec::new();
     ns.change(index, |device| {
         // The relay's addresses are the host's to say.
         if matches!(device.link, Link::Relay) {
@@ -525,7 +533,22 @@ fn change_address(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<(), 
         match (add, there) {
             (false, None) => return Err(Errno::EADDRNOTAVAIL),
             (false, Some(at)) => {
-                device.addresses.remove(at);
+                // Those that were made second to it go too, unless the next of them is to
+                // take its place.
+                let first = device.addresses[at];
+                if !device.conf.promotes && !device.is_secondary(&first) {
+                    let second = |other: &Address| other.ip != ip && other.beside(&first);
+                    gone.extend(
+                        device
+                            .addresses
+                            .iter()
+                            .filter(|other| second(other))
+                            .map(|one| one.ip),
+                    );
+                }
+                (device.addresses).retain(|known| {
+                    !same(known) && !(gone.contains(&known.ip) && known.beside(&first))
+                });
             }
             (true, Some(_)) if flags & NLM_F_REPLACE == 0 => return Err(Errno::EEXIST),
             (true, Some(at)) => device.addresses[at] = made,
@@ -535,7 +558,9 @@ fn change_address(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<(), 
     })??;
     if !add {
         // What was to come from it goes with it.
-        (ns.fib.borrow_mut().routes).retain(|route| route.source != Some(ip));
+        gone.push(ip);
+        let gone = |source: IpAddr| gone.contains(&source);
+        (ns.fib.borrow_mut().routes).retain(|route| !route.source.is_some_and(gone));
     }
     ns.follow(index);
     Ok(())

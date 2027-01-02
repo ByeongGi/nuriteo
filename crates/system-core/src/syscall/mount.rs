@@ -720,7 +720,10 @@ impl Cx<'_> {
         } else {
             Follow::No
         };
+        // "." may be a directory something was mounted on since: what is on top is meant, as
+        // after `pivot_root(".", ".")`.
         let root = self.resolve_at(DirFd::Cwd, target, follow)?;
+        let root = self.vfs.cross(root);
         // The first call with MNT_EXPIRE marks a mount nobody uses, and says so with EAGAIN;
         // no mark is kept here, so a program that asks again is told the same.
         if flags & MNT_EXPIRE != 0 {

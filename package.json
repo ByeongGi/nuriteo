@@ -138,6 +138,7 @@
     "test:elf-glibc": "node packages/process-runtime/test/elf-glibc.test.ts",
     "test:elf-rust": "node packages/process-runtime/test/elf-rust.test.ts",
     "test:elf-containers": "node packages/process-runtime/test/elf-containers.test.ts",
+    "test:elf-systemd": "node packages/process-runtime/test/elf-systemd.test.ts",
     "test:libc-test": "node packages/process-runtime/test/libc-test.test.ts",
     "test:ltp": "node packages/process-runtime/test/ltp.test.ts",
     "test:liburing": "node packages/process-runtime/test/liburing.test.ts",

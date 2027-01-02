@@ -41,6 +41,20 @@ pub(crate) mod cap {
     pub(crate) const LAST: u32 = 40;
 }
 
+/// The bits of `PR_SET_SECUREBITS`. Each has its lock next to it.
+pub(crate) mod secure {
+    /// Root gets nothing from an `execve` for being root.
+    pub(crate) const NOROOT: u32 = 1 << 0;
+    /// Changing the user changes no set.
+    pub(crate) const NO_SETUID_FIXUP: u32 = 1 << 2;
+    /// The permitted set outlives leaving root, which `PR_SET_KEEPCAPS` sets too.
+    pub(crate) const KEEP_CAPS: u32 = 1 << 4;
+    /// Nothing is added to the ambient set.
+    pub(crate) const NO_AMBIENT_RAISE: u32 = 1 << 6;
+    pub(crate) const BITS: u32 = NOROOT | NO_SETUID_FIXUP | KEEP_CAPS | NO_AMBIENT_RAISE;
+    pub(crate) const LOCKS: u32 = BITS << 1;
+}
+
 /// Every capability there is.
 pub(crate) const ALL: u64 = (1 << (cap::LAST + 1)) - 1;
 
@@ -58,7 +72,7 @@ pub(crate) struct Caps {
     /// What it has after an `execve` of a program that gives nothing, whoever it is: always
     /// part of the permitted and of the inheritable set.
     pub(crate) ambient: u64,
-    /// `PR_SET_SECUREBITS`: what is not so of root ([`secure`]).
+    /// What of the privilege of root does not hold for it: [`secure`] bits.
     pub(crate) secure: u32,
     /// `PR_SET_NO_NEW_PRIVS`: the set-user-ID and set-group-ID bits of what it executes do
     /// nothing.
@@ -73,20 +87,6 @@ const OVER_FILES: u64 = 1 << cap::CHOWN
     | 1 << cap::FSETID
     | 1 << cap::LINUX_IMMUTABLE
     | 1 << cap::MKNOD;
-
-/// The `SECBIT_*`; the bit above each keeps it as it is for good.
-pub(crate) mod secure {
-    /// Root has no capabilities by being root.
-    pub(crate) const NOROOT: u32 = 1 << 0;
-    /// Changing the user changes no set.
-    pub(crate) const NO_SETUID_FIXUP: u32 = 1 << 2;
-    /// The permitted set outlives leaving root (`PR_SET_KEEPCAPS`), until an `execve`.
-    pub(crate) const KEEP_CAPS: u32 = 1 << 4;
-    /// Nothing is added to the ambient set.
-    pub(crate) const NO_CAP_AMBIENT_RAISE: u32 = 1 << 6;
-    pub(crate) const ALL: u32 = 0xff;
-    pub(crate) const LOCKS: u32 = 0xaa;
-}
 
 impl Caps {
     /// The sets of a process started as `uid`: root has everything, a user nothing.
@@ -108,12 +108,12 @@ impl Caps {
     /// namespace, if one is.
     #[must_use]
     pub(crate) fn after_setuid(mut self, root: Option<u32>, old: [u32; 3], new: [u32; 3]) -> Self {
-        if self.secure & secure::NO_SETUID_FIXUP != 0 {
+        if self.is_secure(secure::NO_SETUID_FIXUP) {
             return self;
         }
         let is_root = |id: &u32| Some(*id) == root;
         if old.iter().any(is_root) && !new.iter().any(is_root) {
-            if self.secure & secure::KEEP_CAPS == 0 {
+            if !self.is_secure(secure::KEEP_CAPS) {
                 self.permitted = 0;
             }
             self.effective = 0;
@@ -132,7 +132,7 @@ impl Caps {
     /// `LSM_SETID_FS`. `was` and `is` say whether the user before and after is root.
     #[must_use]
     pub(crate) fn after_setfsuid(mut self, was: bool, is: bool) -> Self {
-        if self.secure & secure::NO_SETUID_FIXUP != 0 {
+        if self.is_secure(secure::NO_SETUID_FIXUP) {
             return self;
         }
         match (was, is) {
@@ -149,7 +149,7 @@ impl Caps {
     #[must_use]
     pub(crate) fn after_exec(self, who: &Exec, file: Option<FileCaps>) -> Self {
         // With `NOROOT` no user is more than another.
-        let is_root = |id: u32| Some(id) == who.root && self.secure & secure::NOROOT == 0;
+        let is_root = |id: u32| Some(id) == who.root && !self.is_secure(secure::NOROOT);
         // A set-user-ID program of root's that says which capabilities it needs gets those.
         let by_file = file.is_some() && is_root(who.effective) && !is_root(who.real);
         let (mut permitted, mut raised) = match file {
@@ -178,6 +178,25 @@ impl Caps {
             secure: self.secure & !secure::KEEP_CAPS,
             ..self
         }
+    }
+
+    pub(crate) const fn is_secure(self, bit: u32) -> bool {
+        self.secure & bit != 0
+    }
+
+    /// `PR_SET_SECUREBITS`: a bit whose lock is set stays as it is, and so does the lock.
+    ///
+    /// # Errors
+    /// `None` when the change asks for more, or there is no such bit.
+    pub(crate) fn secured(self, bits: u32) -> Option<Self> {
+        let locks = self.secure & secure::LOCKS;
+        let allowed = bits & !(secure::BITS | secure::LOCKS) == 0
+            && (locks >> 1) & (self.secure ^ bits) == 0
+            && locks & !bits == 0;
+        allowed.then_some(Self {
+            secure: bits,
+            ..self
+        })
     }
 
     const fn given(self, file: FileCaps) -> u64 {
@@ -394,12 +413,25 @@ mod tests {
         assert_eq!(back.effective, ALL);
         let gone = root.after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
         assert_eq!((gone.permitted, gone.effective), (0, 0));
-        let kept = Caps {
-            secure: secure::KEEP_CAPS,
-            ..root
-        }
-        .after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
+        let keeps = root.secured(secure::KEEP_CAPS).expect("nothing is locked");
+        let kept = keeps.after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
         assert_eq!((kept.permitted, kept.effective), (ALL, 0));
+        let still = root.secured(secure::NO_SETUID_FIXUP).expect("not locked");
+        let same = still.after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
+        assert_eq!((same.permitted, same.effective), (ALL, ALL));
+    }
+
+    #[test]
+    fn a_locked_bit_stays_and_root_may_be_nobody_special() {
+        let locked = secure::NOROOT | secure::NOROOT << 1;
+        let caps = Caps::of(0).secured(locked).expect("nothing was locked");
+        assert_eq!(caps.secured(0), None);
+        assert_eq!(caps.secured(secure::NOROOT << 1), None);
+        assert_eq!(caps.secured(1 << 8), None);
+        let more = caps.secured(locked | secure::KEEP_CAPS).expect("is free");
+        let run = more.after_exec(&as_user(0, 0), None);
+        assert_eq!((run.permitted, run.effective), (0, 0));
+        assert_eq!(run.secure, locked, "what it keeps is for one program");
     }
 
     #[test]

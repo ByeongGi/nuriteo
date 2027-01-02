@@ -788,6 +788,8 @@ pub(crate) struct Tasks {
     next: u32,
     /// The ids given since `wrapped`, each of which something may have had before.
     reuses: u32,
+    /// What tells this boot from others.
+    pub(crate) boot_id: [u8; 16],
     /// The settings of the system under `/proc/sys`.
     pub(crate) settings: Settings,
     pub(crate) core_pattern: coredump::Pattern,
@@ -857,6 +859,7 @@ impl Tasks {
             timed: BTreeSet::new(),
             next: 1,
             reuses: 0,
+            boot_id: [0; 16],
             settings: Settings::default(),
             core_pattern: coredump::Pattern::default(),
             keys: keys::Keys::default(),

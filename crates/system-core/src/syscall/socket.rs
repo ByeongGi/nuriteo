@@ -38,6 +38,7 @@ const IPPROTO_RAW: u32 = 255;
 /// The protocols of netlink there are.
 pub(super) const NETLINK_ROUTE: u32 = 0;
 pub(super) const NETLINK_NETFILTER: u32 = 12;
+pub(super) const NETLINK_KOBJECT_UEVENT: u32 = 15;
 
 impl Cx<'_> {
     /// What carries packets, for this call.
@@ -141,7 +142,8 @@ impl Cx<'_> {
         if domain == Domain::Netlink {
             return match base {
                 so::SOCK_RAW | so::SOCK_DGRAM
-                    if [NETLINK_ROUTE, NETLINK_NETFILTER].contains(&protocol) =>
+                    if [NETLINK_ROUTE, NETLINK_NETFILTER, NETLINK_KOBJECT_UEVENT]
+                        .contains(&protocol) =>
                 {
                     Ok((domain, Kind::Dgram, protocol, flags))
                 }
@@ -1131,6 +1133,9 @@ impl Cx<'_> {
             };
             queue.ready.pop_front()
         };
+        if let Some(child) = &child {
+            child.borrow_mut().unaccepted = false;
+        }
         let Some(child) = child else {
             if file.flags.get().has(open::O_NONBLOCK) {
                 return Err(Errno::EAGAIN.into());
