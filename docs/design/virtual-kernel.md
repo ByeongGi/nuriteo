@@ -234,7 +234,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 `/proc/<pid>/auxv`는 프로그램이 시작할 때 받은 보조 벡터다. 벡터는 실행기가 스택에 놓으므로, 실행기가 `nuriteo_auxv`로 그 사본을 커널에 알리고 커널이 프로세스마다 간직한다. `fork`한 자식은 부모의 것을 갖고, `execve`하면 새 이미지의 실행기가 알릴 때까지 비어 있다. 소유자만 읽는다(0400). riscv64가 아닌 프로그램은 보조 벡터가 없어 빈 파일이다.
 
-`/proc/sys`에는 커널이 실제로 따르는 값만 있다(`vfs/procfs.rs`의 `FIXED`). 그 가운데 한도(`task/settings.rs`의 `Setting`)는 root가 바꿀 수 있고 바꾼 때부터 그대로 듣는다. 범위를 벗어난 값은 `EINVAL`이다. System V IPC와 메시지 큐의 한도는 IPC 네임스페이스마다 따로다. 나머지는 읽기만 된다. `kernel/`의 `hostname`, `domainname`, `ostype`, `osrelease`, `version`, `ngroups_max`(32), `cap_last_cap`, `pid_max`, `tainted`, System V IPC의 한도(`sem`, `shmmax`, `shmall`, `shmmni`, `msgmax`, `msgmnb`, `msgmni`), 열 때마다 새 값을 주는 `random/uuid`, `fs/`의 `nr_open`, `pipe-max-size`, `net/core/somaxconn`, `net/ipv4/ip_local_port_range`다. `/proc/net/dev`는 두 인터페이스를 보이되 커널이 세지 않는 계수는 0이다. `/proc/filesystems`는 커널이 가진 파일 시스템 종류다. `/proc/cpuinfo`는 읽는 프로그램의 기계에 따라 다르다. riscv64 프로그램(ELF)에는 riscv64 Linux의 형식으로 에뮬레이터의 hart를 보인다(`processor`, `hart`, `isa`는 `rv64imafdc`, `mmu`는 `sv39`). 그 밖의 프로그램에는 커널이 도는 기계(WebAssembly)를 보인다. `/proc/<pid>/maps`와 `mem`은 주소 공간을 가진 실행기가 답한다(6.15절). 매핑된 범위가 줄마다 있고 힙은 `[heap]`, 주 스레드의 스택은 `[stack]`, 파일 매핑은 파일의 이름과 오프셋이 붙는다. 이 기계에는 페이지 보호가 없어서 파일이 아닌 범위는 `rwxp`, 예약만 된 범위는 `---p`다. riscv64가 아닌 프로그램의 `maps`는 Linux의 커널 스레드처럼 빈 파일로 읽힌다. `auxv`는 없다.
+`/proc/sys`에는 커널이 실제로 따르는 값만 있다(`vfs/procfs.rs`의 `FIXED`). 그 가운데 한도(`task/settings.rs`의 `Setting`)는 root가 바꿀 수 있고 바꾼 때부터 그대로 듣는다. 범위를 벗어난 값은 `EINVAL`이다. System V IPC와 메시지 큐의 한도는 IPC 네임스페이스마다 따로다. 나머지는 읽기만 된다. `kernel/`의 `hostname`, `domainname`, `ostype`, `osrelease`, `version`, `ngroups_max`(32), `cap_last_cap`, `pid_max`, `tainted`, System V IPC의 한도(`sem`, `shmmax`, `shmall`, `shmmni`, `msgmax`, `msgmnb`, `msgmni`), 열 때마다 새 값을 주는 `random/uuid`, `fs/`의 `nr_open`, `pipe-max-size`, `mount-max`, `net/core/somaxconn`, `net/ipv4/ip_local_port_range`다. `/proc/net/dev`는 두 인터페이스를 보이되 커널이 세지 않는 계수는 0이다. `/proc/filesystems`는 커널이 가진 파일 시스템 종류다. `/proc/cpuinfo`는 읽는 프로그램의 기계에 따라 다르다. riscv64 프로그램(ELF)에는 riscv64 Linux의 형식으로 에뮬레이터의 hart를 보인다(`processor`, `hart`, `isa`는 `rv64imafdc`, `mmu`는 `sv39`). 그 밖의 프로그램에는 커널이 도는 기계(WebAssembly)를 보인다. `/proc/<pid>/maps`와 `mem`은 주소 공간을 가진 실행기가 답한다(6.15절). 매핑된 범위가 줄마다 있고 힙은 `[heap]`, 주 스레드의 스택은 `[stack]`, 파일 매핑은 파일의 이름과 오프셋이 붙는다. 이 기계에는 페이지 보호가 없어서 파일이 아닌 범위는 `rwxp`, 예약만 된 범위는 `---p`다. riscv64가 아닌 프로그램의 `maps`는 Linux의 커널 스레드처럼 빈 파일로 읽힌다. `auxv`는 없다.
 
 부팅이 씨앗(seed)으로 만드는 것은 `/etc`의 `passwd`, `group`, `hosts`, `hostname`, `resolv.conf`, `os-release`, `/usr/share/zoneinfo/UTC`를 가리키는 `/etc/localtime`, 그리고 `/bin`, `/usr/bin`, `/root`, `/home/user`, `/workspace`(uid 1000 소유)다(`crates/system-core/src/vfs/seed.rs`). 프로그램은 호스트가 `Kernel::install_program`으로 `/bin`과 `/usr/bin`에 둔다. 그 이름에 이미 무언가 있으면 그대로 둔다. root가 놓은 배포판의 파일이나 링크가 내장 프로그램과 이름이 같으면 디스크에 있는 것, 곧 배포판의 것이 돈다.
 
@@ -541,7 +541,7 @@ Linux와 다른 점은 둘이다. id와 능력은 스레드가 아니라 프로�
   - 소프트웨어 이벤트: `CPU_CLOCK`과 `TASK_CLOCK`은 스레드가 돈 시간(ns), `CONTEXT_SWITCHES`는 스레드가 멈춰 기다린 횟수다. 페이지 폴트와 이주, 정렬 폴트는 여기서 일어나지 않으므로 0에 머문다. `BPF_OUTPUT`은 `ENOENT`다.
   - 하드웨어 이벤트: `INSTRUCTIONS`는 에뮬레이터가 돌린 명령 수다. 에뮬레이터가 시간 조각을 나누려고 이미 세던 수를 시스템 콜과 조각 끝에 채널에 적을 뿐이라 접근이나 명령마다 드는 비용은 없다. `CPU_CYCLES`는 같은 수다(`rdcycle`과 같다). 클록 수를 아는 프로세서가 없어 명령 하나를 한 클록으로 친 것이다. 캐시, 분기, 추적점, 중단점, raw 이벤트는 그것이 없는 기계처럼 `ENOENT`다. 카운터가 모자라는 일이 없어 번갈아 세지 않는다.
   - 그룹, 모든 읽기 형식, `inherit`, `enable_on_exec`, 프로세서별 이벤트, `PERF_FLAG_FD_OUTPUT`, `PR_TASK_PERF_EVENTS_ENABLE`과 `DISABLE`이 된다. 모든 프로세스(pid -1)는 `CAP_PERFMON`이 있거나 `perf_event_paranoid`가 1보다 작아야 한다. 커널을 세려면 2보다 작아야 한다(`EACCES`). `PERF_FLAG_PID_CGROUP`은 `EOPNOTSUPP`다.
-  - 표본: 두 시계와 명령 수가 `mmap`한 고리에 `PERF_RECORD_SAMPLE`을 적는다. 커널은 프로그램의 메모리를 보지 않으므로 기록을 모아 두고 실행기가 고리에 옮긴다. 간격은 10µs나 명령 10000개보다 촘촘하지 않다. 시계의 표본 하나는 Linux처럼 늘 한 주기를 뜻한다. 워커가 한참 멈췄다 돌아와 여러 주기가 지나 있어도 표본은 하나이고, 지나간 주기의 몫을 그 자리에 몰아주지 않는다. 표본에는 IP, TID, TIME, ADDR, READ, CALLCHAIN, ID, CPU, PERIOD, STREAM_ID, IDENTIFIER가 담기고 `MMAP`, `MMAP2`, `COMM`, `FORK`, `EXIT` 기록이 따라간다. 레지스터, 스택, 분기 기록은 `EOPNOTSUPP`다. 실행기가 명령 몇 개를 묶어 번역하므로 IP는 묶음의 경계에 놓인다.
+  - 표본: 두 시계와 명령 수가 `mmap`한 고리에 `PERF_RECORD_SAMPLE`을 적는다. 커널은 프로그램의 메모리를 보지 않으므로 기록을 모아 두고 실행기가 고리에 옮긴다. 간격은 10µs나 명령 10000개보다 촘촘하지 않다. 표본에는 IP, TID, TIME, ADDR, READ, CALLCHAIN, ID, CPU, PERIOD, STREAM_ID, IDENTIFIER가 담기고 `MMAP`, `MMAP2`, `COMM`, `FORK`, `EXIT` 기록이 따라간다. 레지스터, 스택, 분기 기록은 `EOPNOTSUPP`다. 실행기가 명령 몇 개를 묶어 번역하므로 IP는 묶음의 경계에 놓인다.
   - 호출 사슬(`perf record -g`): 실행기가 riscv64 Linux와 같은 방법으로 프레임 포인터(`s0`)를 따라가고 커널은 받은 주소를 기록에 넣는다. 프로그램의 메모리에는 무엇이든 있을 수 있으므로 정렬되지 않았거나 읽을 수 없는 주소에서 멈추고, 페이지를 들여오지 않으며, `sample_max_stack`(비우면 `perf_event_max_stack`의 127, 넘으면 `EOVERFLOW`)보다 길게 따라가지 않는다. `-fno-omit-frame-pointer` 없이 만든 프로그램의 사슬은 Linux에서처럼 짧거나 틀린다. 그런 프로그램에 쓰는 `--call-graph dwarf`는 스택을 통째로 담아야 해서 없다.
 
 ### 6.11 System V IPC
@@ -1249,6 +1249,22 @@ Node 계층을 완전히 뚫은 게스트가 얻는 것은 런타임 출처 하�
 - **미리보기의 TLS.** 미리보기가 게스트의 HTTPS 서버에 말할 때 인증서를 검증하지 않는다. 연결이 탭 밖으로 나가지 않으므로 받아들인다(9.2절).
 - **운영 설정.** 별칭 도메인과 런타임 도메인의 다른 쓰임은 시작 검사가 보지 못한다(10.5절).
 - **공유 패키지 캐시의 존재 여부.** 한 프로젝트는 어떤 공개 타르볼이 캐시에 있는지 응답 시간으로 알 수 있다. 같은 브라우저 프로필의 다른 프로젝트가 그 판을 설치했다는 뜻이다. 내용과 목록은 얻지 못하고, 담기는 것은 자격 증명 없이 받은 공개 타르볼뿐이다(9.4절). 악성 프로젝트는 캐시를 채워 다른 항목을 밀어낼 수 있고, 결과는 느린 설치다.
+
+### 11.3 게스트가 준 것으로 커널은 끝나지 않는다
+
+한 탭의 모든 프로세스가 커널 하나를 나눠 쓴다. 커널이 패닉하거나, 스택이나 메모리를 다 쓰거나, 끝나지 않는 고리에 들면 탭의 모든 프로그램이 함께 멈춘다. 그래서 **게스트가 준 것은 무엇이든 오류로 돌아갈 뿐 커널을 끝내지 않는다**. 사용자 네임스페이스의 root는 권한이 없는 사용자이므로 이 규칙은 마운트와 이미지에도 그대로 적용된다.
+
+- **위로 걷는 고리.** 부모를 따라가는 모든 고리는 `vfs::Climb`이 지켜본다. 오버레이의 계층은 밑에서 옮겨질 수 있고 이미지의 `..`은 이미지가 정하므로, 디렉터리가 원을 이룰 수 있다. 깊이에는 한도가 없어 횟수로 막지 않고 지나온 곳으로 돌아왔는지를 본다. 경로는 `ELOOP`, `PATH_MAX`보다 긴 `getcwd`와 `readlink`는 `ENAMETOOLONG`이다.
+- **재귀.** 디렉터리의 깊이, 마운트의 깊이, 피어 그룹의 깊이만큼 들어가는 재귀는 없다. 브라우저의 스택은 1 MiB다.
+- **마운트.** 네임스페이스마다 `fs.mount-max`개까지다. 기본값은 4096이고 root가 16,384까지 올린다. podman의 컨테이너와 systemd의 부팅 시험은 128개로도 통과한다. 커널 전체로는 65,536개다. 넘으면 아무것도 복사하지 않고 `ENOSPC`다. 퍼지는 마운트는 퍼지는 곳을 모두 세고 나서 만든다. Linux의 기본값은 100,000이지만 그곳의 복사는 중간에 끊을 수 있다. 없어진 마운트는 표에서 빠지고 번호는 다시 쓰이지 않는다.
+- **io_uring.** 링 하나에 끝나지 않은 항목과 가져가지 않은 완료를 합해 65,536개, 128 MiB까지, 모든 링에 524,288개, 512 MiB까지다. 넘는 항목은 제출 링에 남고 `io_uring_enter`는 받은 수만 돌려준다. 하나도 못 받으면 `EAGAIN`, 완료를 가져가야 자리가 나면 `EBUSY`다.
+- **오버레이의 작업 디렉터리.** 전에 쓰던 `work`는 마운트하는 이의 권한으로 지운다. Linux의 `ovl_workdir_cleanup`처럼 두 단계까지만 지우고, 지우지 못하면 마운트가 실패한다. Linux는 이때 읽기 전용으로 마운트한다.
+
+이 규칙은 `crates/system-core/tests/hostile.rs`가 지킨다. 시험마다 1 MiB 스택과 시간의 상한이 있어, 되살아난 고리는 시험 전체를 멈추지 않고 실패한다. 오버레이와 그 계층, 바인드 마운트, io_uring 항목은 정해진 씨앗의 난수로도 돌린다. 더 오래 돌리려면 경우의 수를 준다.
+
+```sh
+NURITEO_FUZZ_CASES=10000 cargo test --release -p system-core --all-features --test hostile fuzz
+```
 
 ## 12. 성능과 메모리
 

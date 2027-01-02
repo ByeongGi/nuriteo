@@ -25,7 +25,7 @@ const HEAP = 4 << 20;
 const MIB = 1 << 20;
 /** The CPU time one measurement should take, and all before the first, for the engine to compile the code well. */
 const SAMPLE_US = INTERPRETED ? 20_000 : 10_000;
-const WARM_US = INTERPRETED ? 20_000 : Number(process.env["WARM_US"] ?? "1500000");
+const WARM_US = INTERPRETED ? 20_000 : 1_500_000;
 
 type Work = {
   readonly name: string;
@@ -42,10 +42,8 @@ const WORKS: readonly Work[] = [
   })),
   ...["bodies", "escape", "norm", "single", "mixed"].flatMap((name, which) => [
     { name, source: "float-bench", which, flags: ["-ffp-contract=off"] },
-    { name: `${name}, fused`, source: "float-bench", which },
-    { name: `${name}, fused, flags`, source: "float-bench", which, flags: ["-DFLAGS"] }
+    { name: `${name}, fused`, source: "float-bench", which }
   ]),
-  { name: "checked", source: "float-bench", which: 5 },
   { name: "load 8 bytes", source: "shared-bench", which: 0, accesses: MIB / 8 },
   { name: "store 8 bytes", source: "shared-bench", which: 1, accesses: MIB / 8 },
   { name: "load 1 byte", source: "shared-bench", which: 2, accesses: MIB },

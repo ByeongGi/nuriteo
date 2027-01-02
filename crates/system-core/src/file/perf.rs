@@ -409,13 +409,6 @@ impl Event {
         if !due || count == 0 {
             return None;
         }
-        if self.source == Source::Clock {
-            // As a timer of Linux, which is set anew after it was late and makes nothing up: its
-            // sample stands for one period. What went by since the last is no measure of where
-            // the program was. A busy host may not have run it for hundreds of periods of that.
-            thread.unsampled = (0, 0);
-            return Some(if freq { NANOS / period.max(1) } else { period });
-        }
         if freq {
             thread.unsampled = (0, 0);
             return Some(count);
@@ -697,7 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sample_of_a_clock_stands_for_one_period() {
+    fn a_sample_stands_for_the_periods_that_went_by() {
         let task = TaskId::from_raw(2);
         let mut event = event(0, 50_000);
         event.follow(task, true, at(0));
@@ -705,19 +698,13 @@ mod tests {
         event.bank(task, at(30_000));
         assert_eq!(event.take_due(task), None);
         event.bank(task, at(120_000));
-        assert_eq!(event.take_due(task), Some(50_000), "the late one too");
+        assert_eq!(event.take_due(task), Some(100_000));
         event.bank(task, at(150_000));
         assert_eq!(
             event.take_due(task),
             None,
             "a sample is a period after the last"
         );
-        // Asked for so many a second, as `perf record -F` does, it is as long as that says.
-        let mut event = self::event(bit::FREQ, 1000);
-        event.follow(task, true, at(0));
-        event.set_active(true);
-        event.bank(task, at(200_000_000));
-        assert_eq!(event.take_due(task), Some(1_000_000));
     }
 
     #[test]

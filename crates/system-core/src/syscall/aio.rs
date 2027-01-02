@@ -45,6 +45,12 @@ struct Poll {
 }
 
 impl AioContext {
+    /// How many events more it has room for.
+    fn room(&self) -> usize {
+        let held = self.events.len() + self.polls.len();
+        self.capacity.saturating_sub(held)
+    }
+
     /// Queues the events of the polls that are over.
     fn harvest(&mut self) {
         let events = &mut self.events;
@@ -85,8 +91,13 @@ impl Cx<'_> {
         if capacity > MAX_EVENTS {
             return Err(Errno::EAGAIN);
         }
-        if self.proc().aio.contains_key(&id) {
+        let aio = &self.proc().aio;
+        if aio.contains_key(&id) {
             return Err(Errno::EINVAL);
+        }
+        let taken: usize = aio.values().map(|context| context.capacity).sum();
+        if taken + capacity as usize > MAX_EVENTS as usize {
+            return Err(Errno::EAGAIN);
         }
         let context = AioContext {
             capacity: capacity as usize,
@@ -114,7 +125,11 @@ impl Cx<'_> {
         if !self.file(fd)?.kind.waitable() {
             return Err(Errno::EINVAL);
         }
-        let mut ring = Ring::new(self.new_file_id());
+        let context = self.proc().aio.get(&id).ok_or(Errno::EINVAL)?;
+        if context.room() == 0 || !self.vfs.rings.fits(1, 0) {
+            return Err(Errno::EAGAIN);
+        }
+        let mut ring = Ring::new(self.new_file_id(), &self.vfs.rings);
         if let Some(counter) = u32_at(event, 20).checked_sub(1) {
             let file = self.file(Fd::new(counter))?;
             let FileKind::EventFd(eventfd) = &file.kind else {
@@ -122,8 +137,9 @@ impl Cx<'_> {
             };
             ring.eventfd = Some(Rc::clone(eventfd));
         }
+        let mut entry = Entry::poll(fd, (u32_at(event, 24) & 0xffff) as u16);
+        ring.charge(&mut entry);
         let ring = Rc::new(RefCell::new(ring));
-        let entry = Entry::poll(fd, (u32_at(event, 24) & 0xffff) as u16);
         let poll = Poll {
             name: event[..16].try_into().expect("sixteen bytes"),
             ring: Rc::clone(&ring),
@@ -163,14 +179,18 @@ impl Cx<'_> {
             return self.aio_poll(id, events);
         }
         let context = self.proc_mut().aio.get_mut(&id).ok_or(Errno::EINVAL)?;
+        // The host asks for the room first, and threads may have done so at the same time; but
+        // it is a program that says so.
+        let held = context.events.len() + context.polls.len() + events.len() / EVENT;
+        if held > context.capacity + MAX_EVENTS as usize {
+            return Err(Errno::EAGAIN);
+        }
         for event in events.chunks_exact(EVENT) {
             context
                 .events
                 .push_back(event.try_into().expect("a whole event"));
         }
-        let room = context
-            .capacity
-            .saturating_sub(context.events.len() + context.polls.len());
+        let room = context.room();
         let wait = context.wait;
         if !events.is_empty() {
             self.woken.push(WaitKey::Readable(wait));

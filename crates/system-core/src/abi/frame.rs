@@ -51,11 +51,47 @@ pub(crate) fn raw_call(frame: &[u8]) -> (u32, [i64; FRAME_ARG_COUNT]) {
 /// Whether two frames hold the same call with the same input. What the output region holds, and
 /// the result, are not part of it.
 pub(crate) fn same_call(a: &[u8], b: &[u8]) -> bool {
-    let input = |frame: &[u8]| FRAME_HEADER_LENGTH + usize_at(frame, IN_LEN);
-    a.len() >= FRAME_HEADER_LENGTH
-        && a.len() == b.len()
-        && a[..RET] == b[..RET]
-        && a[IN_LEN..input(a)] == b[IN_LEN..input(b)]
+    let input = |frame: &[u8]| regions(frame).map(|(input, _)| FRAME_HEADER_LENGTH + input);
+    let (Ok(a_end), Ok(b_end)) = (input(a), input(b)) else {
+        return false;
+    };
+    a.len() == b.len() && a[..RET] == b[..RET] && a[IN_LEN..a_end] == b[IN_LEN..b_end]
+}
+
+/// The lengths of the input and the output region of a frame.
+///
+/// # Errors
+///
+/// `EINVAL` for what is not a frame, or is shorter than it says.
+fn regions(frame: &[u8]) -> Result<(usize, usize), Errno> {
+    if frame.len() < FRAME_HEADER_LENGTH
+        || u32_at(frame, MAGIC) != FRAME_MAGIC
+        || u16_at(frame, ABI) != FRAME_ABI_VERSION
+        || u16_at(frame, FLAGS) != 0
+    {
+        return Err(Errno::EINVAL);
+    }
+    let (input, output) = (usize_at(frame, IN_LEN), usize_at(frame, OUT_LEN));
+    let length = input.checked_add(output).ok_or(Errno::EINVAL)?;
+    if length > FRAME_MAX_DATA_LENGTH || length > frame.len() - FRAME_HEADER_LENGTH {
+        return Err(Errno::EINVAL);
+    }
+    Ok((input, output))
+}
+
+/// The length of the output region of `frame`, which the kernel is to keep and run later.
+///
+/// # Errors
+///
+/// As [`decode_request`] for the header.
+pub(crate) fn kept_frame(frame: &[u8]) -> Result<usize, Errno> {
+    regions(frame).map(|(_, output)| output)
+}
+
+/// Whether what is written at `at` of a kept frame, a word at most, leaves it one: the lengths
+/// of its regions are not its content.
+pub(crate) fn may_patch(at: usize) -> bool {
+    at <= IN_LEN - 8 || at >= FRAME_HEADER_LENGTH
 }
 
 /// Decodes a request frame, borrowing its input and output regions.
@@ -65,21 +101,10 @@ pub(crate) fn same_call(a: &[u8], b: &[u8]) -> bool {
 /// `EINVAL` for a malformed header or flags the call rejects, `EFAULT` for a pointer outside its
 /// region or outputs that overlap, and `ENAMETOOLONG` for a path of `PATH_MAX` bytes or more.
 pub fn decode_request(frame: &mut [u8]) -> Result<Request<'_>, Errno> {
-    if frame.len() < FRAME_HEADER_LENGTH
-        || u32_at(frame, MAGIC) != FRAME_MAGIC
-        || u16_at(frame, ABI) != FRAME_ABI_VERSION
-        || u16_at(frame, FLAGS) != 0
-    {
-        return Err(Errno::EINVAL);
-    }
+    let (in_len, out_len) = regions(frame)?;
+    let data_len = in_len + out_len;
     let number = u32_at(frame, NR);
     let tid = u32_at(frame, TID);
-    let in_len = usize_at(frame, IN_LEN);
-    let out_len = usize_at(frame, OUT_LEN);
-    let data_len = in_len.checked_add(out_len).ok_or(Errno::EINVAL)?;
-    if data_len > FRAME_MAX_DATA_LENGTH || data_len > frame.len() - FRAME_HEADER_LENGTH {
-        return Err(Errno::EINVAL);
-    }
     let mut args = [0; FRAME_ARG_COUNT];
     for (index, arg) in args.iter_mut().enumerate() {
         *arg = i64_at(frame, ARGS + index * 8);

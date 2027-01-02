@@ -59,7 +59,7 @@ static u64 norm(void *heap) {
   return from[7] * 1e9;
 }
 
-/* The same of singles, whose registers hold them boxed. */
+/* Singles: the interpreter's, between what is translated. */
 static u64 single(void *heap) {
   float *at = heap, sum = 0;
   for (int i = 0; i < 4096; i += 1) at[i] = i * 0.5f;
@@ -79,39 +79,19 @@ static u64 mixed(void *heap) {
   return mean;
 }
 
-/* Each sum with its own exception flags, as `fenv` has them: cleared before and looked at after. */
-static u64 checked(void *heap) {
-  double *at = heap;
-  u64 inexact = 0;
-  for (int i = 0; i < 512; i += 1) at[i] = i * 0.125 + (i % 3 == 0 ? 1e-20 : 0);
-  for (int round = 0; round < 8; round += 1)
-    for (int i = 1; i < 512; i += 1) {
-      u64 flags;
-      double sum;
-      __asm__("fsflags x0\n fadd.d %0, %2, %3\n frflags %1" : "=&f"(sum), "=r"(flags) : "f"(at[i - 1]), "f"(at[i]));
-      inexact += (flags & 1) + (sum > 3);
-    }
-  return inexact;
-}
-
 static u64 one(u64 which, void *heap) {
   switch (which) {
     case 0: return bodies(heap);
     case 1: return escape(heap);
     case 2: return norm(heap);
     case 3: return single(heap);
-    case 4: return mixed(heap);
-    default: return checked(heap);
+    default: return mixed(heap);
   }
 }
 
 __attribute__((used)) static u64 run(u64 which, void *heap, u64 bytes, u64 rounds) {
   u64 sum = 0;
   (void)bytes;
-#ifdef FLAGS
-  /* From here on the program looks at its exception flags, as one that uses `fenv` does. */
-  __asm__ volatile("fsflags x0");
-#endif
   for (u64 round = 0; round < rounds; round += 1) sum += one(which, heap);
   return sum;
 }

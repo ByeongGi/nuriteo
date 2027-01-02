@@ -73,12 +73,12 @@ impl Cpu {
                     0x1c if rs2 == 0 && f3 == 1 => (of.class(x), 0),
                     _ => return None,
                 };
-                self.raise(flags);
+                self.fcsr |= flags;
                 self.set(rd, value);
                 return Some(());
             }
         };
-        self.raise(flags);
+        self.fcsr |= flags;
         self.f[rd] = of.boxed(value);
         Some(())
     }
@@ -100,7 +100,7 @@ impl Cpu {
         let x = read(15) ^ if negate_product { SIGN } else { 0 };
         let z = read(27) ^ if negate_addend { SIGN } else { 0 };
         let (value, flags) = HALF.fused(x, read(20), z, mode, true);
-        self.raise(flags);
+        self.fcsr |= flags;
         self.f[((insn >> 7) & 31) as usize] = HALF.boxed(value);
         true
     }

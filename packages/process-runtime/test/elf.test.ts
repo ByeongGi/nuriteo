@@ -1477,6 +1477,12 @@ a pipe entered as a ring: -1, EOPNOTSUPP: yes
 closed: 0
 `;
 
+/** `threads ringfull`: what the kernel keeps for a ring has an end, and room comes again. */
+const RING_FULL = `a read submitted: 1
+writes that wait for it: more than 50, yes; then EAGAIN
+all are done once it is: yes, 0 wrong
+`;
+
 /** `threads rings`: what io_uring has beyond single calls. */
 const RINGS = `a receive of 20 ms at most:
   1: -125
@@ -1994,6 +2000,8 @@ async function linuxOnly(): Promise<void> {
     const native = spawnSync(fixtures.threadsNative, [mode], { encoding: "utf8", timeout: 60_000 }).stdout;
     if (native !== "io_uring: none here\n") assert.equal(native, expected, `${mode} on the host`);
   }
+  // Linux keeps as many entries as there is memory for.
+  assert.equal(await run("ringfull", []), RING_FULL);
   console.log(
     "  ok io_uring: reads, writes, sockets, timeouts, polls, cancels and links through the rings; registered files, multishots"
   );

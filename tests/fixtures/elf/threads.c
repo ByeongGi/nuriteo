@@ -4294,6 +4294,52 @@ static void ring_flagged(struct ring *ring, unsigned count) {
   }
 }
 
+/** `threads ringfull`: entries that wait for one that does not complete, until no more are taken. */
+static int ring_full(void) {
+  enum { SIZE = 512 << 10, MOST = 1000 };
+  struct io_uring_params params;
+  struct ring ring;
+  if (ring_make(&ring, 8, &params) < 0) return perror("io_uring_setup"), 1;
+  int ends[2];
+  char byte;
+  char *bytes = calloc(1, SIZE);
+  int sink = open("/dev/null", O_WRONLY);
+  if (pipe(ends) != 0 || sink < 0 || bytes == NULL) return perror("pipe"), 1;
+  struct io_uring_sqe *sqe = ring_sqe(&ring, IORING_OP_READ, ends[0], 1);
+  sqe->addr = (uint64_t)(uintptr_t)&byte;
+  sqe->len = 1;
+  printf("a read submitted: %d\n", ring_enter(&ring, 1, 0));
+  int taken = 0;
+  int ret = 1;
+  for (; taken < MOST && ret == 1; taken += ret == 1) {
+    sqe = ring_sqe(&ring, IORING_OP_WRITE, sink, 2);
+    sqe->addr = (uint64_t)(uintptr_t)bytes;
+    sqe->len = SIZE;
+    sqe->off = (uint64_t)-1;
+    sqe->flags = IOSQE_IO_DRAIN;
+    ret = ring_enter(&ring, 1, 0);
+  }
+  printf("writes that wait for it: more than 50, %s; then %s\n", taken > 50 ? "yes" : "no",
+         ret >= 0 ? "no end" : errno == EAGAIN ? "EAGAIN" : strerror(errno));
+  if (write(ends[1], "x", 1) != 1) return perror("write"), 1;
+  // The one that was refused is still in the ring, and is taken now that there is room.
+  int done = 0;
+  int wrong = 0;
+  for (int submitted = 0; done < taken + 2;) {
+    int entered = ring_enter(&ring, submitted ? 0 : 1, 1);
+    if (entered < 0) return perror("io_uring_enter"), 1;
+    submitted += entered;
+    unsigned head = *ring.cq_head;
+    for (; head != __atomic_load_n(ring.cq_tail, __ATOMIC_ACQUIRE); head += 1, done += 1) {
+      struct io_uring_cqe *cqe = &ring.cqes[head & *ring.cq_mask];
+      wrong += cqe->res != (cqe->user_data == 1 ? 1 : SIZE);
+    }
+    __atomic_store_n(ring.cq_head, head, __ATOMIC_RELEASE);
+  }
+  printf("all are done once it is: yes, %d wrong\n", wrong);
+  return 0;
+}
+
 /** `threads rings`: what io_uring has beyond single calls: what is registered, and what goes on. */
 static int rings_more(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
@@ -7854,6 +7900,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();
   if (strcmp(mode, "rings") == 0) return rings_more();
+  if (strcmp(mode, "ringfull") == 0) return ring_full();
   if (strcmp(mode, "terminals") == 0) return terminals();
   if (strcmp(mode, "together") == 0) return shared_memory();
   if (strcmp(mode, "order") == 0) return store_order();

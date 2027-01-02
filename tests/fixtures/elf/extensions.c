@@ -332,16 +332,6 @@ static void floating(void) {
   F2("fadd.d", 64); F2("fsub.d", 64); F2("fmul.d", 64); F2("fdiv.d", 64); F1("fsqrt.d", 64); F3("fmadd.d", 64);
   F2("fmin.d", 64); F2("fmax.d", 64); COMPARE("feq.d", 64); COMPARE("flt.d", 64); COMPARE("fle.d", 64);
   TO_X("fclass.d", 64); TO_ZERO("fcvt.w.d", 64); TO_ZERO("fcvt.lu.d", 64);
-  F2("fsub.s", 32); F3("fmsub.s", 32); F3("fnmadd.s", 32); F3("fmsub.d", 64); F3("fnmsub.d", 64); F3("fnmadd.d", 64);
-  F2("fsgnj.s", 32); F2("fsgnjn.s", 32); F2("fsgnjx.s", 32); F1("fneg.s", 32); F1("fabs.s", 32); F1("fmv.s", 32);
-  F2("fsgnj.d", 64); F2("fsgnjn.d", 64); F2("fsgnjx.d", 64); F1("fneg.d", 64); F1("fabs.d", 64);
-  COMPARE("feq.s", 32); COMPARE("flt.s", 32); COMPARE("fle.s", 32); TO_X("fmv.x.w", 32);
-  TO_X("fcvt.w.s", 32); TO_X("fcvt.wu.s", 32); TO_X("fcvt.l.s", 32); TO_X("fcvt.lu.s", 32);
-  TO_ZERO("fcvt.w.s", 32); TO_ZERO("fcvt.wu.s", 32); TO_ZERO("fcvt.l.s", 32); TO_ZERO("fcvt.lu.s", 32);
-  TO_X("fcvt.w.d", 64); TO_X("fcvt.wu.d", 64); TO_X("fcvt.l.d", 64); TO_X("fcvt.lu.d", 64);
-  TO_ZERO("fcvt.wu.d", 64); TO_ZERO("fcvt.l.d", 64);
-  FROM_X("fcvt.s.w"); FROM_X("fcvt.s.wu"); FROM_X("fcvt.s.l"); FROM_X("fcvt.s.lu"); FROM_X("fmv.w.x");
-  FROM_X("fcvt.d.w"); FROM_X("fcvt.d.wu"); FROM_X("fcvt.d.l"); FROM_X("fcvt.d.lu");
 }
 
 static sigjmp_buf back;

@@ -30,7 +30,7 @@
 import { ARENA_PAGES } from "../../../browser-host/src/kernel/cpu-emulator.ts";
 import { EXIT } from "./machine.ts";
 import type { ElfHost } from "./host.ts";
-import type { Helper, Machine } from "./machine.ts";
+import type { Machine } from "./machine.ts";
 import { RIGHT } from "./rights.ts";
 import type { Tables } from "./rights.ts";
 import { PAGE } from "./space.ts";
@@ -45,7 +45,6 @@ import { WINDOW, WINDOW_SIZE } from "./window.ts";
 type Reach = "none" | "memory" | "calls";
 /** Those functions, by their index in the unit's module. */
 const FAR = { can: 0, load: 1, store: 2 } as const;
-const FAR_COUNT = 3;
 /** The index of the shared memory in a unit's module, and the bit of an access's alignment that says an index follows. */
 const ARENA = 1;
 const INDEXED = 0x40;
@@ -76,8 +75,6 @@ const WARM = 8;
 const MAX_UNITS = 4000;
 /** The most instructions asked of one call into translated code or the interpreter. */
 const MAX_FUEL = 0x3fff_ffff;
-/** And asked of the interpreter at once while the hart does not round to nearest even. */
-const ROUNDING_FUEL = 1024;
 /**
  * The lookup table translated code chains through: entries of a pc, a table index and a block
  * index. An address is entered when a chain misses it, over whatever shared its slot, so the
@@ -128,24 +125,8 @@ const IDLE = 0x7fff_ffff;
 
 const I32 = 0x7f;
 const I64 = 0x7e;
-const F32 = 0x7d;
 const F64 = 0x7c;
 const VOID = 0x40;
-
-/** The types of the emulator's functions for floating point: what they take and give. */
-const HELPERS: Readonly<Record<Helper, readonly [takes: readonly number[], gives: number]>> = {
-  fused: [[F64, F64, F64], F64],
-  fusedFlags: [[F64, F64, F64], I32],
-  fusedSingle: [[F32, F32, F32], F32],
-  fusedSingleFlags: [[F32, F32, F32], I32],
-  flags: [[I32, F64, F64, F64], I32],
-  flagsSingle: [[I32, F32, F32, F32], I32],
-  flagsToInteger: [[F64, I32, I32], I32],
-  flagsOfInteger: [[I64, I32, I32], I32],
-  compute: [[I32, I32], I32]
-};
-/** `Operation` of crates/rv64-emu/src/quick.rs. */
-const OPERATION = { add: 0, subtract: 1, multiply: 2, divide: 3, root: 4, quiet: 5, ordered: 6, convert: 7 } as const;
 
 /** Locals of a unit's function, after its parameters `cpu`, `entry` and `fuel`. */
 const L = {
@@ -278,21 +259,9 @@ class Unit {
   floats = 0;
   floatsWritten = 0;
   readonly #float: number[] = [];
-  /**
-   * The same of singles, of those registers that hold one in this block: as an f32, and not in
-   * the register's own local. `#narrow` has a bit for each such register whose f32 local is good,
-   * and `#stale` for each whose own local is not until `settle`.
-   */
-  readonly #short: number[] = [];
-  #narrow = 0;
-  #stale = 0;
   readonly #near: number[] = [];
-  /** The emulator's functions the unit calls, in the order of their indices. */
-  readonly helpers: Helper[] = [];
-  /** Whether the hart looks at its exception flags, and the local they are in when the unit has to do with them. */
-  readonly precise: boolean;
-  flags: number | undefined;
-  #result: number | undefined;
+  /** Whether the unit calls the emulator's `rv_fused`. */
+  fuses = false;
   /** The types of the locals from `L.more` on. */
   readonly more: number[] = [];
   readonly reach: Reach;
@@ -301,17 +270,10 @@ class Unit {
   /** The access of the instruction being written, when it is one. */
   here: Access | undefined;
 
-  /** Whether the engine's `relaxed_madd` rounds once. */
+  /** Whether `f64x2.relaxed_madd` rounds once. */
   readonly #ownFused: boolean;
 
-  constructor(
-    starts: ReadonlyMap<number, number>,
-    machine: Machine,
-    reach: Reach,
-    ownFused: boolean,
-    precise: boolean
-  ) {
-    this.precise = precise;
+  constructor(starts: ReadonlyMap<number, number>, machine: Machine, reach: Reach, ownFused: boolean) {
     this.#ownFused = ownFused;
     this.starts = starts;
     this.base = machine.base;
@@ -351,11 +313,6 @@ class Unit {
     return this;
   }
 
-  /** Pushes a double. */
-  constant(value: number): this {
-    return this.op(0x44, ...new Uint8Array(Float64Array.of(value).buffer));
-  }
-
   #more(type: number): number {
     return L.more + this.more.push(type) - 1;
   }
@@ -368,31 +325,6 @@ class Unit {
   /** The local of `f<reg>`. */
   float(reg: number): number {
     return (this.#float[reg] ??= this.#more(F64));
-  }
-
-  /** Calls the emulator's function `name`, whose arguments are pushed. */
-  call(name: Helper): this {
-    let index = this.helpers.indexOf(name);
-    if (index < 0) index = this.helpers.push(name) - 1;
-    this.code.byte(0x10).u32((this.reach === "calls" ? FAR_COUNT : 0) + index);
-    return this;
-  }
-
-  /** The local of the exception flags. */
-  get flag(): number {
-    return (this.flags ??= this.#more(I32));
-  }
-
-  /** A local for a single. */
-  get result(): number {
-    return (this.#result ??= this.#more(F32));
-  }
-
-  /** Starts the code of block `index`. */
-  start(index: number): void {
-    this.index = index;
-    this.depth = 0;
-    this.#narrow = 0;
   }
 
   /** Pushes register `x<reg>`. */
@@ -449,8 +381,6 @@ class Unit {
 
   /** Leaves the function with `pc` in the local and `code` for the caller. */
   leave(code: number): this {
-    // On this way only: the code after goes on with the singles where they are.
-    for (let reg = 0; reg < 32; reg += 1) if (this.isSingle(reg)) this.#box(reg);
     // What the local is from the start needs no saying, and is the most frequent way out to be written.
     if (code !== LEFT.interpret) this.const32(code).set(L.code);
     // Past the blocks still open, the dispatch loop, and out of the exit block.
@@ -644,169 +574,29 @@ class Unit {
   }
 
   double(reg: number): this {
-    this.settle(reg);
     this.floats |= 1 << reg;
     return this.get(this.float(reg));
   }
 
-  /** The f32 local of `f<reg>`. */
-  #shortOf(reg: number): number {
-    return (this.#short[reg] ??= this.#more(F32));
-  }
-
-  /** Whether all that `f<reg>` is now is the single in its f32 local. */
-  isSingle(reg: number): boolean {
-    return (this.#stale & (1 << reg)) !== 0;
-  }
-
-  #box(reg: number): void {
-    this.get(this.#shortOf(reg)).op(0xbc, 0xad).const64(BOX).op(0x84, 0xbf).set(this.float(reg));
-  }
-
-  /** Writes the single of `f<reg>` back to the register's own local. Like `single`, for code that always runs. */
-  settle(reg: number): this {
-    if (!this.isSingle(reg)) return this;
-    this.#box(reg);
-    this.#stale &= ~(1 << reg);
-    return this;
-  }
-
-  settleAll(): this {
-    for (let reg = 0; reg < 32; reg += 1) this.settle(reg);
-    return this;
-  }
-
-  /** Pushes the single in `f<reg>`: the canonical NaN when what is there is not one. */
-  single(reg: number): this {
-    if ((this.#narrow & (1 << reg)) === 0) {
-      this.floats |= 1 << reg;
-      this.get(this.float(reg)).op(0xbd).tee(L.t1).op(0xa7).const32(0x7fc0_0000);
-      this.get(L.t1).const64(BOX).op(0x5a, 0x1b, 0xbe).set(this.#shortOf(reg));
-      this.#narrow |= 1 << reg;
-    }
-    return this.get(this.#shortOf(reg));
-  }
-
-  /** Pops an f32 into `f<reg>` as it is. */
-  setShort(reg: number): this {
-    this.floats |= 1 << reg;
-    this.floatsWritten |= 1 << reg;
-    this.#narrow |= 1 << reg;
-    this.#stale |= 1 << reg;
-    return this.set(this.#shortOf(reg));
-  }
-
-  /** Pops an f32 into `f<reg>`, any NaN as the canonical one. */
-  setSingle(reg: number): this {
-    const { result } = this;
-    this.tee(result).op(0x43, 0, 0, 0xc0, 0x7f);
-    return this.get(result).get(result).op(0x5b, 0x1b).setShort(reg);
-  }
-
-  /** Pushes `f<reg>` in the format. */
-  operand(reg: number, wide: boolean): this {
-    return wide ? this.double(reg) : this.single(reg);
-  }
-
-  /** Pops a result in the format into `f<reg>`. */
-  setOperand(reg: number, wide: boolean): this {
-    return wide ? this.setDouble(reg) : this.setSingle(reg);
-  }
-
   /**
-   * Adds the exception flags of what was computed, whose result is in `result`. Nearly always
-   * it is inexact, was not the first to be, and is an ordinary number, which three comparisons
-   * tell; `flags`, which pushes what flags it raises, is for the rest. With `tiny` the
-   * operation can underflow.
-   */
-  raise(result: number, wide: boolean, tiny: boolean, flags: () => void): this {
-    const { flag } = this;
-    const [abs, less, greater] = wide ? [0x99, 0x63, 0x64] : [0x8b, 0x5d, 0x5e];
-    this.get(flag).const32(1).op(0x71);
-    this.get(result).op(abs, ...(wide ? [0x44, 0, 0, 0, 0, 0, 0, 0xf0, 0x7f] : [0x43, 0, 0, 0x80, 0x7f]), less, 0x71);
-    if (tiny) {
-      const smallest = wide ? [0x44, 0, 0, 0, 0, 0, 0, 0x10, 0] : [0x43, 0, 0, 0x80, 0];
-      this.get(result).op(abs, ...smallest, greater, 0x71);
-    }
-    this.op(0x45).if();
-    flags();
-    return this.addFlags().end();
-  }
-
-  /** Pops exception flags to add. */
-  addFlags(): this {
-    return this.get(this.flag).op(0x72).set(this.flag);
-  }
-
-  /** The flags of something exact but for its operands: when one is a NaN, `of` says which NaNs are an error. */
-  invalid(of: number, a: number, b: number, wide: boolean): this {
-    if (!this.precise) return this;
-    const differs = wide ? 0x62 : 0x5c;
-    this.operand(a, wide).operand(a, wide).op(differs);
-    if (b !== a) this.operand(b, wide).operand(b, wide).op(differs, 0x72);
-    this.if().const32(of).operand(a, wide).operand(b, wide).operand(a, wide);
-    return this.call(wide ? "flags" : "flagsSingle")
-      .addFlags()
-      .end();
-  }
-
-  /**
-   * `f<d> = f<a> * f<b> + f<c>` rounded once, with the signs of the product and of the addend
+   * Pushes `f<a> * f<b> + f<c>` rounded once, with the signs of the product and of the addend
    * turned as the two say: by the engine's own instruction where it does that (see `hasFused`).
    */
-  fused(d: number, a: number, b: number, c: number, product: boolean, addend: boolean, wide: boolean): this {
+  fused(a: number, b: number, c: number, product: boolean, addend: boolean): this {
     const own = this.#ownFused;
-    const operands = (splat: readonly number[]): void => {
-      for (const [reg, negative] of [[a, product] as const, [b, false] as const, [c, addend] as const]) {
-        this.operand(reg, wide);
-        if (negative) this.op(wide ? 0x9a : 0x8c);
-        this.op(...splat);
-      }
+    const operand = (reg: number, negative: boolean): void => {
+      this.double(reg);
+      if (negative) this.op(0x9a);
+      if (own) this.op(0xfd, 0x14);
     };
-    if (own) {
-      // f64x2.relaxed_madd or that of f32x4, and the first lane.
-      operands([0xfd, wide ? 0x14 : 0x13]);
-      this.op(0xfd, wide ? 0x87 : 0x85, 0x02, 0xfd, wide ? 0x21 : 0x1f, 0);
-    } else {
-      operands([]);
-      this.call(wide ? "fused" : "fusedSingle");
-    }
-    if (!this.precise) return this.setOperand(d, wide);
-    const result = wide ? L.fa : this.result;
-    this.set(result).raise(result, wide, true, () => {
-      operands([]);
-      this.call(wide ? "fusedFlags" : "fusedSingleFlags");
-    });
-    return this.get(result).setOperand(d, wide);
-  }
-
-  /**
-   * Has the emulator compute the instruction, which reads and writes registers alone: `reads`
-   * are the float registers it reads, and `integer` says whether it reads `x<rs1>` or writes `x<rd>`.
-   */
-  compute(
-    at: { readonly pc: number; readonly insn: number },
-    reads: readonly number[],
-    integer: { readonly reads: boolean; readonly writes: boolean }
-  ): this {
-    const { insn } = at;
-    for (const reg of reads)
-      this.double(reg)
-        .set(L.fa)
-        .get(L.cpu)
-        .get(L.fa)
-        .memory(0x39, CPU.f + reg * 8);
-    if (integer.reads)
-      this.get(L.cpu)
-        .x(rs1(insn))
-        .memory(0x37, CPU.x + rs1(insn) * 8);
-    if (this.precise) this.get(L.cpu).get(this.flag).memory(0x36, CPU.fcsr);
-    this.get(L.cpu).const32(insn).call("compute");
-    this.op(0x45).if().leaveAt(at.pc, LEFT.interpret).end();
-    if (this.precise) this.get(L.cpu).memory(0x28, CPU.fcsr).set(this.flag);
-    this.get(L.cpu);
-    if (integer.writes) return this.memory(0x29, CPU.x + rd(insn) * 8).setX(rd(insn));
-    return this.memory(0x2b, CPU.f + rd(insn) * 8).setExact(rd(insn));
+    operand(a, product);
+    operand(b, false);
+    operand(c, addend);
+    // f64x2.relaxed_madd, and its first lane.
+    if (own) return this.op(0xfd, 0x87, 0x02, 0xfd, 0x21, 0);
+    this.fuses = true;
+    // After the functions of `FAR`, when the unit has them.
+    return this.op(0x10, this.reach === "calls" ? 3 : 0);
   }
 
   /** Pops 64 bits into `f<reg>`: a boxed single or a double, which a local keeps as they are whatever NaN they are. */
@@ -818,8 +608,6 @@ class Unit {
   setExact(reg: number): this {
     this.floats |= 1 << reg;
     this.floatsWritten |= 1 << reg;
-    this.#narrow &= ~(1 << reg);
-    this.#stale &= ~(1 << reg);
     return this.set(this.float(reg));
   }
 
@@ -879,33 +667,10 @@ const BYTE_TURNS = [
 ] as const;
 /** The bytes `cbo.zero` zeroes, `BLOCK` of crates/rv64-emu. */
 const BLOCK = 64;
-/** The instructions that compute in a format, double precision first: of two operands by `funct7 >> 2`, ... */
-const ARITHMETIC: Readonly<Record<number, readonly [wide: number, short: number, of: number]>> = {
-  0x00: [0xa0, 0x92, OPERATION.add],
-  0x01: [0xa1, 0x93, OPERATION.subtract],
-  0x02: [0xa2, 0x94, OPERATION.multiply],
-  0x03: [0xa3, 0x95, OPERATION.divide]
-};
-/** ... the comparisons by `funct3`, ... */
-const COMPARE = [
-  [0x65, 0x5f],
-  [0x63, 0x5d],
-  [0x61, 0x5b]
-] as const;
-/** ... and roundings to an integral value by the rounding mode: nearest even, toward zero, down, up. */
-const INTEGRAL = [
-  [0x9e, 0x90],
-  [0x9d, 0x8f],
-  [0x9c, 0x8e],
-  [0x9b, 0x8d]
-] as const;
-/** What a number is above and below for `fcvt` to be sure to find room for it, by the kind of integer. */
-const ROOM = [
-  [-(2 ** 31), 2 ** 31 - 1],
-  [-(2 ** -1074), 2 ** 32 - 1],
-  [-(2 ** 63), 2 ** 63 - 1024],
-  [-(2 ** -1074), 2 ** 64 - 2048]
-] as const;
+const DOUBLE_ARITHMETIC: Readonly<Record<number, number>> = { 0x01: 0xa0, 0x05: 0xa1, 0x09: 0xa2, 0x0d: 0xa3 };
+const DOUBLE_COMPARE = [0x65, 0x63, 0x61] as const;
+/** `fround.d` by the rounding mode: nearest even, toward zero, down, up. */
+const DOUBLE_ROUND = [0x9e, 0x9d, 0x9c, 0x9b] as const;
 /** The constants of `fli` from the third on, but the last two, an infinity and the canonical NaN. */
 const CONSTANTS = [
   ...[2 ** -16, 2 ** -15, 2 ** -8, 2 ** -7, 0.0625, 0.125, 0.25, 0.3125, 0.375, 0.4375, 0.5, 0.625, 0.75, 0.875],
@@ -1175,9 +940,9 @@ function bitsImm32(unit: Unit | undefined, imm: number, kind: number, d: number,
 
 /**
  * Writes the instruction's translation to `unit` and returns true; returns false, having
- * written nothing, when it has none. With no unit it only answers. `precise` is the unit's.
+ * written nothing, when it has none. With no unit it only answers.
  */
-function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn: number }, precise: boolean): boolean {
+function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn: number }): boolean {
   const { insn } = at;
   const d = rd(insn);
   const a = rs1(insn);
@@ -1356,14 +1121,14 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
         at,
         () => {
           const { offset } = unit.near();
-          if (kind === 2) unit.memory(0x2a, offset).setShort(d);
+          if (kind === 2) unit.memory(0x35, offset).const64(BOX).op(0x84).setF(d);
           else unit.memory(0x2b, offset).setExact(d);
         },
         () => {
-          // As their bits, a single's with no sign.
+          // A single is loaded as 32 bits with no sign and boxed, a double as it is.
           unit.place().farLoad(kind === 2 ? 6 : 3);
-          if (kind === 2) unit.op(0xa7, 0xbe).setShort(d);
-          else unit.setF(d);
+          if (kind === 2) unit.const64(BOX).op(0x84);
+          unit.setF(d);
         }
       );
       return true;
@@ -1371,48 +1136,31 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     case 0x27: {
       if (kind !== 2 && kind !== 3) return false;
       if (unit === undefined) return true;
-      // What is no single is stored as the low half of the register all the same.
-      const single = kind === 2 && unit.isSingle(b);
-      if (kind === 3) unit.settle(b);
       unit.access(
         at,
         () => {
           const { offset } = unit.near();
-          if (single) unit.single(b).memory(0x38, offset);
-          else if (kind === 2) unit.f(b).memory(0x3e, offset);
+          if (kind === 2) unit.f(b).memory(0x3e, offset);
           else unit.double(b).memory(0x39, offset);
         },
-        () => unit.place().farStore(kind, () => (single ? unit.single(b).op(0xbc, 0xad) : unit.f(b)))
+        () => unit.place().farStore(kind, () => unit.f(b))
       );
       return true;
     }
-    // fmadd, fmsub, fnmsub and fnmadd: the product's and the addend's signs.
+    // fmadd.d, fmsub.d, fnmsub.d and fnmadd.d: the product's and the addend's signs.
     case 0x43:
     case 0x47:
     case 0x4b:
     case 0x4f: {
+      if ((high & 3) !== 1 || (kind !== 0 && kind !== 7)) return false;
       if (unit === undefined) return true;
-      const c = insn >>> 27;
-      if ((high & 3) > 1 || (kind !== 0 && kind !== 7)) {
-        unit.compute(at, [a, b, c], { reads: false, writes: false });
-        return true;
-      }
       const code = opcode(insn);
       const [product, addend] = [code === 0x4b || code === 0x4f, code === 0x47 || code === 0x4f];
-      unit.fused(d, a, b, c, product, addend, (high & 3) === 1);
+      unit.fused(a, b, insn >>> 27, product, addend).setDouble(d);
       return true;
     }
     case 0x53:
-      if (unit !== undefined && !float(unit, at)) {
-        const group = high >> 2;
-        // Of an integer, or `fli` of nothing; of one number, its second field being a part of the code; or of two.
-        const reads = group === 0x1a || group === 0x1e ? [] : ONE_OPERAND.has(group) ? [a] : [a, b];
-        unit.compute(at, reads, {
-          reads: group === 0x1a || group === 0x1e,
-          writes: group === 0x14 || group === 0x18 || group === 0x1c
-        });
-      }
-      return true;
+      return float(unit, d, a, b, kind, high);
     case 0x73: {
       // wrs.nto and wrs.sto, which may end their wait at once, and Zimop's, which write zero.
       if (insn === 0x00d0_0073 || insn === 0x01d0_0073) return true;
@@ -1420,7 +1168,11 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
         unit?.const64(0).setX(d);
         return true;
       }
-      return status(unit, at, precise);
+      // csrrs and csrrc with a zero operand only read. Only the rounding mode is read here:
+      // a read of the flags is the interpreter's, which computes them from then on.
+      if ((kind & 3) < 2 || a !== 0 || insn >>> 20 !== 2) return false;
+      unit?.get(L.cpu).memory(0x29, CPU.fcsr).const64(5).op(0x88).const64(7).op(0x83).setX(d);
+      return true;
     }
     default:
       return false;
@@ -1441,230 +1193,116 @@ function constant(index: number, wide: boolean): bigint {
 }
 
 /**
- * Zicsr on `fcsr` and its two parts. Translated code runs while the rounding mode is to nearest
- * even, which is 0; a write of another is the interpreter's. So is, for a hart that did not look
- * at its flags so far, whatever has to do with them: they are computed from then on.
+ * The double-precision part of OP-FP as wasm computes it: to nearest even, with no exception
+ * flags. That is right for a hart whose `fcsr` asks for nothing else, and `Translator.run`
+ * gives any other hart to the interpreter; an instruction that names another rounding mode
+ * itself is the interpreter's too.
  */
-function status(unit: Unit | undefined, at: { readonly pc: number; readonly insn: number }, precise: boolean): boolean {
-  const { pc, insn } = at;
-  const [d, a, kind, csr] = [rd(insn), rs1(insn), f3(insn), insn >>> 20];
-  if ((kind & 3) === 0 || csr < 1 || csr > 3 || (csr !== 2 && !precise)) return false;
-  if (unit === undefined) return true;
-  const old = (): Unit => (csr === 2 ? unit.const64(0) : unit.get(unit.flag).op(0xad));
-  // csrrs and csrrc with a zero operand only read.
-  if ((kind & 3) !== 1 && a === 0) {
-    old().setX(d);
-    return true;
-  }
-  old().set(L.t1);
-  if (kind < 4) unit.x(a);
-  else unit.const64(a);
-  if ((kind & 3) === 2) unit.get(L.t1).op(0x84);
-  if ((kind & 3) === 3) unit.const64(-1).op(0x85).get(L.t1).op(0x83);
-  unit.op(0xa7).set(L.wa);
-  if (csr !== 1) {
-    unit
-      .get(L.wa)
-      .const32(csr === 2 ? 7 : 0xe0)
-      .op(0x71)
-      .if()
-      .leaveAt(pc, LEFT.interpret)
-      .end();
-  }
-  if (csr !== 2) unit.get(L.wa).const32(0x1f).op(0x71).set(unit.flag);
-  unit.get(L.t1).setX(d);
-  return true;
-}
-
-/** The families of OP-FP of one operand, by `funct7 >> 2`: conversions, roots, moves to an integer and classes. */
-const ONE_OPERAND: ReadonlySet<number> = new Set([0x08, 0x0b, 0x18, 0x1c]);
-
-/**
- * OP-FP in double and single precision as wasm computes it: to nearest even, and for a hart
- * that looks at its flags with them. An instruction that names a rounding mode itself which
- * WebAssembly lacks is left out, as is half precision and what is rare: false for those, with
- * nothing written.
- */
-function float(unit: Unit, at: { readonly insn: number }): boolean {
-  const { insn } = at;
-  const [d, a, b, kind, high] = [rd(insn), rs1(insn), rs2(insn), f3(insn), f7(insn)];
-  if ((high & 3) > 1) return false;
-  const wide = (high & 1) === 1;
+function float(unit: Unit | undefined, d: number, a: number, b: number, kind: number, high: number): boolean {
   const nearest = kind === 0 || kind === 7;
-  const group = high >> 2;
-  const arithmetic = ARITHMETIC[group];
-  /** Pops what was computed into `d`, and adds the flags that go with it. */
-  const finish = (of: number, tiny: boolean): boolean => {
-    if (!unit.precise) unit.setOperand(d, wide);
-    else {
-      const result = wide ? L.fa : unit.result;
-      unit.set(result).raise(result, wide, tiny, () => {
-        unit.const32(of).operand(a, wide);
-        unit.operand(of === OPERATION.root ? a : b, wide).get(result);
-        unit.call(wide ? "flags" : "flagsSingle");
-      });
-      unit.get(result).setOperand(d, wide);
-    }
-    return true;
-  };
-  if (arithmetic !== undefined) {
+  const op = DOUBLE_ARITHMETIC[high];
+  if (op !== undefined) {
     if (!nearest) return false;
-    unit
-      .operand(a, wide)
-      .operand(b, wide)
-      .op(arithmetic[wide ? 0 : 1]);
-    return finish(arithmetic[2], arithmetic[2] >= OPERATION.multiply);
+    unit?.double(a).double(b).op(op).setDouble(d);
+    return true;
   }
-  switch (group) {
-    case 0x0b:
+  switch (high) {
+    case 0x2d:
       if (!nearest || b !== 0) return false;
-      unit.operand(a, wide).op(wide ? 0x9f : 0x91);
-      return finish(OPERATION.root, false);
-    // fsgnj, fsgnjn and fsgnjx, which are mostly a move, a negation and an absolute value.
-    case 0x04: {
+      unit?.double(a).op(0x9f).setDouble(d);
+      return true;
+    case 0x11: {
       if (kind > 2) return false;
-      const [abs, negate, copy] = wide ? [0x99, 0x9a, 0xa6] : [0x8b, 0x8c, 0x98];
-      unit.operand(a, wide);
-      if (kind === 2) {
-        if (a === b) unit.op(abs);
-        else if (wide)
-          unit
-            .op(0xbd)
-            .f(b)
-            .const64(-(2n ** 63n))
-            .op(0x83, 0x85, 0xbf);
-        else
-          unit
-            .op(0xbc)
-            .single(b)
-            .op(0xbc)
-            .const32(-(2 ** 31))
-            .op(0x71, 0x73, 0xbe);
-      } else if (a !== b) {
-        unit.operand(b, wide);
-        if (kind === 1) unit.op(negate);
-        unit.op(copy);
-      } else if (kind === 1) unit.op(negate);
-      if (wide) unit.setExact(d);
-      else unit.setShort(d);
-      return true;
-    }
-    // fmin and fmax, to which a NaN is no number, and fminm and fmaxm, which are WebAssembly's own.
-    case 0x05: {
-      if (kind > 3) return false;
-      unit.invalid(OPERATION.quiet, a, b, wide);
-      const op = (wide ? 0xa4 : 0x96) + (kind & 1);
-      if (kind > 1) unit.operand(a, wide).operand(b, wide).op(op);
+      if (unit === undefined) return true;
+      const sign = -(2n ** 63n);
+      if (kind === 2) unit.f(a).f(b).const64(sign).op(0x83).op(0x85);
       else {
-        const differs = wide ? 0x62 : 0x5c;
-        unit.operand(b, wide).operand(a, wide).operand(a, wide).operand(b, wide).op(op);
-        unit.operand(b, wide).operand(b, wide).op(differs, 0x1b);
-        unit.operand(a, wide).operand(a, wide).op(differs, 0x1b);
+        unit.f(a).const64(~sign).op(0x83).f(b);
+        if (kind === 1) unit.const64(-1).op(0x85);
+        unit.const64(sign).op(0x83).op(0x84);
       }
-      unit.setOperand(d, wide);
+      unit.setF(d);
       return true;
     }
-    case 0x08: {
-      if (b === 4) {
-        const round = INTEGRAL[kind === 7 ? 0 : kind];
-        if (round === undefined) return false;
-        unit.invalid(OPERATION.quiet, a, a, wide);
-        unit
-          .operand(a, wide)
-          .op(round[wide ? 0 : 1])
-          .setOperand(d, wide);
-        return true;
-      }
-      // fcvt.s.d and fcvt.d.s
-      if (!nearest || b !== (wide ? 0 : 1)) return false;
-      if (wide) {
-        unit.invalid(OPERATION.quiet, a, a, false);
-        unit.single(a).op(0xbb).setDouble(d);
-        return true;
-      }
-      unit.double(a).op(0xb6);
-      if (unit.precise) {
-        const { result } = unit;
-        unit.set(result).raise(result, false, true, () => {
-          unit.const32(OPERATION.convert).double(a).double(a).get(result).op(0xbb).call("flags");
-        });
-        unit.get(result);
-      }
-      unit.setSingle(d);
+    // fminm and fmaxm, which are WebAssembly's own.
+    case 0x15:
+      if (kind !== 2 && kind !== 3) return false;
+      unit
+        ?.double(a)
+        .double(b)
+        .op(kind === 2 ? 0xa4 : 0xa5)
+        .setDouble(d);
+      return true;
+    // fround
+    case 0x21: {
+      const round = DOUBLE_ROUND[kind === 7 ? 0 : kind];
+      if (b !== 4 || round === undefined) return false;
+      unit?.double(a).op(round).setDouble(d);
       return true;
     }
     // And fleq and fltq, which differ in a flag alone.
-    case 0x14: {
-      const compare = COMPARE[kind & 3];
-      if (compare === undefined || kind > 5) return false;
-      unit.invalid(kind < 2 ? OPERATION.ordered : OPERATION.quiet, a, b, wide);
+    case 0x51:
+      if (kind > 2 && kind !== 4 && kind !== 5) return false;
       unit
-        .operand(a, wide)
-        .operand(b, wide)
-        .op(compare[wide ? 0 : 1], 0xad)
+        ?.double(a)
+        .double(b)
+        .op(DOUBLE_COMPARE[kind & 3] ?? 0x61, 0xad)
         .setX(d);
       return true;
-    }
-    case 0x1a:
-      if (b > 3 || !nearest) return false;
-      // A 32-bit integer always fits a double.
-      if (unit.precise && (!wide || b > 1)) {
-        unit.get(unit.flag).const32(1).op(0x71, 0x45).if();
-        unit
-          .x(a)
-          .const32(b)
-          .const32(wide ? 1 : 0);
-        unit.call("flagsOfInteger").addFlags().end();
-      }
+    case 0x69: {
+      // A 64-bit integer may not fit a double, and then the mode matters.
+      if (b > 3 || (b > 1 && !nearest)) return false;
+      if (unit === undefined) return true;
       unit.x(a);
-      if (b < 2) unit.op(0xa7);
-      unit.op((wide ? 0xb7 : 0xb2) + b);
-      if (wide) unit.setExact(d);
-      else unit.setShort(d);
-      return true;
-    case 0x18: {
-      const mode = kind === 7 ? 0 : kind;
-      const round = INTEGRAL[mode];
-      if (b > 3 || round === undefined) return false;
-      if (unit.precise) {
-        const [low, high] = ROOM[b] ?? ROOM[0];
-        const number = (): Unit => (wide ? unit.double(a) : unit.single(a).op(0xbb));
-        number().set(L.fa);
-        unit.get(unit.flag).const32(1).op(0x71);
-        unit.get(L.fa).constant(low).op(0x64, 0x71).get(L.fa).constant(high).op(0x63, 0x71, 0x45).if();
-        unit.get(L.fa).const32(b).const32(mode).call("flagsToInteger").addFlags().end();
-      }
-      // A NaN converts to the largest value; the saturating conversion would give 0.
-      unit.const64(LARGEST[b] ?? 0n).operand(a, wide);
-      // The conversion itself is toward zero, which is what a C cast asks for.
-      if (mode !== 1) unit.op(round[wide ? 0 : 1]);
-      unit.op(0xfc, (b < 2 ? 0 : 4) + (wide ? 2 : 0) + (b & 1));
-      if (b < 2) unit.op(0xac);
-      unit
-        .operand(a, wide)
-        .operand(a, wide)
-        .op(wide ? 0x62 : 0x5c, 0x1b)
-        .setX(d);
+      if (b === 0) unit.op(0xa7, 0xb7);
+      else if (b === 1) unit.op(0xa7, 0xb8);
+      else unit.op(b === 2 ? 0xb9 : 0xba);
+      unit.setExact(d);
       return true;
     }
-    case 0x1c:
-      if (kind !== 0 || b !== 0) return false;
-      if (wide) unit.f(a).setX(d);
-      else if (unit.isSingle(a)) unit.single(a).op(0xbc, 0xac).setX(d);
-      else unit.f(a).op(0xc4).setX(d);
+    case 0x61: {
+      // Toward zero only, which is what a C cast asks for; the other modes are the interpreter's.
+      if (kind !== 1 || b > 3) return false;
+      if (unit === undefined) return true;
+      // A NaN converts to the largest value; the saturating conversion would give 0.
+      const largest = LARGEST[b] ?? 0n;
+      unit.const64(largest).double(a);
+      if (b === 0) unit.op(0xfc, 0x02, 0xac);
+      else if (b === 1) unit.op(0xfc, 0x03, 0xac);
+      else unit.op(0xfc, b === 2 ? 0x06 : 0x07);
+      unit.double(a).double(a).op(0x62).op(0x1b).setX(d);
       return true;
-    case 0x1e:
-      if (kind !== 0 || b > 1) return false;
-      if (b === 1) unit.const64(constant(a, wide)).setF(d);
-      else if (wide) unit.x(a).setF(d);
-      else unit.x(a).op(0xa7, 0xbe).setShort(d);
+    }
+    case 0x71:
+      if (kind !== 0 || b !== 0) return false;
+      unit?.f(a).setX(d);
+      return true;
+    case 0x79:
+      if (kind === 0 && b === 1) {
+        unit?.const64(constant(a, true)).setF(d);
+        return true;
+      }
+      if (kind !== 0 || b !== 0) return false;
+      unit?.x(a).setF(d);
+      return true;
+    case 0x70:
+      if (kind !== 0 || b !== 0) return false;
+      unit?.f(a).op(0xc4).setX(d);
+      return true;
+    case 0x78:
+      if (kind === 0 && b === 1) {
+        unit?.const64(constant(a, false)).setF(d);
+        return true;
+      }
+      if (kind !== 0 || b !== 0) return false;
+      unit?.x(a).const64(0xffff_ffff).op(0x83).const64(BOX).op(0x84).setF(d);
       return true;
     default:
       return false;
   }
 }
 
-function kindOf(at: { readonly pc: number; readonly insn: number }, precise: boolean): Kind {
+function kindOf(at: { readonly pc: number; readonly insn: number }): Kind {
   const { insn } = at;
   switch (opcode(insn)) {
     case 0x63:
@@ -1674,9 +1312,9 @@ function kindOf(at: { readonly pc: number; readonly insn: number }, precise: boo
     case 0x67:
       return "jalr";
     case 0x73:
-      return insn === 0x73 ? "ecall" : plain(undefined, at, precise) ? "plain" : "interpret";
+      return insn === 0x73 ? "ecall" : plain(undefined, at) ? "plain" : "interpret";
     default:
-      return plain(undefined, at, precise) ? "plain" : "interpret";
+      return plain(undefined, at) ? "plain" : "interpret";
   }
 }
 
@@ -1816,33 +1454,25 @@ function hasTailCalls(): boolean {
 }
 
 /**
- * Whether the engine's `relaxed_madd` of doubles and of singles is a fused multiply-add.
- * WebAssembly lets it be that or a multiplication and an addition, as the processor has it, and
- * fixes which for as long as the program runs: one product whose lowest bit only the first keeps tells.
+ * Whether the engine's `f64x2.relaxed_madd` is a fused multiply-add. WebAssembly lets it be that
+ * or a multiplication and an addition, as the processor has it, and fixes which for as long as
+ * the program runs: one product whose lowest bit only the first keeps tells.
  */
 function hasFused(): boolean {
-  return ([true, false] as const).every((wide) => {
-    const type = wide ? F64 : F32;
-    const body = new Bytes().u32(0);
-    for (const local of [0, 1, 2])
-      body
-        .byte(0x20)
-        .u32(local)
-        .byte(0xfd, wide ? 0x14 : 0x13);
-    body.byte(0xfd, wide ? 0x87 : 0x85, 0x02, 0xfd, wide ? 0x21 : 0x1f, 0, 0x0b);
-    const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
-    module.section(1, new Bytes().u32(1).byte(0x60).u32(3).byte(type, type, type).u32(1).byte(type));
-    module.section(3, new Bytes().u32(1).u32(0));
-    module.section(7, new Bytes().u32(1).name("f").byte(0x00).u32(0));
-    module.section(10, new Bytes().u32(1).u32(body.length).append(body));
-    const bytes = module.take();
-    if (!WebAssembly.validate(bytes)) return false;
-    const { f } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
-    const least = wide ? 2 ** -52 : 2 ** -23;
-    // (1 + e)^2 - (1 + 2e) is e^2, which a product of its own would have rounded away.
-    const near = 1 + least;
-    return (f as (x: number, y: number, z: number) => number)(near, near, -(1 + 2 * least)) === least * least;
-  });
+  const body = new Bytes().u32(0);
+  for (const local of [0, 1, 2]) body.byte(0x20).u32(local).byte(0xfd, 0x14);
+  body.byte(0xfd, 0x87, 0x02, 0xfd, 0x21, 0, 0x0b);
+  const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+  module.section(1, new Bytes().u32(1).byte(0x60).u32(3).byte(F64, F64, F64).u32(1).byte(F64));
+  module.section(3, new Bytes().u32(1).u32(0));
+  module.section(7, new Bytes().u32(1).name("f").byte(0x00).u32(0));
+  module.section(10, new Bytes().u32(1).u32(body.length).append(body));
+  const bytes = module.take();
+  if (!WebAssembly.validate(bytes)) return false;
+  const { f } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+  const near = 1 + 2 ** -52;
+  // (1 + e)^2 - (1 + 2e) is e^2, which a product of its own would have rounded away.
+  return (f as (x: number, y: number, z: number) => number)(near, near, -(1 + 2 ** -51)) === 2 ** -104;
 }
 
 /** Whether the engine lets a function use two memories. */
@@ -1927,8 +1557,6 @@ export class Jit {
   #tried = new Set<number>();
   #units = 0;
   #generation: number;
-  /** Whether units are made for a hart that looks at its exception flags (`Machine.precise`). */
-  #precise = false;
   /** While a unit is being made: the memory, and the instructions read from it. */
   #view: DataView;
   #decoded = new Map<number, Instruction>();
@@ -2027,18 +1655,13 @@ export class Jit {
       if (this.#waiting.length > 0) this.#ask();
       const { pc } = machine;
       const before = machine.executed;
-      // Translated code rounds to nearest even. A program that asks for another way seldom does for long.
-      if (machine.rounds) {
-        const exit = machine.run(Math.min(left, ROUNDING_FUEL));
+      // Translated code rounds to nearest even and raises no exception flags.
+      if (machine.precise) {
+        const exit = machine.run(Math.min(left, MAX_FUEL));
         left -= Math.max(1, (machine.executed - before) >>> 0);
         if (exit === EXIT.flush) this.#space.invalidateCode();
         else if (exit !== EXIT.budget) return exit;
         continue;
-      }
-      // From the first look at the flags on units have to raise them, which the others did not.
-      if (machine.precise !== this.#precise) {
-        this.#precise = machine.precise;
-        this.#flush();
       }
       const hit = this.#hits.get(pc);
       if (hit !== undefined) {
@@ -2104,7 +1727,7 @@ export class Jit {
     if (this.#machine.rights.lacking(pc, length, RIGHT.exec) !== undefined) return undefined;
     const insn = length === 4 ? view.getUint32(pc, true) | 0 : this.#machine.expand(low) | 0;
     if (insn === 0) return undefined;
-    const at: Instruction = { pc, insn, length, kind: kindOf({ pc, insn }, this.#precise) };
+    const at: Instruction = { pc, insn, length, kind: kindOf({ pc, insn }) };
     this.#decoded.set(pc, at);
     return at;
   }
@@ -2332,10 +1955,11 @@ export class Jit {
     const seed = blocks[0]?.start ?? 0;
     const { base, arena } = this.#machine;
     const starts = new Map(blocks.map((block, index) => [block.start, index]));
-    const unit = new Unit(starts, this.#machine, this.#space.shares ? this.#reach : "none", this.#fused, this.#precise);
+    const unit = new Unit(starts, this.#machine, this.#space.shares ? this.#reach : "none", this.#fused);
     const slot = this.#free.pop() ?? this.#units++;
     blocks.forEach((block, index) => {
-      unit.start(index);
+      unit.index = index;
+      unit.depth = 0;
       const { accesses } = groupsOf(block.instructions);
       // The end of this block's wrapper: its code starts here.
       unit.op(0x0b);
@@ -2347,11 +1971,10 @@ export class Jit {
         const next = pc + at.length;
         const { kind } = at;
         if (kind === "plain") {
-          if (!plain(unit, at, this.#precise)) throw new Error(`no translation for ${(insn >>> 0).toString(16)}`);
+          if (!plain(unit, at)) throw new Error(`no translation for ${(insn >>> 0).toString(16)}`);
           continue;
         }
         open = false;
-        unit.settleAll();
         if (kind === "branch") {
           unit
             .x(rs1(insn))
@@ -2377,7 +2000,6 @@ export class Jit {
         } else if (kind === "ecall") unit.leaveAt(next, LEFT.ecall);
         else unit.leaveAt(pc, LEFT.interpret);
       }
-      unit.settleAll();
       // A block that ran into the next one's start, or stopped at the length limit or at bytes that are no instruction.
       if (open && starts.get(block.end) !== index + 1) unit.goto(block.end);
     });
@@ -2391,7 +2013,7 @@ export class Jit {
           m: this.#machine.memory,
           t: this.#table,
           ...(unit.reach === "calls" ? this.#machine.far : {}),
-          ...Object.fromEntries(unit.helpers.map((name) => [name, this.#machine.helpers[name]])),
+          ...(unit.fuses ? { fused: this.#machine.fused } : {}),
           ...(unit.reach === "memory" && arena !== undefined ? { a: arena } : {})
         }
       });
@@ -2445,8 +2067,6 @@ export class Jit {
         .u32(CPU.f + reg * 8)
         .byte(0x21)
         .u32(unit.float(reg));
-    const { flags } = unit;
-    if (flags !== undefined) body.byte(0x20).u32(L.cpu).byte(0x28, 0).u32(CPU.fcsr).byte(0x21).u32(flags);
     // block $exit, loop $dispatch, one block per entry, and the table of entries.
     body.byte(0x02, VOID, 0x03, VOID);
     for (let index = 0; index <= count; index += 1) body.byte(0x02, VOID);
@@ -2484,7 +2104,6 @@ export class Jit {
         .u32(unit.float(reg))
         .byte(0x39, 0)
         .u32(CPU.f + reg * 8);
-    if (flags !== undefined) body.byte(0x20).u32(L.cpu).byte(0x20).u32(flags).byte(0x36, 0).u32(CPU.fcsr);
     body.byte(0x20).u32(L.cpu).byte(0x20).u32(L.pc).byte(0x37, 0).u32(CPU.pc);
     body.byte(0x20).u32(L.cpu).byte(0x20).u32(L.cpu).byte(0x29, 0).u32(CPU.executed);
     body.byte(0x20).u32(L.count).byte(0xad, 0x7c, 0x37, 0).u32(CPU.executed);
@@ -2529,13 +2148,13 @@ export class Jit {
     const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
     const calls = unit.reach === "calls";
     const types = new Bytes()
-      .u32((calls ? 1 + FAR_COUNT : 1) + unit.helpers.length)
+      .u32((calls ? 4 : 1) + (unit.fuses ? 1 : 0))
       .byte(0x60)
       .u32(3)
       .byte(I32, I32, I32)
       .u32(1)
       .byte(I32);
-    const imports = new Bytes().u32((calls ? 3 + FAR_COUNT : unit.reach === "memory" ? 4 : 3) + unit.helpers.length);
+    const imports = new Bytes().u32((calls ? 6 : unit.reach === "memory" ? 4 : 3) + (unit.fuses ? 1 : 0));
     if (calls) {
       // The emulator's `rv_far_can`, `rv_far_load` and `rv_far_store`, as functions 0 to 2 (`FAR`).
       types.byte(0x60).u32(3).byte(I64, I32, I32).u32(1).byte(I32);
@@ -2549,20 +2168,14 @@ export class Jit {
           .u32(index + 1)
       );
     }
-    unit.helpers.forEach((name, index) => {
-      const [takes, gives] = HELPERS[name];
-      types
-        .byte(0x60)
-        .u32(takes.length)
-        .byte(...takes)
-        .u32(1)
-        .byte(gives);
+    if (unit.fuses) {
+      types.byte(0x60).u32(3).byte(F64, F64, F64).u32(1).byte(F64);
       imports
         .name("e")
-        .name(name)
+        .name("fused")
         .byte(0x00)
-        .u32((calls ? 1 + FAR_COUNT : 1) + index);
-    });
+        .u32(calls ? 4 : 1);
+    }
     module.section(1, types);
     imports.name("e").name("m").byte(0x02, 0x03).u32(1).u32(this.#maxPages);
     // Imported after the process's own, so it is memory `ARENA`.
@@ -2578,7 +2191,7 @@ export class Jit {
         .u32(1)
         .name("f")
         .byte(0x00)
-        .u32((calls ? FAR_COUNT : 0) + unit.helpers.length)
+        .u32((calls ? 3 : 0) + (unit.fuses ? 1 : 0))
     );
     module.section(10, new Bytes().u32(1).u32(body.length).append(body));
     return module.take();
