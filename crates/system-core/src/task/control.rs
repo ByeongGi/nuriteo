@@ -227,8 +227,17 @@ impl Sys<'_> {
                 return;
             };
             // Its threads come in for its core, and no other signal but `SIGKILL` matters.
-            let held = process.life == Life::Stopped || process.frozen;
-            if held || process.dump.is_some() {
+            if process.is_held() || process.dump.is_some() {
+                // A signal that ends a process without a core ends a frozen one at once.
+                if process.life == Life::Running
+                    && process.dump.is_none()
+                    && let Some((task, signal)) = self.next_end(pid)
+                {
+                    let sent = self.dequeue(task, signal);
+                    let sent = sent.unwrap_or_else(|| info(signal, 0, 0, 0));
+                    self.die(pid, task, signal, sent);
+                    return;
+                }
                 self.flag_stopped(pid);
                 return;
             }
@@ -262,7 +271,7 @@ impl Sys<'_> {
             let cut = self
                 .tasks
                 .get(pid)
-                .is_some_and(|process| process.maps.is_cut());
+                .is_some_and(|process| process.maps.is_cut() || process.maps.is_stale());
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
             let raise = want || cut || perf || entry.fence.is_some();
             if entry.raised != raise {
@@ -336,11 +345,23 @@ impl Sys<'_> {
     /// The first deliverable signal of `pid` whose action is not a handler, with the task
     /// that takes it. A traced task stops for its tracer first.
     fn next_default(&self, pid: Pid) -> Option<(TaskId, Signal)> {
+        self.next_uncaught(pid, |_| true)
+    }
+
+    /// The next signal that ends the process, and leaves no core.
+    fn next_end(&self, pid: Pid) -> Option<(TaskId, Signal)> {
+        self.next_uncaught(pid, |signal| {
+            signal.default_action() == DefaultAction::Terminate && !self.shielded(pid, signal)
+        })
+    }
+
+    fn next_uncaught(&self, pid: Pid, wanted: impl Fn(Signal) -> bool) -> Option<(TaskId, Signal)> {
         let process = self.tasks.get(pid)?;
         let own = |task: &&TaskId| !self.tasks.trace.is_traced(**task);
         process.tasks.iter().filter(own).find_map(|task| {
             self.deliverable(*task)
-                .find(|signal| !matches!(process.actions.get(*signal).handler, Handler::Catch(_)))
+                .filter(|signal| !matches!(process.actions.get(*signal).handler, Handler::Catch(_)))
+                .find(|signal| wanted(*signal))
                 .map(|signal| (*task, signal))
         })
     }
@@ -520,7 +541,7 @@ impl Sys<'_> {
         self.vfs.leases.retain(|lease| {
             let kept = lease.is_of_open_file();
             if !kept {
-                woken.push(WaitKey::Lock(lease.inode));
+                woken.push(WaitKey::Lock(Vnode::Inode(lease.inode)));
             }
             kept
         });
@@ -803,7 +824,12 @@ impl Sys<'_> {
         self.perf_ended(task);
         if self.tasks.remove_task(task, now) {
             self.exit(pid, status);
-        } else if let Some(dump) = self.tasks.get(pid).and_then(|it| it.dump.as_deref()) {
+            return;
+        }
+        if let Some(heir) = heir {
+            self.orphan_by_thread(pid, task, heir);
+        }
+        if let Some(dump) = self.tasks.get(pid).and_then(|it| it.dump.as_deref()) {
             // One thread less to wait for.
             self.waits.fire(WaitKey::Signal(dump.task));
         }
@@ -978,6 +1004,28 @@ impl Sys<'_> {
         ns_init.unwrap_or(Pid::INIT)
     }
 
+    /// The children that the thread `task` of `pid` made are another thread's from now on: for
+    /// them, as on Linux, their parent died.
+    fn orphan_by_thread(&mut self, pid: Pid, task: TaskId, heir: TaskId) {
+        let Some(process) = self.tasks.get(pid) else {
+            return;
+        };
+        let (children, uid) = (process.children.clone(), process.cred.uid);
+        for child in children {
+            let Some(entry) = self.tasks.get_mut(child) else {
+                continue;
+            };
+            if entry.maker != Some(task) {
+                continue;
+            }
+            entry.maker = Some(heir);
+            if let Some(signal) = entry.parent_death.filter(|_| !entry.is_zombie()) {
+                let sent = info(signal, sig::SI_USER.cast_signed(), pid.as_u32(), uid);
+                self.send(Target::Process(child), signal, sent);
+            }
+        }
+    }
+
     /// Hands the children of an exiting `pid` to its subreaper, which waits for them as for
     /// its own, or to init, which reaps zombies at once, and hangs up process groups this
     /// orphans.
@@ -991,6 +1039,7 @@ impl Sys<'_> {
         for child in children {
             let entry = self.tasks.get_mut(child).expect("children exist");
             entry.parent = reaper;
+            entry.maker = Some(TaskId::main(reaper));
             // Whatever it was to send, its new parent waits for it as for any child.
             entry.exit_signal = Some(Signal::CHLD);
             let zombie = entry.is_zombie();
@@ -1008,7 +1057,7 @@ impl Sys<'_> {
                 .push(child);
             // What ended with the namespace of its init has no one to be waited for by.
             if zombie && father_ns.init() == Some(pid.as_u32()) {
-                self.tasks.remove(child);
+                self.bury(child);
                 continue;
             }
             if zombie {
@@ -1029,6 +1078,17 @@ impl Sys<'_> {
         }
     }
 
+    /// Forgets a process that ended and was waited for: who polls a pidfd of it is told that.
+    pub(crate) fn bury(&mut self, pid: Pid) -> Option<super::Process> {
+        let process = self.tasks.remove(pid)?;
+        let mut woken = Vec::new();
+        self.vfs.pidfds.gone(pid, &mut woken);
+        for key in woken {
+            self.wake(key);
+        }
+        Some(process)
+    }
+
     /// Reports an exit to the parent with the signal the child was made to send, reaping at
     /// once when the parent is init, or for `SIGCHLD` ignores it or set `SA_NOCLDWAIT`.
     pub(super) fn notify_exit(&mut self, pid: Pid, status: ExitStatus) {
@@ -1039,7 +1099,7 @@ impl Sys<'_> {
         let (parent, uid) = (process.parent, process.cred.ruid);
         let signal = process.exit_signal;
         if parent == Pid::INIT {
-            self.tasks.remove(pid);
+            self.bury(pid);
             return;
         }
         let Some(parent_process) = self.tasks.live(parent) else {
@@ -1057,7 +1117,7 @@ impl Sys<'_> {
             self.send(Target::Process(parent), signal, sent);
         }
         if autoreap {
-            self.tasks.remove(pid);
+            self.bury(pid);
         }
         self.waits.fire(WaitKey::ChildOf(parent));
     }

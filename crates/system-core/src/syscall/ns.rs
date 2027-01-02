@@ -105,7 +105,7 @@ impl Cx<'_> {
         if let Some(children) = children {
             self.proc_mut().pid_ns_children = children;
         }
-        self.proc_mut().cred = cred;
+        *self.cred_mut() = cred;
         Ok(0)
     }
 
@@ -194,7 +194,7 @@ impl Cx<'_> {
                 }
                 // Linux asks for the right to look into the process as well.
                 let them = self.tasks.get(pid).expect("it is live").cred.clone();
-                self.may_access(&them)?;
+                self.may_access(pid, &them)?;
                 self.namespaces_of(pid, nstype)
             }
             _ => return Err(Errno::EINVAL),
@@ -210,7 +210,7 @@ impl Cx<'_> {
         }
         for ns in to {
             match ns {
-                NsFile::User(_) => self.proc_mut().cred = cred.clone(),
+                NsFile::User(_) => *self.cred_mut() = cred.clone(),
                 NsFile::Uts(uts) => self.me_mut().ns.uts = uts,
                 NsFile::Ipc(ipc) => self.me_mut().ns.ipc = ipc,
                 NsFile::Net(net) => self.me_mut().ns.net = net,
@@ -421,6 +421,7 @@ impl Cx<'_> {
         if !walker.attr(new).is_dir() || !walker.attr(put).is_dir() {
             return Err(Errno::ENOTDIR);
         }
+        self.landlock_mounts()?;
         let mnt = Rc::clone(self.mnt());
         let old = self.root();
         if !self.vfs.is_in(new, mnt.ino) || !self.vfs.is_in(old, mnt.ino) {

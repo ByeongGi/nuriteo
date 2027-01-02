@@ -667,6 +667,7 @@ impl Cx<'_> {
         let init = self.tasks.get(Pid::INIT).expect("init is there");
         let (cwd, root) = (init.cwd(), init.root());
         let child = Child {
+            maker: TaskId::main(Pid::INIT),
             image: ProcessImage::default(),
             exe: None,
             birth: Birth::default(),

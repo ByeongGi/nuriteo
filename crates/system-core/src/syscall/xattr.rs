@@ -32,10 +32,16 @@ enum Space {
     Security,
 }
 
-fn space(name: &[u8]) -> Result<Space, Errno> {
+/// Whether `name` is of a length a name may have.
+fn named(name: &[u8]) -> Result<(), Errno> {
     if name.is_empty() || name.len() > NAME_MAX {
         return Err(Errno::ERANGE);
     }
+    Ok(())
+}
+
+fn space(name: &[u8]) -> Result<Space, Errno> {
+    named(name)?;
     let spaces = [
         (&b"user."[..], Space::User),
         (b"trusted.", Space::Trusted),
@@ -197,6 +203,7 @@ impl Cx<'_> {
         if flags & !(XATTR_CREATE | XATTR_REPLACE) != 0 {
             return Err(Errno::EINVAL);
         }
+        named(name)?;
         if let Some((fuse, id)) = self.served_by(node) {
             self.may_change_served_xattr(node, name)?;
             if value.len() > SIZE_MAX {
@@ -206,10 +213,12 @@ impl Cx<'_> {
             self.vfs.notify_path(node, inotify::IN_ATTRIB);
             return Ok(0);
         }
-        space(name)?;
         if value.len() > SIZE_MAX {
             return Err(Errno::E2BIG);
         }
+        // Of the mount the name leads to, which may be read-only where another is not.
+        self.vfs.require_writable_mount(node)?;
+        space(name)?;
         let node = self.holder(node)?;
         let caps = (name == FileCaps::NAME)
             .then(|| self.caps_to_keep(value))
@@ -231,7 +240,13 @@ impl Cx<'_> {
             self.may_read_served_xattr(node, name)?;
             return report(&fuse.xattr(id.ino, Some(name))?, out);
         }
-        let kind = space(name)?;
+        let kind = match space(name) {
+            // Who may not read the file is told so before that there are no such names.
+            Err(Errno::EOPNOTSUPP) if !self.walker().permits(node, MAY_READ) => {
+                return Err(Errno::EACCES);
+            }
+            kind => kind?,
+        };
         let holder = self.holder(node)?;
         let attr = self.walker().attr(holder);
         match kind {
@@ -293,6 +308,8 @@ impl Cx<'_> {
     }
 
     fn remove_xattr(&mut self, node: Vnode, name: &[u8]) -> SysResult {
+        named(name)?;
+        self.vfs.require_writable_mount(node)?;
         if let Some((fuse, id)) = self.served_by(node) {
             self.may_change_served_xattr(node, name)?;
             fuse.remove_xattr(id.ino, name)?;

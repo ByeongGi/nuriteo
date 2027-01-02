@@ -107,6 +107,8 @@ impl Cx<'_> {
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
             FileKind::Tun(_, tun) => return self.tun_read(fd, &file, tun, bufs),
+            // A read of nothing is nothing, where a `recv` of nothing waits for something.
+            FileKind::Socket(_) if bufs.iter().all(|buf| buf.is_empty()) => return Ok(0),
             FileKind::Socket(_) => {
                 let received = self.sock_recv(fd, bufs, 0)?;
                 for file in received.fds {
@@ -315,8 +317,7 @@ impl Cx<'_> {
             self.pin(target, &to_file);
             return Err(Stop::Block(vec![key]));
         }
-        let data = from.peek(len);
-        let copied = to.fill(&data, false);
+        let copied = to.fill(&from.peek(len), false);
         to.queues.wake_readers(self.woken);
         let now = self.now();
         let inode = self.vfs.pipe_inode_mut(to.ino);
@@ -394,7 +395,7 @@ impl Cx<'_> {
             Err(stop) => return Err(stop),
         };
         let mut pipe = pipe.borrow_mut();
-        pipe.read(done);
+        pipe.consume(done);
         pipe.queues.wake_writers(self.woken);
         Ok(count(done))
     }

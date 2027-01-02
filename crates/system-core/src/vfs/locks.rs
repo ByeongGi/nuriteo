@@ -9,12 +9,14 @@
 //! description: it conflicts with the locks of every other owner, the process that took it
 //! included, and goes when the description's last descriptor closes.
 //!
+//! What is in no filesystem, a pipe or a socket, is locked as a file is.
+//!
 //! An open file description owns its `flock` lock: the descriptors `dup` and `fork` make
 //! share it, and it goes when the last of them closes. The two kinds do not see each other.
 
 use std::collections::BTreeMap;
 
-use super::InodeId;
+use super::Vnode;
 use crate::task::Pid;
 
 /// How a range is locked.
@@ -69,11 +71,11 @@ pub(crate) struct Held {
 /// The locks of every file, and which process each waiting `F_SETLKW` waits for.
 #[derive(Debug, Default)]
 pub(crate) struct Locks {
-    files: BTreeMap<InodeId, Vec<Held>>,
+    files: BTreeMap<Vnode, Vec<Held>>,
     /// A process blocked in `F_SETLKW` and the owner of the lock in its way.
     waiting: BTreeMap<Pid, Pid>,
     /// The `flock` locks of each file, by the description that holds them.
-    whole: BTreeMap<InodeId, Vec<(Description, LockKind)>>,
+    whole: BTreeMap<Vnode, Vec<(Description, LockKind)>>,
 }
 
 /// What names an open file description while it is open.
@@ -83,13 +85,13 @@ impl Locks {
     /// The first lock of another process that stops `owner` from locking `span` as `kind`.
     pub(crate) fn conflict(
         &self,
-        inode: InodeId,
+        node: Vnode,
         owner: impl Into<Owner>,
         kind: LockKind,
         span: Span,
     ) -> Option<Held> {
         let owner = owner.into();
-        self.files.get(&inode)?.iter().copied().find(|held| {
+        self.files.get(&node)?.iter().copied().find(|held| {
             held.owner != owner
                 && held.span.overlaps(span)
                 && (kind == LockKind::Write || held.kind == LockKind::Write)
@@ -101,13 +103,13 @@ impl Locks {
     /// Returns whether another process may now be able to lock bytes it could not.
     pub(crate) fn set(
         &mut self,
-        inode: InodeId,
+        node: Vnode,
         owner: impl Into<Owner>,
         kind: Option<LockKind>,
         span: Span,
     ) -> bool {
         let owner = owner.into();
-        let held = self.files.entry(inode).or_default();
+        let held = self.files.entry(node).or_default();
         let mut loosened = false;
         let mut kept = Vec::with_capacity(held.len() + 2);
         for lock in held.drain(..) {
@@ -155,7 +157,7 @@ impl Locks {
         }
         kept.sort_by_key(|lock| (lock.span.start, lock.owner));
         if kept.is_empty() {
-            self.files.remove(&inode);
+            self.files.remove(&node);
         } else {
             *held = kept;
         }
@@ -163,28 +165,23 @@ impl Locks {
     }
 
     /// Whether a description other than `owner` holds a `flock` lock that stops `kind`.
-    pub(crate) fn flock_conflict(
-        &self,
-        inode: InodeId,
-        owner: Description,
-        kind: LockKind,
-    ) -> bool {
-        self.whole.get(&inode).is_some_and(|held| {
+    pub(crate) fn flock_conflict(&self, node: Vnode, owner: Description, kind: LockKind) -> bool {
+        self.whole.get(&node).is_some_and(|held| {
             held.iter().any(|(other, theirs)| {
                 *other != owner && (kind == LockKind::Write || *theirs == LockKind::Write)
             })
         })
     }
 
-    /// Makes `owner`'s `flock` lock on `inode` what `kind` says, or none. Returns whether a
+    /// Makes `owner`'s `flock` lock on `node` what `kind` says, or none. Returns whether a
     /// description that waits may now be able to lock.
     pub(crate) fn flock(
         &mut self,
-        inode: InodeId,
+        node: Vnode,
         owner: Description,
         kind: Option<LockKind>,
     ) -> bool {
-        let held = self.whole.entry(inode).or_default();
+        let held = self.whole.entry(node).or_default();
         let before = held
             .iter()
             .find(|(other, _)| *other == owner)
@@ -194,37 +191,37 @@ impl Locks {
             held.push((owner, kind));
         }
         if held.is_empty() {
-            self.whole.remove(&inode);
+            self.whole.remove(&node);
         }
         before.is_some() && before != kind && kind != Some(LockKind::Write)
     }
 
-    /// Drops every lock `owner` has on `inode`, as closing one of its descriptors does. Returns
+    /// Drops every lock `owner` has on `node`, as closing one of its descriptors does. Returns
     /// whether there was one.
-    pub(crate) fn release(&mut self, inode: InodeId, owner: impl Into<Owner>) -> bool {
+    pub(crate) fn release(&mut self, node: Vnode, owner: impl Into<Owner>) -> bool {
         let owner = owner.into();
-        let Some(held) = self.files.get_mut(&inode) else {
+        let Some(held) = self.files.get_mut(&node) else {
             return false;
         };
         let before = held.len();
         held.retain(|lock| lock.owner != owner);
         let dropped = held.len() != before;
         if held.is_empty() {
-            self.files.remove(&inode);
+            self.files.remove(&node);
         }
         dropped
     }
 
     /// Drops everything of a process that ended; returns the files it had locks on.
-    pub(crate) fn release_owner(&mut self, owner: Pid) -> Vec<InodeId> {
+    pub(crate) fn release_owner(&mut self, owner: Pid) -> Vec<Vnode> {
         self.waiting.remove(&owner);
         let owner = Owner::Process(owner);
         let mut freed = Vec::new();
-        self.files.retain(|inode, held| {
+        self.files.retain(|node, held| {
             let before = held.len();
             held.retain(|lock| lock.owner != owner);
             if held.len() != before {
-                freed.push(*inode);
+                freed.push(*node);
             }
             !held.is_empty()
         });
@@ -257,7 +254,7 @@ impl Locks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vfs::MountId;
+    use crate::vfs::{InodeId, MountId};
     use system_storage::Ino;
 
     fn pids() -> (Pid, Pid) {
@@ -268,11 +265,11 @@ mod tests {
         Span { start, end }
     }
 
-    fn file() -> InodeId {
-        InodeId {
+    fn file() -> Vnode {
+        Vnode::Inode(InodeId {
             mount: MountId(0),
             ino: Ino(7),
-        }
+        })
     }
 
     #[test]

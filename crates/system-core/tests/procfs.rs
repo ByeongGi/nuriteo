@@ -732,6 +732,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "perf_event_paranoid",
             "pid_max",
             "random",
+            "randomize_va_space",
             "sem",
             "shmall",
             "shmmax",
@@ -1072,4 +1073,35 @@ fn a_riscv64_program_reads_the_cpuinfo_of_its_machine() {
     );
     // Another kind of program reads of the kernel's own machine.
     assert!(text(&mut session, "/proc/cpuinfo").contains("model name"));
+}
+
+#[test]
+fn a_thread_is_a_directory_of_its_own_that_is_not_listed() {
+    let mut session = Session::new();
+    let me = session.task.as_u32();
+    let other = session
+        .kernel
+        .create_thread(session.task)
+        .expect("a thread");
+    let other = other.as_u32();
+    let tasks: Vec<String> = session
+        .list(&format!("/proc/{me}/task"))
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert!(tasks.contains(&other.to_string()), "{tasks:?}");
+    let root = session.list("/proc");
+    assert!(!root.iter().any(|(name, _)| *name == other.to_string()));
+    let status = text(&mut session, &format!("/proc/{other}/status"));
+    for line in [format!("Tgid:\t{me}"), format!("Pid:\t{other}")] {
+        assert!(status.lines().any(|found| found == line), "{status}");
+    }
+    // A number is a name only as Linux writes it.
+    assert_eq!(
+        session.read_file(&format!("/proc/0{me}/status")),
+        Err(errno(Errno::ENOENT))
+    );
+    // The name of one is changed by writing it.
+    session.write_file("/proc/self/comm", b"renamed");
+    assert_eq!(text(&mut session, "/proc/self/comm"), "renamed\n");
 }

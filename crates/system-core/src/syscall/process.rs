@@ -44,7 +44,7 @@ impl Cx<'_> {
                 let of = task.map_or(Pid::new(id), |task| task.pid);
                 let process = self.tasks.live(of).ok_or(Errno::ESRCH)?;
                 if of != self.pid {
-                    self.may_access(&process.cred)?;
+                    self.may_access(of, &process.cred)?;
                 }
                 task.map_or(0, |task| task.robust_list)
             }
@@ -73,8 +73,8 @@ impl Cx<'_> {
             pid.and_then(|pid| self.tasks.live(pid)).ok_or(Errno::ESRCH)
         };
         let (one, other) = (process(a.pid1)?, process(a.pid2)?);
-        self.may_access(&one.cred)?;
-        self.may_access(&other.cred)?;
+        self.may_access(one.pid, &one.cred)?;
+        self.may_access(other.pid, &other.cred)?;
         let (one, other) = match a.r#type {
             KCMP_FILE => {
                 let file = |process: &Process, index: i32| {
@@ -192,17 +192,21 @@ struct Found {
     change: Change,
     /// CPU time of the child and of the children it waited for.
     cpu: CpuTime,
+    /// The most memory it, or one of the children it waited for, had at a time.
+    resident: u64,
 }
 
-/// What `wait4` and `waitid` say a child used: its CPU time, and zeros for the rest.
-fn usage(cpu: CpuTime) -> Rusage {
+/// What `wait4` and `waitid` say a child used: its CPU time and its memory, and zeros for the
+/// rest.
+fn usage(found: &Found) -> Rusage {
+    let cpu = found.cpu;
     let user = cpu.user();
     Rusage {
         ru_utime_sec: user.tv_sec,
         ru_utime_usec: user.tv_nsec / 1000,
         ru_stime_sec: cpu.system.tv_sec,
         ru_stime_usec: cpu.system.tv_nsec / 1000,
-        ..Rusage::default()
+        ru_maxrss: (found.resident / 1024).cast_signed(),
     }
 }
 
@@ -285,7 +289,7 @@ impl Cx<'_> {
                     out.copy_from_slice(&found.change.wstatus().to_le_bytes());
                 }
                 if let Some(out) = rusage {
-                    usage(found.cpu).encode(out);
+                    usage(&found).encode(out);
                 }
                 Ok(i64::from(found.pid.as_u32()))
             }
@@ -356,7 +360,7 @@ impl Cx<'_> {
         }
         if let Some(out) = rusage {
             found
-                .map_or_else(Rusage::default, |found| usage(found.cpu))
+                .map_or_else(Rusage::default, |found| usage(&found))
                 .encode(out);
         }
         Ok(0)
@@ -384,6 +388,11 @@ impl Cx<'_> {
             .iter()
             .copied()
             .filter(|child| wanted(*child) && self.selects(select, *child))
+            .filter(|child| {
+                // Of one that ended only its end is still to come.
+                let ended = self.tasks.get(*child).is_some_and(Process::is_zombie);
+                options & wait::WEXITED != 0 || !ended
+            })
             .collect();
         let (traces, traced) = self.wait_traced(select, options, consume);
         if eligible.is_empty() && !traces {
@@ -400,12 +409,13 @@ impl Cx<'_> {
             }
             let process = self.tasks.get(child).expect("children exist");
             let cpu = self.tasks.cpu_time(process, now).plus(process.children_cpu);
+            let resident = process.max_resident.max(process.children_max_resident);
             let process = self.tasks.get_mut(child).expect("children exist");
             let uid = process.cred.uid;
             let change = match (process.life, process.report) {
                 (Life::Zombie(status), _) if options & wait::WEXITED != 0 => {
                     if consume == Consume::Yes {
-                        let reaped = self.tasks.remove(child).expect("children exist");
+                        let reaped = self.sys().bury(child).expect("children exist");
                         let me = self.proc_mut();
                         me.children_cpu = me
                             .children_cpu
@@ -441,6 +451,7 @@ impl Cx<'_> {
                 uid,
                 change,
                 cpu,
+                resident,
             }));
         }
         Ok(None)
@@ -475,6 +486,7 @@ impl Cx<'_> {
                     uid: gone.uid,
                     change: Change::Exited(gone.status),
                     cpu: CpuTime::default(),
+                    resident: 0,
                 }),
             );
         }
@@ -495,6 +507,7 @@ impl Cx<'_> {
                     uid: process.cred.uid,
                     change: Change::Exited(status),
                     cpu: self.tasks.cpu_time(process, now).plus(process.children_cpu),
+                    resident: process.max_resident.max(process.children_max_resident),
                 };
                 if consume == Consume::Yes {
                     self.sys().unhold(pid);
@@ -527,6 +540,7 @@ impl Cx<'_> {
                 uid: process.cred.uid,
                 change: Change::Traced(code),
                 cpu: self.tasks.cpu_time(process, now).plus(process.children_cpu),
+                resident: process.max_resident.max(process.children_max_resident),
             };
             return (true, Some(found));
         }

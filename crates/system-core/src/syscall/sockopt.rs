@@ -13,7 +13,7 @@ use crate::socket::link;
 use crate::socket::netif::{NetNs, RELAY_INDEX};
 use crate::socket::{
     Domain, IP_PKTINFO, IP_RECVERR, IPV6_RECVERR, IPV6_TCLASS, Kind, Link, MAX_BUF, Phase,
-    SO_TIMESTAMP, Socket, SocketRef,
+    SO_TIMESTAMP, SO_TIMESTAMPNS, Socket, SocketRef, TCP_INQ,
 };
 use crate::task::caps::cap;
 
@@ -27,6 +27,7 @@ const MSS_LOOPBACK: i32 = 65_483;
 const NO_ID: u32 = u32::MAX;
 
 const SO_BINDTODEVICE: u32 = 25;
+const IFNAMSIZ: usize = 16;
 const SO_ATTACH_FILTER: u32 = 26;
 const SO_PASSSEC: u32 = 34;
 const SO_PASSPIDFD: u32 = 76;
@@ -36,6 +37,33 @@ const IP_RETOPTS: u32 = 7;
 const IP_RECVTTL: u32 = 12;
 const IP_RECVTOS: u32 = 13;
 const IPV6_UNICAST_HOPS: u32 = 16;
+const SO_PEEK_OFF: u32 = 42;
+const IP_MTU_DISCOVER: u32 = 10;
+const IP_MTU: u32 = 14;
+const IP_RECVORIGDSTADDR: u32 = 20;
+const IP_MULTICAST_IF: u32 = 32;
+const IP_MULTICAST_TTL: u32 = 33;
+const IP_MULTICAST_LOOP: u32 = 34;
+const IPV6_MULTICAST_IF: u32 = 17;
+const IPV6_MULTICAST_HOPS: u32 = 18;
+const IPV6_MULTICAST_LOOP: u32 = 19;
+const IPV6_MTU_DISCOVER: u32 = 23;
+const IPV6_RECVORIGDSTADDR: u32 = 74;
+/// The last of `IP_PMTUDISC_*`.
+const DISCOVER_MAX: i32 = 5;
+const TCP_SYNCNT: u32 = 7;
+const TCP_LINGER2: u32 = 8;
+const TCP_DEFER_ACCEPT: u32 = 9;
+const TCP_WINDOW_CLAMP: u32 = 10;
+const TCP_INFO: u32 = 11;
+const TCP_QUICKACK: u32 = 12;
+const TCP_CONGESTION: u32 = 13;
+/// `tcp_available_congestion_control`, the usual one first.
+const CONGESTION: [&str; 2] = ["cubic", "reno"];
+/// `TCP_CA_NAME_MAX`.
+const CONGESTION_NAME: usize = 16;
+/// `TCP_FIN_TIMEOUT_MAX` in seconds.
+const LINGER2_MAX: i32 = 120;
 const IPV6_RECVPKTINFO: u32 = 49;
 const IPV6_RECVHOPLIMIT: u32 = 51;
 const IPV6_RECVTCLASS: u32 = 66;
@@ -47,7 +75,6 @@ const IPV6_CHECKSUM: u32 = 7;
 const SOL_NETLINK: i32 = 270;
 const NETLINK_ADD_MEMBERSHIP: u32 = 1;
 const NETLINK_DROP_MEMBERSHIP: u32 = 2;
-const TCP_INFO: u32 = 11;
 const NETLINK_EXT_ACK: u32 = 11;
 const NETLINK_GET_STRICT_CHK: u32 = 12;
 
@@ -90,6 +117,24 @@ fn protocol_level(sock: &Socket, level: Level, get: bool) -> Result<(), Errno> {
         (false, true) => Err(Errno::EOPNOTSUPP),
         (false, false) => Err(Errno::ENOPROTOOPT),
     }
+}
+
+/// The value of an option of IPv4, which may be a byte alone.
+fn int_or_byte(value: &[u8]) -> Result<i32, Errno> {
+    int(value).or_else(|errno| value.first().map(|byte| i32::from(*byte)).ok_or(errno))
+}
+
+/// What `TCP_DEFER_ACCEPT` keeps of seconds: how often a SYN-ACK is sent in them, each time
+/// after twice as long. Linux `secs_to_retrans`.
+fn tries_in(seconds: i32) -> u32 {
+    (0..255)
+        .find(|tries| seconds_of(*tries) >= seconds)
+        .unwrap_or(255)
+}
+
+/// Linux `retrans_to_secs`.
+fn seconds_of(tries: u32) -> i32 {
+    (0..tries).map(|at| (1 << at.min(7)).min(120)).sum()
 }
 
 fn int(value: &[u8]) -> Result<i32, Errno> {
@@ -180,7 +225,7 @@ impl Cx<'_> {
         }
         match level(level_raw) {
             Level::Socket => {
-                let unix = s.domain == Domain::Unix;
+                let (unix, tcp) = (s.domain == Domain::Unix, s.tcp());
                 let ns = Rc::clone(&s.ns);
                 let opts = &mut s.opts;
                 match name {
@@ -239,6 +284,8 @@ impl Cx<'_> {
                 let value = int(value)?;
                 let on = value != 0;
                 match name {
+                    SO_PEEK_OFF if tcp => return Err(Errno::EOPNOTSUPP),
+                    SO_PEEK_OFF => opts.peek_off = usize::try_from(value).ok(),
                     so::SO_REUSEADDR => opts.reuseaddr = on,
                     so::SO_REUSEPORT if on && unix => return Err(Errno::EOPNOTSUPP),
                     so::SO_REUSEPORT => opts.reuseport = on,
@@ -276,19 +323,27 @@ impl Cx<'_> {
                     }
                     SO_MARK if !able && !raw => return Err(Errno::EPERM),
                     SO_MARK => opts.mark = value.cast_unsigned(),
-                    SO_TIMESTAMP => opts.tell_time = on,
+                    SO_TIMESTAMP => (opts.tell_time, opts.tell_nanos) = (on, false),
+                    SO_TIMESTAMPNS => (opts.tell_time, opts.tell_nanos) = (false, on),
                     so::SO_PRIORITY if !(0..=6).contains(&value) => return Err(Errno::EPERM),
                     so::SO_PRIORITY => opts.priority = value.cast_unsigned(),
                     // Nothing here has a checksum to leave out.
                     so::SO_NO_CHECK => opts.no_check = on,
                     _ => return Err(Errno::ENOPROTOOPT),
                 }
+                if matches!(name, so::SO_SNDBUF | so::SO_SNDBUFFORCE) {
+                    s.opts.sndbuf_locked = true;
+                    s.queues.wake_writers(self.woken);
+                }
                 Ok(0)
             }
             protocol => {
                 protocol_level(&s, protocol, false)?;
                 if let Some(result) = membership(&mut s, protocol, name, value) {
-                    return result.map(|()| 0);
+                    drop(s);
+                    result?;
+                    self.net.add_member(&sock);
+                    return Ok(0);
                 }
                 match (protocol, name) {
                     // No kind of routing header is known here, as in a kernel without them.
@@ -299,10 +354,37 @@ impl Cx<'_> {
                     (Level::Ipv6, so::IPV6_ADDRFORM) => {
                         return to_ipv4(&mut s, int(value)?).map(|()| 0);
                     }
+                    (Level::Tcp, TCP_CONGESTION) => {
+                        let end = value.iter().position(|byte| *byte == 0);
+                        let name = &value[..end.unwrap_or(value.len()).min(CONGESTION_NAME - 1)];
+                        if name.is_empty() {
+                            return Err(Errno::EINVAL);
+                        }
+                        let known = CONGESTION.iter().position(|known| known.as_bytes() == name);
+                        let at = known.ok_or(Errno::ENOENT)?;
+                        s.opts.congestion = u8::try_from(at).expect("there are few");
+                        return Ok(0);
+                    }
+                    (Level::Ip, IP_MULTICAST_IF) => {
+                        return multicast_interface(&mut s, value).map(|()| 0);
+                    }
                     _ => {}
                 }
-                let value = int(value)?;
+                let value = match (protocol, name) {
+                    // No byte at all is a zero for this one.
+                    (Level::Ip, so::IP_TOS) => int_or_byte(value).unwrap_or(0),
+                    (Level::Ip, _) => int_or_byte(value)?,
+                    _ => int(value)?,
+                };
                 let (bound, kind) = (s.bound, s.kind);
+                let closed = matches!(s.link, Link::Closed);
+                let stream = kind == Kind::Stream;
+                let has = |index: i32| {
+                    let index = index.cast_unsigned();
+                    (index == 0 || s.ns.device(index).is_some()).then_some(index)
+                };
+                let v6_interface = (name == IPV6_MULTICAST_IF).then(|| has(value)).flatten();
+                let on = value != 0;
                 let opts = &mut s.opts;
                 match (protocol, name) {
                     (Level::Tcp, so::TCP_NODELAY) => opts.nodelay = value != 0,
@@ -321,24 +403,87 @@ impl Cx<'_> {
                     (Level::Tcp, so::TCP_USER_TIMEOUT) => {
                         opts.user_timeout = u32::try_from(value).map_err(|_| Errno::EINVAL)?;
                     }
-                    (Level::Ip, so::IP_TOS) => opts.tos = value.cast_unsigned() & 0xff,
+                    (Level::Tcp, TCP_QUICKACK) => opts.quickack = on,
+                    (Level::Tcp, TCP_LINGER2) => {
+                        opts.linger2 = match value {
+                            ..0 => -1,
+                            0 => 60,
+                            _ => value.min(LINGER2_MAX),
+                        };
+                    }
+                    (Level::Tcp, TCP_DEFER_ACCEPT) => opts.defer_accept = tries_in(value),
+                    (Level::Tcp, TCP_WINDOW_CLAMP) if value == 0 && !closed => {
+                        return Err(Errno::EINVAL);
+                    }
+                    (Level::Tcp, TCP_WINDOW_CLAMP) if value == 0 => opts.window_clamp = 0,
+                    (Level::Tcp, TCP_WINDOW_CLAMP) => {
+                        opts.window_clamp = value.cast_unsigned().max(MIN_RCVBUF / 2);
+                    }
+                    (Level::Tcp, TCP_SYNCNT) => opts.syncnt = ranged(value, 127)?,
+                    (Level::Tcp, TCP_INQ) if !(0..=1).contains(&value) => {
+                        return Err(Errno::EINVAL);
+                    }
+                    (Level::Tcp, TCP_INQ) => opts.tell_left = on,
+                    // A stream keeps the two bits that say there is congestion as they are.
+                    (Level::Ip, so::IP_TOS) => {
+                        let kept = if stream { 3 } else { 0 };
+                        opts.tos = value.cast_unsigned() & 0xff & !kept | opts.tos & kept;
+                    }
+                    (Level::Ip, IP_MULTICAST_TTL) if stream => return Err(Errno::EINVAL),
+                    (Level::Ip, IP_MULTICAST_TTL) | (Level::Ipv6, IPV6_MULTICAST_HOPS) => {
+                        if stream {
+                            return Err(Errno::ENOPROTOOPT);
+                        }
+                        let value = if value == -1 { 1 } else { value };
+                        opts.multicast[usize::from(protocol == Level::Ipv6)].ttl =
+                            u8::try_from(value).map_err(|_| Errno::EINVAL)?;
+                    }
+                    (Level::Ip, IP_MULTICAST_LOOP) => opts.multicast[0].here = on,
+                    (Level::Ipv6, IPV6_MULTICAST_LOOP) if !(0..=1).contains(&value) => {
+                        return Err(Errno::EINVAL);
+                    }
+                    (Level::Ipv6, IPV6_MULTICAST_LOOP) => opts.multicast[1].here = on,
+                    (Level::Ipv6, IPV6_MULTICAST_IF) if stream => return Err(Errno::ENOPROTOOPT),
+                    (Level::Ipv6, IPV6_MULTICAST_IF) => {
+                        let index = v6_interface.ok_or(Errno::ENODEV)?;
+                        if opts
+                            .device
+                            .is_some_and(|device| index != 0 && device != index)
+                        {
+                            return Err(Errno::EINVAL);
+                        }
+                        opts.multicast[1].index = index;
+                    }
+                    (Level::Ip, IP_MTU_DISCOVER) | (Level::Ipv6, IPV6_MTU_DISCOVER) => {
+                        if !(0..=DISCOVER_MAX).contains(&value) {
+                            return Err(Errno::EINVAL);
+                        }
+                        opts.discover[usize::from(protocol == Level::Ipv6)] =
+                            u8::try_from(value).expect("it is small");
+                    }
                     (Level::Ip, so::IP_TTL) if value == -1 => opts.ttl = 64,
                     (Level::Ip, so::IP_TTL) => opts.ttl = ranged(value, 255)?,
                     (Level::Ip, IP_HDRINCL) if kind == Kind::Raw => opts.whole = value != 0,
-                    (Level::Ip, IP_PKTINFO) => opts.tell_place = value != 0,
+                    (Level::Ip, IP_PKTINFO) => opts.tell[0].place = on,
+                    (Level::Ip, IP_RECVORIGDSTADDR) => opts.tell[0].dest = on,
+                    (Level::Ipv6, IPV6_RECVORIGDSTADDR) => opts.tell[1].dest = on,
                     (Level::Ip, IP_RECVERR) | (Level::Ipv6, IPV6_RECVERR) => {
                         opts.tell_errors = value != 0;
                     }
                     // No packet here has options that could be told.
                     (Level::Ip, IP_RETOPTS) => {}
-                    (Level::Ip, IP_RECVTTL) => opts.tell_ttl = value != 0,
-                    (Level::Ip, IP_RECVTOS) => opts.tell_tos = value != 0,
-                    (Level::Ipv6, IPV6_RECVPKTINFO) => opts.tell_place = value != 0,
-                    (Level::Ipv6, IPV6_RECVHOPLIMIT) => opts.tell_ttl = value != 0,
-                    (Level::Ipv6, IPV6_RECVTCLASS) => opts.tell_tos = value != 0,
-                    (Level::Ipv6, IPV6_UNICAST_HOPS) if value == -1 => opts.ttl = 64,
-                    (Level::Ipv6, IPV6_UNICAST_HOPS) => opts.ttl = ranged(value, 255)?,
-                    (Level::Ipv6, IPV6_TCLASS) => opts.tos = value.cast_unsigned() & 0xff,
+                    (Level::Ip, IP_RECVTTL) => opts.tell[0].ttl = on,
+                    (Level::Ip, IP_RECVTOS) => opts.tell[0].tos = on,
+                    (Level::Ipv6, IPV6_RECVPKTINFO) => opts.tell[1].place = on,
+                    (Level::Ipv6, IPV6_RECVHOPLIMIT) => opts.tell[1].ttl = on,
+                    (Level::Ipv6, IPV6_RECVTCLASS) => opts.tell[1].tos = on,
+                    (Level::Ipv6, IPV6_UNICAST_HOPS | IPV6_TCLASS)
+                        if !(-1..=255).contains(&value) =>
+                    {
+                        return Err(Errno::EINVAL);
+                    }
+                    (Level::Ipv6, IPV6_UNICAST_HOPS) => opts.hops = value,
+                    (Level::Ipv6, IPV6_TCLASS) => opts.tclass = value.max(0).cast_unsigned(),
                     (Level::Ipv6, so::IPV6_V6ONLY) if bound => return Err(Errno::EINVAL),
                     (Level::Ipv6, so::IPV6_V6ONLY) => opts.v6only = value != 0,
                     _ => return Err(Errno::ENOPROTOOPT),
@@ -372,6 +517,15 @@ impl Cx<'_> {
         let (_, sock) = self.socket_of(fd)?;
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
+        if let Some(words) = filter_words(&s, level_raw)
+            && name == ICMP_FILTER
+            && s.kind == Kind::Raw
+        {
+            let all = s.unwanted[..words].iter();
+            let mut out = out.ok_or(Errno::EFAULT)?;
+            out.put_min(&all.flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>());
+            return Ok(0);
+        }
         let bytes: Vec<u8> = match level(level_raw) {
             _ if level_raw == link::SOL_PACKET && s.tap.is_some() => {
                 s.tap.as_deref_mut().ok_or(Errno::EINVAL)?.get(name)?
@@ -413,12 +567,20 @@ impl Cx<'_> {
                 }
                 SO_BINDTODEVICE => {
                     let device = s.opts.device.and_then(|index| s.ns.device(index));
+                    if device.is_some() && out.as_ref().is_some_and(|out| out.room() < IFNAMSIZ) {
+                        return Err(Errno::EINVAL);
+                    }
                     device.map_or_else(Vec::new, |device| [device.name.as_bytes(), &[0]].concat())
                 }
+                SO_PEEK_OFF if s.tcp() => return Err(Errno::EOPNOTSUPP),
                 _ => {
                     let value: u32 = match name {
+                        SO_PEEK_OFF => {
+                            (s.opts.peek_off).map_or(u32::MAX, |at| u32::try_from(at).unwrap_or(0))
+                        }
                         SO_MARK => s.opts.mark,
                         SO_TIMESTAMP => u32::from(s.opts.tell_time),
+                        SO_TIMESTAMPNS => u32::from(s.opts.tell_nanos),
                         so::SO_TYPE => s.kind.raw(),
                         so::SO_ERROR => s
                             .take_error()
@@ -454,45 +616,149 @@ impl Cx<'_> {
             protocol => {
                 protocol_level(&s, protocol, true)?;
                 let connected = matches!(s.link, Link::Peer(_) | Link::Remote(_));
+                let whole = match (protocol, name) {
+                    (Level::Tcp, TCP_CONGESTION) => {
+                        let mut name = CONGESTION[usize::from(s.opts.congestion)]
+                            .as_bytes()
+                            .to_vec();
+                        name.resize(CONGESTION_NAME, 0);
+                        Some(name)
+                    }
+                    (Level::Ip, IP_MULTICAST_IF) => {
+                        Some(s.opts.multicast[0].address.octets().to_vec())
+                    }
+                    _ => None,
+                };
+                if let Some(whole) = whole {
+                    drop(s);
+                    out.ok_or(Errno::EFAULT)?.put_min(&whole);
+                    return Ok(0);
+                }
                 let value: i32 = match (protocol, name) {
+                    (Level::Tcp, TCP_QUICKACK) => i32::from(s.opts.quickack),
+                    (Level::Tcp, TCP_LINGER2) => s.opts.linger2,
+                    (Level::Tcp, TCP_DEFER_ACCEPT) => seconds_of(s.opts.defer_accept),
+                    (Level::Tcp, TCP_WINDOW_CLAMP) => s.opts.window_clamp.cast_signed(),
+                    (Level::Tcp, TCP_SYNCNT) => s.opts.syncnt.cast_signed(),
+                    (Level::Tcp, TCP_INQ) => i32::from(s.opts.tell_left),
+                    (Level::Ip, IP_MULTICAST_TTL) => i32::from(s.opts.multicast[0].ttl),
+                    (Level::Ipv6, IPV6_MULTICAST_HOPS) => i32::from(s.opts.multicast[1].ttl),
+                    (Level::Ip, IP_MULTICAST_LOOP) => i32::from(s.opts.multicast[0].here),
+                    (Level::Ipv6, IPV6_MULTICAST_LOOP) => i32::from(s.opts.multicast[1].here),
+                    (Level::Ipv6, IPV6_MULTICAST_IF) => s.opts.multicast[1].index.cast_signed(),
+                    (Level::Ip, IP_MTU_DISCOVER) => i32::from(s.opts.discover[0]),
+                    (Level::Ipv6, IPV6_MTU_DISCOVER) => i32::from(s.opts.discover[1]),
+                    (Level::Ip, IP_MTU) => {
+                        let remote = s.remote.as_ref().and_then(SockAddr::inet);
+                        let to = canonical(remote.ok_or(Errno::ENOTCONN)?);
+                        let index = if to.ip().is_loopback() {
+                            1
+                        } else {
+                            RELAY_INDEX
+                        };
+                        s.ns.device(index)
+                            .map_or(1500, |device| device.mtu.cast_signed())
+                    }
+                    (Level::Ip, IP_RECVORIGDSTADDR) => i32::from(s.opts.tell[0].dest),
+                    (Level::Ipv6, IPV6_RECVORIGDSTADDR) => i32::from(s.opts.tell[1].dest),
                     (Level::Tcp, so::TCP_NODELAY) => i32::from(s.opts.nodelay),
                     (Level::Tcp, so::TCP_CORK) => i32::from(s.opts.cork),
                     (Level::Tcp, so::TCP_KEEPIDLE) => s.opts.keepidle.cast_signed(),
                     (Level::Tcp, so::TCP_KEEPINTVL) => s.opts.keepintvl.cast_signed(),
                     (Level::Tcp, so::TCP_KEEPCNT) => s.opts.keepcnt.cast_signed(),
                     (Level::Tcp, so::TCP_USER_TIMEOUT) => s.opts.user_timeout.cast_signed(),
-                    (Level::Tcp, so::TCP_MAXSEG) if connected => MSS_LOOPBACK,
-                    (Level::Tcp, so::TCP_MAXSEG) if s.opts.maxseg != 0 => {
-                        s.opts.maxseg.cast_signed()
-                    }
-                    (Level::Tcp, so::TCP_MAXSEG) => MSS_UNCONNECTED,
+                    (Level::Tcp, so::TCP_MAXSEG) => segment(&s, connected),
                     (Level::Ip, so::IP_TOS) => s.opts.tos.cast_signed(),
                     (Level::Ip, so::IP_TTL) => s.opts.ttl.cast_signed(),
                     (Level::Ip, IP_HDRINCL) if s.kind == Kind::Raw => i32::from(s.opts.whole),
-                    (Level::Ip, IP_PKTINFO) | (Level::Ipv6, IPV6_RECVPKTINFO) => {
-                        i32::from(s.opts.tell_place)
-                    }
+                    (Level::Ip, IP_PKTINFO) => i32::from(s.opts.tell[0].place),
+                    (Level::Ipv6, IPV6_RECVPKTINFO) => i32::from(s.opts.tell[1].place),
                     (Level::Ip, IP_RECVERR) | (Level::Ipv6, IPV6_RECVERR) => {
                         i32::from(s.opts.tell_errors)
                     }
-                    (Level::Ip, IP_RECVTTL) | (Level::Ipv6, IPV6_RECVHOPLIMIT) => {
-                        i32::from(s.opts.tell_ttl)
-                    }
-                    (Level::Ip, IP_RECVTOS) | (Level::Ipv6, IPV6_RECVTCLASS) => {
-                        i32::from(s.opts.tell_tos)
-                    }
-                    (Level::Ipv6, IPV6_UNICAST_HOPS) => s.opts.ttl.cast_signed(),
-                    (Level::Ipv6, IPV6_TCLASS) => s.opts.tos.cast_signed(),
+                    (Level::Ip, IP_RECVTTL) => i32::from(s.opts.tell[0].ttl),
+                    (Level::Ipv6, IPV6_RECVHOPLIMIT) => i32::from(s.opts.tell[1].ttl),
+                    (Level::Ip, IP_RECVTOS) => i32::from(s.opts.tell[0].tos),
+                    (Level::Ipv6, IPV6_RECVTCLASS) => i32::from(s.opts.tell[1].tos),
+                    (Level::Ipv6, IPV6_UNICAST_HOPS) if s.opts.hops < 0 => 64,
+                    (Level::Ipv6, IPV6_UNICAST_HOPS) => s.opts.hops,
+                    (Level::Ipv6, IPV6_TCLASS) => s.opts.tclass.cast_signed(),
                     (Level::Ipv6, so::IPV6_V6ONLY) => i32::from(s.opts.v6only),
                     _ => return Err(Errno::ENOPROTOOPT),
                 };
-                value.to_le_bytes().to_vec()
+                let mut out = out.ok_or(Errno::EFAULT)?;
+                // IPv4 gives who has no room for a number a byte, when it is as small.
+                match u8::try_from(value) {
+                    Ok(byte) if protocol == Level::Ip && (1..4).contains(&out.room()) => {
+                        out.put(&[byte]);
+                    }
+                    _ => out.put_min(&value.to_le_bytes()),
+                }
+                return Ok(0);
             }
         };
         drop(s);
         let mut out = out.ok_or(Errno::EFAULT)?;
         out.put_min(&bytes);
         Ok(0)
+    }
+}
+
+/// The bytes of a segment: what was asked for before there is a connection, and no more than
+/// that in one.
+fn segment(s: &Socket, connected: bool) -> i32 {
+    let asked = s.opts.maxseg.cast_signed();
+    match (connected, asked) {
+        (true, 0) => MSS_LOOPBACK,
+        (true, asked) => asked.min(MSS_LOOPBACK),
+        (false, 0) => MSS_UNCONNECTED,
+        (false, asked) => asked,
+    }
+}
+
+/// `IP_MULTICAST_IF`: an address of an interface, or its index after two addresses.
+fn multicast_interface(s: &mut Socket, value: &[u8]) -> Result<(), Errno> {
+    if s.kind == Kind::Stream || value.len() < 4 {
+        return Err(Errno::EINVAL);
+    }
+    let four = |at: usize| {
+        value
+            .get(at..at + 4)
+            .map(|four| <[u8; 4]>::try_from(four).expect("four"))
+    };
+    let index = four(8).map_or(0, u32::from_le_bytes);
+    let address =
+        Ipv4Addr::from(if value.len() >= 8 { four(4) } else { four(0) }.expect("its length"));
+    let interfaces = s.ns.interfaces();
+    let index = if index != 0 {
+        interfaces.iter().find(|known| known.index == index)
+    } else if address.is_unspecified() {
+        s.opts.multicast[0].index = 0;
+        s.opts.multicast[0].address = address;
+        return Ok(());
+    } else {
+        interfaces.iter().find(|known| {
+            known
+                .addresses
+                .iter()
+                .any(|own| own.ip == IpAddr::V4(address))
+        })
+    };
+    let index = index.ok_or(Errno::EADDRNOTAVAIL)?.index;
+    if s.opts.device.is_some_and(|device| device != index) {
+        return Err(Errno::EINVAL);
+    }
+    s.opts.multicast[0].index = index;
+    s.opts.multicast[0].address = address;
+    Ok(())
+}
+
+/// How many words the filter of ICMP messages has that `level` is of.
+fn filter_words(s: &Socket, level: i32) -> Option<usize> {
+    match (level, s.domain, s.protocol) {
+        (SOL_RAW, Domain::Inet, 1) => Some(1),
+        (SOL_ICMPV6, Domain::Inet6, 58) => Some(8),
+        _ => None,
     }
 }
 
@@ -504,27 +770,10 @@ fn tcp_info(s: &Socket) -> Vec<u8> {
     const SIZE: usize = 104;
     const TIMEOUT: u32 = 200_000;
     const ROUND_TRIP: u32 = 50;
-    let (fin_sent, fin_came) = (
-        s.shutdown & crate::socket::SEND_SHUTDOWN != 0,
-        s.shutdown & crate::socket::RCV_SHUTDOWN != 0,
-    );
-    let state = match &s.link {
-        Link::Listen(_) => 10,
-        Link::Pending(_) => 2,
-        Link::Closed => 7,
-        _ if fin_sent && fin_came => 7,
-        _ if fin_sent => 5,
-        _ if fin_came => 8,
-        _ => 1,
-    };
     let connected = matches!(s.link, Link::Peer(_) | Link::Remote(_));
-    let mss = if connected {
-        MSS_LOOPBACK
-    } else {
-        MSS_UNCONNECTED
-    };
+    let mss = segment(s, connected);
     let mut bytes = vec![0; SIZE];
-    bytes[0] = state;
+    bytes[0] = s.tcp_state();
     let mut put = |at: usize, value: u32| bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
     put(8, TIMEOUT);
     put(16, mss.cast_unsigned());
@@ -551,11 +800,7 @@ fn of_messages(s: &mut Socket, level: i32, name: u32, value: &[u8]) -> Option<Re
     {
         return Some(int(value).map(|_| ()));
     }
-    let words = match (level, s.domain, s.protocol) {
-        (SOL_RAW, Domain::Inet, 1) => 1,
-        (SOL_ICMPV6, Domain::Inet6, 58) => 8,
-        _ => return None,
-    };
+    let words = filter_words(s, level)?;
     if s.kind != Kind::Raw || name != ICMP_FILTER {
         return Some(Err(Errno::ENOPROTOOPT));
     }
@@ -624,6 +869,8 @@ fn to_ipv4(s: &mut Socket, family: i32) -> Result<(), Errno> {
 fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<Result<(), Errno>> {
     /// `igmp_max_memberships`.
     const MOST: usize = 20;
+    /// `sizeof(struct ipv6_mreq)`.
+    const MREQ: usize = 20;
     let v6 = level == Level::Ipv6;
     let join = match (level, name) {
         (Level::Ip | Level::Ipv6, so::MCAST_JOIN_GROUP)
@@ -636,8 +883,16 @@ fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<R
     };
     let (index, group) = match group_asked(&s.ns, name, v6, value) {
         Ok(asked) => asked,
+        // The size is looked at first, and what the address is never.
+        Err(_) if s.kind == Kind::Stream && v6 && value.len() >= MREQ => {
+            return Some(Err(Errno::EPROTO));
+        }
         Err(errno) => return Some(Err(errno)),
     };
+    // TCP has no groups; IPv4 takes them all the same.
+    if s.kind == Kind::Stream && v6 {
+        return Some(Err(Errno::EPROTO));
+    }
     let at = s.groups.iter().position(|held| *held == (index, group));
     Some(match (join, at) {
         (true, Some(_)) => Err(Errno::EADDRINUSE),

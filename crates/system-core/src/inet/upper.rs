@@ -207,6 +207,7 @@ impl Stack<'_> {
             tracked: None,
             mark: 0,
             hops: 0,
+            here: false,
             quiet: false,
         });
     }

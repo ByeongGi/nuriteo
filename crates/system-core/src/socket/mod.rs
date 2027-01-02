@@ -17,6 +17,7 @@ pub(crate) mod netlink;
 pub(crate) mod queue;
 pub(crate) mod room;
 pub(crate) mod rtnl;
+pub(crate) mod shown;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -26,7 +27,7 @@ use crate::abi::{Errno, Timespec, epoll, socket};
 use crate::wait::{FileId, Queues};
 use addr::SockAddr;
 use net::ConnId;
-use queue::RecvQueue;
+use queue::{Came, RecvQueue, Taken};
 
 /// `sk_shutdown` bits.
 pub(crate) const RCV_SHUTDOWN: u8 = 1;
@@ -41,6 +42,9 @@ pub(crate) const MAX_BUF: u32 = 212_992;
 pub(crate) const TCP_RCVBUF: u32 = 131_072;
 /// The middle of `net.ipv4.tcp_wmem`: the send buffer of a new TCP socket.
 pub(crate) const TCP_SNDBUF: u32 = 16_384;
+/// What Linux makes of it once there is a connection over loopback, whose segments are large
+/// (`tcp_sndbuf_expand`).
+pub(crate) const TCP_SNDBUF_CONNECTED: u32 = 2_626_560;
 /// `net.unix.max_dgram_qlen`: datagrams a Unix socket queues before senders wait.
 pub(crate) const MAX_DGRAM_QLEN: usize = 10;
 
@@ -144,7 +148,7 @@ impl Listener {
 }
 
 /// The identity a Unix socket reports to its peer with `SO_PEERCRED`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Ucred {
     pub(crate) pid: u32,
     pub(crate) uid: u32,
@@ -161,6 +165,8 @@ pub(crate) struct Options {
     pub(crate) no_check: bool,
     pub(crate) oobinline: bool,
     pub(crate) passcred: bool,
+    /// `SO_PEEK_OFF`: where the next `MSG_PEEK` begins; `None` is at what is next to be read.
+    pub(crate) peek_off: Option<usize>,
     /// `SO_PASSPIDFD`: each message comes with a descriptor of the process that sent it.
     pub(crate) passpidfd: bool,
     /// `SO_PASSSEC`. Nothing here labels anybody, so that nothing is passed.
@@ -182,24 +188,74 @@ pub(crate) struct Options {
     pub(crate) keepcnt: u32,
     /// `TCP_USER_TIMEOUT` in milliseconds.
     pub(crate) user_timeout: u32,
-    /// `TCP_MAXSEG`, 0 when none was asked for.
+    /// `TCP_QUICKACK`, `TCP_CONGESTION` by its place among those there are, `TCP_LINGER2` in
+    /// seconds, `TCP_DEFER_ACCEPT` in tries, and the rest of TCP's, none of which changes how
+    /// bytes go here.
+    pub(crate) quickack: bool,
+    pub(crate) congestion: u8,
+    pub(crate) linger2: i32,
+    pub(crate) defer_accept: u32,
+    pub(crate) window_clamp: u32,
+    /// The program chose the size of the send buffer (`SOCK_SNDBUF_LOCK`), which the sockets
+    /// a listener gives are to know as well.
+    pub(crate) sndbuf_locked: bool,
     pub(crate) maxseg: u32,
+    pub(crate) syncnt: u32,
+    /// `TCP_INQ`: a read says what is left.
+    pub(crate) tell_left: bool,
     pub(crate) v6only: bool,
     pub(crate) tos: u32,
     pub(crate) ttl: u32,
+    /// `IPV6_TCLASS` and `IPV6_UNICAST_HOPS`, -1 for what the route says.
+    pub(crate) tclass: u32,
+    pub(crate) hops: i32,
+    /// How what goes to a group of IPv4 is sent, and of IPv6.
+    pub(crate) multicast: [Multicast; 2],
+    /// `IP_MTU_DISCOVER` and `IPV6_MTU_DISCOVER`.
+    pub(crate) discover: [u8; 2],
     /// `SO_MARK` and `SO_BINDTODEVICE`.
     pub(crate) mark: u32,
     pub(crate) device: Option<u32>,
-    /// What a message is to say of where it came from and how: `IP_PKTINFO`, `IP_RECVTTL`,
-    /// `IP_RECVTOS` and the same of IPv6, and `SO_TIMESTAMP`.
-    pub(crate) tell_place: bool,
-    pub(crate) tell_ttl: bool,
-    pub(crate) tell_tos: bool,
+    /// What a message is to say of where it came from and how: of IPv4, of IPv6, and
+    /// `SO_TIMESTAMP`.
+    pub(crate) tell: [Tell; 2],
     pub(crate) tell_time: bool,
+    /// `SO_TIMESTAMPNS`, which is one or the other.
+    pub(crate) tell_nanos: bool,
     /// `IP_RECVERR`: everything that goes wrong is told, and kept to be read.
     pub(crate) tell_errors: bool,
     /// `IP_HDRINCL`: a raw socket is given the header too.
     pub(crate) whole: bool,
+}
+
+/// What a message of one version of IP is to say: `IP_PKTINFO`, `IP_RECVTTL`, `IP_RECVTOS`,
+/// `IP_RECVORIGDSTADDR`, and the same of IPv6.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Tell {
+    pub(crate) place: bool,
+    pub(crate) ttl: bool,
+    pub(crate) tos: bool,
+    pub(crate) dest: bool,
+}
+
+/// `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP` and `IP_MULTICAST_IF`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Multicast {
+    pub(crate) ttl: u8,
+    /// Who is in the group here gets it too.
+    pub(crate) here: bool,
+    /// The interface, 0 for what the route says, and an address of it that was given.
+    pub(crate) index: u32,
+    pub(crate) address: std::net::Ipv4Addr,
+}
+
+impl Multicast {
+    const NEW: Self = Self {
+        ttl: 1,
+        here: true,
+        index: 0,
+        address: std::net::Ipv4Addr::UNSPECIFIED,
+    };
 }
 
 impl Options {
@@ -218,6 +274,7 @@ impl Options {
             no_check: false,
             oobinline: false,
             passcred: false,
+            peek_off: None,
             passpidfd: false,
             passsec: false,
             rcvbuf: if tcp { TCP_RCVBUF } else { DEFAULT_BUF },
@@ -233,16 +290,27 @@ impl Options {
             keepintvl: 75,
             keepcnt: 9,
             user_timeout: 0,
+            quickack: true,
+            congestion: 0,
+            linger2: 60,
+            defer_accept: 0,
+            window_clamp: 0,
+            sndbuf_locked: false,
             maxseg: 0,
+            syncnt: 6,
+            tell_left: false,
             v6only: false,
             tos: 0,
             ttl: 64,
+            tclass: 0,
+            hops: -1,
+            multicast: [Multicast::NEW; 2],
+            discover: [1; 2],
             mark: 0,
             device: None,
-            tell_place: false,
-            tell_ttl: false,
-            tell_tos: false,
+            tell: [Tell::default(); 2],
             tell_time: false,
+            tell_nanos: false,
             tell_errors: false,
             whole: false,
         }
@@ -254,10 +322,14 @@ pub(crate) type Told = (u32, u32, Vec<u8>);
 
 /// The types of control messages, and the options that ask for them where one is both.
 pub(crate) const SO_TIMESTAMP: u32 = 29;
+pub(crate) const SO_TIMESTAMPNS: u32 = 35;
 pub(crate) const IP_TOS: u32 = 1;
 pub(crate) const IP_TTL: u32 = 2;
 pub(crate) const IP_PKTINFO: u32 = 8;
 pub(crate) const IP_RECVERR: u32 = 11;
+pub(crate) const IP_ORIGDSTADDR: u32 = 20;
+pub(crate) const IPV6_ORIGDSTADDR: u32 = 74;
+pub(crate) const TCP_INQ: u32 = 36;
 pub(crate) const IPV6_RECVERR: u32 = 25;
 pub(crate) const IPV6_PKTINFO: u32 = 50;
 pub(crate) const IPV6_HOPLIMIT: u32 = 52;
@@ -297,6 +369,13 @@ pub(crate) struct Socket {
     pub(crate) bound: bool,
     /// The port came from `bind`, so a failed connect keeps it (`SOCK_BINDPORT_LOCK`).
     pub(crate) port_locked: bool,
+    /// `bind` named the address (`SOCK_BINDADDR_LOCK`), and the port.
+    pub(crate) addr_locked: bool,
+    pub(crate) port_asked: bool,
+    /// What it sent as datagrams and nobody read, in the bytes that takes (`sk_wmem_alloc`).
+    pub(crate) unread: Rc<std::cell::Cell<usize>>,
+    /// When the last message that was read had come (`sk_stamp`).
+    pub(crate) stamp: Option<Timespec>,
     /// The multicast groups it joined, by interface. A connection a listener accepts starts
     /// with none.
     pub(crate) groups: Vec<(u32, std::net::IpAddr)>,
@@ -351,6 +430,10 @@ impl Socket {
             fin_received: false,
             bound: false,
             port_locked: false,
+            addr_locked: false,
+            stamp: None,
+            port_asked: false,
+            unread: Rc::default(),
             groups: Vec::new(),
             begun: None,
             failures: queue::RecvQueue::default(),
@@ -367,6 +450,24 @@ impl Socket {
         self.domain != Domain::Unix && self.kind == Kind::Stream
     }
 
+    /// `sk_state`, the state of a connection of TCP as `tcp_info` and `/proc/net/tcp` give it.
+    pub(crate) fn tcp_state(&self) -> u8 {
+        const ESTABLISHED: u8 = 1;
+        const SYN_SENT: u8 = 2;
+        const FIN_WAIT2: u8 = 5;
+        const CLOSE: u8 = 7;
+        const CLOSE_WAIT: u8 = 8;
+        const LISTEN: u8 = 10;
+        match self.link {
+            Link::Closed => CLOSE,
+            Link::Listen(_) => LISTEN,
+            Link::Pending(_) => SYN_SENT,
+            Link::Peer(_) | Link::Remote(_) if self.shutdown & SEND_SHUTDOWN != 0 => FIN_WAIT2,
+            Link::Peer(_) | Link::Remote(_) if self.fin_received => CLOSE_WAIT,
+            Link::Peer(_) | Link::Remote(_) => ESTABLISHED,
+        }
+    }
+
     pub(crate) fn listening(&self) -> bool {
         matches!(self.link, Link::Listen(_))
     }
@@ -378,37 +479,41 @@ impl Socket {
         }
     }
 
-    /// The time of a message, if this socket asked for that.
-    pub(crate) fn time_told(&self, now: Timespec) -> Vec<Told> {
-        if !self.opts.tell_time {
-            return Vec::new();
-        }
-        let micros = now.tv_nsec / 1000;
-        let time = [now.tv_sec.to_le_bytes(), micros.to_le_bytes()].concat();
-        vec![(socket::SOL_SOCKET, SO_TIMESTAMP, time)]
-    }
-
-    /// The control messages this socket asked for with what came to `to` by the interface
-    /// `index`.
-    pub(crate) fn told_of(
-        &self,
-        to: std::net::IpAddr,
-        index: u32,
-        ttl: u8,
-        tos: u8,
-        now: Timespec,
-    ) -> Vec<Told> {
+    /// The control messages this socket asked for with what came so.
+    fn told_of(&self, came: Came) -> Vec<Told> {
+        let Came {
+            to,
+            index,
+            ttl,
+            tos,
+        } = came;
         let opts = &self.opts;
         let (ip, ipv6) = (socket::IPPROTO_IP, socket::IPPROTO_IPV6);
-        let v4 = to.is_ipv4();
+        let (v4, name) = (to.is_ipv4(), SockAddr::Inet(to).encode(to.is_ipv6()));
+        let (port, to) = (to.port(), to.ip());
+        let tell = opts.tell[usize::from(!v4)];
         let word = |value: u8| i32::from(value).to_le_bytes().to_vec();
         let mut all = Vec::new();
-        all.extend(self.time_told(now));
-        if opts.tell_place {
+        if let (std::net::IpAddr::V4(to), true) = (to, opts.tell[1].place) {
+            // An IPv6 socket is told of IPv4 in its own terms, and in the other's if it asks.
+            let to = to.to_ipv6_mapped().octets();
+            let place = [&to[..], &index.to_le_bytes()].concat();
+            all.push((ipv6, IPV6_PKTINFO, place));
+        }
+        if tell.place {
             all.push(match to {
                 std::net::IpAddr::V4(to) => {
+                    // The address of its own that it came to, which for a group is not that.
+                    let own = self.ns.device(index);
+                    let own = own.and_then(|own| {
+                        own.addresses.iter().find_map(|own| match own.ip {
+                            std::net::IpAddr::V4(ip) => Some(ip),
+                            std::net::IpAddr::V6(_) => None,
+                        })
+                    });
+                    let own = own.filter(|_| to.is_multicast()).unwrap_or(to).octets();
                     let to = to.octets();
-                    let place = [&index.to_le_bytes()[..], &to, &to].concat();
+                    let place = [&index.to_le_bytes()[..], &own, &to].concat();
                     (ip, IP_PKTINFO, place)
                 }
                 std::net::IpAddr::V6(to) => {
@@ -417,7 +522,7 @@ impl Socket {
                 }
             });
         }
-        if opts.tell_ttl {
+        if tell.ttl {
             let (level, kind) = if v4 {
                 (ip, IP_TTL)
             } else {
@@ -425,14 +530,42 @@ impl Socket {
             };
             all.push((level, kind, word(ttl)));
         }
-        if opts.tell_tos {
+        if tell.tos {
             all.push(if v4 {
                 (ip, IP_TOS, vec![tos])
             } else {
                 (ipv6, IPV6_TCLASS, word(tos))
             });
         }
+        if tell.dest && port != 0 {
+            all.push(if v4 {
+                (ip, IP_ORIGDSTADDR, name)
+            } else {
+                (ipv6, IPV6_ORIGDSTADDR, name)
+            });
+        }
         all
+    }
+
+    /// The control messages for what was `taken` from the queue.
+    pub(crate) fn told_with(&self, taken: &mut Taken) -> Vec<Told> {
+        let mut all = std::mem::take(&mut taken.told);
+        all.extend(taken.at.and_then(|at| self.time_told(at)));
+        all.extend(taken.came.into_iter().flat_map(|came| self.told_of(came)));
+        all
+    }
+
+    /// When something came, for who asked by `SO_TIMESTAMP` or `SO_TIMESTAMPNS`.
+    pub(crate) fn time_told(&self, at: Timespec) -> Option<Told> {
+        let (kind, part) = if self.opts.tell_nanos {
+            (SO_TIMESTAMPNS, at.tv_nsec)
+        } else if self.opts.tell_time {
+            (SO_TIMESTAMP, at.tv_nsec / 1000)
+        } else {
+            return None;
+        };
+        let time = [at.tv_sec.to_le_bytes(), part.to_le_bytes()].concat();
+        Some((socket::SOL_SOCKET, kind, time))
     }
 
     /// Whether there is room for another message, of any size.
@@ -442,7 +575,9 @@ impl Socket {
 
     /// Whether there is room for a message of `length` bytes.
     pub(crate) fn takes(&self, length: usize) -> bool {
-        self.rx.room() + length <= (self.opts.rcvbuf as usize).min(ROOM_MAX)
+        // As on Linux, one that is larger than all the room is taken where nothing else waits.
+        let held = self.rx.room();
+        held == 0 || held + length <= (self.opts.rcvbuf as usize).min(ROOM_MAX)
     }
 
     /// Takes a message if there is room for it; with none it is lost.
@@ -462,13 +597,14 @@ impl Socket {
         self.error.take()
     }
 
-    /// Bytes a stream sender may still put in `peer`'s queue: a TCP peer's receive buffer, or
-    /// for Unix the sender's own send buffer, which Linux charges for bytes in flight.
+    /// Bytes a stream sender may still put in `peer`'s queue: what a TCP peer's receive buffer
+    /// and its own send buffer hold, or for Unix the sender's own send buffer, which Linux
+    /// charges for bytes in flight.
     pub(crate) fn room(&self, peer: &Self) -> usize {
         let limit = if self.domain == Domain::Unix {
             self.opts.sndbuf
         } else {
-            peer.opts.rcvbuf
+            peer.opts.rcvbuf.saturating_add(self.opts.sndbuf)
         } as usize;
         limit.saturating_sub(peer.rx.taken())
     }
@@ -574,7 +710,10 @@ impl Socket {
 
     /// Linux `unix_writable`: bytes in flight stay within a quarter of the send buffer.
     fn unix_writable(&self) -> bool {
-        let inflight = self.peer().map_or(0, |peer| peer.borrow().rx.bytes());
+        let inflight = match self.kind {
+            Kind::Stream => self.peer().map_or(0, |peer| peer.borrow().rx.bytes()),
+            _ => self.unread.get(),
+        };
         inflight * 4 <= self.opts.sndbuf as usize
     }
 
@@ -588,10 +727,14 @@ impl Socket {
             mask |= epoll::EPOLLHUP;
         }
         mask |= self.readable();
-        let peer_full = self
-            .peer()
-            .is_some_and(|peer| peer.borrow().rx.messages() > MAX_DGRAM_QLEN);
-        if !peer_full {
+        // A peer that is connected back takes what the send buffer holds.
+        let peer_full = self.peer().is_some_and(|peer| {
+            let p = peer.borrow();
+            let back = matches!(&p.link, Link::Peer(back)
+                if back.upgrade().is_some_and(|back| std::ptr::eq(back.as_ptr(), self)));
+            !back && p.rx.messages() > MAX_DGRAM_QLEN
+        });
+        if !peer_full && self.unix_writable() {
             mask |= epoll::EPOLLOUT | epoll::EPOLLWRNORM | epoll::EPOLLWRBAND;
         }
         mask

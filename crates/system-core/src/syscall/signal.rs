@@ -25,7 +25,7 @@ impl Cx<'_> {
     /// `kill`: one process, the caller's group (`0`), every process the caller may signal
     /// (`-1`), or a group (`-pgid`).
     pub(super) fn kill(&mut self, pid: i32, signal: i32) -> SysResult {
-        let targets: Vec<Pid> = match pid {
+        let mut targets: Vec<Pid> = match pid {
             i32::MIN => return Err(Errno::ESRCH),
             -1 => self
                 .tasks
@@ -39,10 +39,18 @@ impl Cx<'_> {
                 })
                 .map(|process| process.pid)
                 .collect(),
-            pid if pid > 0 => vec![Pid::new(pid.cast_unsigned())]
-                .into_iter()
-                .filter(|pid| self.tasks.get(*pid).is_some())
-                .collect(),
+            // As Linux: the id of any thread names its process.
+            pid if pid > 0 => {
+                let pid = Pid::new(pid.cast_unsigned());
+                match self.tasks.get(pid) {
+                    Some(_) => vec![pid],
+                    None => self
+                        .tasks
+                        .pid_of(TaskId::from_raw(pid.as_u32()))
+                        .into_iter()
+                        .collect(),
+                }
+            }
             pid => {
                 let pgid = if pid == 0 {
                     self.proc().pgid
@@ -59,6 +67,9 @@ impl Cx<'_> {
         if targets.is_empty() {
             return Err(Errno::ESRCH);
         }
+        // The caller last: a signal that ends it does so at once, and who sends the others is asked
+        // of it. Linux has it see its own on its way out of the call.
+        targets.sort_by_key(|target| *target == self.pid);
         let mut result = Err(Errno::EPERM);
         for target in targets {
             let outcome = self.signal_process(Target::Process(target), target, signal, None);
@@ -141,7 +152,7 @@ impl Cx<'_> {
         let me = self.proc();
         // Linux `kill_ok_by_cred`: the sender's real or effective user is the target's real or
         // saved one, or the sender is root.
-        let (from, to) = (&me.cred, &process.cred);
+        let (from, to) = (self.my_cred(), &process.cred);
         let same_user = [from.uid, from.ruid]
             .iter()
             .any(|uid| *uid == to.ruid || *uid == to.suid);
@@ -406,7 +417,8 @@ impl Cx<'_> {
             let perf = u64::from(self.sys().owes_perf(pid, task));
             let cut = u64::from(self.proc().maps.is_cut());
             // Nothing too is said: the frame may hold what the last call put there.
-            let owed = owes + 2 * cut + 4 * u64::from(counts) + 8 * perf;
+            let stale = u64::from(self.proc().maps.is_stale());
+            let owed = owes + 2 * cut + 4 * u64::from(counts) + 8 * perf + 16 * stale;
             out[..8].copy_from_slice(&owed.to_le_bytes());
             return Ok(0);
         };
@@ -626,6 +638,7 @@ impl Cx<'_> {
             queues: Queues::new(self.new_file_id()),
             pid,
             ended,
+            gone: false,
         }));
         self.vfs.pidfds.add(&process);
         self.install(
@@ -651,7 +664,7 @@ impl Cx<'_> {
             Some(theirs) if !ended => theirs,
             _ => return Err(Errno::ESRCH),
         };
-        self.may_access(&theirs.cred)?;
+        self.may_access(pid, &theirs.cred)?;
         let file = theirs.fds.get(target)?.file;
         let limit = self.fd_limit();
         let entry = FdEntry {
@@ -664,14 +677,14 @@ impl Cx<'_> {
 
     /// Linux's `ptrace_may_access` of a process that runs as `them`: root, or the user it runs
     /// as and was started as.
-    pub(super) fn may_access(&self, them: &Cred) -> Result<(), Errno> {
+    pub(super) fn may_access(&self, pid: Pid, them: &Cred) -> Result<(), Errno> {
         let me = self.cred();
         let same = me.uid == them.uid && me.uid == them.ruid && me.uid == them.suid;
         // As Linux `cap_ptrace_access_check` has it, one's own user is not enough for a process
         // in another user namespace or with capabilities the caller lacks.
         let no_more = me.user_ns == them.user_ns && them.caps.permitted & !me.caps.permitted == 0;
         if same && no_more || me.can_in(&them.user_ns, cap::SYS_PTRACE) {
-            Ok(())
+            self.landlock_reach(pid)
         } else {
             Err(Errno::EPERM)
         }

@@ -221,10 +221,10 @@ scp -q /tmp/numbers box:/tmp/copied
 cmp /tmp/numbers /tmp/copied && echo 'scp: the same bytes'
 printf 'put /tmp/numbers /tmp/by-sftp\nls -1 /tmp/by-sftp\n' | sftp -q -b - box
 cmp /tmp/numbers /tmp/by-sftp && echo 'sftp: the same bytes'
-(echo 'from a forwarded port' | nc -l -p 7000 127.0.0.1 > /dev/null 2>&1 &)
-sleep 0.3
-ssh -f -N -L 7001:127.0.0.1:7000 box
-sleep 0.5
+(echo 'from a forwarded port' | timeout 60 nc -l -p 7000 127.0.0.1 > /dev/null 2>&1 &)
+n=0; until grep -q ':1B58 00000000:0000 0A' /proc/net/tcp; do n=$((n + 1)); [ $n -lt 200 ] || break; sleep 0.1; done
+# It goes to the background once it listens, and ends where it cannot.
+ssh -f -N -o ExitOnForwardFailure=yes -L 7001:127.0.0.1:7000 box
 nc 127.0.0.1 7001 < /dev/null
 grep -c 'Accepted publickey for user' /tmp/sshd.log
 `;

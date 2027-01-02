@@ -375,7 +375,9 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_packet_take": 0x8031,
   "nuriteo_perf_mapped": 0x802b,
   "nuriteo_bpf_reply": 0x802c,
-  "nuriteo_perf_sample": 0x802e
+  "nuriteo_perf_sample": 0x802e,
+  "nuriteo_map_stale": 0x804a,
+  "nuriteo_map_over": 0x804b
 });
 
 export const ERRNO = Object.freeze({
@@ -793,6 +795,10 @@ export const SYSCALL_FLAGS = Object.freeze({
     "NS_GET_OWNER_UID": 46852,
     "NS_GET_MNTNS_ID": 2148054789,
     "USERFAULTFD_IOC_NEW": 43520,
+    "FIOSETOWN": 35073,
+    "SIOCSPGRP": 35074,
+    "FIOGETOWN": 35075,
+    "SIOCGPGRP": 35076,
     "TUNSETIFF": 1074025674,
     "TUNGETIFF": 2147767506,
     "TUNGETFEATURES": 2147767503,
@@ -805,6 +811,8 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SIOCSIFADDR": 35094,
     "SIOCDIFADDR": 35126,
     "SIOCSIFHWADDR": 35108,
+    "SIOCGSTAMP": 35078,
+    "SIOCGSTAMPNS": 35079,
     "FUSE_DEV_IOC_CLONE": 2147804416
   }),
   "magic": Object.freeze({

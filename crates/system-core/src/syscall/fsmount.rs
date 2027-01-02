@@ -289,7 +289,10 @@ impl Cx<'_> {
         let mut context = context.borrow_mut();
         match (cmd, key) {
             (FSCONFIG_CMD_CREATE | FSCONFIG_CMD_CREATE_EXCL, _) => self.create(&mut context),
-            (FSCONFIG_CMD_RECONFIGURE, _) => self.change(&mut context),
+            (FSCONFIG_CMD_RECONFIGURE, _) => {
+                self.landlock_mounts()?;
+                self.change(&mut context)
+            }
             (_, Some(key)) => {
                 if key.len() >= KEY_MAX {
                     return Err(Errno::EINVAL);
@@ -499,6 +502,7 @@ impl Cx<'_> {
         };
         let source = node(self, from, MOVE_MOUNT_F_SYMLINKS, MOVE_MOUNT_F_EMPTY_PATH)?;
         let target = node(self, to, MOVE_MOUNT_T_SYMLINKS, MOVE_MOUNT_T_EMPTY_PATH)?;
+        self.landlock_mounts()?;
         if flags & MOVE_MOUNT_SET_GROUP != 0 {
             self.require_here(target)?;
             self.vfs.join_group(source, target)?;

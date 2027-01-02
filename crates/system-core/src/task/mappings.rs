@@ -34,6 +34,17 @@ struct Mapping {
     sharing: Sharing,
     /// The least size the file was cut to since the runner was told.
     cut: Option<u64>,
+    /// Where the file was written since the runner was told, from and to an offset in it.
+    stale: Option<(u64, u64)>,
+}
+
+impl Mapping {
+    /// The part of it, mapped at `at`, that has the bytes from `start` to `end` of the file.
+    fn part(&self, at: u64, (start, end): (u64, u64)) -> Option<(u64, u64)> {
+        let last = self.offset + (self.end - at);
+        let (from, to) = (start.max(self.offset), end.min(last));
+        (from < to).then(|| (at + (from - self.offset), at + (to - self.offset)))
+    }
 }
 
 /// The mappings of a process, by where they start.
@@ -42,6 +53,9 @@ pub(crate) struct Mappings {
     by_start: BTreeMap<u64, Mapping>,
     /// Whether any of them may have been cut.
     cut: bool,
+    /// Whether any of them shows what is written to its file, and whether there may be news of that.
+    shared: bool,
+    stale: bool,
 }
 
 /// Part of a mapping that lost its file: the pages from `start` to `end`, and before them the
@@ -69,7 +83,9 @@ impl Mappings {
             file,
             sharing,
             cut: None,
+            stale: None,
         };
+        self.shared |= sharing != Sharing::Private;
         self.by_start.insert(start, mapping);
     }
 
@@ -157,6 +173,68 @@ impl Mappings {
         }
         self.cut |= lost;
         lost
+    }
+
+    /// The bytes from `start` to `end` of a file that `is` the one in question were written, but
+    /// through the mapping at `but`; whether any mapping is to show that.
+    pub(crate) fn written(
+        &mut self,
+        (start, end): (u64, u64),
+        but: Option<u64>,
+        is: impl Fn(&OpenFile) -> bool,
+    ) -> bool {
+        if !self.shared {
+            return false;
+        }
+        let mut shows = false;
+        for (at, mapping) in &mut self.by_start {
+            let itself = but.is_some_and(|addr| (*at..mapping.end).contains(&addr));
+            if mapping.sharing == Sharing::Private
+                || itself
+                || mapping.part(*at, (start, end)).is_none()
+                || !is(&mapping.file)
+            {
+                continue;
+            }
+            let (from, to) = mapping.stale.unwrap_or((start, end));
+            mapping.stale = Some((from.min(start), to.max(end)));
+            shows = true;
+        }
+        self.stale |= shows;
+        shows
+    }
+
+    /// Whether the runner is to be told of a file that was written.
+    pub(crate) fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    /// The next part of a mapping whose file was written there.
+    pub(crate) fn take_stale(&mut self) -> Option<(u64, u64)> {
+        for (at, mapping) in &mut self.by_start {
+            if let Some(range) = mapping.stale.take()
+                && let Some(part) = mapping.part(*at, range)
+            {
+                return Some(part);
+            }
+        }
+        self.stale = false;
+        None
+    }
+
+    /// Where the program may write the bytes from `start` to `end` of a file that `is` the one
+    /// in question.
+    pub(crate) fn over(
+        &self,
+        start: u64,
+        end: u64,
+        is: impl Fn(&OpenFile) -> bool,
+    ) -> Vec<(u64, u64)> {
+        let written = |(at, mapping): (&u64, &Mapping)| {
+            let part = mapping.part(*at, (start, end))?;
+            (mapping.sharing == Sharing::Writable && is(&mapping.file)).then_some(part)
+        };
+        self.by_start.iter().filter_map(written).collect()
     }
 
     /// Whether the runner is to be told of a file that was cut.

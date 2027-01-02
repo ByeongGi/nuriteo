@@ -546,3 +546,65 @@ fn a_signal_to_the_process_goes_to_a_thread_that_does_not_block_it() {
     assert_eq!(common::call(&mut rig.kernel, main, &unblock).0, 0);
     assert!(rig.runners.flagged().is_empty());
 }
+
+#[test]
+fn a_wait_for_stops_only_does_not_see_a_child_that_ended() {
+    let mut rig = Rig::new();
+    let child = rig.child(rig.shell);
+    rig.submit(child, nr::EXIT_GROUP, &[3]);
+    let (any, stopped) = (i64::from(wait::P_ALL), i64::from(wait::WSTOPPED));
+    // There is nobody left who could stop.
+    assert_eq!(
+        rig.raw(rig.shell, nr::WAITID, &[any, 0, 0, stopped, 0]),
+        errno(Errno::ECHILD)
+    );
+    let (pid, status) = rig.wait4(rig.shell, -1, 0);
+    assert_eq!((pid, status), (rig.pid(child), 3 << 8));
+}
+
+#[test]
+fn the_signal_for_a_parents_death_comes_with_the_thread_that_made_the_child() {
+    const PR_SET_PDEATHSIG: i64 = 1;
+    let mut rig = Rig::new();
+    let parent = rig.child(rig.shell);
+    let child = rig.child(parent);
+    let other = rig.kernel.create_thread(parent).expect("a thread");
+    rig.block(child, signal::SIGUSR1);
+    let wanted = [PR_SET_PDEATHSIG, i64::from(signal::SIGUSR1)];
+    assert_eq!(rig.raw(child, nr::PRCTL, &wanted), 0);
+    rig.submit(other, nr::EXIT, &[0]);
+    assert_eq!(rig.pending(child), 0, "another thread");
+    rig.submit(parent, nr::EXIT_GROUP, &[0]);
+    assert_eq!(rig.pending(child), bit(signal::SIGUSR1));
+}
+
+#[test]
+fn a_waiting_parent_is_told_what_memory_the_child_had() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    let child = rig.child(shell);
+    rig.raw(child, nr::NURITEO_MEMORY, &[8 << 20, 3 << 20, 3 << 20]);
+    let pid = rig.pid(child);
+    assert_eq!(rig.submit(child, nr::EXIT_GROUP, &[0]), SysOutcome::Exited);
+    let mut frame = FrameBuilder::new(nr::WAIT4, 1);
+    frame.arg(0, pid).arg(2, 0).output(3, 144);
+    let (ret, out) = call(&mut rig.kernel, shell, &frame);
+    assert_eq!(ret, pid);
+    let most = i64::from_le_bytes(out[32..40].try_into().expect("8 bytes"));
+    assert_eq!(most, 3 << 10, "ru_maxrss is in KiB");
+}
+
+#[test]
+fn who_kills_its_own_group_sees_to_the_others_as_well() {
+    let mut rig = Rig::new();
+    let leader = rig.child(rig.shell);
+    let pid = i64::from(rig.kernel.pid_of(leader).expect("it lives").as_u32());
+    assert_eq!(rig.raw(leader, nr::SETPGID, &[0, 0]), 0);
+    let others: Vec<TaskId> = (0..3).map(|_| rig.child(leader)).collect();
+    let killed = rig.submit(leader, nr::KILL, &[-pid, i64::from(signal::SIGKILL)]);
+    assert!(!matches!(killed, SysOutcome::Blocked), "{killed:?}");
+    for task in others {
+        assert_eq!(rig.kernel.pid_of(task), None, "one of the group is left");
+    }
+    assert_eq!(rig.wait4(rig.shell, pid, 0).0, pid);
+}

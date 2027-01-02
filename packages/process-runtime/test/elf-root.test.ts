@@ -297,8 +297,19 @@ read-only
  * takes longer than any fixed sleep, and a server nobody came to would wait for ever. `inside`
  * is the command that enters the namespace to connect from.
  */
-const connect = (to: string, inside = ""): string =>
-  `n=0; until ${inside} nc ${to} < /dev/null 2> /dev/null; do n=$((n + 1)); [ $n -lt 200 ] || break; sleep 0.1; done`;
+const connect = (to: string, inside = ""): string => soon(`${inside} nc ${to} < /dev/null 2> /dev/null`);
+/** Waits until a command succeeds, but not for ever: what follows says what is missing. */
+const soon = (command: string): string =>
+  `n=0; until ${command}; do n=$((n + 1)); [ $n -lt 200 ] || break; sleep 0.1; done`;
+/** Until a server listens on a port, without going to it. */
+const listening = (port: number): string =>
+  soon(`grep -q ":${port.toString(16).toUpperCase().padStart(4, "0")} 00000000:0000 0A" /proc/net/tcp`);
+/**
+ * Answers the first who comes. When nobody does the test fails for that, and does not hang.
+ * `inside` enters the namespace to listen in, and not before `timeout`: busybox's leaves a process
+ * that watches the time for a second after, which would keep the namespace.
+ */
+const serve = (at: string, inside = ""): string => `timeout 60 ${inside} nc -l -p ${at}`;
 
 /** A network namespace: its loopback is down at first, and its servers are its own. */
 const OWN_NETWORK = `exec 2>&1
@@ -307,11 +318,11 @@ unshare -Urn sh -c '
   ls /sys/class/net
   nc -w 1 127.0.0.1 7000 < /dev/null 2> /dev/null || echo "loopback is down"
   ip link set lo up; ip -o -4 addr | tr -s " " | cut -d " " -f 2-4
-  (echo from inside | nc -l -p 7000 -s 127.0.0.1) &
-  sleep 0.5; touch /tmp/listening
-  while [ ! -e /tmp/asked ]; do sleep 0.1; done
+  (echo from inside | ${serve("7000 -s 127.0.0.1")}) &
+  ${listening(7000)}; touch /tmp/listening
+  ${soon("[ -e /tmp/asked ]")}
   ${connect("127.0.0.1 7000")}; wait' &
-while [ ! -e /tmp/listening ]; do sleep 0.1; done
+${soon("[ -e /tmp/listening ]")}
 nc -w 1 127.0.0.1 7000 < /dev/null 2> /dev/null || echo "not reached from outside"
 touch /tmp/asked; wait; rm /tmp/listening /tmp/asked
 `;
@@ -326,12 +337,12 @@ from inside
 const VETH = `exec 2>&1
 PATH=/${NAMESPACE_BIN}:$PATH
 unshare -n sleep 60 & there=$!
-while [ "$(readlink /proc/$there/ns/net)" = "$(readlink /proc/$$/ns/net)" ]; do sleep 0.1; done
+${soon('[ "$(readlink /proc/$there/ns/net)" != "$(readlink /proc/$$/ns/net)" ]')}
 ip link add outer type veth peer name inner
 ip link set inner netns $there
 ip addr add 10.9.0.1/24 dev outer; ip link set outer up
 nsenter -t $there -n sh -c 'ip addr add 10.9.0.2/24 dev inner; ip link set inner up; ls /sys/class/net | xargs'
-(nsenter -t $there -n sh -c 'echo over the pair | nc -l -p 80') &
+(echo over the pair | ${serve("80", "nsenter -t $there -n")}) &
 ${connect("10.9.0.2 80")}
 kill $there; wait
 ls /sys/class/net | xargs
@@ -351,7 +362,7 @@ for at in 2:left 3:right; do n=\${at%:*}; ns=\${at#*:}
 echo "-- the bridge"
 ping() { from=$1; shift; $N $from ping -c 1 -W 1 "$@" > /tmp/said; grep -o "1 received" /tmp/said || echo "no answer"; }
 ping left 10.5.0.3; ping right fd05::2; ping left 10.5.0.9; ip -n left neigh show 10.5.0.3 | cut -d ' ' -f 1-4
-($N right sh -c 'echo over TCP | nc -l -p 80') & ${connect("10.5.0.3 80", "$N left")}; wait
+(echo over TCP | ${serve("80", "$N right")}) & ${connect("10.5.0.3 80", "$N left")}; wait
 echo "-- another network"
 ip netns add out; ip link add v0 type veth peer name eth0 netns out; ip addr add 192.168.7.1/24 dev v0; ip link set v0 up; ip -n out addr add 192.168.7.2/24 dev eth0; ip -n out link set eth0 up
 ip -n left route get 192.168.7.2 | head -1 | cut -d ' ' -f 1-5; ping left 192.168.7.2; echo 1 > /proc/sys/net/ipv4/ip_forward
@@ -368,8 +379,8 @@ table inet fw {
 }
 R
 echo "-- rules"; ping left 192.168.7.2
-($N right sh -c 'echo by the published port | nc -l -p 80') & ${connect("192.168.7.1 8080", "$N out")}; wait
-($N right sh -c 'echo from the host too | nc -l -p 80') & ${connect("192.168.7.1 8080")}; wait
+(echo by the published port | ${serve("80", "$N right")}) & ${connect("192.168.7.1 8080", "$N out")}; wait
+(echo from the host too | ${serve("80", "$N right")}) & ${connect("192.168.7.1 8080")}; wait
 $N left nc -w 2 192.168.7.2 95 < /dev/null 2> /dev/null || echo refused
 nft list chain inet fw forward | grep counter | sed 's/^\\s*//; s/bytes [0-9]*/bytes N/'; nft list set inet fw shut | grep elements | xargs
 nft add rule inet fw forward jump nowhere 2>&1 | head -1
@@ -424,7 +435,7 @@ ip link add x0 type vxlan id 5 dev v0 dstport 4789 2>&1 | head -1
 echo "-- iptables"
 iptables -t nat -A OUTPUT -p tcp -d 10.6.0.1 --dport 8080 -j DNAT --to-destination 10.6.0.2:80
 iptables -A OUTPUT -p tcp -m multiport --dports 90,91 -m conntrack --ctstate NEW -m comment --comment shut -j REJECT --reject-with tcp-reset
-($N far sh -c 'echo by another port | nc -l -p 80') & ${connect("10.6.0.1 8080")}; wait $!
+(echo by another port | ${serve("80", "$N far")}) & ${connect("10.6.0.1 8080")}; wait $!
 nc -w 2 10.6.0.2 90 < /dev/null 2> /dev/null || echo refused
 iptables-save | grep -- '^-A'; iptables -F; iptables -t nat -F
 ip link del v0; ip link show v5 2>&1; ip netns del far; ip netns del own
@@ -457,7 +468,7 @@ Device "v5" does not exist.
 const PASTA = `exec 2>&1; export PATH=/${NAMESPACE_BIN}:$PATH; mkdir /tmp/through; cd /tmp/through
 seq 1 400000 > big; md5sum < big; (printf 'HTTP/1.0 200 OK\\r\\n\\r\\n'; cat big) > page
 cat > serve <<'IN'
-while [ ! -e done ]; do nc -l -p $1 < page > /dev/null; done
+while [ ! -e done ]; do ${serve("$1")} < page > /dev/null; done
 IN
 cat > ask <<'IN'
 n=0; until wget -q -T 5 -O got.$$ http://$1 2> /dev/null && cmp -s big got.$$; do n=$((n + 1)); [ $n -lt 100 ] || break; sleep 0.1; done; md5sum < got.$$
@@ -1238,13 +1249,18 @@ keyctl request2 user other:four hello; keyctl list @s | sed "s/^ *[0-9]*//"
   assert.match(counted, /^workspace$/mu);
   assert.match(counted, /^ +[\d.]+ +[\d.]+ +\d+ +2 +getdents64$/mu);
   assert.match(counted, /^100\.00 .* total$/mu);
-  // The sleep goes on after strace lets go of it, for the time it had left.
+  // The sleep goes on after strace lets go of it, for the time it had left. On a busy machine it
+  // may be over before, and then a longer one is asked.
   const attached = await run(
     machine,
     [
       "sh",
       "-c",
-      "sleep 4 & sleep 1; timeout -s INT 1 strace -o /tmp/p -p $! 2>&1; cat /tmp/p; wait $!; echo slept: $?; rm /tmp/p"
+      `exec 2> /dev/null; cd /tmp; for s in 4 20 60; do
+  sleep $s & slept=$!; ${soon('[ "$(cat /proc/$slept/comm)" = sleep ]')}; strace -o p -p $slept 2> said & tracer=$!
+  ${soon('grep -q "^[a-z_]*sleep\\|^restart" p')}; kill $tracer; wait $tracer
+  grep -q "detached" p && break; done
+cat said p; wait $slept; echo slept: $?; rm said p`
     ],
     "/bin/sh"
   );
@@ -1405,7 +1421,7 @@ mkdir $group
 bpftool prog load /tmp/connect.o $pins/connected pinmaps $pins 2> /dev/null; echo loaded $?
 bpftool prog show name connected | sed -n 's/^[0-9]*: \\([a-z_]*\\) .*/\\1/p'
 bpftool cgroup attach $group connect4 pinned $pins/connected multi; echo attached $?
-(echo moved | timeout 20 nc -l -p 2222 -s 127.0.0.1) & sleep 1
+(echo moved | ${serve("2222 -s 127.0.0.1")}) & ${listening(2222)}
 sh -c "echo 0 > $group/cgroup.procs; nc -w 10 127.0.0.1 1111 < /dev/null; nc 127.0.0.1 9 || echo refused"
 bpftool map dump pinned $pins/ports
 bpftool cgroup detach $group connect4 pinned $pins/connected; echo detached $?

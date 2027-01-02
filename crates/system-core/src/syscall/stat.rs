@@ -52,7 +52,11 @@ impl Cx<'_> {
             None => return Err(Errno::EFAULT),
             Some(path) => self.resolve_or_empty(a.dirfd, path.as_bytes(), empty_path, follow)?,
         };
-        self.look_at(node, a.flags.has(at::AT_STATX_FORCE_SYNC))?;
+        if a.flags.has(at::AT_STATX_DONT_SYNC) {
+            self.require_admitted(node)?;
+        } else {
+            self.look_at(node, a.flags.has(at::AT_STATX_FORCE_SYNC))?;
+        }
         let attr = self.walker().attr_with_blocks(node);
         let mount = self.vfs.mount_entry(attr.mount);
         let stored =

@@ -90,6 +90,58 @@ export function cstring(path: Path): Uint8Array {
   return terminated;
 }
 
+/** The first of the surrogates that stand for the bytes 0x80 to 0xff, for 0. */
+const ESCAPE = 0xdc00;
+const strict = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * The bytes as a string that {@link unescaped} makes the same bytes of again. Linux has no
+ * encoding for the arguments of a program or its environment: a byte that is part of no character
+ * of UTF-8 becomes a surrogate alone, which no text has (the `surrogateescape` of Python).
+ */
+export function escaped(bytes: Uint8Array): string {
+  try {
+    return strict.decode(bytes);
+  } catch {
+    let found = "";
+    for (let at = 0; at < bytes.byteLength;) {
+      const length = [1, 2, 3, 4].find((size) => isCharacter(bytes.subarray(at, at + size), size));
+      found +=
+        length === undefined
+          ? String.fromCharCode(ESCAPE + (bytes[at] ?? 0))
+          : strict.decode(bytes.subarray(at, at + length));
+      at += length ?? 1;
+    }
+    return found;
+  }
+}
+
+function isCharacter(bytes: Uint8Array, size: number): boolean {
+  if (bytes.byteLength < size) return false;
+  try {
+    strict.decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The bytes {@link escaped} was given. */
+export function unescaped(text: string): Uint8Array {
+  if (!/[\udc80-\udcff]/u.test(text)) return utf8.encode(text);
+  const parts = Array.from(text, (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return code >= ESCAPE + 0x80 && code <= ESCAPE + 0xff ? Uint8Array.of(code - ESCAPE) : utf8.encode(character);
+  });
+  const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.byteLength;
+  }
+  return bytes;
+}
+
 /** Decodes UTF-8 up to the first NUL, or the whole slice when it has none. */
 export function cstr(bytes: Uint8Array): string {
   const end = bytes.indexOf(0);

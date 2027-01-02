@@ -54,7 +54,7 @@ impl Cx<'_> {
         if mask & inotify::IN_MASK_ADD != 0 && mask & inotify::IN_MASK_CREATE != 0 {
             return Err(Errno::EINVAL);
         }
-        if mask & ALL_BITS == 0 {
+        if mask & ALL_BITS == 0 || mask & !ALL_BITS != 0 {
             return Err(Errno::EINVAL);
         }
         let file = self.file(fd)?;

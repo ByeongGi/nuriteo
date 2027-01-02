@@ -9,7 +9,7 @@ use crate::file::OpenFile;
 use crate::file::epoll::Epoll;
 use crate::file::uring::{Op, Work};
 use crate::task::{Pid, TaskId};
-use crate::vfs::InodeId;
+use crate::vfs::{InodeId, Vnode};
 
 /// One of a task's two request slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -105,7 +105,7 @@ pub struct FutexKey {
 
 /// One condition a parked call waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum WaitKey {
+pub(crate) enum WaitKey {
     /// The object may have become readable.
     Readable(FileId),
     /// The object may have become writable.
@@ -117,7 +117,7 @@ pub enum WaitKey {
     /// The futex word was woken.
     Futex(FutexKey),
     /// A record lock on the inode was dropped or weakened.
-    Lock(InodeId),
+    Lock(Vnode),
     /// A process opened the named pipe, or began to wait in its open.
     Fifo(InodeId),
     /// A fanotify group answered whether the call may go on.

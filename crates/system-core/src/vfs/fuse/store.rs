@@ -110,10 +110,12 @@ impl Fuse {
         if options.allow_other {
             return conn.users.holds(&cred.user_ns);
         }
-        [cred.uid, cred.ruid, cred.suid]
+        // Whom the process acts as counts, and not whom it uses files as.
+        let (uid, gid) = cred.acting.unwrap_or((cred.uid, cred.gid));
+        [uid, cred.ruid, cred.suid]
             .iter()
             .all(|id| *id == options.uid)
-            && [cred.gid, cred.rgid, cred.sgid]
+            && [gid, cred.rgid, cred.sgid]
                 .iter()
                 .all(|id| *id == options.gid)
     }

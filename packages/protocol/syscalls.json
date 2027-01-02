@@ -85,6 +85,12 @@
     "ioctl.SIOCDELRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.SIOCSIFHWADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.FUSE_DEV_IOC_CLONE": "libc does not define it; the value is linux/fuse.h's",
+    "ioctl.FIOSETOWN": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.SIOCSPGRP": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.FIOGETOWN": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.SIOCGPGRP": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.SIOCGSTAMP": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.SIOCGSTAMPNS": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
     "ioctl.SIOCSIFADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.SIOCDIFADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's"
   },
@@ -520,6 +526,10 @@
       "NS_GET_OWNER_UID": 46852,
       "NS_GET_MNTNS_ID": 2148054789,
       "USERFAULTFD_IOC_NEW": 43520,
+      "FIOSETOWN": 35073,
+      "SIOCSPGRP": 35074,
+      "FIOGETOWN": 35075,
+      "SIOCGPGRP": 35076,
       "TUNSETIFF": 1074025674,
       "TUNGETIFF": 2147767506,
       "TUNGETFEATURES": 2147767503,
@@ -532,6 +542,8 @@
       "SIOCSIFADDR": 35094,
       "SIOCDIFADDR": 35126,
       "SIOCSIFHWADDR": 35108,
+      "SIOCGSTAMP": 35078,
+      "SIOCGSTAMPNS": 35079,
       "FUSE_DEV_IOC_CLONE": 2147804416
     },
     "magic": {
@@ -3171,6 +3183,32 @@
               },
               "written": "all"
             },
+            "FIOSETOWN": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "SIOCSPGRP": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "FIOGETOWN": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "SIOCGPGRP": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
             "TCGETS": {
               "dir": "out",
               "size": {
@@ -3646,6 +3684,20 @@
               "size": {
                 "fixed": 40
               }
+            },
+            "SIOCGSTAMP": {
+              "dir": "out",
+              "size": {
+                "fixed": 16
+              },
+              "written": "all"
+            },
+            "SIOCGSTAMPNS": {
+              "dir": "out",
+              "size": {
+                "fixed": 16
+              },
+              "written": "all"
             },
             "FUSE_DEV_IOC_CLONE": {
               "dir": "in",
@@ -4364,7 +4416,7 @@
         },
         {
           "name": "whence",
-          "type": "whence",
+          "type": "uint",
           "dir": "in"
         }
       ],
@@ -5553,7 +5605,7 @@
       "args": [
         {
           "name": "clockid",
-          "type": "clock_id",
+          "type": "int",
           "dir": "in"
         },
         {
@@ -5576,7 +5628,7 @@
       "args": [
         {
           "name": "clockid",
-          "type": "clock_id",
+          "type": "int",
           "dir": "in"
         },
         {
@@ -11619,6 +11671,73 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_map_stale",
+      "nr": 32842,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the parts of the caller's shared mappings whose files were written since it last asked, each as two 64-bit addresses: where the part begins and where it ends. nuriteo_sigtake says with a 16 in the handler of no signal that there are any. Returns the bytes written",
+      "args": [
+        {
+          "name": "parts",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "parts"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_map_over",
+      "nr": 32843,
+      "extension": true,
+      "status": "implemented",
+      "doc": "where the caller has what fd reads or writes next, or at offset unless that is negative, mapped to be written: the parts as nuriteo_map_stale has them, as many as there is room for. Returns the bytes written",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "parts",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "parts"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
     }
   ]
 }

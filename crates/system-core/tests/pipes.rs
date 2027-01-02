@@ -411,6 +411,21 @@ fn a_splice_takes_from_a_pipe_only_what_the_other_end_took() {
 }
 
 #[test]
+fn a_splice_takes_each_packet_once() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(open::O_DIRECT);
+    let (r2, w2) = k.pipe(0);
+    assert_eq!(k.ret(&write(w, b"first")), 5);
+    assert_eq!(k.ret(&write(w, b"second")), 6);
+    assert_eq!(k.ret(&splice(r, w2, 64, NOW)), 11);
+    assert_eq!(k.ret(&splice(r, w2, 64, NOW)), errno(Errno::EAGAIN));
+    assert_eq!(
+        k.done(k.main, &read(r2, 64)).output()[..11],
+        *b"firstsecond"
+    );
+}
+
+#[test]
 fn a_splice_waits_for_the_pipe_to_hold_something() {
     let mut k = Pipes::new();
     let (r, w) = k.pipe(0);

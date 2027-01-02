@@ -8,7 +8,7 @@ mod common;
 use common::{boot_first, call, catch, errno};
 use system_core::abi::{Errno, FrameBuilder, Siginfo, nr, signal};
 use system_core::wait::Slot;
-use system_core::{Kernel, ProcessImage, TaskId};
+use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 const SET_MODE_STRICT: i64 = 0;
 const SET_MODE_FILTER: i64 = 1;
@@ -360,6 +360,27 @@ fn tsync_gives_every_thread_the_callers_filters_or_names_the_one_apart() {
         assert_eq!(asks(&mut kernel, thread, nr::GETGID), i64::from(ERRNO | 2));
         assert_eq!(asks(&mut kernel, thread, nr::GETUID), i64::from(ERRNO | 1));
     }
+}
+
+#[test]
+fn tsync_has_every_thread_gain_no_privilege_when_the_caller_does_not() {
+    const SET_NO_NEW_PRIVS: i64 = 38;
+    const GET_NO_NEW_PRIVS: i64 = 39;
+    let (mut kernel, _) = boot_first();
+    let main = kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), false)
+        .expect("init exists");
+    let other = kernel.create_thread(main).expect("a thread");
+    assert_eq!(prctl(&mut kernel, other, SET_NO_NEW_PRIVS, 1), 0);
+    assert_eq!(prctl(&mut kernel, main, GET_NO_NEW_PRIVS, 0), 0);
+    let filter = on_call(nr::GETGID, ERRNO | 2);
+    install(&mut kernel, other, &filter);
+    assert_eq!(prctl(&mut kernel, main, GET_NO_NEW_PRIVS, 0), 0);
+    assert_eq!(
+        seccomp(&mut kernel, other, SET_MODE_FILTER, FLAG_TSYNC, &filter),
+        0
+    );
+    assert_eq!(prctl(&mut kernel, main, GET_NO_NEW_PRIVS, 0), 1);
 }
 
 #[test]

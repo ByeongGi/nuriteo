@@ -2,9 +2,8 @@
 //!
 //! Every check that root passes asks for one capability of the effective set. A process
 //! whose effective user is root has them all until it gives some up with `capset`, and one
-//! that leaves root for good loses them, as on Linux. The sets belong to the process: a
-//! thread that changes them changes them for all its threads, where Linux keeps them per
-//! thread. A file gives capabilities to who runs it with its attribute `security.capability`.
+//! that leaves root for good loses them, as on Linux. The sets belong to the thread, as
+//! the rest of who it is does. A file gives capabilities to who runs it with its attribute `security.capability`.
 
 /// The capabilities the kernel asks for, by their Linux numbers.
 pub(crate) mod cap {
@@ -80,6 +79,15 @@ pub(crate) struct Caps {
     pub(crate) no_new_privs: bool,
 }
 
+/// What only who acts as root for files has: Linux `CAP_FS_SET`.
+const OVER_FILES: u64 = 1 << cap::CHOWN
+    | 1 << cap::DAC_OVERRIDE
+    | 1 << cap::DAC_READ_SEARCH
+    | 1 << cap::FOWNER
+    | 1 << cap::FSETID
+    | 1 << cap::LINUX_IMMUTABLE
+    | 1 << cap::MKNOD;
+
 impl Caps {
     /// The sets of a process started as `uid`: root has everything, a user nothing.
     pub(crate) const fn of(uid: u32) -> Self {
@@ -120,19 +128,35 @@ impl Caps {
         self
     }
 
+    /// The sets after the user of its files changed: Linux `cap_task_fix_setuid` for
+    /// `LSM_SETID_FS`. `was` and `is` say whether the user before and after is root.
+    #[must_use]
+    pub(crate) fn after_setfsuid(mut self, was: bool, is: bool) -> Self {
+        if self.is_secure(secure::NO_SETUID_FIXUP) {
+            return self;
+        }
+        match (was, is) {
+            (true, false) => self.effective &= !OVER_FILES,
+            (false, true) => self.effective |= self.permitted & OVER_FILES,
+            _ => {}
+        }
+        self
+    }
+
     /// The sets of the program an `execve` starts, as Linux `cap_bprm_creds_from_file`: what
     /// the file gives, within the bounding set, and what the file lets it inherit. Root gets
     /// what a file that gives everything would give. `who` has the user it runs as from then on.
     #[must_use]
     pub(crate) fn after_exec(self, who: &Exec, file: Option<FileCaps>) -> Self {
-        let is_root = |id: u32| Some(id) == who.root;
+        // With `NOROOT` no user is more than another.
+        let is_root = |id: u32| Some(id) == who.root && !self.is_secure(secure::NOROOT);
         // A set-user-ID program of root's that says which capabilities it needs gets those.
         let by_file = file.is_some() && is_root(who.effective) && !is_root(who.real);
         let (mut permitted, mut raised) = match file {
             Some(file) => (self.given(file), file.effective),
             None => (0, false),
         };
-        if !by_file && !self.is_secure(secure::NOROOT) {
+        if !by_file {
             if is_root(who.real) || is_root(who.effective) {
                 permitted = self.bounding | self.inheritable;
             }

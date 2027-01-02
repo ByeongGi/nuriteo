@@ -254,7 +254,8 @@ impl Stack<'_> {
                 continue;
             }
             let mut record = Record::new(body.to_vec(), Some(SockAddr::Inet(from)), Vec::new());
-            record.told = s.told_of(ip.dst, device.index, ip.ttl, ip.tos, self.host.now());
+            record.at = Some(self.host.now());
+            record.came = Some(ip.came(SocketAddr::new(ip.dst, 0), device));
             self.give(&mut s, device, &[], record);
         }
     }
@@ -292,7 +293,8 @@ impl Stack<'_> {
                 parcel.bytes[ip.body..ip.end].to_vec()
             };
             let mut record = Record::new(data, Some(SockAddr::Inet(from)), Vec::new());
-            record.told = s.told_of(ip.dst, device.index, ip.ttl, ip.tos, self.host.now());
+            record.at = Some(self.host.now());
+            record.came = Some(ip.came(SocketAddr::new(ip.dst, 0), device));
             self.give(&mut s, device, &[], record);
         }
         any
@@ -321,7 +323,7 @@ impl Stack<'_> {
             })
         };
         let found = if ip.proto == UDP {
-            self.net.find(ns.ino, Proto::Udp, from, connected)
+            self.net.find(ns.ino, Proto::Udp, from, to, connected)
         } else {
             let mut all = self.net.messages(ns.ino).into_iter();
             all.find(|sock| {

@@ -274,3 +274,59 @@ fn prctl_reads_and_narrows_the_bounding_set() {
     assert!(text.contains("CapEff:\t000001ffffffffff\n"), "{text}");
     assert!(text.contains("CapBnd:\t000001fffffffffe\n"), "{text}");
 }
+
+#[test]
+fn the_user_a_thread_changes_to_is_its_own() {
+    let (mut kernel, _, root) = boot();
+    let other = kernel.create_thread(root).expect("a thread");
+    let become_user = [1000, 1000, 1000];
+    assert_eq!(raw(&mut kernel, other, nr::SETRESUID, &become_user), 0);
+    assert_eq!(raw(&mut kernel, other, nr::GETUID, &[]), 1000);
+    assert_eq!(raw(&mut kernel, root, nr::GETUID, &[]), 0);
+    assert_eq!(reads(&mut kernel, other, ROOTS), errno(Errno::EACCES));
+    assert_eq!(reads(&mut kernel, root, ROOTS), 0);
+    // Each is asked for by its own number, and a thread starts as the one that made it.
+    assert_eq!(
+        caps(&mut kernel, root, i64::from(other.as_u32())),
+        [0, 0, 0]
+    );
+    assert_eq!(caps(&mut kernel, other, 0), [0, 0, 0]);
+    assert_eq!(caps(&mut kernel, root, 0), [ALL, ALL, 0]);
+    let third = kernel.create_thread(other).expect("a thread");
+    assert_eq!(raw(&mut kernel, third, nr::GETUID, &[]), 1000);
+}
+
+#[test]
+fn the_secure_bits_say_what_changing_user_leaves() {
+    const PR_GET_SECUREBITS: i64 = 27;
+    const PR_SET_SECUREBITS: i64 = 28;
+    const NO_SETUID_FIXUP: i64 = 1 << 2;
+    const KEEP_CAPS: i64 = 1 << 4;
+    const KEEP_CAPS_LOCKED: i64 = 1 << 5;
+    let (mut kernel, user, root) = boot();
+    let prctl = |kernel: &mut Kernel, task, args: &[i64]| raw(kernel, task, nr::PRCTL, args);
+    assert_eq!(
+        prctl(&mut kernel, user, &[PR_SET_SECUREBITS, NO_SETUID_FIXUP]),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(prctl(&mut kernel, root, &[PR_SET_KEEPCAPS, 1]), 0);
+    assert_eq!(
+        prctl(&mut kernel, root, &[PR_GET_SECUREBITS]),
+        KEEP_CAPS,
+        "PR_SET_KEEPCAPS is one of them"
+    );
+    let bits = NO_SETUID_FIXUP | KEEP_CAPS_LOCKED;
+    assert_eq!(prctl(&mut kernel, root, &[PR_SET_SECUREBITS, bits]), 0);
+    assert_eq!(
+        prctl(&mut kernel, root, &[PR_SET_KEEPCAPS, 1]),
+        errno(Errno::EPERM),
+        "it is locked"
+    );
+    assert_eq!(
+        prctl(&mut kernel, root, &[PR_SET_SECUREBITS, 0]),
+        errno(Errno::EPERM)
+    );
+    let become_user = [1000, 1000, 1000];
+    assert_eq!(raw(&mut kernel, root, nr::SETRESUID, &become_user), 0);
+    assert_eq!(caps(&mut kernel, root, 0), [ALL, ALL, 0]);
+}

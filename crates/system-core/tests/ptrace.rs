@@ -117,6 +117,10 @@ impl Rig {
     fn fork(&mut self, parent: TaskId) -> TaskId {
         let pid = self.raw(parent, nr::NURITEO_FORK, &[0, 0, 17]);
         assert!(pid > 0, "fork: {pid}");
+        // Its runner has the memory of the parent then.
+        let mut mask = plain(nr::RT_SIGPROCMASK, &[2]);
+        mask.input(1, &[0; 8]).arg(2, 0).arg(3, 8);
+        assert_eq!(self.call(task(pid), &mask).0, 0);
         task(pid)
     }
 

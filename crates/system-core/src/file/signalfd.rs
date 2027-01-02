@@ -46,11 +46,15 @@ pub(crate) struct PidFd {
     pub(crate) queues: Queues,
     pub(crate) pid: Pid,
     pub(crate) ended: bool,
+    /// It was waited for too.
+    pub(crate) gone: bool,
 }
 
 impl PidFd {
     pub(crate) fn poll(&self) -> u32 {
-        if self.ended {
+        if self.gone {
+            epoll::EPOLLIN | epoll::EPOLLRDNORM | epoll::EPOLLHUP
+        } else if self.ended {
             epoll::EPOLLIN | epoll::EPOLLRDNORM
         } else {
             0
@@ -72,13 +76,29 @@ impl PidFds {
 
     /// Process `pid` ended: its pidfds are readable from now on.
     pub(crate) fn ended(&mut self, pid: Pid, woken: &mut Vec<WaitKey>) {
+        self.change(pid, woken, |file| !std::mem::replace(&mut file.ended, true));
+    }
+
+    /// Process `pid` was waited for, and there is nothing left of it.
+    pub(crate) fn gone(&mut self, pid: Pid, woken: &mut Vec<WaitKey>) {
+        self.change(pid, woken, |file| {
+            file.ended = true;
+            !std::mem::replace(&mut file.gone, true)
+        });
+    }
+
+    fn change(
+        &mut self,
+        pid: Pid,
+        woken: &mut Vec<WaitKey>,
+        mut change: impl FnMut(&mut PidFd) -> bool,
+    ) {
         self.open.retain(|file| {
             let Some(file) = file.upgrade() else {
                 return false;
             };
             let mut file = file.borrow_mut();
-            if file.pid == pid && !file.ended {
-                file.ended = true;
+            if file.pid == pid && change(&mut file) {
                 file.queues.wake_readers(woken);
             }
             true

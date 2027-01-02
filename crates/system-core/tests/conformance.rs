@@ -125,7 +125,7 @@ fn a_fifo_task_has_no_time_slice() {
 #[test]
 fn a_file_of_proc_that_root_opens_for_writing_takes_no_bytes() {
     let (mut kernel, _, root) = boot();
-    let path = "/proc/self/comm";
+    let path = "/proc/self/stat";
     let (fd, _) = call(&mut kernel, root, &openat(path, open::O_RDWR, 0));
     assert!(fd >= 0, "{fd}");
     let mut write = FrameBuilder::new(nr::WRITE, 1);

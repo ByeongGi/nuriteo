@@ -96,7 +96,7 @@ impl Stack<'_> {
             let Some(kept) = kept else { continue };
             let room = s.takes(kept);
             let now = self.host.now();
-            let mut told = s.time_told(now);
+            let mut told: Vec<_> = s.time_told(now).into_iter().collect();
             let Some(tap) = s.tap.as_deref_mut() else {
                 continue;
             };
@@ -173,6 +173,7 @@ impl Stack<'_> {
                     tracked: None,
                     mark: 0,
                     hops: 0,
+                    here: false,
                     quiet: false,
                 });
             }

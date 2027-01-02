@@ -95,17 +95,19 @@ function portOf(report: Record<string, unknown>): number {
   return addr.family === "unix" ? 0 : addr.port;
 }
 
+/** More than both ways hold: as on Linux, a connected socket may have 2.5 MiB to send and some received. */
+const ECHOED = 12 * MiB;
 for (const address of ["127.0.0.1", "::1"]) {
   const server = await run(["tcp-echo", address]);
   const port = portOf(await json(server));
   const started = performance.now();
-  const peer = await run(["tcp-client", address, String(port), String(5 * MiB)]);
+  const peer = await run(["tcp-client", address, String(port), String(ECHOED)]);
   const result = await json(peer, 60_000);
   const ms = performance.now() - started;
   assert.equal(result["connectErrno"], ERRNO.EINPROGRESS, "a non-blocking loopback connect reports EINPROGRESS");
   assert.equal(result["soError"], 0, "SO_ERROR is 0 once epoll says writable");
-  assert.equal(result["sent"], 5 * MiB);
-  assert.equal(result["received"], 5 * MiB, "every byte came back");
+  assert.equal(result["sent"], ECHOED);
+  assert.equal(result["received"], ECHOED, "every byte came back");
   assert.equal(result["intact"], true, "in order and unchanged");
   assert.equal(result["eof"], true, "the echo ended its stream after ours");
   assert.ok(
@@ -113,11 +115,11 @@ for (const address of ["127.0.0.1", "::1"]) {
     `the writer hit a full buffer and waited (${String(result["stalls"])} times)`
   );
   const done = await json(server);
-  assert.equal(done["echoed"], 5 * MiB);
+  assert.equal(done["echoed"], ECHOED);
   await exited(server.pid);
   await exited(peer.pid);
   check(
-    `TCP echo over ${address}: non-blocking connect, 5 MiB both ways under backpressure in ${ms.toFixed(0)} ms (${String(result["stalls"])} stalls)`
+    `TCP echo over ${address}: non-blocking connect, ${ECHOED / MiB} MiB both ways under backpressure in ${ms.toFixed(0)} ms (${String(result["stalls"])} stalls)`
   );
 }
 

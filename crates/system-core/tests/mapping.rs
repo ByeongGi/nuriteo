@@ -223,3 +223,57 @@ fn a_program_is_not_written_while_it_runs_nor_run_while_it_is_written() {
     let _ = kernel.submit(child, Slot::Sync, frame.build());
     assert!(open(&mut kernel, task, "/tmp/it", open::O_WRONLY) >= 0);
 }
+
+/// The parts of its mappings a call tells `task` of.
+fn parts(kernel: &mut Kernel, task: TaskId, frame: &mut FrameBuilder, at: usize) -> Vec<[i64; 2]> {
+    frame.output(at, 64).arg(at + 1, 64);
+    let (written, out) = call(kernel, task, frame);
+    let word = |at: &[u8]| i64::from_le_bytes(at.try_into().expect("eight bytes"));
+    out[..usize::try_from(written).expect("a count")]
+        .chunks(16)
+        .map(|part| [word(&part[..8]), word(&part[8..])])
+        .collect()
+}
+
+fn stale(kernel: &mut Kernel, task: TaskId) -> Vec<[i64; 2]> {
+    let mut frame = FrameBuilder::new(nr::NURITEO_MAP_STALE, 1);
+    parts(kernel, task, &mut frame, 0)
+}
+
+#[test]
+fn who_maps_a_file_shared_is_told_where_a_write_changed_it() {
+    let (mut kernel, task) = boot_first();
+    let fd = file(&mut kernel, task, "/tmp/a", 3 * PAGE);
+    assert_eq!(mapped(&mut kernel, task, fd, 3, WRITABLE), 3 * PAGE);
+    assert_eq!(stale(&mut kernel, task), [[0; 2]; 0]);
+    let mut write = FrameBuilder::new(nr::PWRITE64, 1);
+    write
+        .arg(0, fd)
+        .input(1, b"changed")
+        .arg(2, 7)
+        .arg(3, PAGE + 5);
+    assert_eq!(call(&mut kernel, task, &write).0, 7);
+    assert_eq!(
+        stale(&mut kernel, task),
+        [[AT + PAGE + 5, AT + PAGE + 12]],
+        "told once"
+    );
+    assert_eq!(stale(&mut kernel, task), [[0; 2]; 0]);
+    // What it wrote through the mapping itself it has already.
+    let mut store = FrameBuilder::new(nr::NURITEO_MAP_WRITE, 1);
+    store.arg(0, AT).input(1, b"stored").arg(2, 6);
+    assert_eq!(call(&mut kernel, task, &store).0, 6);
+    assert_eq!(stale(&mut kernel, task), [[0; 2]; 0]);
+
+    // And before it reads the file it is asked for what it stored there.
+    let mut over = FrameBuilder::new(nr::NURITEO_MAP_OVER, 1);
+    over.arg(0, fd).arg(1, PAGE).arg(2, 10);
+    assert_eq!(
+        parts(&mut kernel, task, &mut over, 3),
+        [[AT + PAGE, AT + PAGE + 10]]
+    );
+    unmapped(&mut kernel, task, 0, 3);
+    let mut over = FrameBuilder::new(nr::NURITEO_MAP_OVER, 1);
+    over.arg(0, fd).arg(1, PAGE).arg(2, 10);
+    assert_eq!(parts(&mut kernel, task, &mut over, 3), [[0; 2]; 0]);
+}

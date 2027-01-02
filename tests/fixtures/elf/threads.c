@@ -23,6 +23,8 @@
  *   threads barrier        a fence for the other threads of the process (membarrier)
  *   threads userfault      pages a thread puts in place when another misses them (userfaultfd)
  *   threads userfollow     memory that another process sees to, or that is shared, and what was written (userfaultfd)
+ *   threads socketrules    what sockets do at the edges: credentials, peeking, late errors, groups, shared ports
+ *   threads callrules      calls that are refused, in the order the kernel looks at what they were given
  *   threads filters        filters of sockets in the classic language (SO_ATTACH_FILTER)
  *   threads exclusive      one of the instances that watch a file is woken (EPOLLEXCLUSIVE); no descriptor at all
  *   threads protect        pages that may be read, written or run, and the faults where they may not
@@ -462,6 +464,10 @@ static int file_calls(void) {
   printf("splice to a narrow pipe %ld, offset %ld\n", fitted, (long)from);
   long full = splice(target, &from, narrow[1], NULL, 10000, SPLICE_F_NONBLOCK);
   printf("splice to a full pipe, not waiting: %s\n", full == -1 && errno == EAGAIN ? "EAGAIN" : "other");
+  /* A little room in a page that still has bytes is none. */
+  read(narrow[0], got, 20);
+  full = splice(target, &from, narrow[1], NULL, 4096, SPLICE_F_NONBLOCK);
+  printf("with room for 20 more: %s\n", full == -1 && errno == EAGAIN ? "EAGAIN" : "other");
   close(narrow[1]);
   long rest = splice(narrow[0], NULL, target, &from, 10000, SPLICE_F_NONBLOCK);
   long over = splice(narrow[0], NULL, target, &from, 10000, SPLICE_F_NONBLOCK);
@@ -1120,6 +1126,37 @@ static long word_call(int *word, int op, unsigned value, unsigned long more, int
   return syscall(SYS_futex, word, op, value, more, second, last);
 }
 
+static int owned_word, owned_taken, owned_waiter;
+
+static char state_of(int *id, char wanted);
+
+/* Owns the word, sees somebody wait for it, and ends: as it is, or after it gave up the word itself. */
+static void *ends_as_owner(void *gives_up) {
+  word_call(&owned_word, FUTEX_LOCK_PI, 0, 0, NULL, 0);
+  __atomic_store_n(&owned_taken, 1, __ATOMIC_SEQ_CST);
+  state_of(&owned_waiter, 'S');
+  if (gives_up == NULL) return NULL;
+  __atomic_store_n(&owned_word, FUTEX_OWNER_DIED, __ATOMIC_SEQ_CST);
+  long woken = word_call(&owned_word, FUTEX_WAKE, 1, 0, NULL, 0);
+  return (void *)(intptr_t)(woken < 0 ? errno : 0);
+}
+
+static void waits_for_owners(void) {
+  owned_waiter = syscall(SYS_gettid);
+  for (int gives_up = 0; gives_up <= 1; gives_up += 1) {
+    pthread_t owner;
+    void *answer;
+    owned_word = owned_taken = 0;
+    pthread_create(&owner, NULL, ends_as_owner, gives_up ? &owned_word : NULL);
+    while (!__atomic_load_n(&owned_taken, __ATOMIC_SEQ_CST)) usleep(1000);
+    long got = word_call(&owned_word, FUTEX_LOCK_PI, 0, 0, NULL, 0);
+    int word = owned_word;
+    pthread_join(owner, &answer);
+    printf("the owner ended%s: %ld, mine %d, its owner died %d, a plain wake E%d\n", gives_up ? " without the word" : "", got,
+           (word & FUTEX_TID_MASK) == owned_waiter, (word & FUTEX_OWNER_DIED) != 0, (int)(intptr_t)answer);
+  }
+}
+
 /* Sleeps on the word for its own bit alone, until it is woken. */
 static void *sleeps_for_a_bit(void *given) {
   int index = (int)(intptr_t)given;
@@ -1191,6 +1228,8 @@ static int waits(void) {
   printf("woken where it was moved to: %ld, where the last was: %ld, then nobody: %ld\n", there, left,
          word_call(&wait_word, FUTEX_WAKE_PRIVATE, 4, 0, NULL, 0));
 
+  waits_for_owners();
+
   const char *path = "/tmp/threads-waits";
   int writer = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
   int refused = fcntl(writer, F_SETLEASE, F_RDLCK);
@@ -1223,6 +1262,340 @@ static int waits(void) {
          outcome(let_go), status == 0 ? "yes" : "no");
   close(fd);
   unlink(path);
+  return 0;
+}
+/* Puts the result of a call, or the number of its error, which every C library has the same. */
+static const char *number(long result) {
+  static char texts[8][24];
+  static int at;
+  char *text = texts[at++ % 8];
+  if (result < 0) snprintf(text, 24, "E%d", errno);
+  else snprintf(text, 24, "%ld", result);
+  return text;
+}
+
+static struct sockaddr_in of_loopback(int port) {
+  struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  return to;
+}
+
+/* A bound UDP or TCP socket, and the address it was given. */
+static int bound(int kind, struct sockaddr_in *at) {
+  int fd = socket(AF_INET, kind, 0);
+  socklen_t size = sizeof *at;
+  *at = of_loopback(0);
+  bind(fd, (struct sockaddr *)at, sizeof *at);
+  getsockname(fd, (struct sockaddr *)at, &size);
+  return fd;
+}
+
+static int tcp_state_of(int fd) {
+  unsigned char info[256] = {0};
+  socklen_t size = sizeof info;
+  return getsockopt(fd, IPPROTO_TCP, 11, info, &size) == 0 ? info[0] : -1;
+}
+
+/* One message with room for `room` bytes of control data, and what came of it. */
+static void credentials_in(int fd, size_t room) {
+  char byte[8];
+  _Alignas(struct cmsghdr) char control[64] = {0};
+  struct iovec part = {byte, sizeof byte};
+  struct msghdr message = {.msg_iov = &part, .msg_iovlen = 1, .msg_control = control, .msg_controllen = room};
+  long got = recvmsg(fd, &message, 0);
+  struct cmsghdr *first = CMSG_FIRSTHDR(&message);
+  struct ucred who = {0};
+  if (first != NULL && message.msg_controllen >= CMSG_LEN(sizeof who)) memcpy(&who, CMSG_DATA(first), sizeof who);
+  printf("with room for %zu: %s, %zu bytes of control, cut short: %s, from this process: %s\n", room, number(got),
+         (size_t)message.msg_controllen, message.msg_flags & MSG_CTRUNC ? "yes" : "no", who.pid == getpid() ? "yes" : "no");
+}
+
+/* What sockets do at the edges: credentials, peeking, errors told late, groups, shared ports. */
+static int socket_rules(void) {
+  int pair[2], on = 1;
+  socketpair(AF_UNIX, SOCK_STREAM, 0, pair);
+  setsockopt(pair[1], SOL_SOCKET, SO_PASSCRED, &on, sizeof on);
+  for (int i = 0; i < 3; i++) write(pair[0], "x", 1), credentials_in(pair[1], (size_t[]){64, 20, 0}[i]);
+  on = 0;
+  setsockopt(pair[1], SOL_SOCKET, SO_PASSCRED, &on, sizeof on);
+
+  char text[16] = {0};
+  int from = 2;
+  setsockopt(pair[1], SOL_SOCKET, 42, &from, sizeof from);
+  write(pair[0], "abcdef", 6);
+  long peeked = recv(pair[1], text, sizeof text, MSG_PEEK);
+  printf("a peek from 2: %s %.4s", number(peeked), text);
+  long again = recv(pair[1], text, sizeof text, MSG_PEEK | MSG_DONTWAIT);
+  printf(", another: %s", number(again));
+  long all = recv(pair[1], text, sizeof text, 0);
+  printf(", a read: %s %.6s\n", number(all), text);
+
+  struct sockaddr_in at;
+  int listener = bound(SOCK_STREAM, &at);
+  listen(listener, 4);
+  int client = socket(AF_INET, SOCK_STREAM, 0);
+  connect(client, (struct sockaddr *)&at, sizeof at);
+  int server = accept(listener, NULL, NULL);
+  printf("states: %d %d %d", tcp_state_of(listener), tcp_state_of(client), tcp_state_of(server));
+  write(client, "gone", 4);
+  strcpy(text, "kept");
+  struct pollfd ready = {server, POLLIN, 0};
+  poll(&ready, 1, 2000);
+  long dropped = recv(server, text, 4, MSG_TRUNC);
+  close(client);
+  poll(&ready, 1, 2000);
+  printf(", after the peer closed: %d; a receive that drops: %s, and the memory is %.4s\n", tcp_state_of(server),
+         number(dropped), text);
+
+  int nobody = bound(SOCK_DGRAM, &at);
+  close(nobody);
+  int udp = socket(AF_INET, SOCK_DGRAM, 0);
+  connect(udp, (struct sockaddr *)&at, sizeof at);
+  for (int i = 0; i < 3; i++) {
+    long sent = send(udp, "x", 1, 0);
+    printf("%s%s", i == 0 ? "sends to nobody: " : " ", number(sent));
+    usleep(20000);
+  }
+  recv(udp, text, 1, MSG_DONTWAIT);
+  struct sockaddr nowhere = {.sa_family = AF_UNSPEC};
+  connect(udp, &nowhere, sizeof nowhere);
+  socklen_t size = sizeof at;
+  getsockname(udp, (struct sockaddr *)&at, &size);
+  printf("; not connected any more: address %x, port %d\n", ntohl(at.sin_addr.s_addr), ntohs(at.sin_port));
+
+  struct timespec stamp;
+  long before = ioctl(udp, 0x8907, &stamp);
+  printf("the time of the last datagram, before one came: %s", number(before));
+  bind(udp, (struct sockaddr *)&(struct sockaddr_in){.sin_family = AF_INET}, sizeof at);
+  getsockname(udp, (struct sockaddr *)&at, &size);
+  at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  sendto(udp, "x", 1, 0, (struct sockaddr *)&at, sizeof at);
+  recv(udp, text, 1, 0);
+  long after = ioctl(udp, 0x8907, &stamp);
+  printf(", and after: %s\n", number(after));
+
+  int words[4] = {-1, -1, -1, -1};
+  size = sizeof words;
+  long asked = getsockopt(udp, SOL_SOCKET, SO_TYPE, words, &size);
+  printf("an option into more room than it takes: %s, %d bytes, past it %d\n", number(asked), (int)size, words[1]);
+
+  /* A send of more than any buffer holds waits until all of it is sent. */
+  size_t much = 3 << 20;
+  pid_t reader = fork();
+  if (reader == 0) {
+    char *into = malloc(much);
+    size_t read_ = 0;
+    for (long got; read_ < much && (got = read(pair[1], into, much)) > 0;) read_ += got;
+    _exit(read_ == much ? 0 : 1);
+  }
+  struct iovec parts[2] = {{calloc(1, much), much / 2}, {NULL, much / 2}};
+  parts[1].iov_base = (char *)parts[0].iov_base + much / 2;
+  struct msghdr large = {.msg_iov = parts, .msg_iovlen = 2};
+  long whole = sendmsg(pair[0], &large, 0);
+  int status = -1;
+  waitpid(reader, &status, 0);
+  printf("a message of 3 MiB: %s, and it came: %s\n", number(whole), status == 0 ? "yes" : "no");
+
+  struct sockaddr_un name = {.sun_family = AF_UNIX};
+  int length = (int)offsetof(struct sockaddr_un, sun_path) + 1 +
+               snprintf(name.sun_path + 1, 64, "nuriteo-rules-%d", (int)getpid());
+  int stream = socket(AF_UNIX, SOCK_STREAM, 0), datagram = socket(AF_UNIX, SOCK_DGRAM, 0);
+  bind(stream, (struct sockaddr *)&name, length);
+  long other = connect(datagram, (struct sockaddr *)&name, length);
+  printf("an abstract name of a stream socket, to a datagram one: %s", number(other));
+  long same = bind(datagram, (struct sockaddr *)&name, length);
+  printf(", and it can have it too: %s\n", number(same));
+
+  struct ip_mreqn group = {.imr_multiaddr.s_addr = htonl(0xe0000264), .imr_address.s_addr = htonl(INADDR_LOOPBACK)};
+  int hears[2];
+  on = 1;
+  struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr = group.imr_multiaddr};
+  for (int i = 0; i < 2; i++) {
+    hears[i] = socket(AF_INET, SOCK_DGRAM, 0);
+    setsockopt(hears[i], SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    bind(hears[i], (struct sockaddr *)&to, sizeof to);
+    size = sizeof to;
+    getsockname(hears[i], (struct sockaddr *)&to, &size);
+  }
+  setsockopt(hears[0], IPPROTO_IP, IP_ADD_MEMBERSHIP, &group, sizeof group);
+  int sender = socket(AF_INET, SOCK_DGRAM, 0);
+  setsockopt(sender, IPPROTO_IP, IP_MULTICAST_IF, &group, sizeof group);
+  long sent = sendto(sender, "group", 5, 0, (struct sockaddr *)&to, sizeof to);
+  printf("to a group: %s", number(sent));
+  for (int i = 0; i < 2; i++) {
+    ready = (struct pollfd){hears[i], POLLIN, 0};
+    poll(&ready, 1, 2000);
+    long got = recv(hears[i], text, sizeof text, MSG_DONTWAIT);
+    printf("%s%s", i == 0 ? ", one of it has " : ", another bound to it ", number(got));
+  }
+  puts("");
+
+  int shared[3], counts[3] = {0};
+  at = of_loopback(0);
+  for (int i = 0; i < 3; i++) {
+    shared[i] = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    setsockopt(shared[i], SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
+    bind(shared[i], (struct sockaddr *)&at, sizeof at);
+    size = sizeof at;
+    getsockname(shared[i], (struct sockaddr *)&at, &size);
+    listen(shared[i], 64);
+  }
+  for (int i = 0; i < 60; i++) {
+    int one = socket(AF_INET, SOCK_STREAM, 0);
+    connect(one, (struct sockaddr *)&at, sizeof at);
+    for (int j = 0; j < 3; j++)
+      for (int got; (got = accept(shared[j], NULL, NULL)) >= 0; counts[j]++) close(got);
+    close(one);
+  }
+  for (int j = 0; j < 3; j++)
+    for (int got; (got = accept(shared[j], NULL, NULL)) >= 0; counts[j]++) close(got);
+  printf("60 connections to a port three share: %d, each had some: %s\n", counts[0] + counts[1] + counts[2],
+         counts[0] && counts[1] && counts[2] ? "yes" : "no");
+
+  /* One datagram that goes another way than the socket's options say. */
+  int receiver = bound(SOCK_DGRAM, &at);
+  union {
+    struct cmsghdr align;
+    char room[128];
+  } control = {0};
+  struct iovec one_byte = {text, 1};
+  struct sockaddr_in source = {0};
+  struct msghdr way = {.msg_name = &at, .msg_namelen = sizeof at, .msg_iov = &one_byte, .msg_iovlen = 1};
+  way.msg_control = control.room;
+  way.msg_controllen = CMSG_SPACE(sizeof(int)) * 2 + CMSG_SPACE(sizeof(struct in_pktinfo));
+  struct cmsghdr *each = CMSG_FIRSTHDR(&way);
+  *each = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = IPPROTO_IP, .cmsg_type = IP_TTL};
+  *(int *)CMSG_DATA(each) = 42;
+  each = CMSG_NXTHDR(&way, each);
+  *each = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = IPPROTO_IP, .cmsg_type = IP_TOS};
+  *(int *)CMSG_DATA(each) = 16;
+  each = CMSG_NXTHDR(&way, each);
+  *each = (struct cmsghdr){
+      .cmsg_len = CMSG_LEN(sizeof(struct in_pktinfo)), .cmsg_level = IPPROTO_IP, .cmsg_type = IP_PKTINFO};
+  *(struct in_pktinfo *)CMSG_DATA(each) = (struct in_pktinfo){.ipi_spec_dst.s_addr = htonl(0x7f000002)};
+  sender = socket(AF_INET, SOCK_DGRAM, 0);
+  sent = sendmsg(sender, &way, 0);
+  printf("a datagram with its own way: %s", number(sent));
+  /* What is asked for after it came is told all the same. */
+  setsockopt(receiver, IPPROTO_IP, IP_RECVTTL, &on, sizeof on);
+  setsockopt(receiver, IPPROTO_IP, IP_RECVTOS, &on, sizeof on);
+  way.msg_name = &source;
+  way.msg_controllen = sizeof control.room;
+  recvmsg(receiver, &way, 0);
+  printf(", from %x", ntohl(source.sin_addr.s_addr));
+  for (each = CMSG_FIRSTHDR(&way); each != NULL; each = CMSG_NXTHDR(&way, each))
+    printf(", %s %d", each->cmsg_type == IP_TTL ? "ttl" : "tos", *CMSG_DATA(each));
+  way.msg_name = &at;
+  way.msg_controllen = CMSG_SPACE(sizeof(int));
+  each = CMSG_FIRSTHDR(&way);
+  *each = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof(int)), .cmsg_level = IPPROTO_IP, .cmsg_type = IP_TTL};
+  *(int *)CMSG_DATA(each) = 256;
+  sent = sendmsg(sender, &way, 0);
+  printf("; a ttl of 256: %s\n", number(sent));
+
+  /* A port that bind picked is free again when nobody listens where the socket connects to. */
+  struct sockaddr_in closed;
+  close(bound(SOCK_STREAM, &closed));
+  int picked = bound(SOCK_STREAM, &at);
+  long refused = connect(picked, (struct sockaddr *)&closed, sizeof closed);
+  printf("nobody listens: %s", number(refused));
+  long taken = bind(socket(AF_INET, SOCK_STREAM, 0), (struct sockaddr *)&at, sizeof at);
+  printf(", and the port is another's: %s\n", number(taken));
+  return 0;
+}
+
+/* A frame of 4 KiB for each step down. */
+__attribute__((noinline)) static int down(int depth) {
+  volatile char frame[4096];
+  for (size_t at = 0; at < sizeof frame; at += 64) frame[at] = (char)depth;
+  return depth == 0 ? 0 : down(depth - 1) + frame[64] - (char)depth;
+}
+
+/* Calls that are refused, in the order the kernel looks at what they were given. */
+static int call_rules(void) {
+  char path[] = "/tmp/rules-XXXXXX";
+  int fd = mkstemp(path), pipes[2];
+  pipe(pipes);
+  write(fd, "0123456789abcdefghij", 20);
+  long a = syscall(SYS_lseek, -1, 0L, 99);
+  printf("lseek of no file, a bad whence: %s", number(a));
+  a = syscall(SYS_lseek, fd, 0L, 99);
+  printf(", of a file: %s\n", number(a));
+  a = syscall(SYS_clock_nanosleep, 0x7fffffff, 0, NULL, NULL);
+  printf("clock_nanosleep of no clock, with no time: %s", number(a));
+  a = syscall(SYS_clock_nanosleep, CLOCK_THREAD_CPUTIME_ID, 0, NULL, NULL);
+  printf(", of the thread's: %s\n", number(a));
+  a = syscall(SYS_getrandom, NULL, 8L, 6);
+  printf("getrandom with both flags into nothing: %s\n", number(a));
+  a = fcntl(pipes[0], F_SETOWN, 12345678);
+  printf("F_SETOWN to nobody: %s", number(a));
+  a = syscall(SYS_fcntl, pipes[0], F_SETOWN, -2147483647 - 1);
+  printf(", to what has no opposite: %s\n", number(a));
+  int opath = open(path, O_PATH);
+  a = syscall(SYS_fadvise64, opath, 0L, 10L, 0);
+  printf("with O_PATH, fadvise: %s", number(a));
+  a = lseek(opath, 0, SEEK_SET);
+  printf(", lseek: %s", number(a));
+  a = fcntl(opath, F_SETOWN, 0);
+  printf(", F_SETOWN: %s\n", number(a));
+  long long in = 0, out = 5;
+  a = syscall(SYS_copy_file_range, fd, &in, fd, &out, 10L, 0);
+  printf("copy_file_range onto itself: %s", number(a));
+  in = -1, out = 0;
+  a = syscall(SYS_copy_file_range, fd, &in, pipes[1], &out, 1L, 0);
+  printf(", to a pipe: %s\n", number(a));
+  int appends = open(path, O_WRONLY | O_APPEND);
+  off_t start = 0;
+  a = sendfile(appends, fd, &start, 4);
+  printf("sendfile to a file that appends: %s\n", number(a));
+  int zero = open("/dev/zero", O_RDWR);
+  int *shared = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, zero, 0);
+  pid_t child = fork();
+  if (child == 0) _exit((*shared = 7) != 7);
+  int status;
+  waitpid(child, &status, 0);
+  printf("a shared mapping of /dev/zero that a child wrote to: %d\n", *shared);
+  int reads_zero = open("/dev/zero", O_RDONLY);
+  void *only_read = mmap(NULL, 4096, PROT_READ, MAP_SHARED, reads_zero, 0);
+  a = mprotect(only_read, 4096, PROT_READ | PROT_WRITE);
+  printf("one of a /dev/zero open to be read, made writable: %s\n", number(a));
+  close(reads_zero);
+  errno = 0;
+  a = flock(pipes[0], LOCK_EX | LOCK_NB);
+  printf("flock of a pipe: %s", number(a));
+  a = flock(pipes[1], LOCK_EX | LOCK_NB);
+  printf(", of its other end: %s\n", number(a));
+  struct timespec wait = {0, 1000000};
+  a = syscall(SYS_ppoll, NULL, 0L, &wait, NULL, 8L);
+  printf("ppoll of nothing: %s, time left %ld\n", number(a), (long)wait.tv_nsec);
+  a = syscall(SYS_rt_sigpending, NULL, 9L);
+  printf("rt_sigpending of 9 bytes: %s", number(a));
+  a = syscall(SYS_rt_sigpending, NULL, 0L);
+  printf(", of none: %s\n", number(a));
+  /* What there was is not told of a call that is refused. */
+  stack_t small = {.ss_sp = path, .ss_size = 16}, before = {.ss_size = 77};
+  a = syscall(SYS_sigaltstack, &small, &before);
+  printf("sigaltstack of 16 bytes: %s, told of %d\n", number(a), (int)before.ss_size);
+  siginfo_t info;
+  a = syscall(SYS_waitid, P_ALL, 0, &info, WNOHANG, NULL);
+  printf("waitid that waits for nothing: %s\n", number(a));
+  unlink(path);
+  fflush(stdout);
+  child = fork();
+  if (child == 0) {
+    struct rlimit room;
+    getrlimit(RLIMIT_STACK, &room);
+    room.rlim_cur = 32 << 20;
+    setrlimit(RLIMIT_STACK, &room);
+    execl("/proc/self/exe", "threads", "deep", NULL);
+    _exit(1);
+  }
+  int ended = -1;
+  siginfo_t of_child;
+  waitid(P_PID, child, &of_child, WEXITED | WNOWAIT);
+  struct iovec nowhere = {NULL, 8};
+  a = syscall(SYS_process_vm_writev, child, &nowhere, 1L, &nowhere, 1L, 0L);
+  waitpid(child, &ended, 0);
+  printf("24 MiB of stack where the limit is 32: status %d; the memory of what ended: %s\n", ended, number(a));
   return 0;
 }
 /* What only a riscv64 program asks, and the scheduling calls that take a structure. */
@@ -2333,6 +2706,15 @@ static void in_a_domain(void) {
   printf("truncate it: %s\n", named(ftruncate(writing, 0)));
   printf("open it truncating: %s\n", named(closed_after(open("drop/w", O_WRONLY | O_TRUNC))));
   close(writing);
+  /* A file that is made now has nothing to cut, and may not be cut later. */
+  writing = open("drop/new", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  printf("make drop/new truncating: %s\n", named(writing));
+  printf("truncate it: %s\n", named(ftruncate(writing, 0)));
+  close(writing);
+  printf("remove drop/new: %s\n", named(unlink("drop/new")));
+  printf("remove a directory as a file: %s\n", named(unlink("drop")));
+  struct iovec here = {&byte, 1}, there = {&byte, 1};
+  printf("look into the parent: %s\n", named(syscall(SYS_process_vm_readv, getppid(), &here, 1, &there, 1, 0)));
 
   printf("rename in open: %s\n", named(rename("open/a", "open/c")));
   printf("to same, which allows no more: %s\n", named(rename("open/c", "same/c")));
@@ -4491,6 +4873,29 @@ static int rings_more(void) {
   printf("by their places, and past the buffer:\n");
   ring_results(&ring);
   printf("read: \"%s\"\n", fixed + 100);
+
+  // Of a file the program has mapped as well, the ring reads what was stored there.
+  const char *mapped_path = "/tmp/threads-ring-mapped";
+  int mapped_fd = open(mapped_path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  (void)!ftruncate(mapped_fd, 4096);
+  char *mapped = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, mapped_fd, 0);
+  int replaced[1] = {mapped_fd};
+  struct io_uring_files_update update = {.offset = 2, .fds = (uint64_t)(uintptr_t)replaced};
+  printf("the last of the files replaced: %d\n", ring_register(&ring, IORING_REGISTER_FILES_UPDATE, &update, 1));
+  memcpy(mapped + 50, "stored", 6);
+  sqe = ring_sqe(&ring, IORING_OP_READ, 2, 8);
+  sqe->addr = (uint64_t)(uintptr_t)fixed + 300;
+  sqe->len = 6;
+  sqe->off = 50;
+  sqe->flags = IOSQE_FIXED_FILE;
+  ring_enter(&ring, 1, 1);
+  ring_results(&ring);
+  printf("read: \"%s\"\n", fixed + 300);
+  replaced[0] = -1;
+  ring_register(&ring, IORING_REGISTER_FILES_UPDATE, &update, 1);
+  munmap(mapped, 4096);
+  close(mapped_fd);
+  unlink(mapped_path);
 
   // A file opened into a place has no descriptor; it is read there, and closed there.
   sqe = ring_sqe(&ring, IORING_OP_OPENAT, AT_FDCWD, 9);
@@ -8069,6 +8474,9 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "order") == 0) return store_order();
   if (strcmp(mode, "ptrace") == 0) return tracing();
   if (strcmp(mode, "breakpoint") == 0) return breakpoints();
+  if (strcmp(mode, "socketrules") == 0) return socket_rules();
+  if (strcmp(mode, "callrules") == 0) return call_rules();
+  if (strcmp(mode, "deep") == 0) return down(6144);
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

@@ -347,6 +347,72 @@ fn truncating_is_its_own_access_and_stays_with_the_descriptor() {
     let fd = session.open("/tmp/closed/b", open::O_WRONLY | open::O_TRUNC);
     assert!(fd >= 0, "{fd}");
     assert_eq!(ftruncate(&mut session, fd, 4), 0);
+    // A file that is made now has nothing to cut, and may not be cut later.
+    let flags = open::O_WRONLY | open::O_TRUNC | open::O_CREAT;
+    let fd = session.open("/tmp/open/new", flags);
+    assert!(fd >= 0, "{fd}");
+    assert_eq!(ftruncate(&mut session, fd, 0), EACCES);
+    let fd = session.open("/tmp/open", open::O_RDWR | open::O_TMPFILE);
+    assert!(fd >= 0, "{fd}");
+    assert_eq!(ftruncate(&mut session, fd, 0), EACCES);
+}
+
+#[test]
+fn who_is_in_a_domain_neither_mounts_nor_looks_into_who_is_not() {
+    let mut session = tree();
+    let free = session.task;
+    // A user and a mount namespace of its own, where it may mount.
+    let mut frame = FrameBuilder::new(nr::UNSHARE, 1);
+    frame.arg(0, 0x1002_0000);
+    assert_eq!(session.ret(&frame), 0);
+    let fork = |session: &mut Session| {
+        let mut frame = FrameBuilder::new(nr::NURITEO_FORK, 1);
+        frame.arg(0, 0).arg(1, 0).arg(2, 17);
+        let pid = session.ret(&frame);
+        TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a child")))
+    };
+    let caged = fork(&mut session);
+    session.task = caged;
+    let fd = ruleset(&mut session, READ_FILE);
+    assert_eq!(restrict(&mut session, fd, 0), 0);
+    let within = fork(&mut session);
+    let kcmp = |session: &mut Session, task: TaskId, other: TaskId| {
+        session.task = task;
+        let mut frame = FrameBuilder::new(nr::KCMP, 1);
+        let of = |task: TaskId| i64::from(task.as_u32());
+        frame.arg(0, of(other)).arg(1, of(other)).arg(2, 1);
+        session.ret(&frame)
+    };
+    for (task, other, lets) in [
+        (free, caged, true),
+        (free, within, true),
+        (caged, within, true),
+        (within, caged, true),
+        (caged, free, false),
+    ] {
+        let want = if lets { 0 } else { errno(Errno::EPERM) };
+        assert_eq!(kcmp(&mut session, task, other), want, "{task:?} {other:?}");
+    }
+    let mount = |session: &mut Session, task: TaskId| {
+        session.task = task;
+        let mut frame = FrameBuilder::new(nr::MOUNT, 1);
+        frame
+            .input(0, &cstr("t"))
+            .input(1, &cstr("/tmp/open"))
+            .input(2, &cstr("tmpfs"))
+            .arg(3, 0)
+            .input(4, &cstr(""));
+        session.ret(&frame)
+    };
+    assert_eq!(mount(&mut session, caged), errno(Errno::EPERM));
+    assert_eq!(mount(&mut session, free), 0);
+    session.task = caged;
+    let mut frame = FrameBuilder::new(nr::UMOUNT2, 1);
+    frame.input(0, &cstr("/tmp/closed")).arg(1, 0);
+    assert_eq!(session.ret(&frame), errno(Errno::EINVAL), "no mount");
+    let mut frame = FrameBuilder::new(nr::UMOUNT2, 1);
+    frame.input(0, &cstr("/tmp/open")).arg(1, 0);
+    assert_eq!(session.ret(&frame), errno(Errno::EPERM));
 }
 
 #[test]

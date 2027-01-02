@@ -250,6 +250,11 @@ impl Cx<'_> {
         {
             return Err(Errno::EPERM);
         }
+        // Its parent is not to see more by it than its domain lets it.
+        let domain = self.tasks.domain(parent);
+        if domain.is_some_and(|domain| !domain.reaches(&self.me().landlock)) {
+            return Err(Errno::EPERM);
+        }
         self.tasks.trace.attach(self.task, parent, false, 0);
         Ok(0)
     }
@@ -289,7 +294,7 @@ impl Cx<'_> {
         if !(same && no_more) && !me.can_in(&them.user_ns, cap::SYS_PTRACE) {
             return Err(Errno::EPERM);
         }
-        Ok(())
+        self.landlock_reach(pid)
     }
 
     /// What `/proc/<pid>/maps`, or `smaps`, holds as the caller opens it, or `Block` until its runner said;

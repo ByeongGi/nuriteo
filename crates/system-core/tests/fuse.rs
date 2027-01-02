@@ -855,6 +855,13 @@ fn a_waiting_caller_stops_nobody_and_a_signal_is_told() {
         .iter()
         .rfind(|asked| asked.op == LOOKUP);
     let unique = asked.unwrap().unique;
+    let never = machine.server.asked.iter().find(|asked| asked.op == LOOKUP);
+    let never = never.unwrap().unique;
+    assert_eq!(
+        machine.say(&message(-11, never | 1, &[])),
+        errno(Errno::EINVAL),
+        "an interrupt that was not sent is answered"
+    );
     let told = machine
         .server
         .asked
@@ -974,6 +981,12 @@ fn the_files_are_for_who_mounted_them() {
     setuid(&mut machine, other, 7);
     let frame = openat("/tmp/m/hello", 0, 0);
     assert_eq!(machine.run_as(other, &frame).0, errno(Errno::EACCES));
+    // Whom the process uses files as is told the server, and keeps nobody out.
+    let same = process(&mut machine.kernel);
+    let mut setfsuid = FrameBuilder::new(nr::SETFSUID, 1);
+    setfsuid.arg(0, 7);
+    assert_eq!(call(&mut machine.kernel, same, &setfsuid).0, 0);
+    assert!(machine.run_as(same, &frame).0 >= 0);
 
     let mut machine = Machine::with(simple(), ",allow_other");
     let other = process(&mut machine.kernel);
@@ -1141,4 +1154,16 @@ fn damaged_answers_harm_nobody() {
             }
         }
     }
+}
+
+#[test]
+fn a_descriptor_shows_what_the_server_says_now() {
+    let mut machine = Machine::new(simple());
+    let root = machine.open("/tmp/m", 0x20_0000);
+    assert!(root >= 0, "{root}");
+    let before = machine.server.count(GETATTR);
+    let mut fstat = FrameBuilder::new(nr::FSTAT, 1);
+    fstat.arg(0, root).output(1, 128);
+    assert_eq!(machine.run(&fstat).0, 0);
+    assert_eq!(machine.server.count(GETATTR) - before, 1);
 }

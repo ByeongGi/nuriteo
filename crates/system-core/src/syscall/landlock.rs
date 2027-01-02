@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::{Cx, SysResult};
+use crate::Pid;
 use crate::abi::{Cloexec, Errno, Fd, OpenFlags, open};
 use crate::file::FileKind;
 use crate::task::caps::cap;
@@ -154,6 +155,26 @@ impl Cx<'_> {
         !self.me().landlock.is_empty()
     }
 
+    /// Requires the caller's domain to have the process `pid` under it.
+    pub(super) fn landlock_reach(&self, pid: Pid) -> Result<(), Errno> {
+        let theirs = self.tasks.domain(pid);
+        if pid == self.pid || theirs.is_none_or(|theirs| self.me().landlock.reaches(theirs)) {
+            Ok(())
+        } else {
+            Err(Errno::EPERM)
+        }
+    }
+
+    /// No thread in a domain changes what is mounted where: a rule is about a file, and a file
+    /// would be found in another place.
+    pub(super) fn landlock_mounts(&self) -> Result<(), Errno> {
+        if self.landlocked() {
+            Err(Errno::EPERM)
+        } else {
+            Ok(())
+        }
+    }
+
     /// `node` and every directory above it. `dir` is the directory a file that is not one was
     /// found in; without it, the first that names it.
     fn landlock_chain(&self, node: Vnode, dir: Option<Vnode>) -> Vec<Vnode> {
@@ -209,24 +230,32 @@ impl Cx<'_> {
         node: Vnode,
         dir: Option<Vnode>,
         flags: OpenFlags,
+        created: bool,
     ) -> Result<(), Errno> {
         if !self.landlocked() || flags.has(open::O_PATH) {
             return Ok(());
         }
         let is_dir = self.walker().attr(node).is_dir();
         let access = flags.access();
+        // Linux says so before it asks a domain.
+        if is_dir && (access.writable() || flags.has(open::O_TRUNC)) {
+            return Err(Errno::EISDIR);
+        }
         let mut want = 0;
-        if access.readable() || !access.writable() {
+        // Access mode 3 opens a file for neither.
+        if access.readable() {
             want |= if is_dir {
                 access::READ_DIR
             } else {
                 access::READ_FILE
             };
         }
-        if access.writable() || !access.readable() {
+        if access.writable() {
             want |= access::WRITE_FILE;
         }
-        if flags.has(open::O_TRUNC) {
+        // A device and a pipe are not cut, and a file that was made now has nothing to cut.
+        let regular = self.walker().attr(node).kind == FileType::Regular;
+        if flags.has(open::O_TRUNC) && regular && !created {
             want |= access::TRUNCATE;
         }
         self.landlock(node, dir, want)

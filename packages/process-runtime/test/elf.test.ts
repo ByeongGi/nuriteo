@@ -283,7 +283,8 @@ splice from a pipe 6 "03456787890123", offset 7
 splice from an empty pipe, not waiting: EAGAIN
 splice to a narrow pipe 4096, offset 4096
 splice to a full pipe, not waiting: EAGAIN
-splice of what is left 4096, and then 0
+with room for 20 more: EAGAIN
+splice of what is left 4076, and then 0
 tee 10, the source still has 10 "duplicated"
 and the copy 10 "duplicated"
 tee of an empty pipe, not waiting: EAGAIN
@@ -449,6 +450,8 @@ SO_SNDTIMEO, send to one that does not read: -1 Resource temporarily unavailable
 four threads that sleep on a futex: SSSS
 woken for a bit nobody has: 0, for one that one has: 1, one woken and one moved: 2
 woken where it was moved to: 1, where the last was: 1, then nobody: 0
+the owner ended: 0, mine 1, its owner died 1, a plain wake E0
+the owner ended without the word: 0, mine 1, its owner died 1, a plain wake E22
 a read lease of a file open for writing: Resource temporarily unavailable
 of one that is not: ok, it is F_RDLCK: yes
 an open for writing that does not wait: -1 Resource temporarily unavailable, its holder was told: yes
@@ -871,6 +874,11 @@ a directory in open, which is not handled: ok
 write drop/w: ok, 2
 truncate it: EACCES
 open it truncating: EACCES
+make drop/new truncating: ok
+truncate it: EACCES
+remove drop/new: ok
+remove a directory as a file: EACCES
+look into the parent: EPERM
 rename in open: ok
 to same, which allows no more: ok
 to drop, where it could be written: EXDEV
@@ -1338,6 +1346,39 @@ one with no access: size grew yes, resident grew no
 unmapped: size fell by both yes, resident fell yes
 `;
 
+/** What sockets do at the edges, and calls that are refused: numbers of errors, which every C library has the same. */
+const SOCKET_RULES = `with room for 64: 1, 32 bytes of control, cut short: no, from this process: yes
+with room for 20: 1, 20 bytes of control, cut short: yes, from this process: no
+with room for 0: 1, 0 bytes of control, cut short: yes, from this process: no
+a peek from 2: 4 cdef, another: E11, a read: 6 abcdef
+states: 10 1 1, after the peer closed: 8; a receive that drops: 4, and the memory is kept
+sends to nobody: 1 E111 1; not connected any more: address 0, port 0
+the time of the last datagram, before one came: E2, and after: 0
+an option into more room than it takes: 0, 4 bytes, past it -1
+a message of 3 MiB: 3145728, and it came: yes
+an abstract name of a stream socket, to a datagram one: E111, and it can have it too: 0
+to a group: 5, one of it has 5, another bound to it 5
+60 connections to a port three share: 60, each had some: yes
+a datagram with its own way: 1, from 7f000002, ttl 42, tos 16; a ttl of 256: E22
+nobody listens: E111, and the port is another's: 0
+`;
+const CALL_RULES = `lseek of no file, a bad whence: E9, of a file: E22
+clock_nanosleep of no clock, with no time: E22, of the thread's: E95
+getrandom with both flags into nothing: E22
+F_SETOWN to nobody: E3, to what has no opposite: E22
+with O_PATH, fadvise: E9, lseek: E9, F_SETOWN: E9
+copy_file_range onto itself: E22, to a pipe: E22
+sendfile to a file that appends: E22
+a shared mapping of /dev/zero that a child wrote to: 7
+one of a /dev/zero open to be read, made writable: E13
+flock of a pipe: 0, of its other end: E11
+ppoll of nothing: 0, time left 0
+rt_sigpending of 9 bytes: E22, of none: 0
+sigaltstack of 16 bytes: E12, told of 77
+waitid that waits for nothing: E22
+24 MiB of stack where the limit is 32: status 0; the memory of what ended: E3
+`;
+
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */
 const MAPS = `a local variable is in: [stack]
 a mapping it made is there: yes
@@ -1512,6 +1553,9 @@ by their places, and past the buffer:
   6: 10
   7: -14
 read: "registered"
+the last of the files replaced: 1
+  8: 6
+read: "stored"
 opened into a place, read and closed:
   9: 0
   10: 6
@@ -2298,6 +2342,22 @@ async function linuxOnly(): Promise<void> {
   }
   console.log(
     "  ok a user adds, finds, links, limits and ends keys; a fork, a thread and an exec have the rings they should"
+  );
+  for (const [mode, expected] of [
+    ["socketrules", SOCKET_RULES],
+    ["callrules", CALL_RULES]
+  ] as const) {
+    assert.equal(await run(mode, []), expected);
+    if (process.platform === "linux") {
+      assert.equal(
+        spawnSync(fixtures.threadsNative, [mode], { encoding: "utf8" }).stdout,
+        expected,
+        `${mode} on the host`
+      );
+    }
+  }
+  console.log(
+    "  ok sockets at the edges: credentials, peeking, late errors, groups, shared ports; and what is refused"
   );
   assert.equal(await run("memory", []), MEMORY);
   if (process.platform === "linux") {

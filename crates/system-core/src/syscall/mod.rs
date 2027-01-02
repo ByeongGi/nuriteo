@@ -104,6 +104,45 @@ pub(crate) fn dispatch(
     state: &mut CallState,
     woken: &mut Vec<WaitKey>,
 ) -> CallResult {
+    let way = moves(&call);
+    let result = enter(kernel, task, call, state, woken);
+    // For `/proc/<pid>/io`, which has the calls that failed too.
+    if let Some(writes) = way
+        && !matches!(result, Err(Stop::Block(_)))
+        && let Some(entry) = kernel.tasks.task_mut(task)
+    {
+        let moved = result.as_ref().map_or(0, |moved| moved.unsigned_abs());
+        let (bytes, calls) = if writes {
+            (&mut entry.io.written, &mut entry.io.writes)
+        } else {
+            (&mut entry.io.read, &mut entry.io.reads)
+        };
+        *bytes += moved;
+        *calls += 1;
+    }
+    result
+}
+
+/// Whether the call is one that writes (`Some(true)`) or reads.
+fn moves(call: &Syscall<'_>) -> Option<bool> {
+    match call {
+        Syscall::Read(_) | Syscall::Readv(_) | Syscall::Pread64(_) | Syscall::Preadv(_) => {
+            Some(false)
+        }
+        Syscall::Write(_) | Syscall::Writev(_) | Syscall::Pwrite64(_) | Syscall::Pwritev(_) => {
+            Some(true)
+        }
+        _ => None,
+    }
+}
+
+fn enter(
+    kernel: &mut Kernel,
+    task: TaskId,
+    call: Syscall<'_>,
+    state: &mut CallState,
+    woken: &mut Vec<WaitKey>,
+) -> CallResult {
     let Kernel {
         tasks,
         vfs,
@@ -576,6 +615,8 @@ impl Cx<'_> {
             Syscall::NuriteoMapWrite(a) => cx.map_write(a.addr, a.data),
             Syscall::NuriteoMapPath(a) => cx.map_path(a.addr, a.buf),
             Syscall::NuriteoMapCuts(a) => cx.map_cuts(a.cuts),
+            Syscall::NuriteoMapStale(a) => cx.map_stale(a.parts),
+            Syscall::NuriteoMapOver(a) => cx.map_over(a.fd, a.offset, a.length, a.parts),
             Syscall::NuriteoPerfMap(a) => cx.perf_map(a.fd, a.addr, a.length),
             Syscall::NuriteoPerfWork(a) => cx.perf_work(a.after, a.all != 0, a.work),
             Syscall::NuriteoPerfTake(a) => cx.perf_take(a.addr, a.tail, a.records),
@@ -871,12 +912,23 @@ impl Cx<'_> {
     }
 
     fn cred(&self) -> Cred {
-        self.proc().cred.clone()
+        self.my_cred().clone()
+    }
+
+    /// Who the calling thread is.
+    fn my_cred(&self) -> &Cred {
+        self.me().cred.as_ref().unwrap_or(&self.proc().cred)
+    }
+
+    /// The same, to be changed: of the calling thread alone, as on Linux. The C library makes
+    /// each thread change when a program changes its user.
+    fn cred_mut(&mut self) -> &mut Cred {
+        self.tasks.cred_mut(self.task)
     }
 
     /// The credentials file access is checked with; see [`Cred::for_files`].
     fn fs_cred(&self) -> Cred {
-        self.proc().cred.for_files()
+        self.my_cred().for_files()
     }
 
     fn walker(&self) -> Walker<'_> {

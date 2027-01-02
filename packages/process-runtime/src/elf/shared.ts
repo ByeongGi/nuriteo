@@ -14,9 +14,13 @@
  * the process's own memory, and then two processes see each other's changes only through the
  * file.
  *
- * What Linux does that this does not: what another process writes to the file with `write`
- * shows in a mapping already made only after `msync` with `MS_INVALIDATE`, and a process killed
- * by a signal writes nothing back, so what was stored to a mapping is lost when every process
+ * What is written to the file with `write` shows in a mapping already made at the next system
+ * call of who has it, and a call that reads or writes the file first brings there what the
+ * caller itself stored to mappings of those bytes.
+ *
+ * What Linux does that this does not: a process that does not map the file reads what another
+ * stored to a mapping only after `msync` or `munmap`, and a process killed by a signal writes
+ * nothing back, so what was stored to a mapping is lost when every process
  * that had it was killed.
  *
  * The table of mappings is in a page of the guest's memory that the program was not told of,
@@ -336,6 +340,12 @@ export function fileBehind(
     const { addr: start, length, offset, copy, segment } = entry;
     return { start, end: start + length, offset, copy, segment };
   });
+}
+
+/** Whether what is mapped at `addr` was mapped to be read and never written. */
+export function onlyReads(host: ElfHost, addr: number): boolean {
+  const holds = (entry: Entry): boolean => addr >= entry.addr && addr < entry.addr + entry.length;
+  return withTable(host, false, (entries) => entries.some((entry) => holds(entry) && !entry.writable)) ?? false;
 }
 
 /** Where what the file held is kept of the page at `page`, in the memory processes share; undefined when it is not there. */

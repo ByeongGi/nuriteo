@@ -5,6 +5,7 @@ use std::rc::Rc;
 use super::{Cx, SysResult, count};
 use crate::abi::{Errno, Fd, NuriteoMappedArgs, fcntl, inotify};
 use crate::file::{FileKind, OpenFile};
+use crate::kernel::ring::REGISTERED_FILE;
 use crate::task::Pid;
 use crate::task::mappings::Sharing;
 use crate::vfs::fuse::{Handle, fopen};
@@ -21,6 +22,8 @@ const RUNS: u32 = 1 << 8;
 const BEHIND: i32 = -2;
 /// The bytes of one record of `nuriteo_map_cuts`.
 const CUT: usize = 24;
+/// And of one of `nuriteo_map_stale` and `nuriteo_map_over`.
+const PART: usize = 16;
 /// Where a riscv64 program sees the memory processes share: `WINDOW` of crates/rv64-emu.
 const WINDOW: u64 = 1 << 36;
 const PAGE: u64 = 4096;
@@ -63,6 +66,11 @@ impl Cx<'_> {
         let access = file.access();
         if !access.readable() || sharing == Sharing::Writable && !access.writable() {
             return Err(Errno::EACCES);
+        }
+        // No program code comes from where there is none, `mmap` says.
+        let flags = self.vfs.mount_entry(id.mount).flags;
+        if a.fd != BEHIND && a.kind & RUNS != 0 && flags & crate::abi::statfs::ST_NOEXEC != 0 {
+            return Err(Errno::EPERM);
         }
         // What is always read from the server is not shared as memory.
         let direct = |handle: &Rc<Handle>| handle.has(fopen::DIRECT_IO);
@@ -131,6 +139,7 @@ impl Cx<'_> {
         if written > 0 {
             self.drop_file_privilege(id);
             self.vfs.notify_path(Vnode::Inode(id), inotify::IN_MODIFY);
+            self.shown(id, offset, written, Some(addr.cast_unsigned()));
         }
         Ok(count(written))
     }
@@ -172,6 +181,73 @@ impl Cx<'_> {
         let pid = self.pid;
         self.sys().settle(pid);
         Ok(count(written))
+    }
+
+    /// `nuriteo_map_stale`: where the files the caller has mapped shared were written since this
+    /// was last asked, as many parts as there is room for.
+    pub(super) fn map_stale(&mut self, out: &mut [u8]) -> SysResult {
+        let mut parts = Vec::new();
+        while parts.len() < out.len() / PART
+            && let Some(part) = self.proc_mut().maps.take_stale()
+        {
+            parts.push(part);
+        }
+        if parts.len() < out.len() / PART {
+            let pid = self.pid;
+            self.sys().settle(pid);
+        }
+        Ok(put_parts(&parts, out))
+    }
+
+    /// `nuriteo_map_over`: where the caller has the `length` bytes `fd` reads or writes next,
+    /// or those at `offset` unless it is negative, mapped to be written. What it stored there is
+    /// written back first, as the file is to have it.
+    pub(super) fn map_over(
+        &mut self,
+        fd: Fd,
+        offset: i64,
+        length: i64,
+        out: &mut [u8],
+    ) -> SysResult {
+        if i64::from(fd.as_u32()) >= REGISTERED_FILE {
+            // A registered file of some ring: which one is not said, so those bytes of any file.
+            let start = u64::try_from(offset).unwrap_or(0);
+            let end = if offset < 0 {
+                u64::MAX
+            } else {
+                start.saturating_add(length.cast_unsigned())
+            };
+            return Ok(put_parts(&self.proc().maps.over(start, end, |_| true), out));
+        }
+        let file = self.file(fd)?;
+        let FileKind::Regular(id) = file.kind else {
+            return Ok(0);
+        };
+        let start = u64::try_from(offset).unwrap_or_else(|_| file.offset.get());
+        let end = start.saturating_add(length.cast_unsigned());
+        let (vfs, id) = (&*self.vfs, self.vfs.canon(id));
+        let is = |open: &OpenFile| vfs.canon_node(open.kind.vnode()).inode() == Some(id);
+        Ok(put_parts(&self.proc().maps.over(start, end, is), out))
+    }
+
+    /// `length` bytes at `offset` of the file `id` were written, through the mapping at `but` if
+    /// by one: who has them mapped shared is to see that.
+    pub(super) fn shown(&mut self, id: InodeId, offset: u64, length: usize, but: Option<u64>) {
+        let (caller, file) = (self.pid, self.vfs.canon(id));
+        let vfs = &*self.vfs;
+        let is = |open: &OpenFile| vfs.canon_node(open.kind.vnode()).inode() == Some(file);
+        let range = (offset, offset.saturating_add(length as u64));
+        let told: Vec<Pid> = self
+            .tasks
+            .processes_mut()
+            .filter_map(|process| {
+                let but = but.filter(|_| process.pid == caller);
+                process.maps.written(range, but, is).then_some(process.pid)
+            })
+            .collect();
+        for pid in told {
+            self.sys().settle(pid);
+        }
     }
 
     /// The file mapped at `addr`, where in it that is, and how much of the mapping is left.
@@ -229,4 +305,15 @@ impl Cx<'_> {
         let mut programs = self.tasks.processes().filter_map(|process| process.exe);
         programs.any(|exe| self.vfs.canon_node(exe) == node)
     }
+}
+
+/// Writes `parts` of mappings as records of two addresses, as many as there is room for.
+fn put_parts(parts: &[(u64, u64)], out: &mut [u8]) -> i64 {
+    let mut written = 0;
+    for ((from, to), record) in parts.iter().zip(out.chunks_exact_mut(PART)) {
+        record[..8].copy_from_slice(&from.to_le_bytes());
+        record[8..].copy_from_slice(&to.to_le_bytes());
+        written += PART;
+    }
+    count(written)
 }

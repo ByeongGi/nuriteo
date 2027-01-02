@@ -173,7 +173,7 @@ impl Cx<'_> {
             return Ok(0);
         }
         let taken = if out.len() > BEFORE {
-            s.rx.read_message(&mut [out], false)
+            s.rx.read_message(&mut [out], None)
         } else {
             None
         };

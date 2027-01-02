@@ -265,6 +265,7 @@ impl Cx<'_> {
             a.flags
         };
         let target = self.resolve_at(DirFd::Cwd, a.target.as_bytes(), Follow::Yes)?;
+        self.landlock_mounts()?;
         let data = a.data.as_ref().map_or(&b""[..], |data| data.as_bytes());
         if flags & MS_REMOUNT != 0 {
             return self.remount(target, flags, data);
@@ -826,6 +827,10 @@ impl Cx<'_> {
             return Err(Errno::EAGAIN);
         }
         self.require_here(root)?;
+        if !self.vfs.is_mount_root(root) {
+            return Err(Errno::EINVAL);
+        }
+        self.landlock_mounts()?;
         let lazy = flags & MNT_DETACH != 0;
         // The root of the caller stays; what Linux does is to make it read-only.
         if root == self.root() && self.vfs.is_mount_root(root) && !lazy {

@@ -18,7 +18,7 @@ type Chain = VecDeque<Entry>;
 /// `IORING_OP_READ_MULTISHOT`.
 const READ_MULTISHOT: u8 = 49;
 /// What the host calls the first registered file, and those after it by what follows.
-const REGISTERED_FILE: i64 = 0x4000_0000;
+pub(crate) const REGISTERED_FILE: i64 = 0x4000_0000;
 /// The operations that the cancels of one call may look at, where nothing but to look at each
 /// tells which they are for. That takes a fraction of a second, in which nothing else runs.
 const MOST_LOOKS: usize = 1 << 21;

@@ -110,9 +110,11 @@ fn bad_executables_fail_without_leaving_a_child() {
         spawn(&mut session, "/tmp/empty", &none),
         errno(Errno::ENOEXEC)
     );
-    for (index, next) in ["/tmp/l1", "/tmp/l2", "/tmp/l3", "/tmp/l4", "/tmp/l5"]
-        .iter()
-        .enumerate()
+    for (index, next) in [
+        "/tmp/l1", "/tmp/l2", "/tmp/l3", "/tmp/l4", "/tmp/l5", "/tmp/l6",
+    ]
+    .iter()
+    .enumerate()
     {
         let target = format!("#!/tmp/l{}\n", index + 2);
         session.write_file(next, target.as_bytes());
@@ -386,4 +388,90 @@ fn an_exec_keeps_the_pid_and_swaps_the_runner() {
     assert!(matches!(outcome, system_core::wait::SysOutcome::Exited));
     session.task = shell;
     assert_eq!(wait4(&mut session, pid), (pid, 126 << 8));
+}
+
+/// Writes an executable `path` of `bytes`.
+fn program(session: &mut Session, path: &str, bytes: &[u8]) {
+    session.write_file(path, bytes);
+    let mut chmod = FrameBuilder::new(nr::FCHMODAT, 1);
+    chmod
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr(path))
+        .arg(2, 0o755);
+    assert_eq!(session.ret(&chmod), 0);
+}
+
+/// An ELF file for `machine` whose one program header names `interpreter`.
+fn elf(machine: u16, interpreter: &[u8]) -> Vec<u8> {
+    let mut file = vec![0; 120];
+    file[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    file[16..18].copy_from_slice(&2_u16.to_le_bytes());
+    file[18..20].copy_from_slice(&machine.to_le_bytes());
+    file[32..40].copy_from_slice(&64_u64.to_le_bytes());
+    file[54..56].copy_from_slice(&56_u16.to_le_bytes());
+    file[56..58].copy_from_slice(&1_u16.to_le_bytes());
+    file[64..68].copy_from_slice(&3_u32.to_le_bytes());
+    file[72..80].copy_from_slice(&120_u64.to_le_bytes());
+    file[96..104].copy_from_slice(&(interpreter.len() as u64).to_le_bytes());
+    file.extend_from_slice(interpreter);
+    file
+}
+
+#[test]
+fn a_program_whose_headers_or_interpreter_are_missing_is_refused_before_it_replaces_another() {
+    const RISCV: u16 = 243;
+    let (mut session, _) = boot();
+    let block = SpawnBlock::new(&[b"it"]);
+    program(&mut session, "/tmp/other-linker", &elf(62, b"/none\0"));
+    let mut tried = 0;
+    let mut run = |bytes: &[u8]| {
+        tried += 1;
+        let path = format!("/tmp/it{tried}");
+        program(&mut session, &path, bytes);
+        spawn(&mut session, &path, &block)
+    };
+    assert_eq!(run(&elf(RISCV, b"/tmp/gone\0")), errno(Errno::ENOENT));
+    assert_eq!(run(&elf(RISCV, b"/tmp/plain\0")), errno(Errno::EACCES));
+    assert_eq!(run(&elf(RISCV, b"/tmp/env\0")), errno(Errno::EIO), "short");
+    assert_eq!(
+        run(&elf(RISCV, b"/tmp/other-linker\0")),
+        errno(Errno::ELIBBAD)
+    );
+    assert_eq!(run(&elf(RISCV, b"/tmp/env")), errno(Errno::ENOEXEC));
+    assert_eq!(
+        run(&elf(RISCV, b"/tmp/gone\0")[..100]),
+        errno(Errno::ENOEXEC)
+    );
+    let mut none = elf(RISCV, b"");
+    none[64] = 1;
+    assert!(run(&none) > 0, "static");
+    none[56] = 0;
+    assert_eq!(run(&none), errno(Errno::ENOEXEC), "no program headers");
+}
+
+#[test]
+fn a_program_run_by_its_descriptor_is_called_by_where_that_is() {
+    let (mut session, runners) = boot();
+    let block = SpawnBlock::new(&[b"script"]);
+    let bytes = block.encode();
+    let mut run = |flags: u32| {
+        let fd = session.open("/tmp/script", open::O_RDONLY | flags);
+        let mut frame = FrameBuilder::new(nr::NURITEO_SPAWN, 1);
+        frame
+            .arg(0, fd)
+            .input(1, &cstr(""))
+            .input(2, &bytes)
+            .arg(3, i64::try_from(bytes.len()).expect("small"));
+        (fd, session.ret(&frame))
+    };
+    let (fd, pid) = run(0);
+    assert!(pid > 0, "{pid}");
+    let called = format!("/dev/fd/{fd}").into_bytes();
+    let image = runners.started()[0].1.clone();
+    assert_eq!((&image.argv[2], &image.called), (&called, &called));
+    assert_eq!(
+        run(open::O_CLOEXEC).1,
+        errno(Errno::ENOENT),
+        "the interpreter would not find it"
+    );
 }

@@ -2,13 +2,14 @@ import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { syncSys } from "../../protocol/src/sys/index.ts";
 import type { Sys } from "../../protocol/src/sys/index.ts";
+import { unescaped } from "../../protocol/src/sys/runtime.ts";
 import { Killed } from "./runner.ts";
 import type { Program, ProgramContext } from "./runner.ts";
 import { rightOfFault } from "./elf/userfault.ts";
 import { Orphaned, resume } from "./elf/fork.ts";
 import { RUNNER_THREAD } from "../../browser-host/src/kernel/worker-runner.ts";
 import { emulatorOf } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { adoptLimits, ELF_THREAD, ElfHost, learnVectors, SIGNAL_FRAME, STACK_SIZE } from "./elf/host.ts";
+import { adoptLimits, ELF_THREAD, ElfHost, learnVectors, SIGNAL_FRAME, stackRooms } from "./elf/host.ts";
 import type { ElfThread } from "./elf/host.ts";
 import { load, NotRunnable } from "./elf/image.ts";
 import { RUNNER_KEEP } from "../../browser-host/src/kernel/code-keeper.ts";
@@ -139,11 +140,11 @@ function startStack(
     bytes[sp + data.byteLength] = 0;
     return sp;
   };
-  const execfn = push(encoder.encode(path));
+  const execfn = push(unescaped(path));
   const platform = push(encoder.encode(PLATFORM));
   const random = push(sys.getrandom(15, 0));
-  const args = argv.map((arg) => push(encoder.encode(arg)));
-  const vars = envp.map((entry) => push(encoder.encode(entry)));
+  const args = argv.map((arg) => push(unescaped(arg)));
+  const vars = envp.map((entry) => push(unescaped(entry)));
   const [uid, euid, gid, egid] = [sys.getuid(), sys.geteuid(), sys.getgid(), sys.getegid()];
   // A file that gave a user capabilities is as little the user's to steer as a set-user-ID one.
   const gained = uid !== 0 && sys.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) === 0;
@@ -281,13 +282,16 @@ export const elfProgram: Program = (context: ProgramContext): number => {
    * between the heap and it stays unmapped, for a stack that runs out to fault at.
    */
   const settle = (end: number, runsStack: boolean): void => {
-    for (const room of HEAP_ROOMS) {
-      const bottom = pageUp(end + room) + PAGE;
-      const top = bottom + STACK_SIZE;
-      if (!space.free(bottom, top) || !space.claim(bottom, top)) continue;
-      space.assign(bottom, top, PROT.read | PROT.write | (runsStack ? PROT.exec : 0) | KIND.growsDown);
-      stackTop = top;
-      return space.layout(end, bottom - PAGE, top + PAGE, top);
+    for (const size of stackRooms(host)) {
+      for (const room of HEAP_ROOMS) {
+        const bottom = pageUp(end + room) + PAGE;
+        const top = bottom + size;
+        if (!space.free(bottom, top) || !space.claim(bottom, top)) continue;
+        space.assign(bottom, top, PROT.read | PROT.write | (runsStack ? PROT.exec : 0) | KIND.growsDown);
+        stackTop = top;
+        space.layout(end, bottom - PAGE, top + PAGE, top);
+        return adoptLimits(host);
+      }
     }
     throw new NotRunnable("no memory for the program's stack");
   };

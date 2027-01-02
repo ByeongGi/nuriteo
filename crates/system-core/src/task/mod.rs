@@ -149,6 +149,8 @@ pub(crate) struct Cred {
     pub(crate) fsuid: u32,
     /// The group file access is checked as.
     pub(crate) fsgid: u32,
+    /// The effective user and group, where `uid` and `gid` are those for files.
+    pub(crate) acting: Option<(u32, u32)>,
     /// Supplementary groups.
     pub(crate) groups: Groups,
     /// The capabilities it has and how they change.
@@ -208,6 +210,7 @@ impl Cred {
             gid,
             fsuid: uid,
             fsgid: gid,
+            acting: None,
             ruid: uid,
             suid: uid,
             rgid: gid,
@@ -309,22 +312,10 @@ impl Cred {
     }
 
     /// The credentials file access is checked with: the filesystem user and group in place of
-    /// the effective ones. As Linux, root acting as another user for files loses the
-    /// capabilities over files, and a user acting as root for files has those it is permitted.
+    /// the effective ones. What `setfsuid` does to the capabilities is done by then.
     pub(crate) fn for_files(&self) -> Self {
-        const OVER_FILES: u64 = 1 << cap::CHOWN
-            | 1 << cap::DAC_OVERRIDE
-            | 1 << cap::DAC_READ_SEARCH
-            | 1 << cap::FOWNER
-            | 1 << cap::MKNOD;
         let mut cred = self.clone();
-        let root = self.root();
-        let (is_root, files_root) = (Some(self.uid) == root, Some(self.fsuid) == root);
-        if is_root && !files_root {
-            cred.caps.effective &= !OVER_FILES;
-        } else if !is_root && files_root {
-            cred.caps.effective |= cred.caps.permitted & OVER_FILES;
-        }
+        cred.acting = Some((self.uid, self.gid));
         cred.uid = self.fsuid;
         cred.gid = self.fsgid;
         cred
@@ -467,10 +458,6 @@ pub(crate) struct Process {
     /// The signal its parent is sent when it ends; `None` for nothing. A child of another
     /// signal than `SIGCHLD` is waited for with `__WCLONE` or `__WALL` only.
     pub(crate) exit_signal: Option<Signal>,
-    /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
-    pub(crate) nice: i32,
-    /// The I/O priority `ioprio_set` gave: kept and reported, with no effect.
-    pub(crate) ioprio: u16,
     /// `personality`: kept and inherited.
     pub(crate) personality: u32,
     /// `PR_SET_DUMPABLE`: whether it may leave a core.
@@ -481,6 +468,8 @@ pub(crate) struct Process {
     pub(crate) dump: Option<Box<coredump::Dump>>,
     /// `PR_SET_PDEATHSIG`: the signal this process gets when its parent ends.
     pub(crate) parent_death: Option<Signal>,
+    /// The thread of its parent that made it, whose end is the one it is told of.
+    pub(crate) maker: Option<TaskId>,
     /// `PR_SET_CHILD_SUBREAPER`: the process its descendants go to when their parent ends,
     /// in place of init.
     pub(crate) subreaper: bool,
@@ -540,6 +529,8 @@ pub(crate) struct Process {
     pub(crate) ended_cpu: CpuTime,
     /// Times its ended threads parked.
     pub(crate) ended_parks: u64,
+    /// What its threads that ended read and wrote.
+    pub(crate) ended_io: IoCount,
     /// The auxiliary vector its runner gave its program, as `/proc/<pid>/auxv` reads.
     pub(crate) auxv: Rc<[u8]>,
     /// The bytes its runner has mapped for it, and those of them not only reserved; `None`
@@ -586,6 +577,12 @@ pub(crate) struct Apart {
 }
 
 impl Process {
+    /// Whether its threads wait, and do not go on with their calls. A new process is not held
+    /// before it has the memory its parent sends it, as its parent waits for it.
+    pub(crate) fn is_held(&self) -> bool {
+        (self.life == Life::Stopped || self.frozen) && !self.resuming
+    }
+
     pub(crate) fn cwd(&self) -> Vnode {
         self.place.cwd.get()
     }
@@ -673,6 +670,9 @@ pub(crate) struct Task {
     pub(crate) vectors: VectorControl,
     /// What the task's system calls go through.
     pub(crate) seccomp: seccomp::Seccomp,
+    /// Who the thread is, when it or the first one changed that since they were the same:
+    /// `None` is who its process is, which is who the first thread is.
+    pub(crate) cred: Option<Cred>,
     /// The Landlock layers the task restricted itself with.
     pub(crate) landlock: landlock::Domain,
     /// What its runner was last told to do for the events that count it.
@@ -681,6 +681,8 @@ pub(crate) struct Task {
     pub(crate) perf_maps: bool,
     /// What the last `bpf` of the task has for `nuriteo_bpf_reply`.
     pub(crate) bpf_reply: Vec<u8>,
+    /// What it read and wrote, for `/proc/<pid>/io`.
+    pub(crate) io: IoCount,
     /// Its keyrings.
     pub(crate) keys: keys::Rings,
     /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
@@ -718,15 +720,46 @@ impl Task {
             slack: Slack::default(),
             vectors: VectorControl::default(),
             seccomp: seccomp::Seccomp::Off,
+            cred: None,
             landlock: landlock::Domain::default(),
             perf_maps: false,
             bpf_reply: Vec::new(),
             perf_plan: crate::file::perf::Plan::default(),
+            io: IoCount::default(),
             keys: keys::Rings::default(),
             comm: None,
             ns,
             apart: None,
         }
+    }
+}
+
+/// The bytes the calls that read and write moved, and how many calls there were.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct IoCount {
+    pub(crate) read: u64,
+    pub(crate) written: u64,
+    pub(crate) reads: u64,
+    pub(crate) writes: u64,
+}
+
+impl IoCount {
+    pub(crate) const fn plus(self, other: Self) -> Self {
+        Self {
+            read: self.read + other.read,
+            written: self.written + other.written,
+            reads: self.reads + other.reads,
+            writes: self.writes + other.writes,
+        }
+    }
+
+    /// The lines of `/proc/<pid>/io`. Files are in memory: nothing goes to a disk.
+    pub(crate) fn text(self) -> String {
+        format!(
+            "rchar: {}\nwchar: {}\nsyscr: {}\nsyscw: {}\nread_bytes: 0\nwrite_bytes: 0\n\
+             cancelled_write_bytes: 0\n",
+            self.read, self.written, self.reads, self.writes
+        )
     }
 }
 
@@ -943,13 +976,12 @@ impl Tasks {
                 pid_ns_children: Rc::clone(&tasks.pid_ns),
                 cgroup: cgroup::ROOT,
                 exit_signal: Some(Signal::CHLD),
-                nice: 0,
-                ioprio: 0,
                 personality: 0,
                 dumpable: true,
                 core_filter: coredump::FILTER,
                 dump: None,
                 parent_death: None,
+                maker: None,
                 subreaper: false,
                 no_huge_pages: false,
                 resuming: false,
@@ -980,6 +1012,7 @@ impl Tasks {
                 tty_old_pgrp: None,
                 ended_cpu: CpuTime::default(),
                 ended_parks: 0,
+                ended_io: IoCount::default(),
                 auxv: Rc::from([]),
                 memory: None,
                 max_resident: 0,
@@ -1109,14 +1142,13 @@ impl Tasks {
             pid_ns_children: Rc::clone(&from.pid_ns_children),
             cgroup: birth.cgroup.unwrap_or(from.cgroup),
             exit_signal: birth.signal,
-            nice: from.nice,
-            ioprio: from.ioprio,
             personality: from.personality,
             dumpable: from.dumpable,
             core_filter: from.core_filter,
             dump: None,
             // A child does not inherit it.
             parent_death: None,
+            maker: Some(child.maker),
             // Nor this: a child of a subreaper is not one.
             subreaper: false,
             no_huge_pages: from.no_huge_pages,
@@ -1152,6 +1184,7 @@ impl Tasks {
             tty_old_pgrp: None,
             ended_cpu: CpuTime::default(),
             ended_parks: 0,
+            ended_io: IoCount::default(),
             auxv: child.auxv,
             memory: child.memory,
             max_resident: child.memory.map_or(0, |(_, resident)| resident),
@@ -1207,6 +1240,7 @@ impl Tasks {
             .expect("tasks belong to processes");
         process.ended_cpu = process.ended_cpu.plus(removed.cpu.used(now));
         process.ended_parks += removed.cpu.parks;
+        process.ended_io = process.ended_io.plus(removed.io);
         process.tasks.retain(|other| *other != task);
         process.tasks.is_empty()
     }
@@ -1238,6 +1272,32 @@ impl Tasks {
 
     pub(crate) fn task_mut(&mut self, task: TaskId) -> Option<&mut Task> {
         self.tasks.get_mut(&task)
+    }
+
+    /// Who `task` is.
+    pub(crate) fn cred(&self, task: TaskId) -> Option<&Cred> {
+        let entry = self.task(task)?;
+        entry
+            .cred
+            .as_ref()
+            .or_else(|| self.get(entry.pid).map(|process| &process.cred))
+    }
+
+    /// Who `task`, a live one, is, to be changed for it alone.
+    pub(crate) fn cred_mut(&mut self, task: TaskId) -> &mut Cred {
+        let pid = self.tasks[&task].pid;
+        let process = self.processes.get_mut(&pid).expect("live tasks have one");
+        if task != TaskId::main(pid) {
+            let entry = self.tasks.get_mut(&task).expect("live tasks exist");
+            return entry.cred.get_or_insert_with(|| process.cred.clone());
+        }
+        // The others stay who they are.
+        for other in process.tasks.iter().filter(|other| **other != task) {
+            if let Some(entry) = self.tasks.get_mut(other) {
+                entry.cred.get_or_insert_with(|| process.cred.clone());
+            }
+        }
+        &mut process.cred
     }
 
     pub(crate) fn get(&self, pid: Pid) -> Option<&Process> {
@@ -1565,6 +1625,12 @@ impl Tasks {
         self.next - 1
     }
 
+    /// The Landlock layers of the process `pid`: those of its first thread that is there.
+    pub(crate) fn domain(&self, pid: Pid) -> Option<&landlock::Domain> {
+        let first = *self.get(pid)?.tasks.first()?;
+        Some(&self.task(first)?.landlock)
+    }
+
     /// How many threads run a program now: not parked, of a process that is neither stopped
     /// nor ended.
     pub(crate) fn running(&self) -> usize {
@@ -1814,6 +1880,8 @@ impl Default for Birth {
 /// What a new child starts with besides what it inherits from its parent.
 #[derive(Debug)]
 pub(crate) struct Child {
+    /// The thread that makes it.
+    pub(crate) maker: TaskId,
     pub(crate) image: ProcessImage,
     /// The file of it, which whoever makes the child holds for it.
     pub(crate) exe: Option<Vnode>,

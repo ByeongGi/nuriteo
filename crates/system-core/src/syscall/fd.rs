@@ -43,10 +43,9 @@ impl Cx<'_> {
     }
 
     pub(super) fn drop_record_locks(&mut self, file: &OpenFile) {
-        if let Some(inode) = self.vfs.lock_key(file.kind.vnode())
-            && self.vfs.locks.release(inode, self.pid)
-        {
-            self.woken.push(WaitKey::Lock(inode));
+        let node = self.vfs.canon_node(file.kind.vnode());
+        if self.vfs.locks.release(node, self.pid) {
+            self.woken.push(WaitKey::Lock(node));
         }
     }
 
@@ -63,22 +62,19 @@ impl Cx<'_> {
             LOCK_UN => None,
             _ => return Err(Errno::EINVAL.into()),
         };
-        let Some(inode) = self.vfs.lock_key(file.kind.vnode()) else {
-            // Nothing else can open what is not in a file system, so the lock is the caller's.
-            return Ok(0);
-        };
+        let node = self.vfs.canon_node(file.kind.vnode());
         let description = Rc::as_ptr(&file).addr();
         if let Some(kind) = kind
-            && self.vfs.locks.flock_conflict(inode, description, kind)
+            && self.vfs.locks.flock_conflict(node, description, kind)
         {
             if operation & LOCK_NB != 0 {
                 return Err(Errno::EAGAIN.into());
             }
             self.pin(fd, &file);
-            return Err(Stop::Block(vec![WaitKey::Lock(inode)]));
+            return Err(Stop::Block(vec![WaitKey::Lock(node)]));
         }
-        if self.vfs.locks.flock(inode, description, kind) {
-            self.woken.push(WaitKey::Lock(inode));
+        if self.vfs.locks.flock(node, description, kind) {
+            self.woken.push(WaitKey::Lock(node));
         }
         Ok(0)
     }
@@ -134,6 +130,11 @@ impl Cx<'_> {
         if mode & PUNCH_HOLE == 0 {
             self.vfs.reserve(id, start, len, keeps_size, now)?;
         }
+        let changed = crate::storage::SetAttr {
+            mtime: Some(crate::vfs::stored_time(now)),
+            ..Default::default()
+        };
+        self.vfs.set_attr(id, changed, now);
         if !keeps_size && end > size {
             self.vfs.truncate(id, end, now)?;
         }
@@ -177,9 +178,7 @@ impl Cx<'_> {
         } else {
             Owner::Process(pid)
         };
-        let Some(inode) = self.vfs.lock_key(file.kind.vnode()) else {
-            return Err(Errno::EINVAL.into());
-        };
+        let node = self.vfs.canon_node(file.kind.vnode());
         let kind = match u32::try_from(lock.l_type) {
             Ok(fcntl::F_RDLCK) => Some(LockKind::Read),
             Ok(fcntl::F_WRLCK) => Some(LockKind::Write),
@@ -211,7 +210,7 @@ impl Cx<'_> {
         if cmd == fcntl::F_GETLK {
             let kind = kind.ok_or(Errno::EINVAL)?;
             let out = out.ok_or(Errno::EFAULT)?;
-            let found = match self.vfs.locks.conflict(inode, owner, kind, span) {
+            let found = match self.vfs.locks.conflict(node, owner, kind, span) {
                 None => Flock {
                     l_type: short(fcntl::F_UNLCK),
                     ..lock
@@ -244,7 +243,7 @@ impl Cx<'_> {
             _ => {}
         }
         if let Some(kind) = kind
-            && let Some(held) = self.vfs.locks.conflict(inode, owner, kind, span)
+            && let Some(held) = self.vfs.locks.conflict(node, owner, kind, span)
         {
             if cmd == fcntl::F_SETLK {
                 return Err(Errno::EAGAIN.into());
@@ -258,10 +257,10 @@ impl Cx<'_> {
                 self.vfs.locks.wait_for(pid, Some(holder));
             }
             self.pin(fd, &file);
-            return Err(Stop::Block(vec![WaitKey::Lock(inode)]));
+            return Err(Stop::Block(vec![WaitKey::Lock(node)]));
         }
-        if self.vfs.locks.set(inode, owner, kind, span) {
-            self.woken.push(WaitKey::Lock(inode));
+        if self.vfs.locks.set(node, owner, kind, span) {
+            self.woken.push(WaitKey::Lock(node));
         }
         // Only `F_GETLK` has an answer; the others hand the lock back as it came.
         if let Some(out) = out {
@@ -295,6 +294,7 @@ impl Cx<'_> {
 
     pub(super) fn fstat(&mut self, fd: Fd, out: &mut [u8]) -> SysResult {
         let node = self.file_raw(fd)?.kind.vnode();
+        self.look_at(node, false)?;
         self.stat_node(node).encode(out);
         Ok(0)
     }
@@ -308,7 +308,13 @@ impl Cx<'_> {
             return self.served_entries(&file, handle, dir, out);
         }
         let walker = self.walker();
-        if walker.attr(dir).nlink == 0 {
+        let ended = match dir {
+            Vnode::Proc(_, node) => node
+                .process()
+                .is_some_and(|pid| self.tasks.get(pid).is_none()),
+            _ => walker.attr(dir).nlink == 0,
+        };
+        if ended {
             return Err(Errno::ENOENT);
         }
         let entries = walker.list(dir);
@@ -457,6 +463,18 @@ impl Cx<'_> {
         owners.iter_mut().find(|owner| owner.file.as_ptr() == of)
     }
 
+    /// The seals of a memfd, or of any other file in memory, which is not to be sealed.
+    fn seals_of(&self, node: Vnode) -> Option<u32> {
+        const IN_MEMORY: crate::vfs::Fs = crate::vfs::Fs::Memfs(crate::vfs::Backing::Memory);
+        let file = self.vfs.canon_node(node).inode()?;
+        let held = self.vfs.seals.get(&file).copied();
+        let plain = || {
+            self.vfs.mount_entry(self.vfs.mount_of(node)).fs == IN_MEMORY
+                && self.vfs.inode_attr(file).kind == crate::vfs::FileType::Regular
+        };
+        held.or_else(|| plain().then_some(fcntl::F_SEAL_SEAL))
+    }
+
     pub(super) fn set_owner(&mut self, fd: Fd, file: &Rc<OpenFile>, to: i32, thread: bool) {
         let (uid, euid) = (self.cred().ruid, self.cred().uid);
         if let Some(owner) = self.owner_mut(file) {
@@ -478,9 +496,52 @@ impl Cx<'_> {
         });
     }
 
+    /// `F_SETOWN` and its like: a process, or a process group when negative, by the caller's
+    /// numbers, gets the signals of `file`; 0 is nobody.
+    pub(super) fn own(&mut self, fd: Fd, file: &Rc<OpenFile>, to: i32) -> Result<(), Errno> {
+        if to == i32::MIN {
+            return Err(Errno::EINVAL);
+        }
+        let to = self.pid_in_signed(to);
+        let id = Pid::new(to.unsigned_abs());
+        let there = match to {
+            0 => true,
+            to if to < 0 => !self.tasks.group(id).is_empty(),
+            _ => self.tasks.get(id).is_some(),
+        };
+        if !there {
+            return Err(Errno::ESRCH);
+        }
+        self.set_owner(fd, file, to, false);
+        Ok(())
+    }
+
+    /// Whom [`Cx::own`] gave the signals of `file` to.
+    pub(super) fn owned_by(&self, file: &Rc<OpenFile>) -> i32 {
+        let to = self.owner(file).map_or(0, |owner| owner.to);
+        let seen = self.pid_out(to.unsigned_abs()).cast_signed();
+        if to < 0 { -seen } else { seen }
+    }
+
+    /// `O_ASYNC` was set through `fd`, which is the one its signals name until it is cleared.
+    pub(super) fn signals_with(&mut self, fd: Fd, file: &Rc<OpenFile>) {
+        if let Some(owner) = self.owner_mut(file) {
+            owner.fd = i32::try_from(fd.as_u32()).unwrap_or(-1);
+        }
+    }
+
     pub(super) fn fcntl(&mut self, fd: Fd, cmd: FcntlCmd) -> SysResult {
         let raw = self.file_raw(fd)?;
-        if matches!(raw.kind, FileKind::Path(_)) && matches!(cmd, FcntlCmd::SetFl(_)) {
+        // Linux `check_fcntl_cmd`: what a descriptor of a place alone is good for.
+        let of_places = matches!(
+            cmd,
+            FcntlCmd::DupFd { .. }
+                | FcntlCmd::GetFd
+                | FcntlCmd::SetFd(_)
+                | FcntlCmd::GetFl
+                | FcntlCmd::CreatedQuery
+        );
+        if matches!(raw.kind, FileKind::Path(_)) && !of_places {
             return Err(Errno::EBADF);
         }
         match cmd {
@@ -496,19 +557,16 @@ impl Cx<'_> {
             FcntlCmd::GetFl => Ok(i64::from(raw.flags.get().bits())),
             FcntlCmd::GetPipeSz => self.pipe_size(&raw, None),
             FcntlCmd::SetOwn(to) => {
-                // A process, or a process group when negative, by the caller's numbers.
-                let to = self.pid_in_signed(to);
-                self.set_owner(fd, &raw, to, false);
+                self.own(fd, &raw, to)?;
                 Ok(0)
             }
-            FcntlCmd::GetOwn => {
-                let to = self.owner(&raw).map_or(0, |owner| owner.to);
-                let seen = self.pid_out(to.unsigned_abs()).cast_signed();
-                Ok(i64::from(if to < 0 { -seen } else { seen }))
-            }
+            FcntlCmd::GetOwn => Ok(i64::from(self.owned_by(&raw))),
             FcntlCmd::SetOwnEx { kind, id } => {
-                if kind > OWNER_GROUP || id < 0 {
+                if kind > OWNER_GROUP {
                     return Err(Errno::EINVAL);
+                }
+                if id < 0 {
+                    return Err(Errno::ESRCH);
                 }
                 let to = self.pid_in(id.cast_unsigned());
                 let there = match kind {
@@ -549,7 +607,6 @@ impl Cx<'_> {
                 }
                 if let Some(owner) = self.owner_mut(&raw) {
                     owner.signal = signal;
-                    owner.fd = i32::try_from(fd.as_u32()).unwrap_or(-1);
                 }
                 Ok(0)
             }
@@ -559,9 +616,8 @@ impl Cx<'_> {
             FcntlCmd::CreatedQuery => Ok(i64::from(raw.created.get())),
             FcntlCmd::SetPipeSz(size) => self.pipe_size(&raw, Some(size)),
             FcntlCmd::GetSeals => {
-                let seals = self.vfs.canon_node(raw.kind.vnode()).inode();
-                let seals = seals.and_then(|file| self.vfs.seals.get(&file));
-                seals.map(|seals| i64::from(*seals)).ok_or(Errno::EINVAL)
+                let node = raw.kind.vnode();
+                self.seals_of(node).map(i64::from).ok_or(Errno::EINVAL)
             }
             FcntlCmd::AddSeals(add) => {
                 const KNOWN: u32 = fcntl::F_SEAL_SEAL
@@ -575,9 +631,7 @@ impl Cx<'_> {
                     .canon_node(raw.kind.vnode())
                     .inode()
                     .ok_or(Errno::EINVAL)?;
-                let Some(held) = self.vfs.seals.get(&file).copied() else {
-                    return Err(Errno::EINVAL);
-                };
+                let held = self.seals_of(raw.kind.vnode()).ok_or(Errno::EINVAL)?;
                 if add & !KNOWN != 0 {
                     return Err(Errno::EINVAL);
                 }
@@ -626,6 +680,9 @@ impl Cx<'_> {
                         .owns(self.walker().attr(raw.kind.vnode()).uid)
                 {
                     return Err(Errno::EPERM);
+                }
+                if requested & !current & crate::abi::open::O_ASYNC != 0 {
+                    self.signals_with(fd, &raw);
                 }
                 let kept = current & !OpenFlags::SETFL_MASK;
                 raw.flags.set(OpenFlags::from_bits(

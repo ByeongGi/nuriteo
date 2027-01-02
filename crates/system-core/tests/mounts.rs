@@ -616,6 +616,16 @@ fn a_filesystem_is_made_step_by_step_and_mounted_where_it_is_put() {
     let mounts = m.read(root, "/proc/self/mounts");
     let line = mounts.lines().find(|line| line.starts_with("scratch "));
     assert!(line.is_some_and(|line| line.contains("noexec")), "{mounts}");
+    let (creates, runs) = (i64::from(open::O_CREAT), 1);
+    let mut frame = FrameBuilder::new(nr::OPENAT, 1);
+    frame.arg(0, CWD).input(1, &cstr("/mnt/tool"));
+    frame.arg(2, creates).arg(3, 0o755);
+    assert!(call(&mut m.kernel, root, &frame).0 >= 0);
+    for (path, want) in [("/mnt/tool", errno(Errno::EACCES)), ("/mnt", 0)] {
+        let mut frame = FrameBuilder::new(nr::FACCESSAT, 1);
+        frame.arg(0, CWD).input(1, &cstr(path)).arg(2, runs);
+        assert_eq!(call(&mut m.kernel, root, &frame).0, want, "{path}");
+    }
     // It stays when the descriptor goes.
     m.raw(root, nr::CLOSE, &[mount]);
     assert!(m.put(root, "/mnt/file", "there") >= 0);
@@ -968,4 +978,57 @@ fn a_namespace_whose_file_is_mounted_stays_without_anyone_in_it() {
         m.mount_as(root, "/proc/self/ns/mnt", "/run/netns/a", "", MS_BIND),
         errno(Errno::EINVAL)
     );
+}
+
+#[test]
+fn a_namespace_has_so_many_mounts_and_no_more() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/tmp/a", "/tmp/b"]);
+    m.mount("a", "/tmp/a", "tmpfs", 0);
+    m.mount("none", "/tmp/a", "", MS_SHARED);
+    m.dirs(&["/tmp/a/x"]);
+    let table = m.read(root, "/proc/self/mounts");
+    let most = table.lines().count() + 1024;
+    m.put(root, "/proc/sys/fs/mount-max", &most.to_string());
+    // Each makes as many as there are of the directory.
+    m.mount("/tmp/a/x", "/tmp/a/x", "", MS_BIND);
+    for _ in 0..9 {
+        m.mount("/tmp/a/x", "/tmp/a/x", "", MS_BIND);
+    }
+    let bind = |m: &mut Machine, at| m.mount_as(root, "/tmp/a/x", at, "", MS_BIND);
+    assert_eq!(bind(&mut m, "/tmp/a/x"), errno(Errno::ENOSPC));
+    let table = m.read(root, "/proc/self/mounts");
+    assert_eq!(table.lines().count(), most - 1, "what failed left nothing");
+    assert_eq!(bind(&mut m, "/tmp/b"), 0);
+    assert_eq!(
+        m.mount_as(root, "t", "/tmp/b", "tmpfs", 0),
+        errno(Errno::ENOSPC)
+    );
+    // What is there moves, and what goes makes room.
+    m.umount("/tmp/b");
+    assert_eq!(m.umount_as(root, "/tmp/a", MNT_DETACH), 0);
+    m.mount("t", "/tmp/b", "tmpfs", 0);
+    let table = m.read(root, "/proc/self/mounts");
+    assert_eq!(table.lines().count(), most - 1024);
+}
+
+#[test]
+fn no_program_code_is_mapped_from_where_there_is_none() {
+    const RUNS: i64 = 1 << 8;
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/tmp/a", "/tmp/b"]);
+    m.mount("a", "/tmp/a", "tmpfs", 8);
+    m.mount("b", "/tmp/b", "tmpfs", 0);
+    for (at, want) in [("/tmp/a/f", errno(Errno::EPERM)), ("/tmp/b/f", 4)] {
+        m.put(root, at, "code");
+        let fd = m.open(root, at, open::O_RDONLY);
+        for (kind, want) in [(1, 4), (1 | RUNS, want)] {
+            let mut frame = FrameBuilder::new(nr::NURITEO_MAPPED, 1);
+            frame.arg(0, fd).arg(1, 0x10_0000).arg(2, 4096).arg(3, 0);
+            frame.arg(4, kind).arg(5, 0);
+            assert_eq!(call(&mut m.kernel, root, &frame).0, want, "{at} {kind}");
+        }
+    }
 }

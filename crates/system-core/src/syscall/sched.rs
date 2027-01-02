@@ -84,6 +84,10 @@ pub(crate) struct Sched {
     pub(crate) affinity: Option<Vec<u8>>,
     /// `SCHED_RESET_ON_FORK`: what the task starts is scheduled as any other.
     pub(crate) reset: bool,
+    /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
+    pub(crate) nice: i32,
+    /// The I/O priority `ioprio_set` gave: kept and reported, with no effect.
+    pub(crate) ioprio: u16,
     /// The time of a `SCHED_DEADLINE` task.
     deadline: Option<Deadline>,
 }
@@ -118,6 +122,8 @@ impl Sched {
             policy,
             priority,
             affinity: self.affinity.clone(),
+            nice: self.nice.max(0),
+            ioprio: self.ioprio,
             reset: false,
             deadline: None,
         }
@@ -129,26 +135,32 @@ fn realtime(policy: u32) -> bool {
 }
 
 impl Cx<'_> {
-    /// The processes `which` and `who` name for `getpriority` and `setpriority`.
-    fn priority_targets(&self, which: i32, who: i32) -> Result<Vec<Pid>, Errno> {
+    /// The threads `which` and `who` name for `getpriority` and `setpriority`: one, or all of
+    /// several processes.
+    fn priority_targets(&self, which: i32, who: i32) -> Result<Vec<TaskId>, Errno> {
         let who = u32::try_from(who).map_err(|_| Errno::ESRCH)?;
         let me = self.proc();
         let found: Vec<Pid> = match which {
-            PRIO_PROCESS if who == 0 => vec![self.pid],
-            PRIO_PROCESS => self
-                .tasks
-                .live(Pid::new(who))
-                .iter()
-                .map(|p| p.pid)
-                .collect(),
+            PRIO_PROCESS if who == 0 => return Ok(vec![self.task]),
+            PRIO_PROCESS => {
+                let task = TaskId::from_raw(who);
+                // One that ended is there until its parent waits for it.
+                let there =
+                    self.tasks.task(task).is_some() || self.tasks.get(Pid::new(who)).is_some();
+                return if there {
+                    Ok(vec![task])
+                } else {
+                    Err(Errno::ESRCH)
+                };
+            }
             PRIO_PGRP => self
                 .tasks
                 .group(if who == 0 { me.pgid } else { Pid::new(who) }),
             PRIO_USER => {
                 let uid = if who == 0 {
-                    me.cred.uid
+                    self.my_cred().uid
                 } else {
-                    me.cred
+                    self.my_cred()
                         .user_ns
                         .known(IdKind::User, who)
                         .ok_or(Errno::EINVAL)?
@@ -161,21 +173,25 @@ impl Cx<'_> {
             }
             _ => return Err(Errno::EINVAL),
         };
+        let found: Vec<TaskId> = found
+            .into_iter()
+            .filter_map(|pid| self.tasks.live(pid))
+            .flat_map(|process| process.tasks.iter().copied())
+            .collect();
         if found.is_empty() {
             return Err(Errno::ESRCH);
         }
         Ok(found)
     }
 
-    /// `ioprio_get`: the I/O priority of the process named, and of several the best, as Linux
-    /// `ioprio_best` has it. The priorities are of processes here, where Linux has one for
-    /// each thread.
+    /// `ioprio_get`: the I/O priority of the thread named, and of several the best, as Linux
+    /// `ioprio_best` has it.
     pub(super) fn ioprio_get(&mut self, which: i32, who: i32) -> SysResult {
         let best = self
             .ioprio_targets(which, who)?
             .into_iter()
-            .filter_map(|pid| self.tasks.get(pid))
-            .map(|process| process.ioprio)
+            .filter_map(|task| self.tasks.task(task))
+            .map(|task| task.sched.ioprio)
             .reduce(|one, other| {
                 let valued = |ioprio: u16| if ioprio == 0 { IOPRIO_NORM } else { ioprio };
                 valued(one).min(valued(other))
@@ -200,25 +216,26 @@ impl Cx<'_> {
         }
         let kept = u16::try_from(ioprio).map_err(|_| Errno::EINVAL)?;
         let mut result = Err(Errno::ESRCH);
-        for pid in self.ioprio_targets(which, who)? {
-            let Some(process) = self.tasks.get_mut(pid) else {
+        for task in self.ioprio_targets(which, who)? {
+            let Some(theirs) = self.tasks.cred(task) else {
                 continue;
             };
-            let theirs = &process.cred;
             if !me.can_in(&theirs.user_ns, cap::SYS_NICE)
                 && me.uid != theirs.uid
                 && me.uid != theirs.ruid
             {
                 return Err(Errno::EPERM);
             }
-            process.ioprio = kept;
+            if let Some(entry) = self.tasks.task_mut(task) {
+                entry.sched.ioprio = kept;
+            }
             result = Ok(0);
         }
         result
     }
 
     /// The processes `IOPRIO_WHO_PROCESS` (1), `IOPRIO_WHO_PGRP` and `IOPRIO_WHO_USER` name.
-    fn ioprio_targets(&self, which: i32, who: i32) -> Result<Vec<Pid>, Errno> {
+    fn ioprio_targets(&self, which: i32, who: i32) -> Result<Vec<TaskId>, Errno> {
         if !(1..=3).contains(&which) {
             return Err(Errno::EINVAL);
         }
@@ -231,8 +248,7 @@ impl Cx<'_> {
         let nice = self
             .priority_targets(which, who)?
             .into_iter()
-            .filter_map(|pid| self.tasks.get(pid))
-            .map(|process| process.nice)
+            .map(|task| self.tasks.task(task).map_or(0, |task| task.sched.nice))
             .min()
             .ok_or(Errno::ESRCH)?;
         Ok(i64::from(20 - nice))
@@ -252,20 +268,23 @@ impl Cx<'_> {
         // As Linux `set_one_prio`: a refusal is the result, and success only where nothing
         // was refused.
         let mut result = Err(Errno::ESRCH);
-        for pid in targets {
-            let Some(process) = self.tasks.get_mut(pid) else {
+        for task in targets {
+            let old = self.tasks.task(task).map_or(0, |task| task.sched.nice);
+            let ended = self.tasks.get(Pid::new(task.as_u32()));
+            let Some(theirs) = self.tasks.cred(task).or(ended.map(|process| &process.cred)) else {
                 continue;
             };
-            let theirs = &process.cred;
             if !me.can_in(&theirs.user_ns, cap::SYS_NICE)
                 && me.uid != theirs.uid
                 && me.uid != theirs.ruid
             {
                 result = Err(Errno::EPERM);
-            } else if !me.can(cap::SYS_NICE) && nice < process.nice && nice < floor {
+            } else if !me.can(cap::SYS_NICE) && nice < old && nice < floor {
                 result = Err(Errno::EACCES);
             } else {
-                process.nice = nice;
+                if let Some(entry) = self.tasks.task_mut(task) {
+                    entry.sched.nice = nice;
+                }
                 if result == Err(Errno::ESRCH) {
                     result = Ok(0);
                 }

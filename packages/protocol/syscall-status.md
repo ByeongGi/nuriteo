@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 308 |
+| implemented | 310 |
 | enosys | 53 |
 | not_planned | 6 |
 
@@ -68,6 +68,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x802b | `nuriteo_perf_mapped` | implemented | a part of the program or its interpreter that the caller's runner mapped before the program began, which nuriteo_mapped is not told of: length bytes at addr, from offset of the file path, with the protection prot. For the events that asked for mappings |
 | 0x802c | `nuriteo_bpf_reply` | implemented | takes what the last bpf of the caller had to say besides its result: the value or the key of a map, the log of the verifier, what a test run returned (the result, the nanoseconds and the packet), or a struct bpf_prog_info or bpf_map_info, of which that of a program has the ids of its maps and its instructions after it. Returns how many bytes of it were written; the next call goes on after them, and 0 is the end |
 | 0x802e | `nuriteo_perf_sample` | implemented | the program of the calling thread is at pc, for the events that take samples of it. calls is where the calls it is in return to, the last that was made first, as 64-bit addresses, and no more of them than nuriteo_perf_work asks for |
+| 0x804a | `nuriteo_map_stale` | implemented | the parts of the caller's shared mappings whose files were written since it last asked, each as two 64-bit addresses: where the part begins and where it ends. nuriteo_sigtake says with a 16 in the handler of no signal that there are any. Returns the bytes written |
+| 0x804b | `nuriteo_map_over` | implemented | where the caller has what fd reads or writes next, or at offset unless that is negative, mapped to be written: the parts as nuriteo_map_stale has them, as many as there is room for. Returns the bytes written |
 
 ## Linux calls
 

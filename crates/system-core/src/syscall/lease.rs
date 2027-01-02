@@ -9,7 +9,7 @@ use crate::abi::{Errno, Fd, Timespec};
 use crate::file::{FileKind, OpenFile};
 use crate::task::caps::cap;
 use crate::task::settings::Setting;
-use crate::vfs::InodeId;
+use crate::vfs::{InodeId, Vnode};
 use crate::wait::WaitKey;
 
 /// What a lease is: `F_RDLCK`, `F_WRLCK`, or with `F_UNLCK` that there is none.
@@ -76,7 +76,7 @@ impl Cx<'_> {
         let held = self.lease_at(file);
         if kind == Kind::None {
             self.vfs.leases.remove(held.ok_or(Errno::EAGAIN)?);
-            self.woken.push(WaitKey::Lock(inode));
+            self.woken.push(WaitKey::Lock(Vnode::Inode(inode)));
             return Ok(0);
         }
         let conflicts = self.vfs.leases.iter().any(|lease| {
@@ -96,7 +96,7 @@ impl Cx<'_> {
                 }
                 lease.kind = kind;
                 lease.breaking = None;
-                self.woken.push(WaitKey::Lock(inode));
+                self.woken.push(WaitKey::Lock(Vnode::Inode(inode)));
             }
             None => {
                 self.vfs.leases.push(Lease {
@@ -205,6 +205,6 @@ impl Cx<'_> {
             return Err(Errno::EAGAIN);
         }
         self.state.deadline = until;
-        Ok(Some(WaitKey::Lock(inode)))
+        Ok(Some(WaitKey::Lock(Vnode::Inode(inode))))
     }
 }

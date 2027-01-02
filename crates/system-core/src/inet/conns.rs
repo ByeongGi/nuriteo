@@ -287,7 +287,7 @@ impl Stack<'_> {
             }
             self.forget(id);
         }
-        let listener = (self.net).find(ns.ino, Proto::Tcp, to, Socket::listening);
+        let listener = (self.net).find(ns.ino, Proto::Tcp, to, from, Socket::listening);
         let Some(listener) = listener.filter(|_| begins) else {
             return self.refuse_segment(ns, parcel);
         };

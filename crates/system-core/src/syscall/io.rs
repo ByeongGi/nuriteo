@@ -11,7 +11,7 @@ use crate::abi::{
 };
 use crate::file::{Device, FileKind, OpenFile};
 use crate::task::ns::NsFile;
-use crate::vfs::{Backing, FileType, Fs, Vnode};
+use crate::vfs::{Backing, Change, FileType, Fs, Vnode};
 
 /// Largest chunk the host fills per `random` call; browsers cap `getRandomValues` at 64 KiB.
 pub(super) const RANDOM_CHUNK: usize = 65_536;
@@ -110,6 +110,25 @@ impl Cx<'_> {
     fn read_at(&mut self, file: &OpenFile, buf: &mut [u8], offset: u64) -> Result<usize, Errno> {
         match &file.kind {
             FileKind::Regular(id) => self.vfs.read(*id, offset, buf),
+            // Nothing tells of a process that is no more.
+            FileKind::Proc(_, node, _)
+                if node
+                    .process()
+                    .is_some_and(|pid| self.tasks.get(pid).is_none())
+                    && !node.changes().is_some_and(|change| {
+                        matches!(change, Change::IdMap(..) | Change::Setgroups(_))
+                    }) =>
+            {
+                Err(Errno::ESRCH)
+            }
+            FileKind::Proc(_, node, _)
+                if node.is_of_memory()
+                    && node
+                        .process()
+                        .is_some_and(|pid| self.tasks.live(pid).is_none()) =>
+            {
+                Ok(0)
+            }
             // What a setting is now, not what it was when the file was opened.
             FileKind::Proc(mount, node, _)
                 if node.is_setting() && !node.is_uuid() || node.changes().is_some() =>
@@ -142,12 +161,15 @@ impl Cx<'_> {
             FileKind::Directory(_) => Err(Errno::EISDIR),
             FileKind::Path(_) => Err(Errno::EBADF),
             FileKind::Epoll(_) => Err(Errno::EINVAL),
+            FileKind::Mqueue(queue) => {
+                let pid_ns = std::rc::Rc::clone(&self.proc().pid_ns);
+                Ok(copy_from(&queue.borrow().status(&pid_ns), buf, offset))
+            }
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => Err(Errno::EAGAIN),
             FileKind::PipeRead(..)
             | FileKind::PipeWrite(_)
             | FileKind::PipeBoth(_)
             | FileKind::EventFd(_)
-            | FileKind::Mqueue(_)
             | FileKind::TimerFd(_)
             | FileKind::UserFault(_)
             | FileKind::SignalFd(_)
@@ -313,11 +335,13 @@ impl Cx<'_> {
         let buf = &buf[..room];
         self.vfs.write(id, start, buf, now)?;
         self.drop_file_privilege(id);
+        self.shown(id, start, buf.len(), None);
         Ok((start + buf.len() as u64, buf.len()))
     }
 
-    pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: Whence) -> SysResult {
+    pub(super) fn lseek(&mut self, fd: Fd, offset: i64, whence: u32) -> SysResult {
         let file = self.file(fd)?;
+        let whence = Whence::decode(i64::from(whence))?;
         let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
         if matches!(
             file.kind,
@@ -355,6 +379,14 @@ impl Cx<'_> {
                 _,
             ) => {
                 return Err(Errno::EINVAL);
+            }
+            // Linux has most of these end where their names do; what is there is read from an
+            // offset into what is listed, so the end is past all of it.
+            (FileKind::Directory(dir), Whence::End) => {
+                let entries = self.walker().list(*dir).len();
+                i64::try_from(entries)
+                    .ok()
+                    .and_then(|end| end.checked_add(offset))
             }
             (FileKind::Directory(_) | FileKind::Proc(..), _) => return Err(Errno::EINVAL),
             (FileKind::Regular(id), whence) => {
@@ -419,6 +451,7 @@ impl Cx<'_> {
             let args = [i64::from(fd.as_u32()), request.cast_signed(), *arg, 0, 0, 0];
             self.tasks.note_unsupported(self.pid, kind, request, args);
         }
+        let nanos = matches!(request, IoctlRequest::Siocgstampns(_));
         match request {
             IoctlRequest::Fioclex => self.proc().fds.set_cloexec(fd, Cloexec::Close)?,
             IoctlRequest::Fionclex => self.proc().fds.set_cloexec(fd, Cloexec::Keep)?,
@@ -434,8 +467,21 @@ impl Cx<'_> {
                     if !random && !file.kind.waitable() {
                         return Err(Errno::ENOTTY);
                     }
+                    if on {
+                        self.signals_with(fd, &file);
+                    }
                     set_flag(&file, open::O_ASYNC, on);
                 }
+            }
+            IoctlRequest::Fiosetown(arg) | IoctlRequest::Siocspgrp(arg)
+                if matches!(file.kind, FileKind::Socket(_)) =>
+            {
+                self.own(fd, &file, int(arg))?;
+            }
+            IoctlRequest::Fiogetown(out) | IoctlRequest::Siocgpgrp(out)
+                if matches!(file.kind, FileKind::Socket(_)) =>
+            {
+                out.copy_from_slice(&self.owned_by(&file).to_le_bytes());
             }
             IoctlRequest::Fionread(out) if Self::pipe_unread(&file).is_some() => {
                 let unread = Self::pipe_unread(&file).expect("checked by the guard");
@@ -453,6 +499,13 @@ impl Cx<'_> {
                     s.rx.bytes()
                 };
                 out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
+            }
+            IoctlRequest::Siocgstamp(out) | IoctlRequest::Siocgstampns(out)
+                if let FileKind::Socket(sock) = &file.kind =>
+            {
+                let at = sock.borrow().stamp.ok_or(Errno::ENOENT)?;
+                let part = if nanos { at.tv_nsec } else { at.tv_nsec / 1000 };
+                out.copy_from_slice(&[at.tv_sec.to_le_bytes(), part.to_le_bytes()].concat());
             }
             // What a connection of this kernel sends is there at once; only a Unix socket counts
             // what its peer did not read yet.
@@ -713,6 +766,12 @@ impl Cx<'_> {
             }
             IoctlRequest::Fionread(_)
             | IoctlRequest::Fioqsize(_)
+            | IoctlRequest::Fiosetown(_)
+            | IoctlRequest::Siocspgrp(_)
+            | IoctlRequest::Fiogetown(_)
+            | IoctlRequest::Siocgpgrp(_)
+            | IoctlRequest::Siocgstamp(_)
+            | IoctlRequest::Siocgstampns(_)
             | IoctlRequest::PerfEventIocEnable(_)
             | IoctlRequest::PerfEventIocDisable(_)
             | IoctlRequest::PerfEventIocRefresh(_)
@@ -956,7 +1015,7 @@ impl Cx<'_> {
 
     /// `syncfs`: commits the filesystem holding `fd`'s file, which may be any open file.
     pub(super) fn syncfs(&mut self, fd: Fd) -> SysResult {
-        let node = self.file_raw(fd)?.kind.vnode();
+        let node = self.file(fd)?.kind.vnode();
         self.syncfs_node(node)
     }
 

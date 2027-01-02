@@ -15,6 +15,8 @@
  * finds nobody asleep on one asks the kernel whether that thread is still there.
  */
 
+import { ERRNO } from "../../../protocol/src/syscall-abi.ts";
+
 /** Words of the table before the entries: how many entries were ever used, and the last ticket. */
 const HIGH = 0;
 const TICKET = 1;
@@ -38,6 +40,12 @@ const USE = 4;
 
 /** What `FUTEX_WAIT` waits for and `FUTEX_WAKE` wakes: every bit. */
 export const ANY_BIT = -1;
+
+/**
+ * In the key of who waits to own a futex of the kind that lends its priority
+ * (`FUTEX_LOCK_PI`): a wake that is not of that kind does not find it, but is told.
+ */
+export const PI = 2;
 
 /** The words `entries` entries need. */
 export const waitersSize = (entries: number): number => ENTRIES + entries * ENTRY;
@@ -133,7 +141,28 @@ export class Waiters {
     }
   }
 
-  /** Wakes at most `count` of those that wait on `key` for one of `bits`; returns how many. */
+  /** Whether anybody waits on `key`. */
+  waits(key: number): boolean {
+    return this.#waiting(key, ANY_BIT).length > 0;
+  }
+
+  /** The keys on which somebody waits to own the futex, `PI` among their bits. */
+  owning(): number[] {
+    const words = this.#words();
+    const found = new Set<number>();
+    const high = Atomics.load(words, this.#base - ENTRIES + HIGH);
+    for (let index = 0; index < high; index += 1) {
+      const at = this.#base + index * ENTRY;
+      const key = Atomics.load(words, at + KEY);
+      if ((Atomics.load(words, at + STATE) & KIND) === WAITING && (key & PI) !== 0) found.add(key);
+    }
+    return [...found];
+  }
+
+  /**
+   * Wakes at most `count` of those that wait on `key` for one of `bits`; returns how many, or
+   * `EINVAL` negated when who waits there waits to own it.
+   */
   wake(key: number, count: number, bits = ANY_BIT): number {
     let woken = 0;
     // What the caller wrote to the futex is seen by who enters after this.
@@ -143,13 +172,18 @@ export class Waiters {
       for (let next = this.#next(key, bits); next !== undefined; next = this.#next(key, bits)) {
         if (this.#wakeOne(next.at, next.state)) return 1;
       }
-      return 0;
+      return this.#owned(key) ? -ERRNO.EINVAL : 0;
     }
     for (const { at, state } of this.#waiting(key, bits)) {
       if (woken >= count) break;
       if (this.#wakeOne(at, state)) woken += 1;
     }
-    return woken;
+    return woken === 0 && this.#owned(key) ? -ERRNO.EINVAL : woken;
+  }
+
+  /** Whether who waits on `key`, asked for as one of the other kind, waits to own the futex. */
+  #owned(key: number): boolean {
+    return (key & PI) === 0 && this.waits(key | PI);
   }
 
   /** Who waited longest on `key` for one of `bits`. */
@@ -172,7 +206,10 @@ export class Waiters {
     return found < 0 ? undefined : { at: found, state: foundState };
   }
 
-  /** Moves at most `count` of those that wait on `from` to `to`, behind who waits there; returns how many. */
+  /**
+   * Moves at most `count` of those that wait on `from` to `to`, behind who waits there; returns
+   * how many, or `EINVAL` negated when who waits there waits to own it.
+   */
   move(from: number, to: number, count: number): number {
     const words = this.#words();
     let moved = 0;
@@ -184,7 +221,7 @@ export class Waiters {
       Atomics.store(words, at + STATE, state);
       moved += 1;
     }
-    return moved;
+    return moved === 0 && count > 0 && this.#owned(from) ? -ERRNO.EINVAL : moved;
   }
 
   #waiting(key: number, bits: number): { readonly at: number; readonly state: number; readonly turn: number }[] {

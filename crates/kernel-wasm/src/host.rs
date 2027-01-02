@@ -326,9 +326,9 @@ pub fn decode_sockaddr(bytes: &[u8]) -> Option<SocketAddr> {
 
 /// Lays out `image` for the `start_process` import, all integers little-endian `u32`:
 /// `kind` (`0` script, `1` wasm, `2` ELF), the path and the path it was called by as
-/// `len, bytes`, then `argc` and each
-/// argument as `len, bytes`, then `envc` and each environment string as `len, bytes`, then
-/// whether the process resumes a fork (`0` or `1`) and the fork's token.
+/// `len, bytes`, then `argc` and each argument as `len, bytes`, then `envc` and each environment
+/// string as `len, bytes`, then whether the process resumes a fork (`0` or `1`) and the fork's
+/// token.
 #[must_use]
 pub fn encode_image(image: &ProcessImage) -> Vec<u8> {
     fn put(out: &mut Vec<u8>, value: usize) {

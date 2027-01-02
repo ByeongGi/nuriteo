@@ -1,7 +1,10 @@
 //! The packets that go between network namespaces and to a tunnel: reading and writing the
 //! headers of IPv4, IPv6, ICMP, UDP, TCP, ARP and Ethernet, and their checksums.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+use crate::socket::netif::Interface;
+use crate::socket::queue::Came;
 
 pub(crate) const ETH_IPV4: u16 = 0x0800;
 pub(crate) const ETH_ARP: u16 = 0x0806;
@@ -74,6 +77,16 @@ pub(crate) struct Ip {
 }
 
 impl Ip {
+    /// What a socket at `to` may ask about what came in by `device`.
+    pub(crate) fn came(&self, to: SocketAddr, device: &Interface) -> Came {
+        Came {
+            to,
+            index: device.index,
+            ttl: self.ttl,
+            tos: self.tos,
+        }
+    }
+
     /// Reads the header of `packet`; `None` for what is no whole IP packet.
     pub(crate) fn read(packet: &[u8]) -> Option<Self> {
         match packet.first()? >> 4 {
@@ -291,6 +304,20 @@ pub(crate) fn packet(
     tos: u8,
     body: &[u8],
 ) -> Vec<u8> {
+    let mut out = around(src, dst, proto, ttl, tos, body);
+    seal(&mut out);
+    out
+}
+
+/// An IP packet that carries `body` as it is.
+pub(crate) fn around(
+    src: IpAddr,
+    dst: IpAddr,
+    proto: u8,
+    ttl: u8,
+    tos: u8,
+    body: &[u8],
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(V6 + body.len());
     match (src, dst) {
         (IpAddr::V4(src), IpAddr::V4(dst)) => {
@@ -311,7 +338,7 @@ pub(crate) fn packet(
         }
     }
     out.extend_from_slice(body);
-    seal(&mut out);
+    seal_header(&mut out);
     out
 }
 

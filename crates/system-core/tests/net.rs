@@ -264,6 +264,34 @@ fn inbound_backpressure_holds_bytes_until_the_guest_reads() {
 }
 
 #[test]
+fn an_accepted_socket_keeps_the_send_buffer_its_listener_chose() {
+    for chosen in [true, false] {
+        let mut rig = Rig::new();
+        let listener = rig.socket(so::AF_INET, so::SOCK_STREAM);
+        if chosen {
+            let mut sndbuf = FrameBuilder::new(nr::SETSOCKOPT, 1);
+            sndbuf
+                .arg(0, listener)
+                .arg(1, i64::from(so::SOL_SOCKET))
+                .arg(2, i64::from(so::SO_SNDBUF))
+                .input(3, &8192_i32.to_le_bytes())
+                .arg(4, 4);
+            assert_eq!(rig.ret(&sndbuf), 0);
+        }
+        assert_eq!(rig.addr_call(nr::BIND, listener, addr("127.0.0.1:81")), 0);
+        assert_eq!(rig.listen(listener), 0);
+        let client = rig.socket(so::AF_INET, so::SOCK_STREAM);
+        assert_eq!(rig.addr_call(nr::CONNECT, client, addr("127.0.0.1:81")), 0);
+        let mut accept = FrameBuilder::new(nr::ACCEPT4, 1);
+        accept.arg(0, listener).arg(3, i64::from(so::SOCK_NONBLOCK));
+        let accepted = rig.ret(&accept);
+        assert!(accepted >= 0, "{accepted}");
+        let wrote = rig.write(accepted, &vec![1; 1 << 20]);
+        assert_eq!(wrote < 1 << 19, chosen, "wrote {wrote}");
+    }
+}
+
+#[test]
 fn listeners_announce_their_address_and_process() {
     let mut rig = Rig::new();
     let pid = rig.kernel.pid_of(rig.main).expect("alive");

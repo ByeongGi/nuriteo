@@ -9,7 +9,7 @@ use crate::abi::Errno;
 use crate::task::caps::{cap, secure};
 use crate::task::signal::Signal;
 use crate::task::userns::IdKind;
-use crate::task::{Groups, Pid};
+use crate::task::{Groups, TaskId};
 
 /// The real, effective, and saved id of a user or of a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +86,14 @@ impl Ids {
     }
 }
 
+/// Whether each id of `asked` that is not to stay is the one of `now`.
+fn is_all(asked: [Option<u32>; 3], now: [u32; 3]) -> bool {
+    asked
+        .iter()
+        .zip(now)
+        .all(|(asked, now)| asked.is_none_or(|id| id == now))
+}
+
 /// How a call changes the three ids, given whether the caller is root.
 type Change<'a> = &'a dyn Fn(Ids, bool) -> Result<Ids, Errno>;
 
@@ -136,12 +144,17 @@ impl Cx<'_> {
     /// can when it is one of the ids the process has, or with `CAP_SETUID`.
     pub(super) fn setfsuid(&mut self, uid: u32) -> SysResult {
         let asked = self.cred().user_ns.known(IdKind::User, uid);
-        let cred = &mut self.proc_mut().cred;
+        let cred = self.cred_mut();
         let old = cred.fsuid;
         if let Some(uid) = asked {
             let has = [cred.ruid, cred.uid, cred.suid, old].contains(&uid);
             if has || cred.can_here(cap::SETUID) {
                 cred.fsuid = uid;
+                let root = cred.root();
+                cred.caps = (cred.caps).after_setfsuid(Some(old) == root, Some(uid) == root);
+                if uid != old {
+                    self.proc_mut().parent_death = None;
+                }
             }
         }
         self.own_thread_rings();
@@ -151,12 +164,15 @@ impl Cx<'_> {
     /// `setfsgid`, as [`Cx::setfsuid`] for the group.
     pub(super) fn setfsgid(&mut self, gid: u32) -> SysResult {
         let asked = self.cred().user_ns.known(IdKind::Group, gid);
-        let cred = &mut self.proc_mut().cred;
+        let cred = self.cred_mut();
         let old = cred.fsgid;
         if let Some(gid) = asked {
             let has = [cred.rgid, cred.gid, cred.sgid, old].contains(&gid);
             if has || cred.can_here(cap::SETGID) {
                 cred.fsgid = gid;
+                if gid != old {
+                    self.proc_mut().parent_death = None;
+                }
             }
         }
         self.own_thread_rings();
@@ -164,7 +180,7 @@ impl Cx<'_> {
     }
 
     fn change_user(&mut self, change: Change<'_>) -> SysResult {
-        let cred = &mut self.proc_mut().cred;
+        let cred = self.cred_mut();
         let old = Ids {
             real: cred.ruid,
             effective: cred.uid,
@@ -172,18 +188,22 @@ impl Cx<'_> {
         };
         let new = change(old, cred.can_here(cap::SETUID))?;
         (cred.ruid, cred.uid, cred.suid) = (new.real, new.effective, new.saved);
+        let changed = (old.effective, cred.fsuid) != (new.effective, new.effective);
         cred.fsuid = new.effective;
         cred.caps = cred.caps.after_setuid(
             cred.root(),
             [old.real, old.effective, old.saved],
             [new.real, new.effective, new.saved],
         );
+        if changed {
+            self.proc_mut().parent_death = None;
+        }
         self.own_thread_rings();
         Ok(0)
     }
 
     fn change_group(&mut self, change: Change<'_>) -> SysResult {
-        let cred = &mut self.proc_mut().cred;
+        let cred = self.cred_mut();
         let old = Ids {
             real: cred.rgid,
             effective: cred.gid,
@@ -191,7 +211,12 @@ impl Cx<'_> {
         };
         let new = change(old, cred.can_here(cap::SETGID))?;
         (cred.rgid, cred.gid, cred.sgid) = (new.real, new.effective, new.saved);
+        let changed = (old.effective, cred.fsgid) != (new.effective, new.effective);
         cred.fsgid = new.effective;
+        // As Linux `commit_creds`: what it asked for as another is not for who it is now.
+        if changed {
+            self.proc_mut().parent_death = None;
+        }
         self.own_thread_rings();
         Ok(0)
     }
@@ -218,11 +243,22 @@ impl Cx<'_> {
 
     pub(super) fn setresuid(&mut self, ids: [Option<u32>; 3]) -> SysResult {
         let ids = self.uids_in(ids)?;
+        let cred = self.cred();
+        // Where nothing changes, the filesystem id, which may be another, stays too.
+        let now = [cred.ruid, cred.uid, cred.suid];
+        if ids[1].is_none_or(|id| id == cred.fsuid) && is_all(ids, now) {
+            return Ok(0);
+        }
         self.change_user(&|old, root| old.set_res(ids, root))
     }
 
     pub(super) fn setresgid(&mut self, ids: [Option<u32>; 3]) -> SysResult {
         let ids = self.gids_in(ids)?;
+        let cred = self.cred();
+        let now = [cred.rgid, cred.gid, cred.sgid];
+        if ids[1].is_none_or(|id| id == cred.fsgid) && is_all(ids, now) {
+            return Ok(0);
+        }
         self.change_group(&|old, root| old.set_res(ids, root))
     }
 
@@ -260,13 +296,14 @@ impl Cx<'_> {
             .ok()
             .and_then(|_| Groups::new(ids.into_iter()))
             .ok_or(Errno::EINVAL)?;
-        self.proc_mut().cred.groups = groups;
+        self.cred_mut().groups = groups;
         Ok(0)
     }
 }
 
 const PR_TASK_PERF_EVENTS_DISABLE: i32 = 31;
 const PR_TASK_PERF_EVENTS_ENABLE: i32 = 32;
+const PR_SET_MM: i32 = 35;
 const PR_SET_PDEATHSIG: i32 = 1;
 const PR_GET_PDEATHSIG: i32 = 2;
 const PR_GET_DUMPABLE: i32 = 3;
@@ -312,8 +349,8 @@ impl Cx<'_> {
         let caps = match pid {
             0 => self.cred().caps,
             pid => {
-                let pid = Pid::new(u32::try_from(pid).map_err(|_| Errno::EINVAL)?);
-                self.tasks.live(pid).ok_or(Errno::ESRCH)?.cred.caps
+                let task = TaskId::from_raw(u32::try_from(pid).map_err(|_| Errno::EINVAL)?);
+                self.tasks.cred(task).ok_or(Errno::ESRCH)?.caps
             }
         };
         for (out, set) in
@@ -327,11 +364,11 @@ impl Cx<'_> {
 
     /// `capset`: of the caller only, and only what gives nothing new.
     pub(super) fn capset(&mut self, pid: i32, sets: [i64; 3]) -> SysResult {
-        if pid != 0 && pid.cast_unsigned() != self.pid.as_u32() {
+        if pid != 0 && pid.cast_unsigned() != self.task.as_u32() {
             return Err(Errno::EPERM);
         }
         let [effective, permitted, inheritable] = sets.map(i64::cast_unsigned);
-        let cred = &mut self.proc_mut().cred;
+        let cred = self.cred_mut();
         cred.caps = cred
             .caps
             .set(effective, permitted, inheritable)
@@ -351,6 +388,8 @@ impl Cx<'_> {
         };
         match option {
             PR_GET_DUMPABLE => return Ok(i64::from(self.proc().dumpable)),
+            // Which addresses are for what the runner knows; who may not say so is told that.
+            PR_SET_MM if !self.cred().can(cap::SYS_RESOURCE) => return Err(Errno::EPERM),
             PR_GET_SECCOMP => return Ok(i64::from(self.me().seccomp.mode())),
             // A filter is a pointer to a program, which the runner brings through `seccomp`.
             PR_SET_SECCOMP => {
@@ -415,7 +454,7 @@ impl Cx<'_> {
             _ => {}
         }
         let may_set = self.cred().can_here(cap::SETPCAP);
-        let caps = &mut self.proc_mut().cred.caps;
+        let caps = &mut self.cred_mut().caps;
         match option {
             PR_GET_KEEPCAPS => Ok(i64::from(caps.is_secure(secure::KEEP_CAPS))),
             PR_SET_KEEPCAPS => {

@@ -525,6 +525,12 @@ impl Cx<'_> {
                 inner.slave_queues.wake_all(self.woken);
             }
             IoctlRequest::Fioqsize(_)
+            | IoctlRequest::Fiosetown(_)
+            | IoctlRequest::Siocspgrp(_)
+            | IoctlRequest::Fiogetown(_)
+            | IoctlRequest::Siocgpgrp(_)
+            | IoctlRequest::Siocgstamp(_)
+            | IoctlRequest::Siocgstampns(_)
             | IoctlRequest::PerfEventIocEnable(_)
             | IoctlRequest::PerfEventIocDisable(_)
             | IoctlRequest::PerfEventIocRefresh(_)

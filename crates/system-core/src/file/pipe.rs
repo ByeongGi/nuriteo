@@ -137,6 +137,22 @@ impl Pipe {
         out
     }
 
+    /// Drops `count` bytes from the front, over packets too: what `splice` moved.
+    pub(crate) fn consume(&mut self, mut count: usize) {
+        while let Some(buf) = self.bufs.front_mut() {
+            let take = (buf.page.len() - buf.start).min(count);
+            buf.start += take;
+            count -= take;
+            if buf.start < buf.page.len() {
+                return;
+            }
+            self.bufs.pop_front();
+            if count == 0 {
+                return;
+            }
+        }
+    }
+
     /// Up to `want` bytes from the front, which stay in the pipe: what `tee` copies.
     pub(crate) fn peek(&self, want: usize) -> Vec<u8> {
         let mut out = Vec::new();

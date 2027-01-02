@@ -686,7 +686,7 @@ fn a_memfd_made_for_it_is_sealed_against_shrinking_growing_and_writing() {
     assert_eq!(raw(&mut kernel, one, nr::FCHMOD, &[noexec, 0o777]), denied);
     assert_eq!(raw(&mut kernel, one, nr::FCHMOD, &[noexec, 0o600]), 0);
 
-    // A file that is no memfd has no seals to ask for.
+    // Another file in memory is as a memfd that was made for no seals.
     let (file, _) = call(
         &mut kernel,
         one,
@@ -699,7 +699,8 @@ fn a_memfd_made_for_it_is_sealed_against_shrinking_growing_and_writing() {
     assert!(file >= 0);
     assert_eq!(
         raw(&mut kernel, one, nr::FCNTL, &[file, F_GET_SEALS]),
-        errno(Errno::EINVAL)
+        1,
+        "F_SEAL_SEAL"
     );
 }
 

@@ -15,7 +15,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`, `runtest/controllers`, `runtest/pty`)에서 `testcases/kernel/syscalls`, `testcases/kernel/containers`, `testcases/kernel/pty` 아래의 것, 그리고 `testcases/kernel/controllers`의 `cgroup`과 `memcg`에 있는 C 프로그램을 모두 고른다. 나머지 제어 그룹 테스트는 cgroup v1의 셸 스크립트다. 네트워크 네임스페이스의 테스트 셋(`netns_breakns`, `netns_comm`, `netns_sysfs`, 인자를 달리해 17개)은 셸 스크립트다. LTP의 셸 라이브러리(`testcases/lib`)를 그 안의 프로그램과 함께 빌드해 옆에 둔다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
 - **환경.** 테스트마다 기계를 새로 부팅한다. 앞 테스트가 남긴 것이 뒤 테스트에 닿지 않는다. LTP가 요구하는 대로 모두 root로 돌리고, 사용자 권한이 필요한 테스트는 스스로 `nobody`가 된다. 루트에는 Alpine의 busybox, `/etc/passwd`와 `/etc/group`, 커널에 있는 기능을 적은 `ltp-kconfig`가 있다. 네트워크 네임스페이스의 테스트에는 iproute2의 `ip`와 net-tools의 `ifconfig`, 커널에 든 드라이버를 적은 `modules.builtin`도 준다. 장치에 파일 시스템을 만들어 붙이는 테스트에는 LTP의 설정(`LTP_DEV_FS_TYPE`)으로 ext4를 준다. LTP가 파일을 loop 장치에 걸고 루트에 있는 e2fsprogs의 `mkfs.ext4`로 만든다. 있는 파일 시스템마다 도는 테스트는 ext2, ext3, ext4, tmpfs에서 한 번씩 돈다.
 - **결과.** LTP의 종료 코드로 정한다. 0은 통과, 32(`TCONF`)만 있으면 해당 없음, 나머지는 실패다. 테스트마다 출력과 끝난 방식은 `target/ltp-results.json`에 남는다.
-- **골라 돌리기.** `LTP=<정규식>`은 이름이 맞는 것만 돌리고 출력을 보이며 목록과 견주지 않는다. `LTP_SHARD=1/4`는 네 개마다 하나를 돌리고 견준다. `LTP_MACHINES`는 한꺼번에 돌리는 기계 수다.
+- **골라 돌리기.** `LTP=<정규식>`은 이름이 맞는 것만 돌리고 출력을 보이며 목록과 견주지 않는다. `LTP_SHARD=1/4`는 네 개마다 하나를 돌리고 견준다. `LTP_MACHINES`는 한꺼번에 돌리는 기계 수다. `LTP_SECONDS=<초>`는 시험 하나에 그만한 시간을 주고 `LTP_SINGLE_FS_TYPE=<종류>`는 여러 파일시스템을 도는 시험을 하나에서만 돌린다. 느린 것과 멈춘 것을 가릴 때 쓴다.
 
 전체는 기계 여섯 대로 7분쯤 걸린다. CI의 통합 작업은 그만한 시간이 없어 네 개마다 하나(`LTP_SHARD=1/4`)를 돌린다. 전체는 개발자가 돌린다.
 
@@ -54,7 +54,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `modules` | 커널 모듈을 올린다 |
 | 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
 | 1 | `file-pages` | 파일을 매핑한 것은 한 번에 매핑한 만큼이다. 옮겨도 된다고 하지 않으면 `mremap`이 늘리지 못한다 |
-| 1 | `shared-writes` | 공유 매핑에 쓴 것은 `msync`에서 파일로 가고, 그 전에는 더럽다고 보이지 않는다 |
+| 1 | `block-io` | 파일의 내용은 무엇 위에 있든 메모리에 있다. `/proc/<pid>/io`에 장치에서 읽은 것이 없어 `readahead`가 아낄 것도 없다 |
 | 1 | `endless-counters` | 프로세서의 카운터가 모자랄 때까지 하나에 1초씩 연다. 여기서는 모자라지 않아 40초를 넘긴다 |
 | 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
 | 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
@@ -76,6 +76,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 3 | `na-swap` | 스왑이 없다 |
 | 2 | `na-settings` | 없는 `/proc/sys` 값을 읽는다 |
 | 1 | `na-calls` | 없는 시스템 콜이다 |
+| 1 | `shared-writes` | 공유 매핑에 쓴 것은 더럽다고 보이지 않고, 파일을 `read`하면 먼저 파일로 간다. `msync`가 할 일이 남지 않아 시험이 그만둔다 |
 
 견주지 않는 21개 가운데 열둘은 대기가 얼마나 늦게 끝나는지나 두 시각이 얼마나 떨어졌는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄운다. 셋(`timerfd04`, `waitpid10`, `sendmsg02`)은 `fork`한 프로세스가 정해진 시간 안에 끝나야 하는데 여기서는 그때마다 워커를 띄운다. 하나(`timer_settime01`)는 50ms마다 울리는 타이머를 두 번만 받고 지우는데, 그 사이 50ms를 멈추면 세 번째 시그널을 다음 타이머의 것으로 센다. 하나(`fanotify05`)는 파일 16385개를 만들고 여는 데 40초를 주는데, 한가한 기계에서 10초쯤 걸린다. 셋(`fanotify13`, `landlock04`, `writev03`)은 ext2, ext3, ext4, tmpfs에서 차례로 돌아 바쁜 기계에서 40초를 넘긴다.
 

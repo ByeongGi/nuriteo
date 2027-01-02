@@ -366,3 +366,18 @@ fn a_task_with_a_deadline_is_given_no_more_than_the_cpus_have() {
         assert_eq!(deadline(&mut kernel, other, [30 * MS, 30 * MS, 0], 0), 0);
     }
 }
+
+#[test]
+fn each_thread_has_its_own_nice_value() {
+    let (mut kernel, user, _) = boot();
+    let other = kernel.create_thread(user).expect("a thread");
+    let mine = i64::from(other.as_u32());
+    assert_eq!(
+        raw(&mut kernel, user, nr::SETPRIORITY, &[PRIO_PROCESS, mine, 7]),
+        0
+    );
+    assert_eq!(nice(&mut kernel, other, PRIO_PROCESS, 0), 7);
+    assert_eq!(nice(&mut kernel, user, PRIO_PROCESS, 0), 0);
+    let third = kernel.create_thread(other).expect("a thread");
+    assert_eq!(nice(&mut kernel, third, PRIO_PROCESS, 0), 7);
+}
