@@ -107,6 +107,8 @@ pub(crate) struct Net {
     portless: Vec<Weak<std::cell::RefCell<Socket>>>,
     /// The netlink sockets, each of which has a port of its own in its namespace.
     netlinks: Vec<Weak<std::cell::RefCell<Socket>>>,
+    /// The events of devices told so far.
+    pub(crate) events: u64,
     /// The packets on their way, and the connections they are of.
     pub(crate) wire: crate::inet::Wire,
 }

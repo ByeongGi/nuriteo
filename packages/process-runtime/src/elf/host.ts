@@ -32,7 +32,10 @@ import {
   mapFar,
   mapShared,
   refreshShared,
+  copyBehind,
   releaseShared,
+  unmapFar,
+  type Far,
   segmentAt,
   syncAllShared,
   syncShared
@@ -2390,7 +2393,7 @@ function followShared(host: ElfHost, page: number): boolean {
   const { end, from } = got;
   if (from !== undefined) {
     const { bytes } = host.window;
-    const behind = fileBehind(host, page);
+    const copy = copyBehind(host, page);
     try {
       for (let at = from; at < end; at += ROOM) {
         const length = Math.min(ROOM, end - at);
@@ -2399,7 +2402,7 @@ function followShared(host: ElfHost, page: number): boolean {
         const to = at - WINDOW;
         bytes.fill(0, to, to + length);
         bytes.set(held, to);
-        if (behind !== undefined) bytes.copyWithin(behind.copy - WINDOW + at - behind.start, to, to + length);
+        if (copy !== undefined) bytes.copyWithin(copy - WINDOW + at - page, to, to + length);
       }
     } finally {
       host.window.ready(from);
@@ -2622,9 +2625,17 @@ function mapMemory(host: ElfHost): number {
     const got = mapFar(host, fd, offset, length, fill, { at: chosen });
     if (typeof got === "number") return got;
     if (got !== undefined) {
-      host.window.protect(got.addr, length, prot & PROT.all);
-      markPastEnd(host, got.addr, length, got.there);
-      return got.addr;
+      return settleFar(host, got, length, prot & PROT.all);
+    }
+  }
+  // One that is only read is there when others have it there, to see what they store.
+  if (sharing && !shared && !anonymous && !fixed && !writes && (prot & PROT.exec) === 0) {
+    const got = mapFar(host, fd, offset, length, () => {}, { writable: false, join: true });
+    if (got !== undefined && typeof got !== "number") {
+      const at = settleFar(host, got, length, prot & PROT.all);
+      // `mprotect` does not make it writable.
+      host.window.mark(at, length, KIND.readOnly, true);
+      return at;
     }
   }
   if (far) return -ERRNO.ENOMEM;
@@ -2674,10 +2685,20 @@ function mapMemory(host: ElfHost): number {
   return at;
 }
 
+/** Gives the program its rights to a mapping of a file in the memory processes share, with those it had by another. */
+function settleFar(host: ElfHost, { addr, there, joined, had }: Far, length: number, prot: number): number {
+  host.window.protect(addr, length, prot);
+  for (const [at, bytes, kind] of had) host.window.protect(at, bytes, prot | (kind & PROT.all));
+  markPastEnd(host, addr, length, there);
+  // Whoever had the pages may have mapped fewer of them.
+  if (joined && there > 0) followFile(host, addr + pageUp(there) - PAGE);
+  return addr;
+}
+
 /** What is mapped of the window at `addr` goes: what changed is written back first. */
 function releaseWindow(host: ElfHost, addr: number, length: number): number {
   releaseShared(host, addr, length);
-  const result = host.window.unmap(addr, length);
+  const result = unmapFar(host, addr, length);
   forgetWatched(host, addr, length);
   return result;
 }
@@ -2738,11 +2759,12 @@ function mprotect(host: ElfHost): number {
 /** `mprotect` of pages that are mapped and not sealed. */
 function protect(host: ElfHost, addr: number, length: number, asked: number): number {
   const prot = asked & PROT.all;
+  const writes = (prot & PROT.write) !== 0;
   if (inWindow(addr)) {
+    if (writes && host.window.has(addr, length, KIND.readOnly)) return -ERRNO.EACCES;
     host.window.protect(addr, length, prot);
     return 0;
   }
-  const writes = (prot & PROT.write) !== 0;
   const kinds = writes ? host.space.kinds(addr, addr + pageUp(length)) : [];
   if (kinds.some(([, , kind]) => (kind & KIND.readOnly) !== 0)) return -ERRNO.EACCES;
   if (prot !== 0 && !host.space.access(addr, length)) return -ERRNO.ENOMEM;
@@ -5739,7 +5761,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       releaseShared(host, addr, length);
       host.space.unlock(addr, length);
       if (inWindow(addr)) {
-        const result = host.window.unmap(addr, length);
+        const result = unmapFar(host, addr, length);
         forgetWatched(host, addr, length);
         return result;
       }

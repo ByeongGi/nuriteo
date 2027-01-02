@@ -613,11 +613,11 @@ fn a_routing_socket_answers_the_dumps_getifaddrs_makes() {
     other
         .arg(0, i64::from(so::AF_NETLINK))
         .arg(1, i64::from(so::SOCK_RAW))
-        .arg(2, 15);
+        .arg(2, 9);
     assert_eq!(
         rig.ret(&other),
         errno(Errno::EPROTONOSUPPORT),
-        "NETLINK_KOBJECT_UEVENT"
+        "NETLINK_AUDIT"
     );
     let fd = rig.socket(so::AF_NETLINK, so::SOCK_RAW | so::SOCK_CLOEXEC);
     assert!(fd >= 0, "{fd}");

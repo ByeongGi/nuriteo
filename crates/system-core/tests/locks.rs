@@ -486,3 +486,33 @@ fn a_lock_of_an_open_file_description_is_its_own_and_ends_with_it() {
     close(&mut kernel, a, copy);
     assert_eq!(finished(&mut kernel), vec![(b, 0)]);
 }
+
+#[test]
+fn a_pipe_and_a_socket_are_locked_as_a_file_is() {
+    let (mut kernel, a, _) = boot();
+    let mut pipe = FrameBuilder::new(nr::PIPE2, 1);
+    pipe.output(0, 8).arg(1, 0);
+    let (ret, out) = call(&mut kernel, a, &pipe);
+    assert_eq!(ret, 0);
+    let end = |at: usize| {
+        i64::from(i32::from_le_bytes(
+            out[at..at + 4].try_into().expect("four"),
+        ))
+    };
+    let (reads, writes) = (end(0), end(4));
+    // The two ends are two descriptions of one file.
+    assert_eq!(flock_now(&mut kernel, a, reads, LOCK_EX), 0);
+    assert_eq!(
+        flock_now(&mut kernel, a, writes, LOCK_EX | LOCK_NB),
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(simple(&mut kernel, a, nr::CLOSE, &[reads]), 0);
+    assert_eq!(flock_now(&mut kernel, a, writes, LOCK_EX | LOCK_NB), 0);
+
+    let one = simple(&mut kernel, a, nr::SOCKET, &[1, 1, 0]);
+    let other = simple(&mut kernel, a, nr::SOCKET, &[1, 1, 0]);
+    for fd in [one, other] {
+        assert_eq!(flock_now(&mut kernel, a, fd, LOCK_EX | LOCK_NB), 0);
+        assert_eq!(set(&mut kernel, a, fd, fcntl::F_WRLCK, 0, 0), 0);
+    }
+}

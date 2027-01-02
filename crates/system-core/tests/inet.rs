@@ -515,3 +515,45 @@ fn what_leaves_a_namespace_that_has_no_way_out_stays_in() {
     net.wait(2);
     assert_eq!(net.receive(one, client, 9).0, errno(Errno::EAGAIN));
 }
+
+#[test]
+fn who_listens_for_the_events_of_devices_hears_of_interfaces() {
+    let (mut net, one, other) = joined();
+    let listen = |net: &mut Net, task| {
+        let fd = net.socket(task, 16, 3, 15);
+        let mut address = vec![16, 0, 0, 0, 0, 0, 0, 0];
+        address.extend_from_slice(&1_u32.to_le_bytes());
+        let mut frame = FrameBuilder::new(nr::BIND, 1);
+        frame.arg(0, fd).input(1, &address).arg(2, 12);
+        assert_eq!(call(net.kernel(), task, &frame).0, 0);
+        fd
+    };
+    let (hears, elsewhere) = (listen(&mut net, one), listen(&mut net, other));
+    let second = listen(&mut net, one);
+    let index = net.bridge(one, "br7");
+    let (ret, told) = net.receive(one, hears, 512);
+    let told = String::from_utf8(told[..usize::try_from(ret).expect("an event")].to_vec());
+    let told = told.expect("text");
+    let wanted = format!(
+        "add@/devices/virtual/net/br7\0ACTION=add\0DEVPATH=/devices/virtual/net/br7\0\
+         SUBSYSTEM=net\0INTERFACE=br7\0IFINDEX={index}\0SEQNUM=1\0"
+    );
+    assert_eq!(told, wanted);
+    assert_eq!(
+        net.receive(other, elsewhere, 512).0,
+        errno(Errno::EAGAIN),
+        "another namespace's interfaces are not its business"
+    );
+
+    // What one program tells the group the others in it hear.
+    let _ = net.receive(one, second, 512);
+    let mut group = vec![16, 0, 0, 0, 0, 0, 0, 0];
+    group.extend_from_slice(&1_u32.to_le_bytes());
+    let mut frame = FrameBuilder::new(nr::SENDTO, 1);
+    frame.arg(0, second).input(1, b"dealt with").arg(2, 10);
+    frame.arg(3, 0).input(4, &group).arg(5, 12);
+    assert_eq!(call(net.kernel(), one, &frame).0, 10);
+    let (ret, heard) = net.receive(one, hears, 64);
+    assert_eq!((ret, &heard[..10]), (10, &b"dealt with"[..]));
+    assert_eq!(net.receive(one, second, 64).0, errno(Errno::EAGAIN));
+}
