@@ -622,8 +622,15 @@ impl Cx<'_> {
         let mut of = Sent::of(&sock.borrow(), Some(canonical(from).ip()), to.ip(), UDP);
         of.device = by.or(way.wish(wish(&sock.borrow(), dest)).device);
         way.apply(&mut of);
-        // What the rules let go as it is needs no packets.
+        // What the rules let go as it is needs no packets, unless a raw socket is to see them.
+        let watched = || {
+            self.net.messages(ns.ino).iter().any(|one| {
+                let one = one.borrow();
+                one.kind == Kind::Raw && one.protocol == u32::from(UDP)
+            })
+        };
         let plain = !matches!(route, Route::There(_))
+            && !(here && watched())
             && self.stack().plain(&ns, &of, (canonical(from), to), here);
         if !plain {
             let body = packet::udp(from.port(), to.port(), data);

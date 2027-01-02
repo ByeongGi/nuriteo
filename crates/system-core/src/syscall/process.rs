@@ -407,7 +407,7 @@ impl Cx<'_> {
             let change = match (process.life, process.report) {
                 (Life::Zombie(status), _) if options & wait::WEXITED != 0 => {
                     if consume == Consume::Yes {
-                        let reaped = self.tasks.remove(child).expect("children exist");
+                        let reaped = self.sys().bury(child).expect("children exist");
                         let me = self.proc_mut();
                         me.children_cpu = me
                             .children_cpu

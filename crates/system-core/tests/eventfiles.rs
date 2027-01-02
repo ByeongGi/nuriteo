@@ -283,6 +283,19 @@ fn a_pidfd_is_readable_once_its_process_ended_and_signals_only_that_process() {
     assert_eq!(ret, 0);
     let field = |at: usize| i32::from_le_bytes(info[at..at + 4].try_into().expect("four bytes"));
     assert_eq!(field(0), signal::SIGCHLD.cast_signed());
+    let mut poll = FrameBuilder::new(nr::PPOLL, 1);
+    let asked = [
+        i32::try_from(fd).expect("small").to_le_bytes(),
+        1i32.to_le_bytes(),
+    ]
+    .concat();
+    poll.inout(0, &asked).arg(1, 1).arg(3, 0);
+    let (ready, told) = call(&mut kernel, task, &poll);
+    assert_eq!(
+        (ready, told[6]),
+        (1, 0x11),
+        "readable, and hung up once it was waited for"
+    );
     assert_eq!(
         raw(&mut kernel, task, nr::PIDFD_SEND_SIGNAL, &[fd, term, 0]),
         errno(Errno::ESRCH)

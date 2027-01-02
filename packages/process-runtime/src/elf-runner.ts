@@ -9,7 +9,7 @@ import { rightOfFault } from "./elf/userfault.ts";
 import { Orphaned, resume } from "./elf/fork.ts";
 import { RUNNER_THREAD } from "../../browser-host/src/kernel/worker-runner.ts";
 import { emulatorOf } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { adoptLimits, ELF_THREAD, ElfHost, STACK_SIZE } from "./elf/host.ts";
+import { adoptLimits, ELF_THREAD, ElfHost, stackRooms } from "./elf/host.ts";
 import type { ElfThread } from "./elf/host.ts";
 import { load, NotRunnable } from "./elf/image.ts";
 import { RUNNER_KEEP } from "../../browser-host/src/kernel/code-keeper.ts";
@@ -279,13 +279,16 @@ export const elfProgram: Program = (context: ProgramContext): number => {
    * between the heap and it stays unmapped, for a stack that runs out to fault at.
    */
   const settle = (end: number, runsStack: boolean): void => {
-    for (const room of HEAP_ROOMS) {
-      const bottom = pageUp(end + room) + PAGE;
-      const top = bottom + STACK_SIZE;
-      if (!space.free(bottom, top) || !space.claim(bottom, top)) continue;
-      space.assign(bottom, top, PROT.read | PROT.write | (runsStack ? PROT.exec : 0) | KIND.growsDown);
-      stackTop = top;
-      return space.layout(end, bottom - PAGE, top + PAGE, top);
+    for (const size of stackRooms(host)) {
+      for (const room of HEAP_ROOMS) {
+        const bottom = pageUp(end + room) + PAGE;
+        const top = bottom + size;
+        if (!space.free(bottom, top) || !space.claim(bottom, top)) continue;
+        space.assign(bottom, top, PROT.read | PROT.write | (runsStack ? PROT.exec : 0) | KIND.growsDown);
+        stackTop = top;
+        space.layout(end, bottom - PAGE, top + PAGE, top);
+        return adoptLimits(host);
+      }
     }
     throw new NotRunnable("no memory for the program's stack");
   };

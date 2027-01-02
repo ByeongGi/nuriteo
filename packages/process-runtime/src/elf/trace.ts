@@ -348,6 +348,8 @@ export function processVm(host: ElfHost, writes: boolean): number {
     const out = { addr: at, length, written: "ret", unit: 1 } as const;
     return host.invoke(NR.process_vm_readv, [pid, addr, output(length), length], [out]);
   };
+  // Whether there is such a process is told before what is wrong with the caller's memory.
+  if (!own) host.invoke(NR.process_vm_readv, [pid, 0, output(0), 0]);
   let done = 0;
   let [local, used] = [0, 0];
   for (const { addr, length } of theirs) {

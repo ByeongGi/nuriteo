@@ -1443,6 +1443,13 @@ static int socket_rules(void) {
   return 0;
 }
 
+/* A frame of 4 KiB for each step down. */
+__attribute__((noinline)) static int down(int depth) {
+  volatile char frame[4096];
+  for (size_t at = 0; at < sizeof frame; at += 64) frame[at] = (char)depth;
+  return depth == 0 ? 0 : down(depth - 1) + frame[64] - (char)depth;
+}
+
 /* Calls that are refused, in the order the kernel looks at what they were given. */
 static int call_rules(void) {
   char path[] = "/tmp/rules-XXXXXX";
@@ -1503,6 +1510,23 @@ static int call_rules(void) {
   a = syscall(SYS_waitid, P_ALL, 0, &info, WNOHANG, NULL);
   printf("waitid that waits for nothing: %s\n", number(a));
   unlink(path);
+  fflush(stdout);
+  child = fork();
+  if (child == 0) {
+    struct rlimit room;
+    getrlimit(RLIMIT_STACK, &room);
+    room.rlim_cur = 32 << 20;
+    setrlimit(RLIMIT_STACK, &room);
+    execl("/proc/self/exe", "threads", "deep", NULL);
+    _exit(1);
+  }
+  int ended = -1;
+  siginfo_t of_child;
+  waitid(P_PID, child, &of_child, WEXITED | WNOWAIT);
+  struct iovec nowhere = {NULL, 8};
+  a = syscall(SYS_process_vm_writev, child, &nowhere, 1L, &nowhere, 1L, 0L);
+  waitpid(child, &ended, 0);
+  printf("24 MiB of stack where the limit is 32: status %d; the memory of what ended: %s\n", ended, number(a));
   return 0;
 }
 /* What only a riscv64 program asks, and the scheduling calls that take a structure. */
@@ -7921,6 +7945,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "breakpoint") == 0) return breakpoints();
   if (strcmp(mode, "socketrules") == 0) return socket_rules();
   if (strcmp(mode, "callrules") == 0) return call_rules();
+  if (strcmp(mode, "deep") == 0) return down(6144);
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

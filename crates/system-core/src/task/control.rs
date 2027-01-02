@@ -1031,7 +1031,7 @@ impl Sys<'_> {
                 .push(child);
             // What ended with the namespace of its init has no one to be waited for by.
             if zombie && father_ns.init() == Some(pid.as_u32()) {
-                self.tasks.remove(child);
+                self.bury(child);
                 continue;
             }
             if zombie {
@@ -1052,6 +1052,17 @@ impl Sys<'_> {
         }
     }
 
+    /// Forgets a process that ended and was waited for: who polls a pidfd of it is told that.
+    pub(crate) fn bury(&mut self, pid: Pid) -> Option<super::Process> {
+        let process = self.tasks.remove(pid)?;
+        let mut woken = Vec::new();
+        self.vfs.pidfds.gone(pid, &mut woken);
+        for key in woken {
+            self.wake(key);
+        }
+        Some(process)
+    }
+
     /// Reports an exit to the parent with the signal the child was made to send, reaping at
     /// once when the parent is init, or for `SIGCHLD` ignores it or set `SA_NOCLDWAIT`.
     pub(super) fn notify_exit(&mut self, pid: Pid, status: ExitStatus) {
@@ -1062,7 +1073,7 @@ impl Sys<'_> {
         let (parent, uid) = (process.parent, process.cred.ruid);
         let signal = process.exit_signal;
         if parent == Pid::INIT {
-            self.tasks.remove(pid);
+            self.bury(pid);
             return;
         }
         let Some(parent_process) = self.tasks.live(parent) else {
@@ -1080,7 +1091,7 @@ impl Sys<'_> {
             self.send(Target::Process(parent), signal, sent);
         }
         if autoreap {
-            self.tasks.remove(pid);
+            self.bury(pid);
         }
         self.waits.fire(WaitKey::ChildOf(parent));
     }

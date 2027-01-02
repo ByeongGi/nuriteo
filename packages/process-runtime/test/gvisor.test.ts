@@ -114,30 +114,37 @@ type Result = {
 
 const after = (ms: number): Promise<undefined> => new Promise((resolve) => setTimeout(resolve, ms, undefined));
 
+/** Makes `machine` ready for `program`: its files, and busybox under its names. */
+async function prepare(machine: Machine, program: string): Promise<Machine> {
+  const root = await asRoot(machine);
+  const helpers = HELPERS[program] ?? [];
+  await installRoot(root.shell, [
+    ...base,
+    file(`${RUNFILES}/exit_script`, fs.readFileSync(GVISOR_SCRIPT), 0o755),
+    ...[program, ...helpers].map((name) =>
+      file(`${RUNFILES}/${name}`, fs.readFileSync(path.join(GVISOR_BIN, name)), 0o755)
+    )
+  ]);
+  const links = await spawn(root, ["/bin/busybox", "--install", "-s"], { path: "/bin/busybox" });
+  await drain(root, links.stdoutFd);
+  assert.deepEqual(await wait(root, links.pid), { kind: "exited", code: 0 }, "busybox --install");
+  // Linux takes set-user-ID bits from a /tmp that is of the root file system, as its tests expect.
+  const remount = ["/bin/busybox", "mount", "-o", "remount,suid,dev,exec", "/tmp"];
+  const mounted = await spawn(root, remount, { path: "/bin/busybox" });
+  await drain(root, mounted.stdoutFd);
+  assert.deepEqual(await wait(root, mounted.pid), { kind: "exited", code: 0 }, "remounting /tmp");
+  await root.shell.chdir("/tmp");
+  // As many descriptors as a container has where gVisor runs its tests: one opens 66000.
+  await root.shell.prlimit64(0, RLIMIT_NOFILE, { rlim_cur: 1n << 20n, rlim_max: 1n << 20n });
+  return root;
+}
+
 /** Runs `job` in a machine with `program` in it, and ends the machine whatever happens. */
 async function withMachine<T>(program: string, job: (machine: Machine) => Promise<T>): Promise<T> {
   const machine = await bootMachine(undefined, [], { rv64 }, 2);
   try {
-    const root = await asRoot(machine);
-    const helpers = HELPERS[program] ?? [];
-    await installRoot(root.shell, [
-      ...base,
-      file(`${RUNFILES}/exit_script`, fs.readFileSync(GVISOR_SCRIPT), 0o755),
-      ...[program, ...helpers].map((name) =>
-        file(`${RUNFILES}/${name}`, fs.readFileSync(path.join(GVISOR_BIN, name)), 0o755)
-      )
-    ]);
-    const links = await spawn(root, ["/bin/busybox", "--install", "-s"], { path: "/bin/busybox" });
-    await drain(root, links.stdoutFd);
-    assert.deepEqual(await wait(root, links.pid), { kind: "exited", code: 0 }, "busybox --install");
-    // Linux takes set-user-ID bits from a /tmp that is of the root file system, as its tests expect.
-    const remount = ["/bin/busybox", "mount", "-o", "remount,suid,dev,exec", "/tmp"];
-    const mounted = await spawn(root, remount, { path: "/bin/busybox" });
-    await drain(root, mounted.stdoutFd);
-    assert.deepEqual(await wait(root, mounted.pid), { kind: "exited", code: 0 }, "remounting /tmp");
-    await root.shell.chdir("/tmp");
-    // As many descriptors as a container has where gVisor runs its tests: one opens 66000.
-    await root.shell.prlimit64(0, RLIMIT_NOFILE, { rlim_cur: 1n << 20n, rlim_max: 1n << 20n });
+    const root = await Promise.race([prepare(machine, program), after(CASE_MS)]);
+    if (root === undefined) throw new Error("the machine was not ready in time");
     return await job(root);
   } finally {
     await Promise.race([shutdown(machine).catch(() => undefined), after(SHUTDOWN_MS)]);
@@ -294,7 +301,14 @@ async function runAll(queue: string[], machines: number): Promise<Result[]> {
   let done = 0;
   const worker = async (): Promise<void> => {
     for (let name = queue.shift(); name !== undefined; name = queue.shift()) {
-      results.push(...(await run(name)));
+      const began = performance.now();
+      const ran = await run(name);
+      results.push(...ran);
+      const seconds = Math.round((performance.now() - began) / 1000);
+      const hung = ran.filter(({ result }) => result === "hung").map(({ name }) => name);
+      if (seconds > 120 || hung.length > 0) console.log(`  ${name}: ${seconds} s; hung: ${hung.join(" ") || "none"}`);
+      // What is known so far is there when the run is given up.
+      fs.writeFileSync(RESULTS, `${JSON.stringify(results, null, 1)}\n`);
       if (++done % 50 === 0) console.log(`  ${done} of ${total}`);
     }
   };

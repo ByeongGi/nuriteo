@@ -1303,6 +1303,7 @@ flock of a pipe: 0, of its other end: E11
 ppoll of nothing: 0, time left 0
 rt_sigpending of 9 bytes: E22, of none: 0
 waitid that waits for nothing: E22
+24 MiB of stack where the limit is 32: status 0; the memory of what ended: E3
 `;
 
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */

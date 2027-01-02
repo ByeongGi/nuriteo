@@ -895,7 +895,7 @@ export class ElfHost {
     const { guarded } = far ? this.machine.windowRights : this.machine.rights;
     if (guarded && wouldAllow(kind, right)) return awaitPage(this, addr, right, inside);
     if (kind !== 0 || far || addr >= this.machine.limit || this.space.has(addr, 1)) return false;
-    return this.space.growDown(addr, STACK_SIZE, STACK_GAP);
+    return this.space.growDown(addr, stackSize(this), STACK_GAP);
   }
 
   /** The signal and its `si_code` for an access at `addr`, by the instruction at the program counter, that `mend` could not help. */
@@ -2830,7 +2830,22 @@ function releaseWindow(host: ElfHost, addr: number, length: number): number {
 const RLIMIT_DATA = 2;
 const RLIMIT_AS = 9;
 /** Room kept for the main stack, which counts toward no limit until the program uses it. */
-export const STACK_SIZE = 8 << 20;
+const STACK_SIZE = 8 << 20;
+/** As much as a program gets that asked for more, by `RLIMIT_STACK`: the room is kept from all else. */
+const STACK_MOST = 64 << 20;
+
+/** The rooms to try for the main stack of a program that starts, the one its limit asks for first. */
+export function stackRooms(host: ElfHost): number[] {
+  const limit = Number(host.sys.prlimit64(0, RLIMIT_STACK, null).rlim_cur);
+  return limit > STACK_SIZE ? [pageUp(Math.min(limit, STACK_MOST)), STACK_SIZE] : [STACK_SIZE];
+}
+
+/** The room of this program's main stack, which is above that of the heap (elf-runner.ts). */
+function stackSize(host: ElfHost): number {
+  const [, , heapLimit, , stackTop] = host.space.breaks;
+  return stackTop === 0 ? STACK_SIZE : stackTop - heapLimit - PAGE;
+}
+
 /** What a mapping that grows down leaves between it and the next below (`stack_guard_gap`). */
 const STACK_GAP = 256 * PAGE;
 
@@ -2846,7 +2861,7 @@ export function adoptLimits(host: ElfHost): void {
     const bytes = new DataView(limit.buffer, limit.byteOffset, limit.byteLength).getBigUint64(0, true);
     return bytes > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : Number(bytes);
   };
-  host.space.limits(soft(RLIMIT_AS), soft(RLIMIT_DATA), STACK_SIZE);
+  host.space.limits(soft(RLIMIT_AS), soft(RLIMIT_DATA), stackSize(host));
 }
 
 /** A call that may have set a limit: `limitAt` is the argument with the new one, if it can be null. */
@@ -4793,7 +4808,7 @@ export function piecesOf(host: ElfHost, at: readonly number[] = []): readonly Ma
   const [heapStart, heapEnd, , , stackTop] = host.space.breaks;
   const names = [
     { start: heapStart, end: heapEnd, name: "[heap]" },
-    { start: stackTop - STACK_SIZE, end: stackTop, name: "[stack]" }
+    { start: stackTop - stackSize(host), end: stackTop, name: "[stack]" }
   ] as const;
   const files = filesOf(host);
   const cuts = [...[...names, ...files].flatMap(({ start, end }) => [start, end]), ...at].sort((a, b) => a - b);
@@ -5134,7 +5149,7 @@ function mlockall(host: ElfHost): number {
   if (invalid) return -ERRNO.EINVAL;
   // The room kept for the main stack is not all mapped on Linux, where the stack grows.
   const stackTop = host.space.breaks[4];
-  const stack = stackTop - STACK_SIZE;
+  const stack = stackTop - stackSize(host);
   const mapped = (flags & MCL.CURRENT) === 0 ? [] : host.space.mapped;
   const now = mapped
     .flatMap(([start, end]) => [[start, Math.min(end, stack)] as const, [Math.max(start, stackTop), end] as const])

@@ -635,6 +635,7 @@ impl Cx<'_> {
             queues: Queues::new(self.new_file_id()),
             pid,
             ended,
+            gone: false,
         }));
         self.vfs.pidfds.add(&process);
         self.install(
