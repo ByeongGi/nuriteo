@@ -54,6 +54,8 @@ pub(crate) enum Setting {
     CoreUsesPid,
     /// Whether everyone may have a userfaultfd that tells of the faults of system calls.
     UnprivilegedUserfaultfd,
+    /// Whether anyone may put input into the terminal of its session with `TIOCSTI`.
+    LegacyTiocsti,
     /// What `perf_event_open` lets a user do who is not root, less the higher it is, and the
     /// most samples a second.
     PerfParanoid,
@@ -127,7 +129,7 @@ impl Setting {
             | Self::MaxUserNs
             | Self::MaxUtsNs => (16_384, 0, INT),
             Self::CoreUsesPid => (0, 0, INT),
-            Self::UnprivilegedUserfaultfd => (0, 0, 1),
+            Self::UnprivilegedUserfaultfd | Self::LegacyTiocsti => (0, 0, 1),
             // `-1` is [`u64::MAX`], which a write gives by itself.
             Self::PerfParanoid => (1, 0, INT),
             Self::PerfSampleRate => (10_000, 1, 100_000),

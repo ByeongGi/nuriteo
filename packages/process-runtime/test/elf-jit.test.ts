@@ -4,7 +4,7 @@
  * and stop for the same reason.
  *
  * A program is a loop around random instructions, so that it gets hot and is translated while
- * it runs: integer and M arithmetic on edge values, loads and stores, double-precision
+ * it runs: integer and M arithmetic on edge values, the instructions of Zba, Zbb and the others, loads and stores, double-precision
  * arithmetic, forward branches, a call through a register, instructions only the interpreter
  * has, and in a late round now and then an access at the edges of the address space, which
  * faults or just does not. Every program is written over the last one,
@@ -111,8 +111,91 @@ const OP_32: readonly (readonly [number, number])[] = [
   [1, 7]
 ];
 
+/** Zba, Zbb, Zbc, Zbs, Zbkb and Zicond by `funct7` and `funct3`: of two registers, and of two words. */
+const OP_BITS: readonly (readonly [number, number])[] = [
+  ...([2, 4, 6] as const).map((f3) => [0x10, f3] as const),
+  ...([4, 6, 7] as const).map((f3) => [0x20, f3] as const),
+  ...([1, 2, 3, 4, 5, 6, 7] as const).map((f3) => [0x05, f3] as const),
+  ...([4, 7] as const).map((f3) => [0x04, f3] as const),
+  ...([1, 5] as const).flatMap((f3) => [[0x30, f3] as const, [0x24, f3] as const]),
+  ...([0x14, 0x34] as const).map((f7) => [f7, 1] as const),
+  ...([5, 7] as const).map((f3) => [0x07, f3] as const)
+];
+const OP_32_BITS: readonly (readonly [number, number])[] = [
+  [0x04, 0],
+  [0x04, 4],
+  [0x10, 2],
+  [0x10, 4],
+  [0x10, 6],
+  [0x30, 1],
+  [0x30, 5]
+];
+/** And of one register: the whole immediate field, or what is above a shift's six bits or five. */
+const ONE_BITS: readonly (readonly [number, number])[] = [
+  ...[0x600, 0x601, 0x602, 0x604, 0x605].map((imm) => [imm, 1] as const),
+  ...[0x287, 0x6b8, 0x687].map((imm) => [imm, 5] as const)
+];
+const SHIFT_BITS: readonly (readonly [number, number])[] = [
+  [0x280, 1],
+  [0x480, 1],
+  [0x680, 1],
+  [0x480, 5],
+  [0x600, 5]
+];
+
+/** An instruction of the extensions past RV64GC, or two. */
+function extended(): number[] {
+  const kind = below(20);
+  if (kind < 9) {
+    const [f7, f3] = pick(OP_BITS);
+    return [r(f7, reg(), reg(), f3, target(), 0x33)];
+  }
+  if (kind < 12) {
+    const [f7, f3] = pick(OP_32_BITS);
+    return [r(f7, f7 === 4 && f3 === 4 ? pick([0, reg()]) : reg(), reg(), f3, target(), 0x3b)];
+  }
+  if (kind < 14) {
+    const [imm, f3] = pick(ONE_BITS);
+    return [i(imm, reg(), f3, target(), 0x13)];
+  }
+  if (kind < 16) {
+    const [imm, f3] = pick(SHIFT_BITS);
+    return [i(imm | below(64), reg(), f3, target(), 0x13)];
+  }
+  if (kind < 17) {
+    return [
+      pick([
+        i(0x080 | below(64), reg(), 1, target(), 0x1b),
+        i(0x600 + below(3), reg(), 1, target(), 0x1b),
+        i(0x600 | below(32), reg(), 5, target(), 0x1b)
+      ])
+    ];
+  }
+  // cbo.zero of a block of the data, by any address in it.
+  if (kind < 18) return [i(offset(64), DATA_REG, 0, SCRATCH_REG, 0x13), i(4, SCRATCH_REG, 2, 0, 0x0f)];
+  return [
+    pick([
+      // fli, fround, fminm and fmaxm, fleq and fltq in double precision, which the translator has
+      r(pick([0x78, 0x79]), 1, below(32), 0, reg(), 0x53),
+      r(0x21, 4, reg(), pick([0, 1, 2, 3, 4, 7]), reg(), 0x53),
+      r(0x15, reg(), reg(), pick([2, 3]), reg(), 0x53),
+      r(0x51, reg(), reg(), pick([4, 5]), target(), 0x53),
+      // and the same in another precision, half precision, and a modular conversion, which it has not
+      r(pick([0x20, 0x22]), pick([4, 5]), reg(), pick([0, 1, 7]), reg(), 0x53),
+      r(pick([0x02, 0x06, 0x0a, 0x0e]), reg(), reg(), 0, reg(), 0x53),
+      r(0x61, 8, reg(), 1, target(), 0x53),
+      i(offset(8), DATA_REG, 1, reg(), 0x07),
+      // pause, wrs.sto, a may-be-operation
+      0x0100_000f,
+      0x01d0_0073,
+      r(0x40, 28, reg(), 4, target(), 0x73)
+    ])
+  ];
+}
+
 /** One or more instructions; `room` is how many may follow them in the program. */
 function instructions(room: number): number[] {
+  if (room >= 2 && below(5) === 0) return extended();
   const kind = below(100);
   if (kind < 22) {
     const [f7, f3] = pick(OP);

@@ -319,6 +319,10 @@ const IOCTL_SHAPES = [
   ["TCSETS", "in", 36],
   ["TCSETSW", "in", 36],
   ["TCSETSF", "in", 36],
+  ["TCGETS2", "out", 44],
+  ["TCSETS2", "in", 44],
+  ["TCSETSW2", "in", 44],
+  ["TCSETSF2", "in", 44],
   ["TIOCGWINSZ", "out", 8],
   ["TIOCSWINSZ", "in", 8],
   ["TIOCGPGRP", "out", 4],
@@ -332,6 +336,22 @@ const IOCTL_SHAPES = [
   ["USERFAULTFD_IOC_NEW", "value", 0],
   ["FUSE_DEV_IOC_CLONE", "in", 4],
   ["TIOCGPTPEER", "value", 0],
+  ["TCSBRKP", "value", 0],
+  ["TIOCSBRK", "none", 0],
+  ["TIOCCBRK", "none", 0],
+  ["TIOCEXCL", "none", 0],
+  ["TIOCNXCL", "none", 0],
+  ["TIOCGEXCL", "out", 4],
+  ["TIOCSTI", "in", 1],
+  ["TIOCPKT", "in", 4],
+  ["TIOCGPKT", "out", 4],
+  ["TIOCGPTLCK", "out", 4],
+  ["TIOCSIG", "value", 0],
+  ["TIOCGETD", "out", 4],
+  ["TIOCSETD", "in", 4],
+  ["TIOCGDEV", "out", 4],
+  ["TIOCVHANGUP", "none", 0],
+  ["TIOCCONS", "none", 0],
   ["TCFLSH", "value", 0],
   ["TCSBRK", "value", 0],
   ["TCXONC", "value", 0],
@@ -2211,8 +2231,8 @@ function ioctl(host: ElfHost): number {
 }
 
 /**
- * The `prctl` options that are calls of their own in the kernel, whose `prctl` lacks them: the
- * name they take or give is in the memory of the program.
+ * The `prctl` options the kernel's `prctl` lacks: those that are calls of their own in the kernel,
+ * for the name they take or give is in the memory of the program, and riscv64's.
  */
 const PRCTL_CALLS: readonly (readonly [name: string, option: number, call: (host: ElfHost) => number])[] = [
   [
@@ -2233,6 +2253,16 @@ const PRCTL_CALLS: readonly (readonly [name: string, option: number, call: (host
       at.fill(0);
       at.set(name);
       return 0;
+    }
+  ],
+  [
+    "PR_RISCV_SET_ICACHE_FLUSH_CTX",
+    71,
+    (host) => {
+      // On or off, for the process or the thread. Another hart sees what one wrote after its own
+      // `fence.i` whether or not the program said that it would do so itself.
+      const [context, scope] = [host.long(1), host.long(2)];
+      return (context === 0 || context === 1) && (scope === 0 || scope === 1) ? 0 : -ERRNO.EINVAL;
     }
   ]
 ];
@@ -5058,8 +5088,44 @@ const RISCV = { hwprobe: 258, flush_icache: 259 } as const;
 /** `struct riscv_hwprobe`: a key and its value, 8 bytes each. */
 const HWPROBE_PAIR = 16;
 /**
- * What `riscv_hwprobe` says of the processor the emulator is (crates/rv64-emu): RV64GC and no
- * more. A program that asks for a key Linux got later is told so, with -1 in its place.
+ * The extensions crates/rv64-emu has, by the bits Linux 6.18 gives them: with F and D, and C,
+ * all of them that Linux has a bit for. Of what it has none for Zicbop, Zicsr and Zifencei are
+ * there too. Not among them, as the emulator has no more than a part: Zicntr, whose `time` would
+ * have to be the time, and Zkt, which promises instructions as long whatever their operands.
+ * `RISCV64_ISA` in crates/system-core/src/identity.rs says the same in `/proc/cpuinfo`.
+ */
+const HWPROBE_EXTENSIONS = {
+  fd: 0,
+  c: 1,
+  zba: 3,
+  zbb: 4,
+  zbs: 5,
+  zicboz: 6,
+  zbc: 7,
+  zbkb: 8,
+  zbkc: 9,
+  zfh: 27,
+  zfhmin: 28,
+  zihintntl: 29,
+  zfa: 32,
+  zicond: 35,
+  zihintpause: 36,
+  zimop: 42,
+  zca: 43,
+  zcb: 44,
+  zcd: 45,
+  zcmop: 47,
+  zawrs: 48,
+  zicbom: 55,
+  zaamo: 56,
+  zalrsc: 57
+} as const;
+/** Bytes of a cache block, `BLOCK` of crates/rv64-emu. */
+const CACHE_BLOCK = 64n;
+
+/**
+ * What `riscv_hwprobe` says of the processor the emulator is. A program that asks for a key
+ * that is not here, or that Linux got later, is told so, with -1 in its place.
  */
 const HWPROBE: ReadonlyMap<bigint, bigint> = new Map([
   // mvendorid, marchid, mimpid: no vendor's.
@@ -5068,12 +5134,13 @@ const HWPROBE: ReadonlyMap<bigint, bigint> = new Map([
   [2n, 0n],
   // The base behavior: IMA.
   [3n, 1n],
-  // Extensions: F and D, and C.
-  [4n, 3n],
-  // An access across a boundary is as fast as any other.
+  [4n, Object.values(HWPROBE_EXTENSIONS).reduce((bits, bit) => bits | (1n << BigInt(bit)), 0n)],
+  // An access across a boundary is as fast as any other, by the old key and the new.
   [5n, 3n],
-  // No cache block to zero.
-  [6n, 0n]
+  [9n, 3n],
+  // The block `cbo.zero` zeroes, and the one the others clean and flush.
+  [6n, CACHE_BLOCK],
+  [12n, CACHE_BLOCK]
 ]);
 
 function hwprobe(host: ElfHost): number {

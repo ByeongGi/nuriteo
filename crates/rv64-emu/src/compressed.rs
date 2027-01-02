@@ -1,4 +1,4 @@
-//! The C extension: each 16-bit instruction stands for one 32-bit instruction.
+//! The C extension, Zcb and Zcmop: each 16-bit instruction stands for one 32-bit instruction.
 
 const fn bits(value: u32, high: u32, low: u32) -> u32 {
     (value >> low) & ((1 << (high - low + 1)) - 1)
@@ -81,6 +81,18 @@ pub const fn expand(c: u16) -> u32 {
         (0, 1) => enc_i(double, rs1_s, 3, rd_s, LOAD_FP),
         (0, 2) => enc_i(word, rs1_s, 2, rd_s, LOAD),
         (0, 3) => enc_i(double, rs1_s, 3, rd_s, LOAD),
+        // Zcb: c.lbu, c.lhu, c.lh, c.sb and c.sh. Of a halfword bit 6 is no part of the offset.
+        (0, 4) => {
+            let (byte, half) = (bits(c, 6, 6) | (bits(c, 5, 5) << 1), bits(c, 5, 5) << 1);
+            match (bits(c, 12, 10), bits(c, 6, 6)) {
+                (0, _) => enc_i(byte, rs1_s, 4, rd_s, LOAD),
+                (1, 0) => enc_i(half, rs1_s, 5, rd_s, LOAD),
+                (1, _) => enc_i(half, rs1_s, 1, rd_s, LOAD),
+                (2, _) => enc_s(byte, rd_s, rs1_s, 0, STORE),
+                (3, 0) => enc_s(half, rd_s, rs1_s, 1, STORE),
+                _ => 0,
+            }
+        }
         (0, 5) => enc_s(double, rd_s, rs1_s, 3, STORE_FP),
         (0, 6) => enc_s(word, rd_s, rs1_s, 2, STORE),
         (0, 7) => enc_s(double, rd_s, rs1_s, 3, STORE),
@@ -109,7 +121,12 @@ pub const fn expand(c: u16) -> u32 {
                     enc_i(imm, SP, 0, SP, OP_IMM)
                 }
             } else if imm6 == 0 {
-                0
+                // Zcmop: c.mop.1 to c.mop.15 do nothing.
+                if rd & 1 == 1 && rd < 16 {
+                    enc_i(0, 0, 0, 0, OP_IMM)
+                } else {
+                    0
+                }
             } else {
                 // lui: the six bits are imm[17:12], sign-extended.
                 ((imm6 << 12) & 0xffff_f000) | (rd << 7) | 0x37
@@ -126,7 +143,18 @@ pub const fn expand(c: u16) -> u32 {
                 (0, _) => enc_r(0, rd_s, rs1_s, 7, rs1_s, OP),
                 (_, 0) => enc_r(0x20, rd_s, rs1_s, 0, rs1_s, OP_32),
                 (_, 1) => enc_r(0, rd_s, rs1_s, 0, rs1_s, OP_32),
-                _ => 0,
+                // Zcb: c.mul, and those of one register.
+                (_, 2) => enc_r(1, rd_s, rs1_s, 0, rs1_s, OP),
+                _ => match bits(c, 4, 2) {
+                    // c.zext.b, c.sext.b, c.zext.h, c.sext.h, c.zext.w, c.not
+                    0 => enc_i(0xff, rs1_s, 7, rs1_s, OP_IMM),
+                    1 => enc_i(0x604, rs1_s, 1, rs1_s, OP_IMM),
+                    2 => enc_r(4, 0, rs1_s, 4, rs1_s, OP_32),
+                    3 => enc_i(0x605, rs1_s, 1, rs1_s, OP_IMM),
+                    4 => enc_r(4, 0, rs1_s, 0, rs1_s, OP_32),
+                    5 => enc_i(0xfff, rs1_s, 4, rs1_s, OP_IMM),
+                    _ => 0,
+                },
             },
         },
         (1, 5) => {

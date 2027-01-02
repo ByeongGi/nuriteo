@@ -79,6 +79,9 @@ impl Cx<'_> {
                 statx::STATX_ATTR_APPEND | statx::STATX_ATTR_IMMUTABLE | statx::STATX_ATTR_NODUMP,
             );
         }
+        if matches!(mount.fs, Fs::Ext(_)) {
+            attributes_mask |= EXT_ATTRIBUTES;
+        }
         let mut attributes = if mount.root == node {
             u64::from(statx::STATX_ATTR_MOUNT_ROOT)
         } else {
@@ -452,6 +455,8 @@ impl Cx<'_> {
     }
 }
 
+/// `STATX_ATTR_COMPRESSED` and `STATX_ATTR_ENCRYPTED`, which ext2 and ext4 list.
+const EXT_ATTRIBUTES: u64 = 0x4 | 0x800;
 /// `STATX_ATTR_AUTOMOUNT`, which Linux lists in every attributes mask.
 const AUTOMOUNT: u64 = 0x1000;
 /// `STATX_ATTR_DAX`, which Linux lists in every attributes mask.

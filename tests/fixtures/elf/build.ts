@@ -10,11 +10,12 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { buildEmulator, EMULATOR } from "../../../tooling/elf/build-emulator.ts";
-import { alpineFile, compileBpf, compileRiscv, fetchAlpineRoot } from "../../../tooling/elf/toolchain.ts";
+import { alpineFile, compileBpf, compileRiscv, EXTENDED_CPU, fetchAlpineRoot } from "../../../tooling/elf/toolchain.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SOURCE = fileURLToPath(new URL("../wali-libc/probe.c", import.meta.url));
 const THREADS_SOURCE = fileURLToPath(new URL("./threads.c", import.meta.url));
+const EXTENSIONS_SOURCE = fileURLToPath(new URL("./extensions.c", import.meta.url));
 const CONNECT_SOURCE = fileURLToPath(new URL("./connect.bpf.c", import.meta.url));
 const OUT = `${ROOT}target/elf-fixtures/`;
 
@@ -36,6 +37,10 @@ export type ElfFixtures = {
   /** threads.c as a static riscv64 program and built for this machine. */
   readonly threads: string;
   readonly threadsNative: string;
+  /** extensions.c, and the probe and threads.c built again for a processor with `EXTENDED_CPU`, their libc too. */
+  readonly extensions: string;
+  readonly extendedProbe: string;
+  readonly extendedThreads: string;
   /** connect.bpf.c, for the virtual machine of eBPF. */
   readonly connect: string;
   /** Alpine's static busybox and its musl, the dynamic linker of `dynamicProbe`. */
@@ -51,6 +56,9 @@ const FIXTURES = {
   native: `${OUT}libc-probe-native`,
   threads: `${OUT}threads`,
   threadsNative: `${OUT}threads-native`,
+  extensions: `${OUT}extensions`,
+  extendedProbe: `${OUT}libc-probe-extended`,
+  extendedThreads: `${OUT}threads-extended`,
   connect: `${OUT}connect.bpf.o`
 };
 
@@ -87,6 +95,11 @@ export function buildElfFixtures(): ElfFixtures {
   if (!fresh(FIXTURES.native)) compileNative(SOURCE, FIXTURES.native);
   if (!fresh(FIXTURES.threads, THREADS_SOURCE)) compileRiscv([THREADS_SOURCE], FIXTURES.threads);
   if (!fresh(FIXTURES.threadsNative, THREADS_SOURCE)) compileNative(THREADS_SOURCE, FIXTURES.threadsNative);
+  const extended = { flags: [`-mcpu=${EXTENDED_CPU}`] };
+  if (!fresh(FIXTURES.extensions, EXTENSIONS_SOURCE)) compileRiscv([EXTENSIONS_SOURCE], FIXTURES.extensions, extended);
+  if (!fresh(FIXTURES.extendedProbe)) compileRiscv([SOURCE], FIXTURES.extendedProbe, extended);
+  if (!fresh(FIXTURES.extendedThreads, THREADS_SOURCE))
+    compileRiscv([THREADS_SOURCE], FIXTURES.extendedThreads, extended);
   if (!fresh(FIXTURES.connect, CONNECT_SOURCE)) compileBpf(CONNECT_SOURCE, FIXTURES.connect);
   fetchAlpineRoot();
   return { ...FIXTURES, busybox: alpineFile("busybox"), musl: alpineFile("musl") };
@@ -100,6 +113,9 @@ export function findElfFixtures(): ElfFixtures | undefined {
     fresh(FIXTURES.native) &&
     fresh(FIXTURES.threads, THREADS_SOURCE) &&
     fresh(FIXTURES.threadsNative, THREADS_SOURCE) &&
+    fresh(FIXTURES.extensions, EXTENSIONS_SOURCE) &&
+    fresh(FIXTURES.extendedProbe) &&
+    fresh(FIXTURES.extendedThreads, THREADS_SOURCE) &&
     fresh(FIXTURES.connect, CONNECT_SOURCE);
   const alpine = `${ROOT}target/elf-toolchain/alpine/`;
   const [busybox, musl] = [`${alpine}busybox.static`, `${alpine}ld-musl-riscv64.so.1`];

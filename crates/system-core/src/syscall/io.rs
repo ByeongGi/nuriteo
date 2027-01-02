@@ -708,6 +708,10 @@ impl Cx<'_> {
             | IoctlRequest::Tcsets(_)
             | IoctlRequest::Tcsetsw(_)
             | IoctlRequest::Tcsetsf(_)
+            | IoctlRequest::Tcgets2(_)
+            | IoctlRequest::Tcsets2(_)
+            | IoctlRequest::Tcsetsw2(_)
+            | IoctlRequest::Tcsetsf2(_)
             | IoctlRequest::Tiocgwinsz(_)
             | IoctlRequest::Tiocswinsz(_)
             | IoctlRequest::Tiocgpgrp(_)
@@ -719,6 +723,22 @@ impl Cx<'_> {
             | IoctlRequest::Tiocsctty(_)
             | IoctlRequest::Tiocnotty
             | IoctlRequest::Tiocgptpeer(_)
+            | IoctlRequest::Tcsbrkp(_)
+            | IoctlRequest::Tiocsbrk
+            | IoctlRequest::Tioccbrk
+            | IoctlRequest::Tiocexcl
+            | IoctlRequest::Tiocnxcl
+            | IoctlRequest::Tiocgexcl(_)
+            | IoctlRequest::Tiocsti(_)
+            | IoctlRequest::Tiocpkt(_)
+            | IoctlRequest::Tiocgpkt(_)
+            | IoctlRequest::Tiocgptlck(_)
+            | IoctlRequest::Tiocsig(_)
+            | IoctlRequest::Tiocgetd(_)
+            | IoctlRequest::Tiocsetd(_)
+            | IoctlRequest::Tiocgdev(_)
+            | IoctlRequest::Tiocvhangup
+            | IoctlRequest::Tioccons
             | IoctlRequest::UserfaultfdIocNew(_)
             | IoctlRequest::FuseDevIocClone(_)
             | IoctlRequest::Tcflsh(_)
@@ -797,10 +817,15 @@ impl Cx<'_> {
         {
             return Err(Errno::EINVAL);
         }
-        match file.kind {
-            FileKind::Regular(_) | FileKind::Directory(_) => Ok(0),
-            _ => Err(Errno::ESPIPE),
+        if !matches!(file.kind, FileKind::Regular(_) | FileKind::Directory(_)) {
+            return Err(Errno::ESPIPE);
         }
+        // `SYNC_FILE_RANGE_WRITE`. An image has more than the range written, and nothing else
+        // has a device that what is written could be late for.
+        if flags & 2 != 0 {
+            self.vfs.write_images()?;
+        }
+        Ok(0)
     }
 
     pub(super) fn fdatasync(&mut self, fd: Fd) -> SysResult {

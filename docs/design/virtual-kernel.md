@@ -215,7 +215,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 |---|---|---|
 | `/` | 프로젝트, `node_modules`, 홈 디렉터리, `/usr`, `/etc`, `/bin` | 영속 저장소(6.4절) |
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
-| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`(그 안의 `ptmx`는 컨테이너의 `/dev/ptmx`가 가리키는 것), `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
+| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `console`, `ptmx`, `pts/`(그 안의 `ptmx`는 컨테이너의 `/dev/ptmx`가 가리키는 것), `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
 | `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `thread-self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `comm`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `statm`, `status` | 합성 |
 | `/sys` | 디렉터리 `fs/cgroup`(그 위에 `cgroup2`), `devices/system/cpu/`의 `online`, `possible`, `present`, `block/loopN`과 그것을 가리키는 `dev/block/7:N` | 합성(sysfs) |
 
@@ -260,7 +260,7 @@ bind 마운트(`MS_BIND`)는 파일 시스템의 디렉터리를 다른 디렉�
 
 마운트는 플래그를 간직한다. `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV`, `MS_NOEXEC`, `MS_NOSYMFOLLOW`와 접근 시각의 `MS_NOATIME`, `MS_NODIRATIME`, `MS_RELATIME`, `MS_STRICTATIME`이다. `mount`로 붙인 것은 요청한 플래그만 갖고(접근 시각은 따로 말하지 않으면 relatime), `MS_REMOUNT`가 붙어 있는 것의 플래그를 바꾼다(`/`와 부팅 때 붙은 것도 된다). `MS_BIND` 없는 `MS_REMOUNT`의 읽기 전용은 파일 시스템의 것이라 모든 자리에서 그렇다. `nosymfollow` 마운트의 심볼릭 링크는 읽을 수는 있고 따라가면 `ELOOP`다. 접근 시각은 메모리에 있는 파일 시스템만 플래그대로 고친다. `/`에서는 읽기가 저장이 되므로 고치지 않는다. `/proc/mounts`와 `statfs`의 `f_flags`가 그 값을 보인다. 읽기 전용 마운트에서는 파일과 디렉터리를 쓰려고 여는 것, 만들기, 지우기, 이름 바꾸기, 링크, 모드와 주인과 시각과 확장 속성 바꾸기, `access(W_OK)`가 root에게도 `EROFS`다. 장치, FIFO, 소켓은 쓰려고 열 수 있다. 쓴 것이 그 파일 시스템에 남지 않기 때문이다. 쓰려고 연 파일이 있는 파일 시스템은 읽기 전용으로 바뀌지 않는다(`EBUSY`). `nosuid` 마운트의 프로그램은 set-user-ID 비트로 id를 얻지 못하고, `noexec` 마운트의 프로그램은 실행되지 않는다(`EACCES`). `nodev` 마운트의 장치 노드는 열리지 않는다(`EACCES`). `/tmp`가 그렇다.
 
-파일 감시는 inotify 디스크립터다. 커널이 모든 쓰기를 보므로 편집기가 고친 파일을 개발 서버가 안다. Vite의 HMR과 Node의 `fs.watch`가 여기에 의존한다. 커널은 호스트의 감시 구독(`Kernel::watch`)도 받아 페이지 쪽 편집기 동기화에 쓴다.
+파일 감시는 inotify 디스크립터다. 커널이 모든 쓰기를 보므로 편집기가 고친 파일을 개발 서버가 안다. Vite의 HMR과 Node의 `fs.watch`가 여기에 의존한다. 보던 파일 시스템이 언마운트되면 `IN_UNMOUNT`와 `IN_IGNORED`가 온다. 커널은 호스트의 감시 구독(`Kernel::watch`)도 받아 페이지 쪽 편집기 동기화에 쓴다.
 
 **구멍과 큰 파일.** 파일은 쓴 블록(4096바이트)만 차지한다. 쓰지 않은 자리는 0으로 읽히는 구멍이고, `SEEK_DATA`와 `SEEK_HOLE`이 그 경계를 알리며 `st_blocks`는 저장한 블록만 센다.
 
@@ -337,11 +337,20 @@ tmpfs의 할당량(`usrquota`)은 없다. 설정 `CONFIG_TMPFS_QUOTA`가 없는 
 
 PTY는 커널의 파일 종류다. `/dev/ptmx`를 열면 마스터가 생기고 `/dev/pts/<n>`이 슬레이브다. `termios`는 Linux 배치(`c_cc` 19칸)이고, 새 PTY는 Linux 드라이버의 기본 제어 모드를 받는다(`HUPCL` 제외).
 
-처리하는 `ioctl`은 `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCGPTPEER`, `TIOCOUTQ`, `TCFLSH`, `TCSBRK`, `TCXONC`, `FIONREAD`, `FIONBIO`, `FIOASYNC`, `FIOCLEX`, `FIONCLEX`, `FIOQSIZE`다(`crates/system-core/src/syscall/tty.rs`).
+처리하는 `ioctl`의 목록은 [시스템 콜 표](riscv64-syscalls.md)에 있고 구현은 `crates/system-core/src/syscall/tty.rs`다.
 
-- 줄 규칙이 `^C`, `^Z`, `^\`를 포그라운드 그룹의 시그널로 바꾼다. 시그널 문자가 큐를 비울 때도 마스터가 읽을 출력은 남는다.
+- **줄 규칙.** Linux의 `n_tty`를 따른다(`file/pty.rs`). 입력은 `ISTRIP`, `IUCLC`, `IGNCR`, `ICRNL`, `INLCR`, `PARMRK`를 거치고, 정규 모드에서는 `VERASE`, `VWERASE`, `VKILL`, `VLNEXT`, `VREPRINT`, `VEOF`, `VEOL`, `VEOL2`로 줄을 고친다. 지울 때는 `IUTF8`이면 글자 하나를, 탭이면 탭이 차지한 칸을 지우고, `ECHOE`, `ECHOK`, `ECHOKE`, `ECHOCTL`, `ECHOPRT`, `ECHONL`에 따라 보인다. 출력은 `OPOST` 아래에서 `ONLCR`, `OCRNL`, `ONOCR`, `ONLRET`, `OLCUC`, `XTABS`를 따르고 커널이 커서의 칸을 센다. 원시 모드의 읽기는 `VMIN`과 `VTIME`을 따른다.
+- **멈춤과 시작.** `IXON`이면 `^S`가 출력을 멈추고 `^Q`(또는 `IXANY`면 아무 글자)가 다시 시작한다. `tcflow`로 멈춘 것은 `tcflow`로만 풀린다. 멈춘 동안의 반향은 기다렸다가 나간다.
+- **줄 하나는 4096바이트까지다.** 그보다 길면 마지막 바이트만 바뀐다. 읽지 않은 입력이 차면 마스터가 쓴 것은 64 KiB까지 기다리고 그다음은 마스터의 쓰기가 기다린다.
+- 줄 규칙이 `^C`, `^Z`, `^\`를 포그라운드 그룹의 시그널로 바꾼다. 시그널 문자가 큐를 비울 때도 마스터가 읽을 출력은 남는다. `NOFLSH`면 아무것도 비우지 않는다.
+- **마스터의 것.** `TIOCPKT`를 켜면 마스터의 읽기가 상태 바이트로 시작하고, 큐를 비우거나 멈추거나 설정이 바뀐 것을 알린다. `EXTPROC`이면 줄을 고치는 일을 마스터 쪽에 맡긴다. `TIOCSIG`는 포그라운드 그룹에 시그널을 보낸다.
+- **속도.** `TCGETS2`와 `TCSETS2`가 숫자로 된 속도를 주고받는다. 표에 없는 속도(`BOTHER`)도 그대로 돌려주지만 이 속도를 따르는 것은 없다.
+- **`TIOCSTI`는 `CAP_SYS_ADMIN`이 있어야 한다.** 요즘 Linux처럼 `/proc/sys/dev/tty/legacy_tiocsti`가 0이면 나머지는 `EIO`다. 1이면 제 제어 터미널에만 넣을 수 있다.
+- **`/dev/console`.** 마스터가 없는 터미널(5:1)이다. 쓴 것은 아무에게도 가지 않고, root가 `TIOCCONS`로 고른 PTY가 있으면 그리로 간다. 읽기는 기다리기만 한다.
+- `TIOCEXCL`이면 root가 아닌 프로세스는 슬레이브를 다시 열 수 없다(`EBUSY`). 줄 규칙은 `N_TTY` 하나뿐이라 `TIOCSETD`로 다른 것을 고르면 `EINVAL`이다. 가상 콘솔(`/dev/tty1` 등)과 직렬 포트는 없다.
 - 작업 제어는 Linux와 같다. 백그라운드 그룹이 터미널을 읽으면 `SIGTTIN`을 받는다. 세션 리더의 `TIOCNOTTY`는 `SIGHUP`과 `SIGCONT`를 보낸다.
 - 크기 변경은 `TIOCSWINSZ`이고 커널이 `SIGWINCH`를 보낸다. 마스터를 닫으면 끊긴다.
+- **시험.** `threads terminals`가 플래그마다 친 것, 보인 것, 읽은 것과 흐름 제어, 패킷 모드, 세션의 동작을 찍고 실제 Linux의 출력과 견준다(`pnpm test:elf`). `test:elf-root`는 less, nano, vim, readline을 쓰는 bash, tmux, htop, top, screen을 tmux 안에서 몰아 화면을 Linux에서 얻은 화면과 견준다. 브라우저에서는 `test:kernel-wasm-browser`가 Studio 터미널에서 Alpine의 vim으로 파일을 고친다.
 - 페이지 쪽 터미널은 `KernelTerminal`(`packages/browser-host/src/kernel/kernel-terminal.ts`)이 마스터를 구동한다. 터미널 에뮬레이터가 실제 PTY를 구동하는 방식 그대로다.
 
 ### 6.8 시그널
@@ -486,10 +495,10 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - `/sys/fs/fuse/connections`(fusectl)는 없다. 커널의 overlay는 FUSE의 디렉터리를 층으로 받지 않는다(`EINVAL`).
   - 서버가 `splice`로 답하면 실행기가 파이프의 것을 읽어 한 번에 쓴다. Linux에서 `vmsplice`로 넣은 머리말은 여전히 서버의 메모리여서, libfuse는 파일이 먼저 끝나면 그 길이를 나중에 고친다. 여기서는 복사이므로 머리말의 길이가 실제보다 크면 실행기가 고쳐 쓴다.
 - loop 장치(`vfs/loopdev.rs`, `syscall/loopdev.rs`): `/dev/loop0`~`/dev/loop7`은 블록 장치(7, N)이고 `/dev/loop-control`(10, 237)이 빈 장치 번호를 알려 준다. 둘 다 root만 연다.
-  - `LOOP_CTL_GET_FREE`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_SET_CAPACITY`, `LOOP_SET_BLOCK_SIZE`와 블록 장치의 `BLKGETSIZE64`, `BLKGETSIZE`, `BLKSSZGET`, `BLKPBSZGET`, `BLKBSZGET`, `BLKBSZSET`, `BLKIOMIN`, `BLKIOOPT`, `BLKALIGNOFF`, `BLKROTATIONAL`, `BLKROGET`, `BLKROSET`, `BLKFLSBUF`, `BLKDISCARD`, `BLKZEROOUT`, `BLKDISCARDZEROES`를 받는다. `LOOP_SET_DIRECT_IO`는 `EINVAL`이다(돌아갈 캐시가 없다). 파티션은 없다.
+  - `LOOP_CTL_GET_FREE`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_SET_CAPACITY`, `LOOP_SET_BLOCK_SIZE`, `LOOP_CHANGE_FD`(읽기 전용 장치의 파일을 크기가 같은 다른 파일로 바꾼다)와 블록 장치의 `BLKGETSIZE64`, `BLKGETSIZE`, `BLKSSZGET`, `BLKPBSZGET`, `BLKBSZGET`, `BLKBSZSET`, `BLKIOMIN`, `BLKIOOPT`, `BLKALIGNOFF`, `BLKROTATIONAL`, `BLKROGET`, `BLKROSET`, `BLKRAGET`, `BLKRASET`(적어 둘 뿐이다), `BLKFLSBUF`, `BLKDISCARD`, `BLKZEROOUT`, `BLKDISCARDZEROES`를 받는다. `LOOP_SET_DIRECT_IO`는 `EINVAL`이다(돌아갈 캐시가 없다). 파티션은 없다.
   - 장치는 파일의 `lo_offset`부터 `lo_sizelimit`까지를 보여 준다. 장치에 쓴 것은 바로 파일로 가고, 장치의 끝에서 쓰면 `ENOSPC`다. `BLKDISCARD`와 `BLKZEROOUT`은 파일에 구멍을 낸다. 파일이나 장치를 읽기 전용으로 열었거나, 요청이 그렇게 말하거나, 파일을 FUSE 서버가 가진 것이면 장치는 읽기 전용이고 쓰기는 `EPERM`이다.
   - 마운트된 장치에는 쓰지 못한다(`EBUSY`). Linux는 허락하지만 파일 시스템이 모르는 사이에 바뀐다. `O_EXCL`로 여는 것도 `EBUSY`이고, 마운트된 장치의 시작 위치와 크기는 바꾸지 못한다(`EBUSY`). 읽으면 그때까지 쓴 것이 보인다.
-  - `/sys/block/loopN`에 `dev`, `size`, `ro`, `removable`, `loop/`(`backing_file`, `offset`, `sizelimit`, `autoclear`, `dio`, `partscan`), `queue/`의 크기들이 있다. util-linux의 `lsblk`, `blkid`, `losetup`이 이것으로 장치를 늘어놓는다.
+  - `/sys/block/loopN`에 `dev`, `size`, `ro`, `removable`, `loop/`(`backing_file`, `offset`, `sizelimit`, `autoclear`, `dio`, `partscan`), `queue/`의 크기들, 쓴 양을 세는 `stat`이 있다. `LO_FLAGS_PARTSCAN`은 보일 뿐이다. util-linux의 `lsblk`, `blkid`, `losetup`이 이것으로 장치를 늘어놓는다.
   - `LOOP_CLR_FD`는 장치를 연 다른 파일이나 마운트가 있으면 Linux처럼 자동 해제만 표시한다. 자동 해제가 켜진 장치는 마지막 마운트가 떨어지고 마지막 디스크립터가 닫힐 때 파일을 놓는다.
   - `mknod`는 이제 root에게 블록 장치 노드도 만들어 준다. 드라이버가 없는 번호를 열면 `ENXIO`다.
 - fanotify(`file/fanotify.rs`, `vfs/fanwatch.rs`, `syscall/fanotify.rs`): 그룹은 파일을 두 가지로 알린다. 핸들로 알리는 그룹(`FAN_REPORT_FID`, `FAN_REPORT_DIR_FID`, `FAN_REPORT_NAME`)의 사건에는 디스크립터가 없고(`FAN_NOFD`) `fanotify_event_info_fid` 레코드가 뒤따른다. 핸들은 `name_to_handle_at`이 주는 것과 같다. 나머지 그룹은 파일의 디스크립터를 받는다.

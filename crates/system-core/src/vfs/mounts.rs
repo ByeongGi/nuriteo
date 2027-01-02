@@ -146,15 +146,19 @@ impl Vfs {
     ) -> MountId {
         let id = MountId(u32::try_from(self.mounts.len()).expect("few mounts"));
         let root = root(id);
-        let first = shares.unwrap_or(id);
+        // Every mount of a filesystem is of its device, which may be a real one.
+        let dev = shares.map_or(
+            DevNumber {
+                major: 0,
+                minor: id.0 + 1,
+            },
+            |owner| self.mounts[index(owner)].dev,
+        );
         self.mounts.push(Mount {
             fs,
             root,
             mountpoint: None,
-            dev: DevNumber {
-                major: 0,
-                minor: first.0 + 1,
-            },
+            dev,
             store,
             shares,
             ns: None,

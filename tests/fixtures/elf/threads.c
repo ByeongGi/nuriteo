@@ -86,6 +86,8 @@
 #include <sys/vfs.h>
 #include <sys/signalfd.h>
 #include <poll.h>
+#include <termios.h>
+#include <sys/ttydefaults.h>
 #include <sys/epoll.h>
 #include <time.h>
 #include <arpa/inet.h>
@@ -4527,6 +4529,423 @@ static int rings_more(void) {
   return 0;
 }
 
+/* As the kernel has them: the C library's headers leave them out. */
+struct tty_termios2 {
+  unsigned iflag, oflag, cflag, lflag;
+  unsigned char line, cc[19];
+  unsigned ispeed, ospeed;
+};
+#define TTY_TCGETS2 _IOR('T', 0x2a, struct tty_termios2)
+#define TTY_TCSETS2 _IOW('T', 0x2b, struct tty_termios2)
+
+/** The speeds: one of the table, any other, and what the older request leaves of it. */
+static void tty_speeds(int slave) {
+  struct tty_termios2 now = {0};
+  struct termios old;
+  int got = ioctl(slave, TTY_TCGETS2, &now);
+  printf("speeds: %d %u %u", got, now.ispeed, now.ospeed);
+  now.cflag = (now.cflag & ~0x100fu) | 0x1002;
+  ioctl(slave, TTY_TCSETS2, &now);
+  ioctl(slave, TTY_TCGETS2, &now);
+  printf("; of the table: %u %u", now.ispeed, now.ospeed);
+  now.cflag = (now.cflag & ~0x100fu) | 0x1000;
+  now.ospeed = 12345;
+  got = ioctl(slave, TTY_TCSETS2, &now);
+  ioctl(slave, TTY_TCGETS2, &now);
+  printf("; any other: %d %x %u %u", got, now.cflag, now.ispeed, now.ospeed);
+  now.cflag |= 0x10000000;
+  now.ispeed = 777;
+  ioctl(slave, TTY_TCSETS2, &now);
+  ioctl(slave, TCGETS, &old);
+  old.c_lflag ^= ECHO;
+  ioctl(slave, TCSETS, &old);
+  ioctl(slave, TTY_TCGETS2, &now);
+  printf("; left by TCSETS: %x %u %u\n", now.cflag, now.ispeed, now.ospeed);
+}
+
+/** Prints bytes as they came, with what is no letter written out. */
+static void tty_show(const char *data, ssize_t length) {
+  putchar('"');
+  for (ssize_t at = 0; at < length; at += 1) {
+    unsigned char byte = (unsigned char)data[at];
+    if (byte == '\n') printf("\\n");
+    else if (byte == '\r') printf("\\r");
+    else if (byte == '\t') printf("\\t");
+    else if (byte == '\b') printf("\\b");
+    else if (byte == '"' || byte == '\\') printf("\\%c", byte);
+    else if (byte < 0x20 || byte >= 0x7f) printf("\\x%02x", byte);
+    else putchar(byte);
+  }
+  putchar('"');
+}
+
+/** All that comes until nothing does for a while: a terminal passes bytes on by itself. */
+static ssize_t tty_drain(int fd, char *data, size_t room) {
+  size_t have = 0;
+  struct pollfd ready = {.fd = fd, .events = POLLIN};
+  while (have < room && poll(&ready, 1, 50) == 1 && (ready.revents & POLLIN)) {
+    ssize_t got = read(fd, data + have, room - have);
+    if (got <= 0) break;
+    have += (size_t)got;
+  }
+  return (ssize_t)have;
+}
+
+static void tty_out(const char *what, int fd) {
+  char data[512];
+  ssize_t length = tty_drain(fd, data, sizeof data);
+  printf("  %s ", what);
+  tty_show(data, length);
+  printf("\n");
+}
+
+/** What a program reads from its terminal: each read by itself. */
+static void tty_reads(int fd, size_t room) {
+  char data[256];
+  printf("  read");
+  struct pollfd ready = {.fd = fd, .events = POLLIN};
+  for (int times = 0; times < 12 && poll(&ready, 1, 50) == 1; times += 1) {
+    ssize_t got = read(fd, data, room);
+    printf(" ");
+    if (got < 0) {
+      printf("%s", errno == EIO ? "EIO" : "an error");
+      break;
+    }
+    tty_show(data, got);
+  }
+  printf("\n");
+}
+
+static int tty_pair(int *master, int *slave) {
+  *master = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+  int unlocked = 0;
+  if (*master < 0 || ioctl(*master, TIOCSPTLCK, &unlocked) != 0) return -1;
+  *slave = ioctl(*master, TIOCGPTPEER, O_RDWR | O_NOCTTY);
+  return *slave < 0 ? -1 : 0;
+}
+
+struct tty_case {
+  const char *name;
+  tcflag_t iflag, oflag, lflag;
+  tcflag_t no_iflag, no_oflag, no_lflag;
+  const char *typed;
+  const char *printed;
+  size_t room;
+};
+
+static const char *tty_result(int result) {
+  if (result >= 0) return "ok";
+  switch (errno) {
+    case EIO: return "EIO";
+    case EPERM: return "EPERM";
+    case ENOTTY: return "ENOTTY";
+    case EINVAL: return "EINVAL";
+    case EBUSY: return "EBUSY";
+    case EAGAIN: return "EAGAIN";
+    case EFAULT: return "EFAULT";
+    default: return "another error";
+  }
+}
+
+static volatile sig_atomic_t tty_signals[65];
+
+static void tty_signal(int number) { tty_signals[number] += 1; }
+
+/** `threads terminals`: what a terminal makes of what is typed and printed, by its flags. */
+static int terminals(void) {
+  int master, slave;
+  if (tty_pair(&master, &slave) != 0) return perror("a terminal"), 1;
+  struct termios usual;
+  tcgetattr(slave, &usual);
+  // Newer C libraries put the speed of the input there, which the kernel leaves out.
+  printf("flags: %x %x %x %x\n", usual.c_iflag, usual.c_oflag, usual.c_cflag & ~0x100f0000u, usual.c_lflag);
+  printf("characters:");
+  for (int at = 0; at < 17; at += 1) printf(" %d", usual.c_cc[at]);
+  printf("\n");
+
+  static const struct tty_case cases[] = {
+      {.name = "a line", .typed = "ab\rcd\n", .printed = "one\ntwo\rthree\r\n"},
+      {.name = "erased", .typed = "abc\x7f\x7fx\n"},
+      {.name = "erased past the start", .typed = "a\x7f\x7f\x7f" "b\n"},
+      {.name = "a tab erased", .typed = "ab\tc\x7f\x7f" "d\n"},
+      {.name = "two tabs erased", .typed = "\t\t\x7f\x7f" "d\n"},
+      {.name = "a tab after a control character erased", .typed = "\x01\t\x7f\x7f" "d\n"},
+      {.name = "a tab after a prompt erased", .printed = "$ 12345", .typed = "\t\x7f" "d\n"},
+      {.name = "a control character erased", .typed = "a\x01\x7f" "b\n"},
+      {.name = "a word erased", .typed = "one two_2 - \x17" "x\n"},
+      {.name = "killed", .typed = "one two\x15" "x\n"},
+      {.name = "killed without ECHOKE", .no_lflag = ECHOKE, .typed = "one\x15" "x\n"},
+      {.name = "killed without ECHOK and ECHOKE", .no_lflag = ECHOKE | ECHOK, .typed = "one\x15" "x\n"},
+      {.name = "erased without ECHOE", .no_lflag = ECHOE, .typed = "ab\x7f" "c\n"},
+      {.name = "erased with ECHOPRT", .lflag = ECHOPRT, .typed = "abc\x7f\x7f" "de\x7f\n"},
+      {.name = "a word erased with ECHOPRT", .lflag = ECHOPRT, .typed = "ab cd\x17" "e\n"},
+      {.name = "erased in UTF-8", .iflag = IUTF8, .typed = "a\xea\xb0\x80\x7f" "b\n"},
+      {.name = "erased in bytes", .typed = "a\xea\xb0\x80\x7f" "b\n"},
+      {.name = "a word erased in UTF-8", .iflag = IUTF8, .typed = "a \xea\xb0\x80\xea\xb0\x80\x17" "b\n"},
+      {.name = "a tab after UTF-8 erased", .iflag = IUTF8, .typed = "\xea\xb0\x80\t\x7f" "b\n"},
+      {.name = "taken literally", .typed = "a\x16\x03" "b\x16\x7f\x7f\n"},
+      {.name = "an end taken literally", .typed = "a\x16\nb\n"},
+      {.name = "shown again", .typed = "ab\x01" "c\x12" "d\n"},
+      {.name = "without IEXTEN", .no_lflag = IEXTEN, .typed = "a b\x17\x16\x12\n"},
+      {.name = "without ECHO", .no_lflag = ECHO, .typed = "ab\x7f" "c\x15" "d\n"},
+      {.name = "without ECHO, with ECHONL", .lflag = ECHONL, .no_lflag = ECHO, .typed = "ab\n"},
+      {.name = "without ECHOCTL", .no_lflag = ECHOCTL, .typed = "a\x01\x7f\x7f" "b\n"},
+      {.name = "the end of the file", .typed = "ab\x04\x04" "c\n"},
+      {.name = "the end, read by halves", .typed = "abcd\x04" "ef\n", .room = 2},
+      {.name = "other ends of a line", .typed = "ab|cd;ef\n"},
+      {.name = "NUL and high bytes", .typed = "a\xff\xe9\n"},
+      {.name = "a signal after a part of a line", .typed = "part\x03" "b\n"},
+      {.name = "the same with NOFLSH", .lflag = NOFLSH, .typed = "part\x03" "b\n"},
+      {.name = "a signal after a line", .typed = "one\npart\x1c" "b\n"},
+      {.name = "a stop in the middle", .typed = "ab\x13" "cd\x11" "e\n"},
+      {.name = "ISTRIP", .iflag = ISTRIP, .typed = "\xe1\xe2\n"},
+      {.name = "ISTRIP of a character that ends", .iflag = ISTRIP, .typed = "\xe1\x8a"},
+      {.name = "IUCLC", .iflag = IUCLC, .typed = "ABc\n"},
+      {.name = "IGNCR", .iflag = IGNCR, .typed = "a\rb\n"},
+      {.name = "INLCR", .iflag = INLCR, .no_iflag = ICRNL, .typed = "a\nb\r\x04"},
+      {.name = "INLCR and ICRNL", .iflag = INLCR, .typed = "a\nb\r\x04"},
+      {.name = "PARMRK", .iflag = PARMRK, .typed = "a\xff" "b\n"},
+      {.name = "PARMRK and ISTRIP", .iflag = PARMRK | ISTRIP, .typed = "a\xff" "b\n"},
+      {.name = "raw", .no_lflag = ICANON | ECHO | ISIG, .no_iflag = ICRNL | IXON, .typed = "a\r\x03\x04\x11\x16" "b"},
+      {.name = "raw with echo", .no_lflag = ICANON | ISIG, .no_iflag = IXON, .typed = "a\r\x03\t\x7f"},
+      {.name = "raw with echo, without ECHOCTL", .no_lflag = ICANON | ISIG | ECHOCTL, .typed = "a\x03\x7f"},
+      {.name = "without OPOST", .no_oflag = OPOST, .typed = "a\n", .printed = "b\nc\rd\te"},
+      {.name = "without ONLCR", .no_oflag = ONLCR, .typed = "a\n", .printed = "b\nc\rd"},
+      {.name = "OCRNL", .oflag = OCRNL, .printed = "a\rb\n"},
+      {.name = "OCRNL without ONLCR", .oflag = OCRNL, .no_oflag = ONLCR, .printed = "a\rb\n"},
+      {.name = "ONOCR", .oflag = ONOCR, .printed = "\ra\rb\n\rc"},
+      {.name = "ONLRET", .oflag = ONLRET, .no_oflag = ONLCR, .printed = "ab\n\tc"},
+      {.name = "ONLRET and ONOCR", .oflag = ONLRET | ONOCR, .no_oflag = ONLCR, .printed = "\nab\n\rc\r"},
+      {.name = "OLCUC", .oflag = OLCUC, .typed = "ab\n", .printed = "xYz\n"},
+      {.name = "XTABS", .oflag = XTABS, .typed = "a\tb\n", .printed = "\tabc\td\b\b\tx\x01\t|\n\t|"},
+      {.name = "XTABS, erased", .oflag = XTABS, .typed = "a\t\x7f" "b\n"},
+  };
+  for (size_t at = 0; at < sizeof cases / sizeof cases[0]; at += 1) {
+    const struct tty_case *one = &cases[at];
+    struct termios now = usual;
+    now.c_iflag = (now.c_iflag & ~one->no_iflag) | one->iflag;
+    now.c_oflag = (now.c_oflag & ~one->no_oflag) | one->oflag;
+    now.c_lflag = (now.c_lflag & ~one->no_lflag) | one->lflag;
+    if (strncmp(one->name, "other ends", 10) == 0) {
+      now.c_cc[VEOL] = '|';
+      now.c_cc[VEOL2] = ';';
+    }
+    // A new terminal for each: what is printed leaves the column where it is.
+    int from, to;
+    if (tty_pair(&from, &to) != 0) return perror("a terminal"), 1;
+    tcsetattr(to, TCSANOW, &now);
+    printf("%s:\n", one->name);
+    int prompt = strstr(one->name, "prompt") != NULL;
+    if (prompt) {
+      (void)!write(to, one->printed, strlen(one->printed));
+      tty_out("printed", from);
+    }
+    if (one->typed != NULL) {
+      (void)!write(from, one->typed, strlen(one->typed));
+      tty_out("shown", from);
+      tty_reads(to, one->room != 0 ? one->room : sizeof "a longer line than any here");
+    }
+    if (one->printed != NULL && !prompt) {
+      (void)!write(to, one->printed, strlen(one->printed));
+      tty_out("printed", from);
+    }
+    close(to);
+    close(from);
+  }
+
+  // Ctrl-S stops what is printed, and Ctrl-Q lets it go.
+  fcntl(slave, F_SETFL, O_RDWR | O_NONBLOCK);
+  printf("stopped: %zd", write(master, "\x13", 1));
+  poll(NULL, 0, 50);
+  ssize_t wrote = write(slave, "held", 4);
+  printf(", printing: %s", tty_result((int)wrote));
+  struct pollfd room = {.fd = slave, .events = POLLOUT};
+  printf(", writable: %d\n", poll(&room, 1, 0));
+  printf("let go: %zd", write(master, "\x11", 1));
+  poll(NULL, 0, 50);
+  wrote = write(slave, "on", 2);
+  printf(", printing: %zd\n", wrote);
+  tty_out("and it is", master);
+  printf("stopped again: %zd\n", write(master, "\x13z", 2));
+  poll(NULL, 0, 50);
+  printf("any key does not let go: %s\n", tty_result((int)write(slave, "x", 1)));
+  struct termios any = usual;
+  any.c_iflag |= IXANY;
+  (void)!write(master, "\x11", 1);
+  poll(NULL, 0, 50);
+  tcsetattr(slave, TCSANOW, &any);
+  (void)!write(master, "\x13y", 2);
+  poll(NULL, 0, 50);
+  printf("with IXANY it does: %s\n", tty_result((int)write(slave, "x", 1)));
+  tcsetattr(slave, TCSANOW, &usual);
+  tty_out("shown", master);
+  printf("tcflow off: %s", tty_result(tcflow(slave, TCOOFF)));
+  printf(", printing: %s", tty_result((int)write(slave, "x", 1)));
+  (void)!write(master, "\x11", 1);
+  poll(NULL, 0, 50);
+  printf(", after Ctrl-Q: %s", tty_result((int)write(slave, "x", 1)));
+  printf(", tcflow on: %s", tty_result(tcflow(slave, TCOON)));
+  printf(", printing: %s\n", tty_result((int)write(slave, "x", 1)));
+  printf("tcflow of the input: %s", tty_result(tcflow(slave, TCIOFF)));
+  printf(" %s", tty_result(tcflow(slave, TCION)));
+  printf(", and none there is: %s\n", tty_result(tcflow(slave, 9)));
+  tty_out("it has", master);
+  tcflush(slave, TCIOFLUSH);
+
+  // Packet mode: what the master reads says what it is.
+  int on = 1, off = 0, said = -1;
+  printf("packets: %s", tty_result(ioctl(master, TIOCPKT, &on)));
+  printf(", and it says so: %s", tty_result(ioctl(master, TIOCGPKT, &said)));
+  printf(" %d; of the slave: %s\n", said, tty_result(ioctl(slave, TIOCPKT, &on)));
+  (void)!write(slave, "data", 4);
+  tty_out("data", master);
+  struct pollfd urgent = {.fd = master, .events = POLLIN | POLLPRI};
+  printf("nothing: %d\n", poll(&urgent, 1, 0));
+  tcflush(slave, TCIFLUSH);
+  printf("flushed: %d", poll(&urgent, 1, 0));
+  printf(", urgent: %s, to read: %s\n", urgent.revents & POLLPRI ? "yes" : "no", urgent.revents & POLLIN ? "yes" : "no");
+  tty_out("it says", master);
+  tcflush(slave, TCOFLUSH);
+  tty_out("output flushed", master);
+  tcflow(slave, TCOOFF);
+  tty_out("stopped", master);
+  tcflow(slave, TCOON);
+  tty_out("started", master);
+  struct termios no_flow = usual;
+  no_flow.c_iflag &= ~IXON;
+  tcsetattr(slave, TCSANOW, &no_flow);
+  tty_out("without Ctrl-S", master);
+  tcsetattr(slave, TCSANOW, &usual);
+  tty_out("with it", master);
+  (void)!write(slave, "ab", 2);
+  char small[1];
+  ssize_t length = read(master, small, 1);
+  printf("one byte read: %zd, which is %d\n", length, small[0]);
+  tty_out("the data is still there", master);
+  ioctl(master, TIOCPKT, &off);
+
+  // EXTPROC: the other side edits the line.
+  struct termios outside = usual;
+  outside.c_lflag |= EXTPROC;
+  tcsetattr(slave, TCSANOW, &outside);
+  (void)!write(master, "ab\x7f\x03" "c\n", 6);
+  tty_out("edited elsewhere, shown", master);
+  tty_reads(slave, 64);
+  tcsetattr(slave, TCSANOW, &usual);
+
+  // The rest of the requests.
+  tty_speeds(slave);
+  tcsetattr(slave, TCSANOW, &usual);
+  int number = -1, locked = -1, exclusive = -1, line = -1, unread = -1;
+  printf("TIOCGPTLCK: %s", tty_result(ioctl(master, TIOCGPTLCK, &locked)));
+  printf(" %d; of the slave: %s\n", locked, tty_result(ioctl(slave, TIOCGPTLCK, &locked)));
+  printf("TIOCGPTN of the slave: %s\n", tty_result(ioctl(slave, TIOCGPTN, &number)));
+  printf("TIOCGETD: %s", tty_result(ioctl(slave, TIOCGETD, &line)));
+  printf(" %d", line);
+  printf("; the same again: %s", tty_result(ioctl(slave, TIOCSETD, &line)));
+  line = 99;
+  printf("; one there is not: %s\n", tty_result(ioctl(slave, TIOCSETD, &line)));
+  printf("TIOCMGET: %s", tty_result(ioctl(slave, TIOCMGET, &number)));
+  printf(", tcsendbreak: %s", tty_result(tcsendbreak(slave, 0)));
+  printf(", tcdrain: %s", tty_result(tcdrain(slave)));
+  printf(", TIOCSBRK: %s\n", tty_result(ioctl(slave, TIOCSBRK)));
+  (void)!write(master, "ab\ncd", 5);
+  poll(NULL, 0, 50);
+  printf("unread: %s", tty_result(ioctl(slave, FIONREAD, &unread)));
+  printf(" %d", unread);
+  printf(", of the master: %s", tty_result(ioctl(master, FIONREAD, &unread)));
+  printf(" %d\n", unread);
+  tcflush(slave, TCIOFLUSH);
+  char path[64];
+  ioctl(master, TIOCGPTN, &number);
+  snprintf(path, sizeof path, "/dev/pts/%d", number);
+  printf("exclusive: %s", tty_result(ioctl(slave, TIOCEXCL)));
+  printf(" %s", tty_result(ioctl(slave, TIOCGEXCL, &exclusive)));
+  printf(" %d", exclusive);
+  printf(", not any more: %s", tty_result(ioctl(slave, TIOCNXCL)));
+  ioctl(slave, TIOCGEXCL, &exclusive);
+  printf(" %d\n", exclusive);
+
+  // A size is told to who is in the foreground, and only when it changes.
+  fcntl(slave, F_SETFL, O_RDWR);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    setsid();
+    struct sigaction act = {.sa_handler = tty_signal};
+    for (int signal = 1; signal < 32; signal += 1) sigaction(signal, &act, NULL);
+    printf("no terminal: %s", open("/dev/tty", O_RDWR) < 0 && errno == ENXIO ? "ENXIO" : "another");
+    printf(", TIOCSCTTY: %s", tty_result(ioctl(slave, TIOCSCTTY, 0)));
+    printf(", again: %s\n", tty_result(ioctl(slave, TIOCSCTTY, 0)));
+    int own = open("/dev/tty", O_RDWR);
+    printf("/dev/tty: %s, its session and group are mine: %s %s\n", own >= 0 ? "open" : "not open",
+           tcgetsid(own) == getpid() ? "yes" : "no", tcgetpgrp(own) == getpid() ? "yes" : "no");
+    struct winsize size = {.ws_row = 24, .ws_col = 80};
+    printf("sized: %s", tty_result(ioctl(master, TIOCSWINSZ, &size)));
+    printf(", told %d", tty_signals[SIGWINCH]);
+    ioctl(slave, TIOCSWINSZ, &size);
+    printf(", the same again %d", tty_signals[SIGWINCH]);
+    size.ws_col = 81;
+    ioctl(slave, TIOCSWINSZ, &size);
+    printf(", another %d\n", tty_signals[SIGWINCH]);
+    // One at a time: a signal throws away what is on its way to the other end.
+    tty_out("left", master);
+    for (const char *key = "\x03\x1c\x1a"; *key != 0; key += 1) {
+      (void)!write(master, key, 1);
+      poll(NULL, 0, 100);
+      tty_out("shown", master);
+    }
+    printf("typed SIGINT %d, SIGQUIT %d, SIGTSTP %d\n", tty_signals[SIGINT], tty_signals[SIGQUIT], tty_signals[SIGTSTP]);
+    int kill_with = SIGUSR1;
+    printf("TIOCSIG: %s", tty_result(ioctl(master, TIOCSIG, kill_with)));
+    printf(" %s", tty_result(ioctl(master, TIOCSIG, SIGINT)));
+    printf(", SIGINT %d\n", tty_signals[SIGINT]);
+    // A group in the background that reads, prints with TOSTOP and sets flags.
+    fflush(stdout);
+    pid_t behind = fork();
+    if (behind == 0) {
+      setpgid(0, 0);
+      signal(SIGTTIN, SIG_IGN);
+      signal(SIGTTOU, SIG_IGN);
+      char byte;
+      printf("behind, with the signals ignored: read %s", tty_result((int)read(own, &byte, 1)));
+      printf(", print %s", tty_result((int)write(own, "b", 1)));
+      printf(", set %s", tty_result(tcsetattr(own, TCSANOW, &usual)));
+      printf(", to the front %s", tty_result(tcsetpgrp(own, getpgrp())));
+      printf(", a group there is not %s\n", tty_result(tcsetpgrp(own, 999999)));
+      fflush(stdout);
+      tcsetpgrp(own, getppid());
+      signal(SIGTTIN, SIG_DFL);
+      (void)!read(own, &byte, 1);
+      printf("went on, and read nothing more: %s\n", tty_result((int)read(own, &byte, 1)));
+      fflush(stdout);
+      _exit(0);
+    }
+    setpgid(behind, behind);
+    int status = 0;
+    while (waitpid(behind, &status, WUNTRACED) < 0 && errno == EINTR) {}
+    printf("with the usual ones it stopped by %s\n", WIFSTOPPED(status) && WSTOPSIG(status) == SIGTTIN ? "SIGTTIN" : "another");
+    fflush(stdout);
+    kill(-behind, SIGKILL);
+    while (waitpid(behind, &status, 0) < 0 && errno == EINTR) {}
+
+    // Who leads the session hears that the terminal is gone.
+    close(master);
+    poll(NULL, 0, 100);
+    printf("the other end closed: SIGHUP %d, SIGCONT %d", tty_signals[SIGHUP], tty_signals[SIGCONT]);
+    char byte;
+    printf(", read %s", read(own, &byte, 1) == 0 ? "0" : "another");
+    printf(", print %s", tty_result((int)write(own, "x", 1)));
+    fflush(stdout);
+    _exit(0);
+  }
+  close(master);
+  int status = 0;
+  waitpid(child, &status, 0);
+  printf("; %s\n", WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "ended" : "failed");
+  return 0;
+}
+
 /* Linux AIO by its system calls: operations submitted to a context, their events taken from it. */
 static int async_io(void) {
   aio_context_t context = 0;
@@ -6976,6 +7395,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();
   if (strcmp(mode, "rings") == 0) return rings_more();
+  if (strcmp(mode, "terminals") == 0) return terminals();
   if (strcmp(mode, "together") == 0) return shared_memory();
   if (strcmp(mode, "order") == 0) return store_order();
   if (strcmp(mode, "ptrace") == 0) return tracing();

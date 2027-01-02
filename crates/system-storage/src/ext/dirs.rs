@@ -303,7 +303,8 @@ impl ExtImage {
         (ino, kind): (u64, FileKind),
     ) -> Result<(), Error> {
         self.drop_index(number, inode)?;
-        let names = self.names_of(number)?;
+        // The names are not held here: what is changed of them would be changed in a copy.
+        let room = self.names_of(number)?.room;
         let seed = self.inode_seed(number, inode.generation);
         let blocks = self.dir_blocks(number, inode)?;
         let need = space_of(name.len());
@@ -313,7 +314,7 @@ impl ExtImage {
             kind,
             name,
         );
-        for (at, block) in (0_u64..).zip(&blocks).skip(index_of(names.room)) {
+        for (at, block) in (0_u64..).zip(&blocks).skip(index_of(room)) {
             let bytes = self.block_bytes(*block)?;
             let found = self.slots(bytes)?.into_iter().find_map(|slot| {
                 let used = if slot.ino == 0 {

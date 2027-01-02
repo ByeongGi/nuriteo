@@ -73,6 +73,7 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/random", 1, 8),
     Seed::Device("/dev/urandom", 1, 9),
     Seed::Device("/dev/tty", 5, 0),
+    Seed::Device("/dev/console", 5, 1),
     Seed::Device("/dev/ptmx", 5, 2),
     Seed::Device("/dev/loop-control", 10, 237),
     Seed::Device("/dev/userfaultfd", 10, 126),

@@ -615,6 +615,9 @@ pub(crate) struct Vfs {
     loop_use: [loopdev::Use; loopdev::LOOPS as usize],
     /// Open ptys by index, for `/dev/pts/N`.
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
+    /// `/dev/console` once it was opened, and the terminal that prints what it is given.
+    console: Option<Rc<RefCell<Pty>>>,
+    console_output: Option<Weak<RefCell<Pty>>>,
     /// inotify watches and host subscriptions, and the events waiting for the kernel.
     pub(crate) watches: Watches,
     /// What io_uring calls left to do once they returned.
@@ -708,6 +711,8 @@ impl Vfs {
             loop_opens: Default::default(),
             loop_use: Default::default(),
             ptys: BTreeMap::new(),
+            console: None,
+            console_output: None,
             watches: Watches::default(),
             uring: crate::file::uring::Deferred::default(),
             last_link: BTreeMap::new(),
@@ -786,6 +791,21 @@ impl Vfs {
         let pty = Rc::new(RefCell::new(build(index, node)));
         self.ptys.insert(index, Rc::downgrade(&pty));
         Ok(pty)
+    }
+
+    /// The terminal behind `/dev/console`, which `build` makes when it is opened first.
+    pub(crate) fn console(&mut self, build: impl FnOnce() -> Pty) -> Rc<RefCell<Pty>> {
+        let made = || Rc::new(RefCell::new(build()));
+        Rc::clone(self.console.get_or_insert_with(made))
+    }
+
+    /// The terminal `TIOCCONS` has the console print on.
+    pub(crate) fn console_output(&self) -> Option<Rc<RefCell<Pty>>> {
+        self.console_output.as_ref()?.upgrade()
+    }
+
+    pub(crate) fn print_console_on(&mut self, pty: Option<&Rc<RefCell<Pty>>>) {
+        self.console_output = pty.map(Rc::downgrade);
     }
 
     /// The open pty `index`.

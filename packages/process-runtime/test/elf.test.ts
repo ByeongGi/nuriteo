@@ -1489,6 +1489,220 @@ heard of only when it fails:
 let go: files 0, buffers 0, again ENXIO
 `;
 
+/** `threads terminals`: what a terminal makes of what is typed and printed, by its flags. */
+const TERMINALS = `flags: 500 5 bf 8a3b
+characters: 3 28 127 21 4 0 1 0 17 19 26 0 18 15 23 22 0
+a line:
+  shown "ab\\r\\ncd\\r\\n"
+  read "ab\\n" "cd\\n"
+  printed "one\\r\\ntwo\\rthree\\r\\r\\n"
+erased:
+  shown "abc\\b \\b\\b \\bx\\r\\n"
+  read "ax\\n"
+erased past the start:
+  shown "a\\b \\bb\\r\\n"
+  read "b\\n"
+a tab erased:
+  shown "ab\\tc\\b \\b\\b\\b\\b\\b\\b\\bd\\r\\n"
+  read "abd\\n"
+two tabs erased:
+  shown "\\t\\t\\b\\b\\b\\b\\b\\b\\b\\b\\b\\b\\b\\b\\b\\b\\b\\bd\\r\\n"
+  read "d\\n"
+a tab after a control character erased:
+  shown "^A\\t\\b\\b\\b\\b\\b\\b\\b \\b\\b \\bd\\r\\n"
+  read "d\\n"
+a tab after a prompt erased:
+  printed "$ 12345"
+  shown "\\t\\bd\\r\\n"
+  read "d\\n"
+a control character erased:
+  shown "a^A\\b \\b\\b \\bb\\r\\n"
+  read "ab\\n"
+a word erased:
+  shown "one two_2 - \\b \\b\\b \\b\\b \\b\\b \\b\\b \\b\\b \\b\\b \\b\\b \\bx\\r\\n"
+  read "one x\\n"
+killed:
+  shown "one two\\b \\b\\b \\b\\b \\b\\b \\b\\b \\b\\b \\b\\b \\bx\\r\\n"
+  read "x\\n"
+killed without ECHOKE:
+  shown "one^U\\r\\nx\\r\\n"
+  read "x\\n"
+killed without ECHOK and ECHOKE:
+  shown "one^Ux\\r\\n"
+  read "x\\n"
+erased without ECHOE:
+  shown "ab^?c\\r\\n"
+  read "ac\\n"
+erased with ECHOPRT:
+  shown "abc\\\\cb/de\\\\e\\r\\n"
+  read "ad\\n"
+a word erased with ECHOPRT:
+  shown "ab cd\\\\dc/e\\r\\n"
+  read "ab e\\n"
+erased in UTF-8:
+  shown "a\\xea\\xb0\\x80\\b \\bb\\r\\n"
+  read "ab\\n"
+erased in bytes:
+  shown "a\\xea\\xb0\\x80\\b \\bb\\r\\n"
+  read "a\\xea\\xb0b\\n"
+a word erased in UTF-8:
+  shown "a \\xea\\xb0\\x80\\xea\\xb0\\x80\\b \\b\\b \\bb\\r\\n"
+  read "a b\\n"
+a tab after UTF-8 erased:
+  shown "\\xea\\xb0\\x80\\t\\b\\b\\b\\b\\b\\b\\bb\\r\\n"
+  read "\\xea\\xb0\\x80b\\n"
+taken literally:
+  shown "a^\\b^Cb^\\b^?\\b \\b\\b \\b\\r\\n"
+  read "a\\x03b\\n"
+an end taken literally:
+  shown "a^\\b^Jb\\r\\n"
+  read "a\\nb\\n"
+shown again:
+  shown "ab^Ac^R\\r\\nab^Acd\\r\\n"
+  read "ab\\x01cd\\n"
+without IEXTEN:
+  shown "a b^W^V^R\\r\\n"
+  read "a b\\x17\\x16\\x12\\n"
+without ECHO:
+  shown ""
+  read "d\\n"
+without ECHO, with ECHONL:
+  shown "\\r\\n"
+  read "ab\\n"
+without ECHOCTL:
+  shown "a\\x01\\b \\bb\\r\\n"
+  read "b\\n"
+the end of the file:
+  shown "abc\\r\\n"
+  read "ab" "" "c\\n"
+the end, read by halves:
+  shown "abcdef\\r\\n"
+  read "ab" "cd" "ef" "\\n"
+other ends of a line:
+  shown "ab|cd;ef\\r\\n"
+  read "ab|" "cd;" "ef\\n"
+NUL and high bytes:
+  shown "a\\xff\\xe9\\r\\n"
+  read "a\\xff\\xe9\\n"
+a signal after a part of a line:
+  shown "^Cb\\r\\n"
+  read "b\\n"
+the same with NOFLSH:
+  shown "part^Cb\\r\\n"
+  read "partb\\n"
+a signal after a line:
+  shown "^\\\\b\\r\\n"
+  read "b\\n"
+a stop in the middle:
+  shown "abcde\\r\\n"
+  read "abcde\\n"
+ISTRIP:
+  shown "ab\\r\\n"
+  read "ab\\n"
+ISTRIP of a character that ends:
+  shown "a\\r\\n"
+  read "a\\n"
+IUCLC:
+  shown "abc\\r\\n"
+  read "abc\\n"
+IGNCR:
+  shown "ab\\r\\n"
+  read "ab\\n"
+INLCR:
+  shown "a^Mb^M"
+  read "a\\rb\\r"
+INLCR and ICRNL:
+  shown "a^Mb\\r\\n"
+  read "a\\rb\\n" ""
+PARMRK:
+  shown "a\\xffb\\r\\n"
+  read "a\\xff\\xffb\\n"
+PARMRK and ISTRIP:
+  shown "a\\b \\bb\\r\\n"
+  read "b\\n"
+raw:
+  shown ""
+  read "a\\r\\x03\\x04\\x11\\x16b"
+raw with echo:
+  shown "a\\r\\n^C\\t^?"
+  read "a\\n\\x03\\t\\x7f"
+raw with echo, without ECHOCTL:
+  shown "a\\x03\\x7f"
+  read "a\\x03\\x7f"
+without OPOST:
+  shown "a\\n"
+  read "a\\n"
+  printed "b\\nc\\rd\\te"
+without ONLCR:
+  shown "a\\n"
+  read "a\\n"
+  printed "b\\nc\\rd"
+OCRNL:
+  printed "a\\nb\\r\\n"
+OCRNL without ONLCR:
+  printed "a\\nb\\n"
+ONOCR:
+  printed "a\\rb\\r\\nc"
+ONLRET:
+  printed "ab\\n\\tc"
+ONLRET and ONOCR:
+  printed "\\nab\\nc\\r"
+OLCUC:
+  shown "AB\\r\\n"
+  read "ab\\n"
+  printed "XYZ\\r\\n"
+XTABS:
+  shown "a       b\\r\\n"
+  read "a\\tb\\n"
+  printed "        abc     d\\b\\b x\\x01       |\\r\\n        |"
+XTABS, erased:
+  shown "a       \\b\\b\\b\\b\\b\\b\\bb\\r\\n"
+  read "ab\\n"
+stopped: 1, printing: EAGAIN, writable: 0
+let go: 1, printing: 2
+  and it is "on"
+stopped again: 2
+any key does not let go: EAGAIN
+with IXANY it does: ok
+  shown "zyx"
+tcflow off: ok, printing: EAGAIN, after Ctrl-Q: EAGAIN, tcflow on: ok, printing: ok
+tcflow of the input: ok ok, and none there is: EINVAL
+  it has "x\\x13\\x11"
+packets: ok, and it says so: ok 1; of the slave: ENOTTY
+  data "\\x00data"
+nothing: 0
+flushed: 1, urgent: yes, to read: yes
+  it says "\\x01"
+  output flushed "\\x02"
+  stopped "\\x04"
+  started "\\b"
+  without Ctrl-S "\\x10"
+  with it " "
+one byte read: 1, which is 0
+  the data is still there "\\x00ab"
+  edited elsewhere, shown ""
+  read "ab\\x7f\\x03c\\n"
+speeds: 0 38400 38400; of the table: 115200 115200; any other: 0 10b0 12345 12345; left by TCSETS: 100010b0 777 12345
+TIOCGPTLCK: ok 0; of the slave: ENOTTY
+TIOCGPTN of the slave: ENOTTY
+TIOCGETD: ok 0; the same again: ok; one there is not: EINVAL
+TIOCMGET: ENOTTY, tcsendbreak: ok, tcdrain: ok, TIOCSBRK: ok
+unread: ok 3, of the master: ok 6
+exclusive: ok ok 1, not any more: ok 0
+no terminal: ENXIO, TIOCSCTTY: ok, again: ok
+/dev/tty: open, its session and group are mine: yes yes
+sized: ok, told 1, the same again 1, another 2
+  left "ab\\r\\ncd"
+  shown "^C"
+  shown "^\\\\"
+  shown "^Z"
+typed SIGINT 1, SIGQUIT 1, SIGTSTP 1
+TIOCSIG: EINVAL ok, SIGINT 2
+behind, with the signals ignored: read EIO, print ok, set ok, to the front ok, a group there is not another error
+with the usual ones it stopped by SIGTTIN
+the other end closed: SIGHUP 1, SIGCONT 1, read 0, print EIO; ended
+`;
+
 /** `threads aio`: Linux AIO by its system calls. */
 const AIO = `io_setup: ok
 over a context that is set: Invalid argument
@@ -1664,6 +1878,13 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["sigio"], { encoding: "utf8" }).stdout, SIGIO, "sigio on the host");
   }
   console.log("  ok a file with O_ASYNC tells its owner with SIGIO that it became ready");
+  assert.equal(await run("terminals", []), TERMINALS);
+  if (process.platform === "linux") {
+    const native = spawnSync(fixtures.threadsNative, ["terminals"], { encoding: "utf8", timeout: 60_000 }).stdout;
+    assert.equal(native, TERMINALS, "terminals on the host");
+  }
+  console.log("  ok a terminal: every flag of its line discipline, flow control, packets, sizes and job control");
+
   assert.equal(await run("aio", []), AIO);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["aio"], { encoding: "utf8" }).stdout, AIO, "aio on the host");
