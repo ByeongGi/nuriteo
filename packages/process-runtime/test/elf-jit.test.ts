@@ -32,6 +32,7 @@ import type { Rights } from "../src/elf/rights.ts";
 import { PAGE, Space } from "../src/elf/space.ts";
 import { WINDOW } from "../src/elf/window.ts";
 
+const FUSED_OPERANDS = 20_000;
 const PROGRAMS = 400;
 const SHARED_PROGRAMS = 200;
 const LENGTH = 48;
@@ -243,6 +244,9 @@ function instructions(room: number): number[] {
   if (kind < 80) return [s(offset(8), reg(), DATA_REG, pick([2, 3]), 0x27)];
   if (kind < 86) {
     const f7 = pick([0x01, 0x05, 0x09, 0x0d]);
+    // Or one of the fused ones, sometimes with a mode that is the interpreter's.
+    if (below(3) === 0)
+      return [r((reg() << 2) | 1, reg(), reg(), pick([0, 7, 7, 7, 1]), reg(), pick([0x43, 0x47, 0x4b, 0x4f]))];
     return [r(f7, reg(), reg(), pick([0, 7]), reg(), 0x53)];
   }
   if (kind < 92) {
@@ -259,11 +263,11 @@ function instructions(room: number): number[] {
         r(0x78, 0, reg(), 0, reg(), 0x53),
         // A read of the flags, the rounding mode or both.
         i(pick([1, 2, 3]), 0, pick([2, 3, 6, 7]), target(), 0x73),
-        // Only the interpreter has these: single precision, a dynamic rounding mode, a class, a fused multiply.
+        // Only the interpreter has these: single precision, a dynamic rounding mode, a class, a fused multiply of singles.
         r(0x00, reg(), reg(), 0, reg(), 0x53),
         r(0x61, below(4), reg(), pick([0, 2, 7]), target(), 0x53),
         r(0x71, 0, reg(), 1, target(), 0x53),
-        r((reg() << 2) | 1, reg(), reg(), 0, reg(), 0x43)
+        r(reg() << 2, reg(), reg(), 0, reg(), 0x43)
       ])
     ];
   }
@@ -357,6 +361,8 @@ type Place = {
   readonly rights: Rights;
 };
 const EDGE_BYTES = 64;
+/** All that an offset of 12 bits with a sign reaches from `data`: both pages, from half a page under it. */
+const REACHED_BYTES = 2 * PAGE;
 const OWN: Place = {
   bytes: () => machine.bytes,
   origin: 0,
@@ -381,7 +387,8 @@ function translators(twoMemories?: boolean): Translators {
   const reach = twoMemories === undefined ? {} : { twoMemories };
   const [plain, merging] = [
     Jit.create(host, emulator.maxPages, reach),
-    Jit.create(host, emulator.maxPages, { samplePeriod: 2, patience: 0, ...reach })
+    // Which also calls the emulator to multiply and add, as where the engine has no instruction for it.
+    Jit.create(host, emulator.maxPages, { samplePeriod: 2, patience: 0, fused: false, ...reach })
   ];
   assert.ok(plain !== undefined && merging !== undefined);
   return { plain, merging };
@@ -397,7 +404,7 @@ type Outcome = {
 };
 
 function outcome(place: Place, start: Uint8Array, memory: Uint8Array, run: () => number): Outcome {
-  const [at, edge] = [place.data - place.origin, place.end - place.origin - EDGE_BYTES];
+  const [at, edge] = [place.data - place.origin - PAGE / 2, place.end - place.origin - EDGE_BYTES];
   machine.state.set(start);
   place.bytes().set(memory, at);
   place.bytes().set(memory.subarray(0, EDGE_BYTES), edge);
@@ -407,7 +414,7 @@ function outcome(place: Place, start: Uint8Array, memory: Uint8Array, run: () =>
     exit,
     fault: exit === EXIT.fault ? machine.fault : 0n,
     state: machine.state.slice(),
-    data: place.bytes().slice(at, at + DATA_BYTES),
+    data: place.bytes().slice(at, at + REACHED_BYTES),
     edge: place.bytes().slice(edge, edge + EDGE_BYTES)
   };
 }
@@ -450,7 +457,7 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
     const mode = below(8) === 0 ? 1 + below(4) : 0;
     const precise = below(8) === 0 ? 1n << 32n : 0n;
     fields.setBigUint64(CPU_STATE.fcsr, BigInt(below(32) | (mode << 5)) | precise, true);
-    const memory = Uint8Array.from({ length: DATA_BYTES }, () => below(256));
+    const memory = Uint8Array.from({ length: REACHED_BYTES }, () => below(256));
 
     const expected = outcome(place, start, memory, () => machine.run(1 << 16));
     const jit = count % 4 < 2 ? plain : merging;
@@ -504,6 +511,46 @@ compare("shared memory", SHARED_PROGRAMS, SHARED, translators(true));
 compare("shared memory, through calls", SHARED_PROGRAMS, SHARED, translators(false));
 // Own memory again, by code that could reach the other.
 compare("memory of their own, holding shared pages", SHARED_PROGRAMS, OWN, translators(true));
+
+// The fused operations on a product and an addend that nearly cancel, where all that is left is
+// what a product rounded by itself would have lost, by the engine's instruction and by the call.
+{
+  const { plain, merging } = translators();
+  const fused = [0x43, 0x47, 0x4b, 0x4f].map((op, index) => r((3 << 2) | 1, 2, 1, 7, 4 + index, op));
+  [...fused, 0x73].forEach((word, index) => machine.view.setUint32(code + index * 4, word, true));
+  space.invalidateCode();
+  const start = new DataView(new ArrayBuffer(CPU_STATE.size));
+  const run = (step: () => number): readonly bigint[] => {
+    machine.state.set(new Uint8Array(start.buffer));
+    machine.pc = code;
+    let exit: number = EXIT.budget;
+    while (exit === EXIT.budget) exit = step();
+    assert.equal(exit, EXIT.ecall);
+    const state = new DataView(machine.state.slice().buffer);
+    return fused.map((_, index) => state.getBigUint64(CPU_STATE.f + (4 + index) * 8, true));
+  };
+  const number = (): number => (1 + next()) * 2 ** (below(60) - 30) * (below(2) === 0 ? 1 : -1);
+  let differs = 0;
+  for (let count = 0; count < FUSED_OPERANDS; count += 1) {
+    const [x, y] = [number(), number()];
+    const sign = below(2) === 0 ? 1 : -1;
+    const z = below(8) === 0 ? pick(DOUBLES) : sign * x * y * (1 + (below(5) - 2) * 2 ** -52);
+    [x, y, z].forEach((value, index) => start.setFloat64(CPU_STATE.f + (1 + index) * 8, value, true));
+    const expected = run(() => machine.run(1 << 16));
+    for (const jit of [plain, merging])
+      assert.deepEqual(
+        run(() => jit.run(1 << 16)),
+        expected,
+        `${x} * ${y} + ${z}`
+      );
+    start.setFloat64(0, x * y + z, true);
+    if (start.getBigUint64(0, true) !== expected[0]) differs += 1;
+    start.setBigUint64(0, 0n, true);
+  }
+  assert.ok(plain.stats.units > 0 && merging.stats.units > 0, "the fused operations were not translated");
+  assert.ok(differs > FUSED_OPERANDS / 4, `only ${differs} results show that there is one rounding`);
+  console.log(`the fused operations round once (${FUSED_OPERANDS} operands, ${differs} of which two roundings change)`);
+}
 
 // A page that may no longer be run: the code translated from it is not run either, and it and
 // an instruction that goes on into such a page fault where the fetch does.
