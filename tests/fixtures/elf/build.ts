@@ -15,6 +15,7 @@ import { alpineFile, compileBpf, compileRiscv, EXTENDED_CPU, fetchAlpineRoot } f
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SOURCE = fileURLToPath(new URL("../wali-libc/probe.c", import.meta.url));
 const THREADS_SOURCE = fileURLToPath(new URL("./threads.c", import.meta.url));
+const TRANSLATIONS_SOURCE = fileURLToPath(new URL("./translations.c", import.meta.url));
 const EXTENSIONS_SOURCE = fileURLToPath(new URL("./extensions.c", import.meta.url));
 const CONNECT_SOURCE = fileURLToPath(new URL("./connect.bpf.c", import.meta.url));
 const OUT = `${ROOT}target/elf-fixtures/`;
@@ -37,6 +38,8 @@ export type ElfFixtures = {
   /** threads.c as a static riscv64 program and built for this machine. */
   readonly threads: string;
   readonly threadsNative: string;
+  /** translations.c, which changes its code. */
+  readonly translations: string;
   /** extensions.c, and the probe and threads.c built again for a processor with `EXTENDED_CPU`, their libc too. */
   readonly extensions: string;
   readonly extendedProbe: string;
@@ -56,6 +59,7 @@ const FIXTURES = {
   native: `${OUT}libc-probe-native`,
   threads: `${OUT}threads`,
   threadsNative: `${OUT}threads-native`,
+  translations: `${OUT}translations`,
   extensions: `${OUT}extensions`,
   extendedProbe: `${OUT}libc-probe-extended`,
   extendedThreads: `${OUT}threads-extended`,
@@ -96,6 +100,8 @@ export function buildElfFixtures(): ElfFixtures {
   if (!fresh(FIXTURES.threads, THREADS_SOURCE)) compileRiscv([THREADS_SOURCE], FIXTURES.threads);
   if (!fresh(FIXTURES.threadsNative, THREADS_SOURCE)) compileNative(THREADS_SOURCE, FIXTURES.threadsNative);
   const extended = { flags: [`-mcpu=${EXTENDED_CPU}`] };
+  if (!fresh(FIXTURES.translations, TRANSLATIONS_SOURCE))
+    compileRiscv([TRANSLATIONS_SOURCE], FIXTURES.translations);
   if (!fresh(FIXTURES.extensions, EXTENSIONS_SOURCE)) compileRiscv([EXTENSIONS_SOURCE], FIXTURES.extensions, extended);
   if (!fresh(FIXTURES.extendedProbe)) compileRiscv([SOURCE], FIXTURES.extendedProbe, extended);
   if (!fresh(FIXTURES.extendedThreads, THREADS_SOURCE))
@@ -113,6 +119,7 @@ export function findElfFixtures(): ElfFixtures | undefined {
     fresh(FIXTURES.native) &&
     fresh(FIXTURES.threads, THREADS_SOURCE) &&
     fresh(FIXTURES.threadsNative, THREADS_SOURCE) &&
+    fresh(FIXTURES.translations, TRANSLATIONS_SOURCE) &&
     fresh(FIXTURES.extensions, EXTENSIONS_SOURCE) &&
     fresh(FIXTURES.extendedProbe) &&
     fresh(FIXTURES.extendedThreads, THREADS_SOURCE) &&

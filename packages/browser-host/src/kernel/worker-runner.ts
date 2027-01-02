@@ -1,3 +1,4 @@
+import { CodeKeeper } from "./code-keeper.ts";
 import { withArena } from "./cpu-emulator.ts";
 import { SpawnRefused } from "./process-host.ts";
 import type { OpenedChannel } from "../../../protocol/src/kernel-channel/index.ts";
@@ -151,22 +152,24 @@ class ProcessWorkers {
   readonly #launch: Launch;
   readonly #hooks: RunnerHooks;
   readonly #start: StartWorker;
+  readonly #keeper: CodeKeeper;
   readonly #threads = new Set<Thread>();
 
-  constructor(launch: Launch, hooks: RunnerHooks, start: StartWorker) {
+  constructor(launch: Launch, hooks: RunnerHooks, start: StartWorker, keeper: CodeKeeper) {
+    this.#keeper = keeper;
     this.#launch = launch;
     this.#hooks = hooks;
     this.#start = start;
   }
 
-  /** Handles a thread request from `from`; false when `data` is not one. */
+  /** Handles a thread request from `from`, or a module to hold; false when `data` is neither. */
   handle(from: HostedWorker, data: unknown, ports: readonly Transferable[]): boolean {
     const fields = fieldsOf(data);
     const id = fields?.["id"];
     if (fields?.["kind"] === RUNNER_THREAD.start && typeof id === "number")
       this.#open(from, id, fields["payload"], ports, fields["lasting"] === true);
     else if (fields?.["kind"] === RUNNER_THREAD.stop && typeof id === "number") this.#stop(from, id);
-    else return false;
+    else return this.#keeper.handle(data);
     return true;
   }
 
@@ -274,6 +277,7 @@ export async function nodeWorkerRunners(given: WorkerRunnerOptions): Promise<Run
   const options = { ...given, shared: withArena(given.shared) };
   const { Worker } = await import("node:worker_threads");
   const slot = nodeSlots(Worker, options);
+  const keeper = new CodeKeeper();
   return (launch, hooks) => {
     refuseUnknown(options, launch);
     const worker = slot().start({ ...launch, shared: options.shared }, []);
@@ -281,7 +285,7 @@ export async function nodeWorkerRunners(given: WorkerRunnerOptions): Promise<Run
       post: (message, list) => worker.postMessage(message, [...list] as never[]),
       terminate: () => void worker.terminate()
     };
-    const threads = new ProcessWorkers(launch, hooks, nodeThreadStarter(slot, options));
+    const threads = new ProcessWorkers(launch, hooks, nodeThreadStarter(slot, options), keeper);
     let running = false;
     worker.on("message", (data: unknown) => {
       if (isKind(data, RUNNER_RUNNING)) running = true;
@@ -393,10 +397,11 @@ export function browserWorkerRunners(given: WorkerRunnerOptions): RunnerFactory 
   );
   const startWorker: StartWorker = (onMessage, onFailed) =>
     (pool.take() ?? browserSlot(options.entry, () => undefined)).claim(onMessage, onFailed);
+  const keeper = new CodeKeeper();
   return (launch, hooks): Runner => {
     refuseUnknown(options, launch);
     const gone = Promise.withResolvers<RunnerEnd>();
-    const threads = new ProcessWorkers({ ...launch, shared: options.shared }, hooks, startWorker);
+    const threads = new ProcessWorkers({ ...launch, shared: options.shared }, hooks, startWorker, keeper);
     const self: HostedWorker = startWorker(
       (data, ports) => {
         if (isKind(data, RUNNER_WAITING)) self.post({ ...launch, shared: options.shared }, []);
