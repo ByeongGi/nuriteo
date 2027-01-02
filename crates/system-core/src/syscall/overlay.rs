@@ -228,6 +228,9 @@ impl Cx<'_> {
     fn layer(&self, name: &[u8]) -> Result<InodeId, Errno> {
         let node = self.resolve_at(DirFd::Cwd, name, Follow::Yes)?;
         match node {
+            // Linux takes a served one for a lower layer; here its files cannot be waited for
+            // in the midst of what an overlay does.
+            Vnode::Inode(id) if self.vfs.fuse_of(id.mount).is_some() => Err(Errno::EINVAL),
             Vnode::Inode(id) if self.walker().attr(node).is_dir() => Ok(id),
             _ => Err(Errno::EINVAL),
         }

@@ -129,6 +129,8 @@ pub enum WaitKey {
     Ipc(i32),
     /// The key with this number was made, or the helper that was to make it ended.
     Key(i32),
+    /// The server of a filesystem answered the request with this number.
+    Fuse(u64),
 }
 
 /// The two wait queues of a pollable object, with the count of wakeups each has seen.
@@ -201,6 +203,8 @@ pub(crate) struct CallState {
     /// The helper that makes it was started for this call, which waits for the end of it too.
     /// Linux lets nothing interrupt that.
     pub(crate) helped: bool,
+    /// What it asked the servers of filesystems.
+    pub(crate) fuse: Option<Box<crate::vfs::fuse::Log>>,
 }
 
 impl CallState {
@@ -219,13 +223,21 @@ impl CallState {
             permits: None,
             key: None,
             helped: false,
+            fuse: None,
         }
     }
 
-    /// Whether the call waits for the answer of a fanotify group, or for a helper of the
-    /// kernel. Linux lets only a kill end that.
+    /// Whether the call waits for the answer of a fanotify group or of the server of a
+    /// filesystem, or for a helper of the kernel. Linux lets only a kill end that.
     pub(crate) fn awaits_permit(&self) -> bool {
-        self.helped || (self.permits.as_ref()).is_some_and(|permits| permits.is_waiting())
+        self.helped
+            || (self.permits.as_ref()).is_some_and(|permits| permits.is_waiting())
+            || self.awaits_server()
+    }
+
+    /// Whether the call waits for the server of a filesystem.
+    pub(crate) fn awaits_server(&self) -> bool {
+        self.fuse.as_ref().is_some_and(|log| log.is_waiting())
     }
 }
 

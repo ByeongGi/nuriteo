@@ -280,6 +280,10 @@ copy_file_range 4 "01234567890123", offsets 4 14
 copy_file_range 14 "01234567890123", the descriptors at 14 14
 splice to a pipe 6, offset 9
 splice from a pipe 6 "03456787890123", offset 7
+splice from an empty pipe, not waiting: EAGAIN
+splice to a narrow pipe 4096, offset 4096
+splice to a full pipe, not waiting: EAGAIN
+splice of what is left 4096, and then 0
 tee 10, the source still has 10 "duplicated"
 and the copy 10 "duplicated"
 tee of an empty pipe, not waiting: EAGAIN

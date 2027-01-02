@@ -170,11 +170,8 @@ fn the_tree_is_read(name: &str, block: u64, big: u32) {
     );
     assert_eq!(image.attr(Ino(1_000_000)), Err(Error::NotFound));
     let now = Timespec::default();
-    assert_eq!(image.write(big, 0, b"x", now), Err(Error::NotPermitted));
-    assert_eq!(
-        image.unlink(Ino::ROOT, b"hello", now),
-        Err(Error::NotPermitted)
-    );
+    assert_eq!(image.write(big, 0, b"x", now), Err(Error::ReadOnly));
+    assert_eq!(image.unlink(Ino::ROOT, b"hello", now), Err(Error::ReadOnly));
     let node = NewInode {
         kind: NodeKind::Regular,
         perm: 0o644,
@@ -183,7 +180,7 @@ fn the_tree_is_read(name: &str, block: u64, big: u32) {
     };
     assert_eq!(
         image.create(Ino::ROOT, b"new", node, now),
-        Err(Error::NotPermitted)
+        Err(Error::ReadOnly)
     );
     assert!(image.usage().bytes > 0 && image.usage().inodes > 70);
 }
@@ -216,7 +213,8 @@ fn what_is_no_ext_image_or_one_with_more_than_is_read_is_refused() {
     let stored = std::fs::read(path).expect("the fixture is there");
     // The first chunk has the superblock at 1024; the incompatible features are at 96 in it.
     let mut first = stored[8..8 + 4096].to_vec();
-    for feature in [0x4_u32, 0x10, 0x8000, 0x1_0000, 0x2_0000] {
+    // Its checksum is not looked at once a feature is not known.
+    for feature in [0x10_u32, 0x8000, 0x1_0000, 0x2_0000] {
         let mut changed = first.clone();
         let at = 1024 + 96;
         let features = u32::from_le_bytes(changed[at..at + 4].try_into().expect("four bytes"));

@@ -757,7 +757,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
     );
     assert_eq!(
         text(&mut session, "/proc/filesystems"),
-        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tbpf\nnodev\tpipefs\nnodev\tmqueue\nnodev\toverlay\n\text3\n\text2\n\text4\n\tsquashfs\n"
+        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tbpf\nnodev\tpipefs\nnodev\tmqueue\nnodev\toverlay\nnodev\tfuse\n\text3\n\text2\n\text4\n\tsquashfs\n\tfuseblk\n"
     );
     // The interfaces a routing socket tells of, with counters nobody keeps.
     let devices = text(&mut session, "/proc/net/dev");
@@ -826,8 +826,8 @@ fn sys_counts_the_cpus_and_is_a_filesystem_of_its_own() {
     assert_eq!(listed, ["online", "possible", "present"]);
     assert_eq!(
         session.list("/sys").len(),
-        6,
-        "., .., bus, class, devices and fs"
+        8,
+        "., .., block, bus, class, dev, devices and fs"
     );
     // Its own device and type, apart from /proc's.
     let mut statfs = FrameBuilder::new(nr::STATFS, 1);

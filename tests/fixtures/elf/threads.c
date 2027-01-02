@@ -446,6 +446,24 @@ static int file_calls(void) {
   pread(target, got, 31, 0);
   printf("splice from a pipe %ld \"%s\", offset %ld\n", moved, got, (long)to);
 
+  /* Not waiting: an empty pipe has nothing yet, a pipe takes what fits, and then no more. */
+  int narrow[2];
+  if (pipe(narrow) != 0) return 1;
+  long nothing = splice(narrow[0], NULL, target, &to, 100, SPLICE_F_NONBLOCK);
+  printf("splice from an empty pipe, not waiting: %s\n", nothing == -1 && errno == EAGAIN ? "EAGAIN" : "other");
+  fcntl(narrow[1], F_SETPIPE_SZ, 4096);
+  ftruncate(target, 10000);
+  from = 0;
+  long fitted = splice(target, &from, narrow[1], NULL, 10000, SPLICE_F_NONBLOCK);
+  printf("splice to a narrow pipe %ld, offset %ld\n", fitted, (long)from);
+  long full = splice(target, &from, narrow[1], NULL, 10000, SPLICE_F_NONBLOCK);
+  printf("splice to a full pipe, not waiting: %s\n", full == -1 && errno == EAGAIN ? "EAGAIN" : "other");
+  close(narrow[1]);
+  long rest = splice(narrow[0], NULL, target, &from, 10000, SPLICE_F_NONBLOCK);
+  long over = splice(narrow[0], NULL, target, &from, 10000, SPLICE_F_NONBLOCK);
+  printf("splice of what is left %ld, and then %ld\n", rest, over);
+  close(narrow[0]);
+
   /* tee: what one pipe holds goes to another and stays where it was. */
   int second[2];
   if (pipe(second) != 0) return 1;
