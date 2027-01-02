@@ -194,6 +194,7 @@ impl Epoll {
             let item = &mut self.items[index];
             let file = item.file.upgrade().expect("dead items were dropped");
             let events = file.kind.poll() & item.events & !BEHAVIOR;
+            file.kind.polled();
             item.queued = None;
             item.seen = file.kind.wakes();
             if events == 0 {

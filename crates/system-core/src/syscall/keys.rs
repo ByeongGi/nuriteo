@@ -1210,7 +1210,7 @@ impl Cx<'_> {
             .live(parent)
             .filter(|_| parent != Pid::INIT)
             .ok_or(Errno::EPERM)?;
-        let &[task] = &of_parent.tasks[..] else {
+        let &[task] = &self.tasks.staying(of_parent)[..] else {
             return Err(Errno::EPERM);
         };
         let theirs = &of_parent.cred;

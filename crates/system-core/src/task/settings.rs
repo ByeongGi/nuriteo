@@ -32,6 +32,10 @@ pub(crate) enum Setting {
     /// The instances and the watches a user has.
     InotifyInstances,
     InotifyWatches,
+    /// The events a fanotify group holds, and the groups and the marks a user has.
+    FanotifyEvents,
+    FanotifyGroups,
+    FanotifyMarks,
     /// The longest backlog of a listening socket.
     Somaxconn,
     /// The ports given to a socket that asks for none.
@@ -88,7 +92,7 @@ const COUNT: usize = Setting::MqQueues as usize + 1;
 
 /// The most `kernel.shmmax` and `kernel.shmall` can say, and what they say at boot.
 const SHM_MOST: u64 = u64::MAX - (1 << 24);
-const INT: u64 = i32::MAX as u64;
+pub(crate) const INT: u64 = i32::MAX as u64;
 
 impl Setting {
     /// What it is at boot, the least and the most it can be: Linux's, where this kernel has
@@ -104,9 +108,10 @@ impl Setting {
             Self::PipePagesSoft => (16_384, 0, INT),
             Self::PipePagesHard => (0, 0, INT),
             Self::LeaseBreakTime => (45, 0, INT),
-            Self::InotifyEvents => (16_384, 0, INT),
+            Self::InotifyEvents | Self::FanotifyEvents => (16_384, 0, INT),
             Self::InotifyInstances => (128, 0, INT),
-            Self::InotifyWatches => (1_048_576, 0, INT),
+            Self::InotifyWatches | Self::FanotifyMarks => (1_048_576, 0, INT),
+            Self::FanotifyGroups => (128, 0, INT),
             Self::Somaxconn => (4096, 0, INT),
             Self::PortFirst => (32_768, 1, 65_535),
             Self::PortLast => (60_999, 1, 65_535),
@@ -207,6 +212,11 @@ impl Settings {
         self.0[setting as usize]
             .get()
             .unwrap_or_else(|| setting.at_boot())
+    }
+
+    /// What was set, where something was.
+    pub(crate) fn given(&self, setting: Setting) -> Option<u64> {
+        self.0[setting as usize].get()
     }
 
     pub(crate) fn set(&self, setting: Setting, value: u64) {

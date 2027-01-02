@@ -8,7 +8,7 @@
     "copy-range": "`copy_file_range` is the runner's and takes what Linux refuses: a target opened to append, one that is immutable, a range that overlaps its source, and an end past the largest file, which is `EINVAL`",
     "clone-kinds": "`clone` shares no memory between processes that are not threads (`CLONE_VM`), nor is an I/O context or the `SEM_UNDO` adjustments shared",
     "settings": "settings under `/proc/sys` that are not there, for nothing in the kernel would go by them: the tag of an interface, and the levels of a console the kernel does not write to",
-    "epoll": "what epoll watches and how it wakes: not `/proc/mounts`, nor one waiter at a time with `EPOLLEXCLUSIVE`",
+    "epoll": "`EPOLLEXCLUSIVE` does not wake one waiter at a time",
     "endless-counters": "looks for the number of counters of the processor by opening 64, a second for each, which takes longer than 40 seconds: here they are never short",
     "ports": "any user may listen on a port below 1024: there is nobody else on the machine to keep it from",
     "many-processes": "the test makes a thousand processes, or some for each of a thousand cases, and a fork here copies the memory: it does not end in 30 seconds. A thousand children, or threads, at one time are more than the runner's descriptors and workers",
@@ -31,8 +31,7 @@
     "every-pid": "asks twice for each of the 4194304 pids there may be, which takes longer than 30 seconds",
     "page-cache": "a control group is charged for what its programs have in memory, with what is mapped and not touched as long as the group is under its limit, and not for the contents of the files they write",
     "untouched-pages": "whether a page was touched is not known: one that holds only zeros is told as never touched, and a page that is locked as there, so that `MLOCK_ONFAULT` locks as `mlock` does",
-    "long-race": "looks for a race for at least 40 seconds, which is all the time a test is given",
-    "fanotify": "the fanotify groups and marks of a user have no limit: `/proc/sys/fs/fanotify/max_user_groups` is not kept"
+    "long-race": "looks for a race for at least 40 seconds, which is all the time a test is given"
   },
   "failures": {
     "bind/bind02": "ports",
@@ -43,12 +42,10 @@
     "clone/clone08": "clone-kinds",
     "clone/clone09": "settings",
     "copy_file_range/copy_file_range02": "copy-range",
-    "epoll_wait/epoll_wait10": "epoll",
     "epoll_wait/epoll_wait16": "epoll",
     "fadvise/posix_fadvise02": "c-library",
     "fadvise/posix_fadvise03": "c-library",
     "fadvise/posix_fadvise04": "c-library",
-    "fanotify/fanotify17": "fanotify",
     "fcntl/fcntl14": "many-processes",
     "fcntl/fcntl36": "many-processes",
     "fork/fork06": "many-processes",

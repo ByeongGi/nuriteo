@@ -13,6 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::abi::Errno;
+use crate::task::settings::{INT, Setting, Settings};
 use crate::vfs::NsKind;
 
 /// `/proc/sys/kernel/overflowuid` and `overflowgid`: who an id that is not mapped is shown as.
@@ -68,6 +69,58 @@ pub(crate) struct UserNs {
     gids: IdMap,
     /// Whether `setgroups` may be called in it, as `/proc/<pid>/setgroups` says.
     setgroups: Cell<bool>,
+    /// What `/proc/sys/user` shows in it: limits on what its users have, and those of the
+    /// namespaces under it. There is none at first, besides those of the namespaces above.
+    limits: Settings,
+}
+
+/// Whom something that is limited counts against: a user in its namespace, and for each
+/// namespace above the user that made the one under it, as Linux `inc_ucount`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Charge {
+    ns: UserNsRef,
+    uid: u32,
+}
+
+impl Charge {
+    pub(crate) fn of(cred: &crate::task::Cred) -> Self {
+        Self {
+            ns: cred.user_ns.clone(),
+            uid: cred.uid,
+        }
+    }
+
+    fn levels(&self) -> impl Iterator<Item = Self> {
+        std::iter::successors(Some(self.clone()), |at| {
+            Some(Self {
+                ns: at.ns.parent()?.clone(),
+                uid: at.ns.owner(),
+            })
+        })
+    }
+
+    /// Whether one more may be had where as many of `setting` are `held` by each: no more than
+    /// the limit of each namespace, of which `system` has those of the one from boot.
+    pub(crate) fn has_room(
+        &self,
+        setting: Setting,
+        system: &Settings,
+        held: &[(Self, usize)],
+    ) -> bool {
+        self.levels().all(|level| {
+            let theirs = held
+                .iter()
+                .filter(|(by, _)| by.levels().any(|at| at == level));
+            let count: usize = theirs.map(|(_, count)| count).sum();
+            (count as u64) < level.ns.limit(setting, system)
+        })
+    }
+
+    /// The least of the limits that hold.
+    pub(crate) fn least(&self, setting: Setting, system: &Settings) -> u64 {
+        let limits = self.levels().map(|level| level.ns.limit(setting, system));
+        limits.min().unwrap_or(0)
+    }
 }
 
 /// A user namespace; `None` is the one there is from boot.
@@ -84,6 +137,21 @@ impl Eq for UserNsRef {}
 
 impl UserNsRef {
     pub(crate) const BOOT: Self = Self(None);
+
+    /// What the namespace allows of `setting`; `system` has it for the one from boot.
+    pub(crate) fn limit(&self, setting: Setting, system: &Settings) -> u64 {
+        match &self.0 {
+            None => system.get(setting),
+            Some(ns) => ns.limits.given(setting).unwrap_or(INT),
+        }
+    }
+
+    pub(crate) fn set_limit(&self, setting: Setting, system: &Settings, value: u64) {
+        match &self.0 {
+            None => system.set(setting, value),
+            Some(ns) => ns.limits.set(setting, value),
+        }
+    }
 
     pub(crate) fn is_boot(&self) -> bool {
         self.0.is_none()
@@ -134,6 +202,7 @@ impl UserNsRef {
             uids: IdMap::default(),
             gids: IdMap::default(),
             setgroups: Cell::new(self.may_setgroups()),
+            limits: Settings::default(),
         }))))
     }
 

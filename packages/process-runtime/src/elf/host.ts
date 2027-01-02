@@ -548,6 +548,9 @@ export class ElfHost {
   exit(code: number): never {
     this.#leaveRobust();
     syncAllShared(this);
+    // Who joins this thread goes on before the kernel sees its end, and may ask for what takes
+    // a process of one thread.
+    if (this.#process.thread) this.#ask(NR.nuriteo_asleep, 2);
     const { clearTid } = this;
     const cell = this.allows(clearTid, 4, RIGHT.write) ? this.cell(clearTid) : undefined;
     if (cell !== undefined) {
@@ -1648,7 +1651,8 @@ function splice(host: ElfHost): number {
   }
   let done: number;
   try {
-    done = fromPipe && other.st_rdev === DEV_FUSE ? answer(host, source, target, count) : move(host, from, to, count, false);
+    done =
+      fromPipe && other.st_rdev === DEV_FUSE ? answer(host, source, target, count) : move(host, from, to, count, false);
   } catch (error) {
     // A directory is no file to splice from, whatever `read` says of it.
     if (error instanceof SyscallError && error.errno === ERRNO.EISDIR) return -ERRNO.EINVAL;

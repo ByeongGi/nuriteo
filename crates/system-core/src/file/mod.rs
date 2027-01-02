@@ -1,5 +1,6 @@
 //! Per-process descriptor tables and shared open file descriptions.
 
+pub(crate) mod bell;
 pub(crate) mod epoll;
 pub(crate) mod eventfd;
 pub(crate) mod fanotify;
@@ -84,8 +85,8 @@ pub(crate) enum FileKind {
     Regular(InodeId),
     Directory(Vnode),
     Device(InodeId, Device),
-    /// A `/proc` file with the bytes it held when opened.
-    Proc(MountId, ProcNode, Rc<[u8]>),
+    /// A file of `/proc` or `/sys`, with what it says.
+    Proc(MountId, ProcNode, bell::ProcFile),
     /// An `O_PATH` descriptor: usable as a `dirfd` and for metadata, not for I/O.
     Path(Vnode),
     /// The read end of a pipe. For one of a named pipe that had no writer when it was opened,
@@ -194,17 +195,24 @@ impl FileKind {
             Self::PtySlave(pty, _, opened) => pty.borrow().slave_poll(*opened),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
             Self::Epoll(_) => 0,
+            Self::Proc(.., file) => file.poll(),
             // Linux's answer for a map that has nothing to wait for.
             Self::Bpf(Object::Map(_)) => bits::EPOLLERR,
             Self::Regular(_)
             | Self::Directory(_)
             | Self::Device(..)
-            | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
             | Self::Bpf(Object::Program(_))
             | Self::Ns(_)
             | Self::Path(_) => ALWAYS_READY,
+        }
+    }
+
+    /// A program was told what [`Self::poll`] says: some files say a thing once.
+    pub(crate) fn polled(&self) {
+        if let Self::Proc(.., file) = self {
+            file.polled();
         }
     }
 
@@ -267,10 +275,10 @@ impl FileKind {
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
             Self::PtySlave(pty, ..) => Some(pty.borrow().slave_queues),
+            Self::Proc(.., file) => file.queues(),
             Self::Regular(_)
             | Self::Directory(_)
             | Self::Device(..)
-            | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
             | Self::Bpf(_)

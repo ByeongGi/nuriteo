@@ -2,7 +2,7 @@
 //! the settings written to a group's files. See [`crate::task::cgroup`].
 
 use super::{Cx, SysResult};
-use crate::abi::{Errno, signal as sig};
+use crate::abi::{Errno, inotify, signal as sig};
 use crate::file::Opener;
 use crate::task::Pid;
 use crate::task::caps::cap;
@@ -105,6 +105,7 @@ impl Cx<'_> {
             perm,
         };
         self.tasks.cgroups.make(group, name, maker)?;
+        (self.vfs).notify_group_entry(group, name, inotify::IN_CREATE);
         Ok(0)
     }
 
@@ -118,7 +119,11 @@ impl Cx<'_> {
         if group == ROOT || below || self.tasks.cgroup_has_processes(group) {
             return Err(Errno::EBUSY);
         }
+        let found = self.tasks.cgroups.get(group).ok_or(Errno::ENOENT)?;
+        let (parent, name) = (found.parent, found.name.clone());
         self.tasks.cgroups.remove(group);
+        self.vfs.group_gone(group);
+        (self.vfs).notify_group_entry(parent, &name, inotify::IN_DELETE);
         Ok(0)
     }
 

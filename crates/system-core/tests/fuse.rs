@@ -1127,7 +1127,7 @@ fn damaged_answers_harm_nobody() {
                     seed ^= seed << 13;
                     seed ^= seed >> 7;
                     seed ^= seed << 17;
-                    if seed % 3 == 0 && answer.len() > 16 {
+                    if seed.is_multiple_of(3) && answer.len() > 16 {
                         let at = 16 + usize::try_from(seed >> 32).unwrap() % (answer.len() - 16);
                         answer[at] ^= seed.to_le_bytes()[2];
                     }

@@ -284,7 +284,8 @@ impl Sys<'_> {
         let Some(process) = self.tasks.live(pid) else {
             return;
         };
-        let frozen = self.tasks.cgroups.holds(process.cgroup);
+        let groups = &self.tasks.cgroups;
+        let frozen = groups.holds(process.cgroup) || groups.penalties.contains_key(&pid);
         if process.frozen == frozen {
             return;
         }

@@ -22,6 +22,7 @@ use super::{
     stored_time,
 };
 use crate::abi::{Errno, Timespec, statfs};
+use crate::file::bell::BellKey;
 use crate::task::ns::PidNs;
 use crate::task::userns::UserNsRef;
 use crate::wait::WaitKey;
@@ -392,6 +393,14 @@ impl Vfs {
     /// Sets the `ST_*` flags of a mount, as a remount does.
     pub(crate) fn set_mount_flags(&mut self, id: MountId, flags: i64) {
         self.mount_mut(id).flags = flags;
+        self.table_changed(self.mount_ref(id).ns);
+    }
+
+    /// Tells who polls the mount table of the namespace `ns` that it says something else.
+    fn table_changed(&mut self, ns: Option<u64>) {
+        if let Some(ns) = ns {
+            self.watches.ring(BellKey::Mounts(ns));
+        }
     }
 
     /// Makes the filesystem of the mount `id` read-only, or writable, wherever it is mounted.
@@ -822,6 +831,7 @@ impl Vfs {
             let point = self.cross(self.mount_ref(top).root);
             self.connect(over, point);
         }
+        self.table_changed(ns);
     }
 
     /// Keeps the tree `top`, which is on nothing, as one of its own, and returns its number.
@@ -1104,7 +1114,9 @@ impl Vfs {
             }
             self.set_propagation(id, Propagation::Private);
             let mount = self.mount_mut(id);
-            (mount.ns, mount.locked) = (None, false);
+            mount.locked = false;
+            let ns = mount.ns.take();
+            self.table_changed(ns);
             self.release(root);
         }
     }
@@ -1179,6 +1191,7 @@ impl Vfs {
         // The old root is as locked as the new one was not.
         let locked = std::mem::take(&mut self.mount_mut(old_id).locked);
         self.mount_mut(new_id).locked = locked;
+        self.table_changed(self.mount_ref(new_id).ns);
         Ok(())
     }
 

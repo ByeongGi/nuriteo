@@ -184,7 +184,11 @@ try {
   await run(root, `cat > /var/inside <<'EOF'\n${OVERLAY}\nEOF`, rootEnv);
   assert.equal(await run(machine, "unshare -Urm sh /var/inside", [...userEnv, "B=/home/user/o"]), OVERLAY_OUTPUT);
   done("fuse-overlayfs in a user namespace");
-  await run(root, "ssh-keygen -A > /dev/null && /usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -E /tmp/sshd.log", rootEnv);
+  await run(
+    root,
+    "ssh-keygen -A > /dev/null && /usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -E /tmp/sshd.log",
+    rootEnv
+  );
   assert.equal(await run(machine, SSHFS, userEnv), SSHFS_OUTPUT);
   done("sshfs over the OpenSSH server, until it is killed");
 } catch (failure) {

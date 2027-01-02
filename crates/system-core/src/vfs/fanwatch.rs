@@ -18,6 +18,8 @@ use crate::abi::Errno;
 use crate::file::fanotify::{
     Ask, Event, Fanotify, Fid, Info, ONDIR, PERMS, REPORT_DIR_FID, REPORT_FID, REPORT_NAME,
 };
+use crate::task::settings::{Setting, Settings};
+use crate::task::userns::Charge;
 use crate::vfs::FileType;
 use crate::wait::FileId;
 
@@ -105,6 +107,8 @@ pub(crate) struct Marks {
     filesystems: BTreeMap<MountId, Vec<Mark>>,
     /// Whether a mark asks for a permission event: without one nothing has to be asked.
     asks: bool,
+    /// The groups there are, each with whom it and its marks count against.
+    groups: Vec<(Charge, Weak<RefCell<Fanotify>>)>,
     /// The process and the thread of the call under way; zero for what the host does.
     pub(crate) actor: (u32, u32),
 }
@@ -137,6 +141,56 @@ impl Marks {
             Target::Mount(mount) => self.mounts.entry(mount).or_default(),
             Target::Filesystem(mount) => self.filesystems.entry(mount).or_default(),
         }
+    }
+
+    /// The groups there are, by whom they count against.
+    pub(crate) fn groups(&mut self) -> Vec<(Charge, usize)> {
+        self.groups.retain(|(_, group)| group.strong_count() > 0);
+        let groups = self.groups.iter();
+        groups.map(|(by, _)| (by.clone(), 1)).collect()
+    }
+
+    pub(crate) fn add_group(&mut self, by: Charge, group: &Rc<RefCell<Fanotify>>) {
+        self.groups.push((by, Rc::downgrade(group)));
+    }
+
+    /// Whether `group` has a mark on `target`, or may have one more.
+    pub(crate) fn has_room(
+        &self,
+        target: Target,
+        group: &Rc<RefCell<Fanotify>>,
+        system: &Settings,
+    ) -> bool {
+        let of = |mark: &Mark, group: &Weak<_>| Weak::ptr_eq(&mark.group, group);
+        let weak = Rc::downgrade(group);
+        let there = match target {
+            Target::Node(node) => self.nodes.get(&node),
+            Target::Mount(mount) => self.mounts.get(&mount),
+            Target::Filesystem(mount) => self.filesystems.get(&mount),
+        };
+        let marked = there.is_some_and(|marks| marks.iter().any(|mark| of(mark, &weak)));
+        if marked || !group.borrow().counts_marks {
+            return true;
+        }
+        let Some(charge) = self.groups.iter().find(|(_, one)| Weak::ptr_eq(one, &weak)) else {
+            return true;
+        };
+        let marks = || {
+            let apart = self.mounts.values().chain(self.filesystems.values());
+            self.nodes.values().chain(apart).flatten()
+        };
+        // Counting is for where there are enough to matter.
+        if (marks().count() as u64) < charge.0.least(Setting::FanotifyMarks, system) {
+            return true;
+        }
+        let counted = self.groups.iter().filter(|(_, group)| {
+            let group = group.upgrade();
+            group.is_some_and(|group| group.borrow().counts_marks)
+        });
+        let held: Vec<(Charge, usize)> = counted
+            .map(|(by, group)| (by.clone(), marks().filter(|mark| of(mark, group)).count()))
+            .collect();
+        charge.0.has_room(Setting::FanotifyMarks, system, &held)
     }
 
     fn prune(&mut self) {
