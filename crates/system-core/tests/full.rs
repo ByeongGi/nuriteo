@@ -303,6 +303,9 @@ fn a_kernel_short_of_memory_takes_on_nothing_new() {
     let mut pipe = FrameBuilder::new(nr::PIPE2, 1);
     pipe.output(0, 8).arg(1, 0);
     assert_eq!(m.ret(&pipe), none);
+    // One nobody thought of is refused too: what goes on is what is known to keep nothing.
+    assert_eq!(m.number(nr::LISTEN, &[fd, 5]), none);
+    assert_eq!(m.number(nr::NURITEO_USERFAULT, &[fd, 1]), none);
     // What gives memory back, or needs none, goes on.
     let dir = m.ret(&openat("/tmp", open::O_RDONLY, 0));
     assert!(dir >= 0, "{dir}");

@@ -512,8 +512,18 @@ impl Sys<'_> {
     }
 
     /// Drops one reference to an open file; closing the last master of a pty hangs it up, and
-    /// closing the last file of a socket ends its connection and releases what its queue held.
+    /// closing the last file of a socket ends its connection and releases what its queue held:
+    /// that may be a socket with others in its queue, and so on for as long as somebody sent
+    /// one in another, so they are released one after the other and not inside of each other.
     pub(crate) fn release(&mut self, file: Rc<OpenFile>) {
+        let mut left = vec![file];
+        while let Some(file) = left.pop() {
+            left.extend(self.release_one(file));
+        }
+    }
+
+    /// Returns the files that were only held by `file`.
+    fn release_one(&mut self, file: Rc<OpenFile>) -> Vec<Rc<OpenFile>> {
         let mut woken = Vec::new();
         let closed = file::release(file, self.vfs, &mut woken);
         // A lease goes with the open file.
@@ -540,16 +550,14 @@ impl Sys<'_> {
             file::Closed::Pty(pty) => {
                 self.fire(woken);
                 self.hangup(&pty);
-                return;
+                return Vec::new();
             }
             file::Closed::Socket(sock) => {
                 socket::conn::close(&sock, self.net, self.host, &mut woken)
             }
         };
         self.fire(woken);
-        for file in orphans {
-            self.release(file);
-        }
+        orphans
     }
 
     fn fire(&mut self, woken: Vec<WaitKey>) {

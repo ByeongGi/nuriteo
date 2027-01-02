@@ -537,3 +537,24 @@ fn an_event_may_begin_with_the_program_a_thread_becomes() {
     rig.runners.ran(rig.main, 20);
     assert_eq!((rig.words(later), rig.words(before)), (vec![20], vec![720]));
 }
+
+/// Who may not look into a process may not count it either, though it is of the same user.
+#[test]
+fn a_process_that_is_not_to_be_dumped_is_not_counted() {
+    const PR_SET_DUMPABLE: i64 = 4;
+    let mut session = Session::new();
+    let other = session
+        .kernel
+        .create_process(Pid::INIT, ProcessImage::default())
+        .expect("init exists");
+    let mut pid = FrameBuilder::new(nr::GETPID, 1);
+    pid.arg(0, 0);
+    let pid = call(&mut session.kernel, other, &pid).0;
+    let clock = attr(SOFTWARE, TASK_CLOCK, 0, EXCLUDE_KERNEL);
+    assert!(open(&mut session, &clock, pid, -1, -1, 0) >= 0);
+    let mut hide = FrameBuilder::new(nr::PRCTL, 1);
+    hide.arg(0, PR_SET_DUMPABLE).arg(1, 0);
+    assert_eq!(call(&mut session.kernel, other, &hide).0, 0);
+    let refused = open(&mut session, &clock, pid, -1, -1, 0);
+    assert_eq!(refused, errno(Errno::EACCES));
+}

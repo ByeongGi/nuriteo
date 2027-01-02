@@ -72,7 +72,11 @@ fn split(name: &[u8], value: &[u8]) -> Result<Kept, Error> {
     } else {
         value.to_vec()
     };
-    Ok((*index, name[prefix.len()..].to_vec(), value))
+    let rest = &name[prefix.len()..];
+    if rest.len() > 255 {
+        return Err(Error::NameTooLong);
+    }
+    Ok((*index, rest.to_vec(), value))
 }
 
 /// The room an attribute takes: its entry and its value.
@@ -95,7 +99,8 @@ fn hash_of((_, name, value): &Kept) -> u32 {
 
 /// Writes the entries of `all` at `first` of `area` and their values from its end down; a
 /// value is said to be so far from `base`. Returns what the hashes of the entries make.
-fn write_area(area: &mut [u8], first: usize, base: usize, all: &[Kept]) -> u32 {
+fn write_area(area: &mut [u8], first: usize, base: usize, all: &[Kept]) -> Result<u32, Error> {
+    let bad = |_| corrupt("an extended attribute that does not fit");
     let (mut at, mut end) = (first, area.len());
     let mut block_hash = 0_u32;
     for kept in all {
@@ -104,18 +109,18 @@ fn write_area(area: &mut [u8], first: usize, base: usize, all: &[Kept]) -> u32 {
         area[end..end + value.len()].copy_from_slice(value);
         let offset = if value.is_empty() { 0 } else { end - base };
         let hash = hash_of(kept);
-        area[at] = u8::try_from(name.len()).expect("a name has at most 255 bytes");
+        area[at] = u8::try_from(name.len()).map_err(bad)?;
         area[at + 1] = *index;
-        let offset = u16::try_from(offset).expect("in a block");
+        let offset = u16::try_from(offset).map_err(bad)?;
         area[at + 2..at + 4].copy_from_slice(&offset.to_le_bytes());
-        let size = u32::try_from(value.len()).expect("in a block");
+        let size = u32::try_from(value.len()).map_err(bad)?;
         area[at + 8..at + 12].copy_from_slice(&size.to_le_bytes());
         area[at + 12..at + 16].copy_from_slice(&hash.to_le_bytes());
         area[at + ENTRY..at + ENTRY + name.len()].copy_from_slice(name);
         at += (ENTRY + name.len()).next_multiple_of(4);
         block_hash = block_hash.rotate_left(16) ^ hash;
     }
-    block_hash
+    Ok(block_hash)
 }
 
 /// Reads entries of `area` from `first` on, whose values are so far from `base`.
@@ -142,6 +147,10 @@ fn read_area(area: &[u8], first: usize, base: usize, all: &mut Xattrs) -> Result
                 .ok_or_else(bad)?
         };
         let prefix = PREFIXES.iter().find(|(index, _)| *index == entry[1]);
+        // An access control list has all of its name in the number of it.
+        if matches!(entry[1], 2 | 3) && !name.is_empty() {
+            return Err(bad());
+        }
         if let Some((index, prefix)) = prefix.filter(|_| !elsewhere) {
             let value = if matches!(index, 2 | 3) {
                 list_shown(value).ok_or_else(bad)?
@@ -275,7 +284,7 @@ impl ExtImage {
                 block
             };
             let mut bytes = vec![0; size];
-            let hash = write_area(&mut bytes, BLOCK_HEAD, 0, &beyond);
+            let hash = write_area(&mut bytes, BLOCK_HEAD, 0, &beyond)?;
             for (at, word) in [(0, MAGIC), (4, 1), (8, 1), (12, hash)] {
                 bytes[at..at + 4].copy_from_slice(&word.to_le_bytes());
             }
@@ -288,7 +297,7 @@ impl ExtImage {
             let mut area = vec![0; area.len()];
             if !within.is_empty() {
                 area[..4].copy_from_slice(&MAGIC.to_le_bytes());
-                write_area(&mut area, 4, 4, &within);
+                write_area(&mut area, 4, 4, &within)?;
             }
             self.put(at, &area)?;
         }

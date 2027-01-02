@@ -213,12 +213,16 @@ impl Cx<'_> {
                 Ok(())
             };
         };
+        // As Linux `ptrace_may_access` has it: not one that gained rights as it started either.
         let target = self.tasks.pid_of(task).ok_or(Errno::ESRCH)?;
-        let theirs = &self.tasks.get(target).ok_or(Errno::ESRCH)?.cred;
-        if target != self.pid && theirs.uid != self.cred().uid {
-            return Err(Errno::EACCES);
+        if target == self.pid {
+            return Ok(());
         }
-        Ok(())
+        self.may_access_process(target)
+            .map_err(|errno| match errno {
+                Errno::EPERM => Errno::EACCES,
+                other => other,
+            })
     }
 
     fn perf_event(&self, fd: Fd) -> Result<EventRef, Errno> {

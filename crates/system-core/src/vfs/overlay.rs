@@ -28,6 +28,11 @@ use crate::task::userns::IdKind;
 
 /// How many overlays may be on each other, as Linux `FILESYSTEM_MAX_STACK_DEPTH`.
 const MAX_DEPTH: u32 = 2;
+/// How many nodes an overlay has before those nothing uses are forgotten: files of the layers
+/// come and go without it being told, and each that was looked up once has one.
+const MOST_NODES: usize = 1 << 14;
+/// How many names of a file are kept before it is asked how many it has.
+const FEW_NAMES: usize = 64;
 /// The longest redirect, as the parameter `redirect_max` has it.
 const REDIRECT_MAX: usize = 256;
 /// The bytes of a file copied at once.
@@ -94,6 +99,12 @@ struct Node {
     /// It was made in a way that is not followed: it is there, and not to be opened.
     refused: bool,
     held: u64,
+    /// Whether the file of the layer is held for it. One that was removed in the layer is not
+    /// there to hold, and its number may be that of another file when this one is let go of.
+    holds: bool,
+    /// Something else knows it by its number and does not hold it: a rule of Landlock, or a
+    /// socket that is bound to it.
+    known: bool,
 }
 
 impl Node {
@@ -156,6 +167,11 @@ impl Nodes {
                 self.by_real.remove(&real);
             }
         }
+        for name in &node.names {
+            if self.by_name.get(name) == Some(&ino) {
+                self.by_name.remove(name);
+            }
+        }
     }
 }
 
@@ -181,11 +197,49 @@ pub(crate) struct Overlay {
     pub(crate) shown: String,
     depth: u32,
     nodes: RefCell<Nodes>,
+    /// How many nodes there may be before those nothing uses are forgotten.
+    crowd: Cell<usize>,
     /// The number of the next file made in the work directory.
     next: Cell<u64>,
 }
 
 impl Overlay {
+    fn is_crowded(&self) -> bool {
+        self.nodes.borrow().all.len() > self.crowd.get()
+    }
+
+    /// Forgets the nodes that nothing uses and that come out the same when they are looked up
+    /// again. Those of the directories above one that stays do too.
+    fn thin_out(&self, watched: impl Fn(Ino) -> bool) {
+        let mut nodes = self.nodes.borrow_mut();
+        let stays = |ino: Ino, node: &Node| {
+            // Where no attribute tells the origin, only the node knows it.
+            let has_origin = self.no_xattr && node.upper.is_some() && node.origin.is_some();
+            ino == Ino::ROOT || node.held > 0 || node.known || has_origin || watched(ino)
+        };
+        let all = nodes.all.iter();
+        let mut left: Vec<Ino> = all
+            .filter(|(ino, node)| stays(**ino, node))
+            .map(|(ino, _)| *ino)
+            .collect();
+        let mut stay = BTreeSet::new();
+        while let Some(ino) = left.pop() {
+            if stay.insert(ino)
+                && let Some(node) = nodes.all.get(&ino)
+            {
+                left.push(node.parent);
+                left.extend(node.names.iter().map(|(dir, _)| *dir));
+            }
+        }
+        let gone: Vec<Ino> = (nodes.all.keys().copied())
+            .filter(|ino| !stay.contains(ino))
+            .collect();
+        for ino in gone {
+            nodes.forget(ino);
+        }
+        self.crowd.set(MOST_NODES.max(nodes.all.len() * 2));
+    }
+
     fn node(&self, ino: Ino) -> Option<Node> {
         self.nodes.borrow().all.get(&ino).cloned()
     }
@@ -229,6 +283,34 @@ impl Overlay {
 }
 
 impl Vfs {
+    /// Forgets what too many lookups left in the overlays. No call may be running: it has the
+    /// nodes it found.
+    pub(crate) fn tend_overlays(&mut self) {
+        if !self.crowded.replace(false) {
+            return;
+        }
+        for (id, mount) in self.mounts() {
+            if let Some(overlay) = mount
+                .overlay
+                .as_ref()
+                .filter(|overlay| overlay.is_crowded())
+            {
+                overlay.thin_out(|ino| self.is_watched(id, ino));
+            }
+        }
+    }
+
+    /// Keeps a node that a rule of Landlock or a socket is known by, for as long as it has a
+    /// name.
+    pub(crate) fn keep_known(&self, node: Vnode) {
+        if let Vnode::Inode(id) = node
+            && let Some(overlay) = self.overlay(id.mount)
+        {
+            let mut nodes = overlay.nodes.borrow_mut();
+            nodes.change(id.ino, |node| node.known = true);
+        }
+    }
+
     /// The overlay the mount `id` shows.
     pub(crate) fn overlay(&self, id: MountId) -> Option<Rc<Overlay>> {
         self.mounts[self.owner(id)].overlay.clone()
@@ -311,6 +393,8 @@ impl Vfs {
             redirect: None,
             refused: false,
             held: 0,
+            holds: false,
+            known: false,
         };
         let reals: Vec<InodeId> = root
             .upper
@@ -337,6 +421,7 @@ impl Vfs {
             cred: plan.cred,
             shown,
             depth,
+            crowd: Cell::new(MOST_NODES),
             nodes: RefCell::new(nodes),
             next: Cell::new(0),
         };
@@ -683,6 +768,8 @@ impl Vfs {
             redirect: None,
             refused: false,
             held: 0,
+            holds: false,
+            known: false,
         };
         let (mut places, mut wanted) = (parent.lowers, name.to_vec());
         let mut above = real.map(|real| (0, real));
@@ -748,6 +835,7 @@ impl Vfs {
             .cloned()
             .expect("it has just been found");
         let by_name = found.upper.is_none() && !found.dir && self.has_names(real);
+        let links = |real| self.attr_of(real).map_or(1, |attr| attr.nlink);
         let mut nodes = overlay.nodes.borrow_mut();
         let known = if by_name {
             nodes.by_name.get(&name)
@@ -764,6 +852,12 @@ impl Vfs {
                     node.parent = name.0;
                     node.names.clear();
                 }
+                // A file that is renamed in its layer leaves a name here each time.
+                if node.names.len() >= FEW_NAMES
+                    && node.names.len() >= usize::try_from(links(real)).unwrap_or(FEW_NAMES)
+                {
+                    node.names.clear();
+                }
                 node.names.insert(name);
             });
             return Some(ino);
@@ -778,6 +872,9 @@ impl Vfs {
             .chain(found.lowers.iter().map(|(_, lower)| *lower))
             .collect();
         let ino = nodes.add(found);
+        if nodes.all.len() > overlay.crowd.get() {
+            self.crowded.set(true);
+        }
         if by_name {
             nodes.by_name.insert(name, ino);
         } else {
@@ -957,16 +1054,20 @@ impl Vfs {
         });
         if let Some(real) = real.filter(|real| self.exists(*real)) {
             self.acquire(Vnode::Inode(real));
+            let mut nodes = overlay.nodes.borrow_mut();
+            nodes.change(id.ino, |node| node.holds = true);
         }
     }
 
     pub(super) fn overlay_release(&mut self, overlay: &Overlay, id: InodeId) {
         let mut real = None;
         overlay.nodes.borrow_mut().change(id.ino, |node| {
-            node.held -= 1;
-            real = (node.held == 0).then(|| node.real());
+            node.held = node.held.saturating_sub(1);
+            if node.held == 0 && std::mem::take(&mut node.holds) {
+                real = Some(node.real());
+            }
         });
-        if let Some(real) = real.filter(|real| self.exists(*real)) {
+        if let Some(real) = real {
             self.release(Vnode::Inode(real));
         }
         self.overlay_settle(overlay, id);
@@ -1111,6 +1212,7 @@ impl Vfs {
             nodes.by_real.insert(real, ino);
             nodes.change(ino, |node| {
                 node.upper = Some(real);
+                node.holds = node.held > 0;
                 if !node.dir {
                     node.lowers.clear();
                     // Each name of a file with several is another one now.
@@ -1118,7 +1220,7 @@ impl Vfs {
                 }
             });
         }
-        if node.held > 0 {
+        if node.holds {
             self.release(Vnode::Inode(lower));
         }
         Ok(real)
@@ -1150,8 +1252,7 @@ impl Vfs {
     ) -> Result<(), Errno> {
         let attr = self.attr_of(dir).ok_or(Errno::ESTALE)?;
         change(self)?;
-        self.set_attr(dir, times_of(&attr), now);
-        Ok(())
+        self.set_attr(dir, times_of(&attr), now)
     }
 
     /// Makes a copy of the file `lower`, whose attributes are `attr`, in the work directory.
@@ -1198,7 +1299,7 @@ impl Vfs {
         if flags != own {
             self.set_flags(real, flags, now)?;
         }
-        self.set_attr(real, times_of(attr), now);
+        self.set_attr(real, times_of(attr), now)?;
         Ok(real)
     }
 
@@ -1311,10 +1412,15 @@ impl Vfs {
             redirect: None,
             refused: false,
             held: 0,
+            holds: false,
+            known: false,
         };
         let mut nodes = overlay.nodes.borrow_mut();
         let ino = nodes.add(node);
         nodes.by_real.insert(real, ino);
+        if nodes.all.len() > overlay.crowd.get() {
+            self.crowded.set(true);
+        }
         let mount = dir.mount;
         InodeId { mount, ino }
     }
@@ -1370,7 +1476,7 @@ impl Vfs {
         // It has no name, and the hold on the file is the one on the node.
         overlay.nodes.borrow_mut().change(id.ino, |node| {
             node.names.clear();
-            node.held = 1;
+            (node.held, node.holds) = (1, true);
         });
         self.mounts[dir.mount].held += 1;
         Ok(id)

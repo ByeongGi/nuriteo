@@ -24,6 +24,9 @@ pub(super) const AHEAD: usize = 128 * 1024;
 const MOST_NODES: usize = 10_000;
 /// How many names of a directory are remembered not to be there.
 const MOST_ABSENT: usize = 1024;
+/// How many requests nobody waits for may be unanswered before no file is opened: each file
+/// that is closed leaves one until the server answered it.
+const MOST_UNANSWERED: usize = 1 << 16;
 /// Forgets that go before a request that waits too.
 const FORGETS: u32 = 8;
 
@@ -264,6 +267,8 @@ pub(crate) struct Conn {
     /// The operations the server does not have.
     pub(super) lacks: BTreeSet<u32>,
     requests: BTreeMap<u64, Request>,
+    /// How many of the requests nobody waits for.
+    unwanted: usize,
     waiting: VecDeque<u64>,
     interrupts: VecDeque<u64>,
     forgets: VecDeque<(u64, u64)>,
@@ -301,6 +306,7 @@ impl Conn {
             max_write: proto::PAGE,
             lacks: BTreeSet::new(),
             requests: BTreeMap::new(),
+            unwanted: 0,
             waiting: VecDeque::new(),
             interrupts: VecDeque::new(),
             forgets: VecDeque::new(),
@@ -413,10 +419,29 @@ impl Conn {
             interrupted: false,
             _holds: holds,
         };
+        self.unwanted += usize::from(!wanted);
         self.requests.insert(unique, request);
         self.waiting.push_back(unique);
         self.wake();
         unique
+    }
+
+    fn drop_request(&mut self, unique: u64) -> Option<Request> {
+        let request = self.requests.remove(&unique)?;
+        self.unwanted -= usize::from(!request.wanted);
+        Some(request)
+    }
+
+    /// Whether another file may be opened, which leaves a request when it is closed.
+    ///
+    /// # Errors
+    /// `ENOMEM` when the server answers nothing and has too many left.
+    pub(super) fn may_open(&self) -> Result<(), Errno> {
+        if self.unwanted < MOST_UNANSWERED {
+            Ok(())
+        } else {
+            Err(Errno::ENOMEM)
+        }
     }
 
     /// The server is to forget that it named `node` `count` times.
@@ -434,7 +459,7 @@ impl Conn {
         if !matches!(request.phase, Phase::Answered(_)) {
             return None;
         }
-        match self.requests.remove(&unique)?.phase {
+        match self.drop_request(unique)?.phase {
             Phase::Answered(answer) => Some(answer),
             _ => None,
         }
@@ -462,16 +487,17 @@ impl Conn {
         let Some(request) = self.requests.get_mut(&unique) else {
             return;
         };
-        request.wanted = false;
+        self.unwanted += usize::from(std::mem::replace(&mut request.wanted, false));
         match request.phase {
             Phase::Waiting => {
-                self.requests.remove(&unique);
+                self.drop_request(unique);
                 self.waiting.retain(|other| *other != unique);
             }
             Phase::Sent => self.interrupt(unique),
             Phase::Answered(_) => {
-                let request = self.requests.remove(&unique).expect("it was there");
-                if let Phase::Answered(Ok(answer)) = &request.phase {
+                if let Some(request) = self.drop_request(unique)
+                    && let Phase::Answered(Ok(answer)) = &request.phase
+                {
                     self.clean_up(request.op, request.node, request.after, answer);
                 }
             }
@@ -686,8 +712,8 @@ impl Conn {
                 Some(Errno::ENOSYS) => {
                     self.lacks.insert(op::INTERRUPT);
                 }
-                // It did not see the request yet.
-                Some(Errno::EAGAIN) => {
+                // It did not see the request yet, and is told once more however often it says so.
+                Some(Errno::EAGAIN) if !self.interrupts.contains(&asked) => {
                     self.interrupts.push_back(asked);
                     self.wake();
                 }
@@ -721,7 +747,7 @@ impl Conn {
             return;
         };
         if request.after == After::Start {
-            self.requests.remove(&unique);
+            self.drop_request(unique);
             self.agree(answer);
             self.hub.wakes.borrow_mut().push(WaitKey::Fuse(unique));
             return;
@@ -731,7 +757,9 @@ impl Conn {
             self.hub.wakes.borrow_mut().push(WaitKey::Fuse(unique));
             return;
         }
-        let request = self.requests.remove(&unique).expect("it was there");
+        let Some(request) = self.drop_request(unique) else {
+            return;
+        };
         match answer {
             Ok(answer) => self.clean_up(request.op, request.node, request.after, &answer),
             Err(Errno::ENOSYS) => {
@@ -850,7 +878,7 @@ impl Conn {
 
     /// Whether a call is in the midst of what it does with the files.
     pub(crate) fn is_awaited(&self) -> bool {
-        self.requests.values().any(|request| request.wanted)
+        self.requests.len() > self.unwanted
     }
 
     /// Ends every request, as when the server is gone: who waits is told so.
@@ -864,6 +892,7 @@ impl Conn {
             self.hub.wakes.borrow_mut().push(WaitKey::Fuse(unique));
         }
         self.requests.retain(|_, request| request.wanted);
+        self.unwanted = 0;
         for (unique, request) in &mut self.requests {
             if !matches!(request.phase, Phase::Answered(_)) {
                 request.phase = Phase::Answered(Err(Errno::ECONNABORTED));

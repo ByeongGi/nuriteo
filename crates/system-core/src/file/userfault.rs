@@ -5,16 +5,18 @@
 //! page is there.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::{Rc, Weak};
 
-use crate::abi::epoll;
+use crate::abi::{Errno, epoll};
 use crate::task::{Pid, TaskId};
 use crate::wait::{FileId, Queues};
 
 /// `struct uffd_msg`.
 pub(crate) const MESSAGE: usize = 32;
 const UFFD_EVENT_PAGEFAULT: u8 = 0x12;
+/// The most ranges of one file: `vm.max_map_count` of Linux, where each range is a mapping.
+const MOST_RANGES: usize = 65_530;
 
 /// `UFFD_FEATURE_*`: what this kernel has. There are no huge pages.
 pub(crate) mod feature {
@@ -124,7 +126,8 @@ pub(crate) struct UserFault {
     pub(crate) features: Option<u64>,
     /// Whether the file is open with `O_NONBLOCK`, without which Linux has nothing to poll.
     pub(crate) nonblocking: Cell<bool>,
-    ranges: Vec<Range>,
+    /// What is registered, by where each range starts. None meets another.
+    ranges: BTreeMap<u64, Range>,
     faults: VecDeque<Fault>,
     /// What nobody read of yet, and the threads that wait for that.
     events: VecDeque<(TaskId, Event)>,
@@ -138,7 +141,7 @@ impl UserFault {
             user_only,
             features: None,
             nonblocking: Cell::new(nonblocking),
-            ranges: Vec::new(),
+            ranges: BTreeMap::new(),
             faults: VecDeque::new(),
             events: VecDeque::new(),
         }
@@ -190,9 +193,7 @@ impl UserFault {
     pub(crate) fn move_ranges(&mut self, from: u64, length: u64, to: u64, grown: u64) {
         let end = from + length;
         let moved: Vec<Range> = self
-            .ranges
-            .iter()
-            .filter(|range| range.start < end && from < range.end)
+            .meeting(from, end)
             .map(|range| Range {
                 start: to + (range.start.max(from) - from).min(grown),
                 // What it grew by is of the last mapping.
@@ -207,29 +208,20 @@ impl UserFault {
             .collect();
         self.forget(from, end);
         for range in moved {
-            self.register(range.start, range.end, range.modes);
+            self.ranges.insert(range.start, range);
         }
     }
 
     /// What is registered between `start` and `end`, by address.
     pub(crate) fn parts(&self, start: u64, end: u64) -> Vec<(u64, u64)> {
-        let mut parts: Vec<(u64, u64)> = self
-            .ranges
-            .iter()
-            .filter(|range| range.start < end && start < range.end)
+        self.meeting(start, end)
             .map(|range| (range.start.max(start), range.end.min(end)))
-            .collect();
-        parts.sort_unstable();
-        parts
+            .collect()
     }
 
     /// The modes the page at `addr` is registered in.
     pub(crate) fn modes_at(&self, addr: u64) -> u64 {
-        let holds = |range: &&Range| (range.start..range.end).contains(&addr);
-        self.ranges
-            .iter()
-            .find(holds)
-            .map_or(0, |range| range.modes)
+        self.holding(addr).map_or(0, |range| range.modes)
     }
 
     pub(crate) fn has(&self, feature: u64) -> bool {
@@ -246,55 +238,73 @@ impl UserFault {
         }
     }
 
+    /// The range that has `addr`.
+    fn holding(&self, addr: u64) -> Option<&Range> {
+        let (_, range) = self.ranges.range(..=addr).next_back()?;
+        (addr < range.end).then_some(range)
+    }
+
+    /// The ranges with anything from `start` to `end`, by address.
+    fn meeting(&self, start: u64, end: u64) -> impl Iterator<Item = &Range> + '_ {
+        let first = self.holding(start).map_or(start, |range| range.start);
+        // Where nothing is asked for nothing is met.
+        let last = end.max(first);
+        self.ranges
+            .range(first..last)
+            .map(|(_, range)| range)
+            .filter(move |range| start < range.end && range.start < end)
+    }
+
     /// Whether any of it is from `start` to `end`.
     pub(crate) fn meets(&self, start: u64, end: u64) -> bool {
-        self.ranges
-            .iter()
-            .any(|range| range.start < end && start < range.end)
+        self.meeting(start, end).next().is_some()
     }
 
     /// Whether all from `start` to `end` is registered in `modes`.
     pub(crate) fn covers(&self, mut start: u64, end: u64, modes: u64) -> bool {
-        while start < end {
-            let found = self
-                .ranges
-                .iter()
-                .find(|range| range.start <= start && start < range.end);
-            match found {
-                Some(range) if range.modes & modes == modes => start = range.end,
-                _ => return false,
+        for range in self.meeting(start, end) {
+            if start < range.start || range.modes & modes != modes {
+                return false;
             }
+            start = range.end;
         }
-        true
+        start >= end
     }
 
-    pub(crate) fn register(&mut self, start: u64, end: u64, modes: u64) {
+    /// Registers what is from `start` to `end` in `modes`.
+    ///
+    /// # Errors
+    /// `ENOMEM` for more ranges than a process may have mappings on Linux, where each is one.
+    pub(crate) fn register(&mut self, start: u64, end: u64, modes: u64) -> Result<(), Errno> {
+        // A range put into one of other modes leaves three.
+        if self.ranges.len() + 2 > MOST_RANGES {
+            return Err(Errno::ENOMEM);
+        }
         self.forget(start, end);
-        self.ranges.push(Range { start, end, modes });
+        self.ranges.insert(start, Range { start, end, modes });
+        Ok(())
     }
 
     /// Nothing from `start` to `end` is registered any more.
     pub(crate) fn forget(&mut self, start: u64, end: u64) {
-        let mut kept = Vec::with_capacity(self.ranges.len() + 1);
-        for range in self.ranges.drain(..) {
-            if range.end <= start || end <= range.start {
-                kept.push(range);
-                continue;
-            }
+        let met: Vec<Range> = self.meeting(start, end).copied().collect();
+        for range in met {
+            self.ranges.remove(&range.start);
             if range.start < start {
-                kept.push(Range {
+                let kept = Range {
                     end: start,
                     ..range
-                });
+                };
+                self.ranges.insert(kept.start, kept);
             }
             if end < range.end {
-                kept.push(Range {
+                let kept = Range {
                     start: end,
                     ..range
-                });
+                };
+                self.ranges.insert(kept.start, kept);
             }
         }
-        self.ranges = kept;
     }
 
     /// `task` waits for the page at `addr`.
@@ -405,8 +415,8 @@ mod tests {
     #[test]
     fn a_range_is_split_and_covered_piece_by_piece() {
         let mut file = UserFault::new(FileId(1), Pid::INIT, false, true);
-        file.register(0x1000, 0x5000, 1);
-        file.register(0x5000, 0x6000, 3);
+        file.register(0x1000, 0x5000, 1).expect("the first");
+        file.register(0x5000, 0x6000, 3).expect("the second");
         assert!(file.covers(0x1000, 0x6000, 1));
         assert!(!file.covers(0x1000, 0x6000, 2));
         file.forget(0x2000, 0x3000);
@@ -414,5 +424,35 @@ mod tests {
         assert!(file.covers(0x1000, 0x2000, 1));
         assert!(file.covers(0x3000, 0x6000, 1));
         assert!(!file.meets(0x2000, 0x3000));
+        assert_eq!(
+            file.parts(0x1800, 0x5800),
+            [(0x1800, 0x2000), (0x3000, 0x5000), (0x5000, 0x5800)]
+        );
+        file.register(0x2000, 0x3000, 1).expect("the hole");
+        assert_eq!(
+            file.parts(0, u64::MAX),
+            [
+                (0x1000, 0x2000),
+                (0x2000, 0x3000),
+                (0x3000, 0x5000),
+                (0x5000, 0x6000)
+            ]
+        );
+    }
+
+    /// Each page is a range of its own, and the kernel looks through none of them in turn.
+    #[test]
+    fn there_are_only_so_many_ranges() {
+        let mut file = UserFault::new(FileId(1), Pid::INIT, false, true);
+        let most = MOST_RANGES as u64;
+        let page = |index: u64| (index * 0x2000, index * 0x2000 + 0x1000);
+        let made = (0..most + 10)
+            .take_while(|index| file.register(page(*index).0, page(*index).1, 1).is_ok())
+            .count();
+        assert_eq!(made, MOST_RANGES - 1);
+        assert!(file.covers(0, 0x1000, 1) && !file.covers(0, 0x3000, 1));
+        file.forget(0, u64::MAX);
+        assert!(!file.has_ranges());
+        assert_eq!(file.register(0, 0x1000, 1), Ok(()));
     }
 }

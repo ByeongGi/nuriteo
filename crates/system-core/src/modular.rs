@@ -2,10 +2,14 @@
 
 use crate::abi::Errno;
 
-/// Linux takes no prime with fewer bits. It has no limit of its own above; here the whole
-/// kernel waits for the result, so there is one.
+/// Linux takes no prime with fewer bits. It has no limit of its own above.
 const FEWEST_BITS: usize = 1536;
 const MOST_BITS: usize = 4096;
+/// The most work for one power, in the bits of the exponent times the square of the limbs of
+/// the prime: the whole kernel waits for the result. It is a prime and an exponent of 2048 bits
+/// each, or a prime of 4096 and an exponent of 512, more than twice what such a prime is as
+/// strong as.
+const MOST_WORK: usize = 2048 * 64 * 64;
 
 /// A number, its lowest 32 bits first.
 type Number = Vec<u32>;
@@ -147,11 +151,15 @@ impl Field {
     ///
     /// # Errors
     ///
-    /// `EINVAL` for a number that is longer than any prime.
+    /// `EINVAL` for a number that is longer than any prime, and for an exponent that is too long
+    /// for this one.
     pub(crate) fn power(&self, base: &[u8], exponent: &[u8]) -> Result<Vec<u8>, Errno> {
         let limbs = self.modulus.len();
         let (base, exponent) = (number(base, 0), number(exponent, 0));
         if bits(&base) > MOST_BITS || bits(&exponent) > MOST_BITS {
+            return Err(Errno::EINVAL);
+        }
+        if bits(&exponent) * limbs * limbs > MOST_WORK {
             return Err(Errno::EINVAL);
         }
         let set = |number: &[u32], bit: usize| number[bit / 32] >> (bit % 32) & 1;
@@ -229,5 +237,18 @@ mod tests {
         }
         let field = Field::new(&all_ones(192, 0xff)).expect("odd");
         assert_eq!(field.power(&all_ones(513, 1), &[1]), Err(Errno::EINVAL));
+    }
+
+    /// The whole kernel waits for a power, so it is not to take seconds.
+    #[test]
+    fn a_power_that_takes_long_is_refused() {
+        let most = Field::new(&all_ones(256, 0xff)).expect("odd");
+        assert!(most.power(&[2], &all_ones(256, 0xff)).is_ok());
+        let long = Field::new(&all_ones(512, 0xff)).expect("odd");
+        assert!(long.power(&[2], &all_ones(64, 0xff)).is_ok());
+        for bytes in [65, 512] {
+            let power = long.power(&[2], &all_ones(bytes, 0xff));
+            assert_eq!(power, Err(Errno::EINVAL), "{bytes}");
+        }
     }
 }

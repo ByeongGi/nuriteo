@@ -1063,6 +1063,7 @@ impl Kernel {
             for key in self.vfs.tend_servers() {
                 self.sys().wake(key);
             }
+            self.vfs.tend_overlays();
             for key in std::mem::take(&mut self.vfs.watches.wakes) {
                 self.sys().wake(key);
             }

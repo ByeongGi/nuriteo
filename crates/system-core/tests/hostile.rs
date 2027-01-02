@@ -962,3 +962,356 @@ fn ext_image(name: &str) -> Vec<u8> {
     }
     data
 }
+
+/// Counts what each thread holds, by which a test sees what the kernel keeps: the tests run at
+/// the same time, each in a thread.
+struct Counting;
+
+fn signed(size: usize) -> i64 {
+    i64::try_from(size).unwrap_or(i64::MAX)
+}
+
+thread_local! {
+    static HELD: Cell<i64> = const { Cell::new(0) };
+}
+
+// SAFETY: the system's allocator does all of it.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let _ = HELD.try_with(|held| held.set(held.get() + signed(layout.size())));
+        // SAFETY: the caller keeps the contract of `GlobalAlloc`.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
+        let _ = HELD.try_with(|held| held.set(held.get() - signed(layout.size())));
+        // SAFETY: the caller keeps the contract of `GlobalAlloc`.
+        unsafe { std::alloc::System.dealloc(at, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+impl Machine {
+    fn pair(&mut self, task: TaskId) -> (i64, i64) {
+        let mut frame = FrameBuilder::new(nr::SOCKETPAIR, 1);
+        frame.arg(0, 1).arg(1, 1).arg(2, 0).output(3, 8);
+        let (ret, out) = call(&mut self.kernel, task, &frame);
+        assert_eq!(ret, 0);
+        let end = |at: usize| i32::from_le_bytes(out[at..at + 4].try_into().expect("four")).into();
+        (end(0), end(4))
+    }
+
+    /// Sends the descriptor `given` over `fd`.
+    fn pass(&mut self, task: TaskId, fd: i64, given: i64) -> i64 {
+        // `SCM_RIGHTS` of `SOL_SOCKET`.
+        let mut control = 20_u64.to_le_bytes().to_vec();
+        control.extend([1_i32.to_le_bytes(), 1_i32.to_le_bytes()].concat());
+        control.extend(i32::try_from(given).expect("small").to_le_bytes());
+        control.resize(24, 0);
+        let mut frame = FrameBuilder::new(nr::SENDMSG, 1);
+        frame.arg(0, fd).msghdr_in(1, None, &[b"x"], &control);
+        call(&mut self.kernel, task, &frame).0
+    }
+
+    fn loop_of(&mut self, task: TaskId, path: &str) {
+        let (file, device) = (
+            self.open(task, path, open::O_RDWR),
+            self.open(task, "/dev/loop0", open::O_RDWR),
+        );
+        assert_eq!(self.raw(task, nr::IOCTL, &[device, LOOP_SET_FD, file]), 0);
+        for fd in [file, device] {
+            assert_eq!(self.raw(task, nr::CLOSE, &[fd]), 0);
+        }
+    }
+}
+
+/// A socket may have another in its queue, which has one in its own, and so on: closing the
+/// first lets go of all of them.
+#[test]
+fn sockets_in_each_other_are_let_go_of_without_the_stack() {
+    bounded(LONG, || {
+        let mut m = Machine::new();
+        let user = m.user;
+        let (mut left, mut right) = m.pair(user);
+        for _ in 0..20_000 {
+            // What the last pair holds goes into the queue of a new one.
+            let (near, far) = m.pair(user);
+            assert_eq!(m.pass(user, near, right), 1);
+            for fd in [left, right] {
+                assert_eq!(m.raw(user, nr::CLOSE, &[fd]), 0);
+            }
+            (left, right) = (near, far);
+        }
+        for fd in [left, right] {
+            assert_eq!(m.raw(user, nr::CLOSE, &[fd]), 0);
+        }
+        let (again, _) = m.pair(user);
+        assert_eq!(again, left.min(right), "the kernel goes on");
+    });
+}
+
+/// Each file of a layer that is looked up is remembered by the overlay, which nobody tells when
+/// it goes.
+#[test]
+fn an_overlay_forgets_files_nothing_uses() {
+    bounded(LONG, || {
+        let mut m = Machine::new();
+        let user = m.user;
+        m.dirs(
+            user,
+            &["/w/l", "/w/k", "/w/m", "/w/l/stays", "/w/l/stays/in"],
+        );
+        let options = "lowerdir=/w/l:/w/k,userxattr";
+        assert_eq!(m.mount(user, ["ov", "/w/m", "overlay"], 0, options), 0);
+        // What is in use is kept: a directory with a working directory and a mount in it.
+        assert_eq!(m.chdir(user, "/w/m/stays/in"), 0);
+        assert_eq!(m.mount(user, ["t", "/w/m/stays", "tmpfs"], 0, ""), 0);
+        m.put(user, "/w/l/one", "one");
+        let held = m.open(user, "/w/m/one", open::O_RDONLY);
+        let long = "n".repeat(200);
+        let begun = HELD.get();
+        for index in 0..40_000 {
+            let name = format!("{long}{index}");
+            assert_eq!(m.mkdir(user, &format!("/w/l/{name}")), 0);
+            assert!(m.has(user, &format!("/w/m/{name}")));
+            let gone = m.path(user, nr::UNLINKAT, &format!("/w/l/{name}"), &[AT_REMOVEDIR]);
+            assert_eq!(gone, 0);
+        }
+        let grown = HELD.get() - begun;
+        assert!(grown < 20 << 20, "{grown} bytes are kept");
+        assert_eq!(m.getcwd(user).as_deref(), Ok("/w/m/stays/in"));
+        let mut read = FrameBuilder::new(nr::READ, 1);
+        read.arg(0, held).output(1, 8).arg(2, 8);
+        assert_eq!(call(&mut m.kernel, user, &read).0, 3);
+        assert_eq!(m.umount(user, "/w/m/stays", 0), 0);
+        assert!(m.has(user, "/w/m/stays/in"));
+    });
+}
+
+/// A file that is renamed in its layer is found by a new name each time.
+#[test]
+fn an_overlay_forgets_names_a_file_had() {
+    bounded(LONG, || {
+        let mut m = Machine::new();
+        let user = m.user;
+        m.dirs(user, &["/w/l", "/w/k", "/w/m"]);
+        let options = "lowerdir=/w/l:/w/k,userxattr";
+        assert_eq!(m.mount(user, ["ov", "/w/m", "overlay"], 0, options), 0);
+        let long = "n".repeat(200);
+        let name = |index: u32| format!("{long}{index}");
+        m.put(user, &format!("/w/l/{}", name(0)), "one");
+        let held = m.open(user, &format!("/w/m/{}", name(0)), open::O_RDONLY);
+        assert!(held >= 0);
+        let begun = HELD.get();
+        for index in 1..20_000 {
+            let (from, to) = (name(index - 1), name(index));
+            assert_eq!(
+                m.rename(user, &format!("/w/l/{from}"), &format!("/w/l/{to}")),
+                0
+            );
+            assert!(m.has(user, &format!("/w/m/{to}")));
+        }
+        let grown = HELD.get() - begun;
+        assert!(grown < 2 << 20, "{grown} bytes are kept");
+    });
+}
+
+/// A directory of an image that says it is in another than the one that has it: the kernel
+/// takes what the image fails with for an answer.
+#[test]
+fn a_directory_of_an_image_in_the_wrong_place_ends_nothing() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(root, &["/d"]);
+    m.write(root, "/image", &ext_image("ext2-1k"));
+    m.loop_of(root, "/image");
+    assert_eq!(m.mount(root, ["/dev/loop0", "/d", "ext2"], 0, ""), 0);
+    m.dirs(root, &["/d/pp", "/d/qq", "/d/pp/dd"]);
+    let (qq, dd) = (m.ino(root, "/d/qq"), m.ino(root, "/d/pp/dd"));
+    assert_eq!(m.umount(root, "/d", 0), 0);
+    let mut image = m.read(root, "/image");
+    let mut own = dd.to_le_bytes().to_vec();
+    own.extend_from_slice(&[12, 0, 1, 2, b'.', 0, 0, 0]);
+    let at = image.windows(own.len()).position(|bytes| bytes == own);
+    let up = at.expect("the directory is there") + own.len();
+    image[up..up + 4].copy_from_slice(&qq.to_le_bytes());
+    m.write(root, "/image", &image);
+
+    assert_eq!(m.mount(root, ["/dev/loop0", "/d", "ext2"], 0, ""), 0);
+    let flags = open::O_RDONLY | open::O_DIRECTORY;
+    let held = ["/d/qq", "/d/pp/dd"].map(|path| m.open(root, path, flags));
+    let _ = m.path(root, nr::UNLINKAT, "/d/pp/dd", &[AT_REMOVEDIR]);
+    for fd in held.into_iter().rev().filter(|fd| *fd >= 0) {
+        assert_eq!(m.raw(root, nr::CLOSE, &[fd]), 0);
+    }
+    assert_eq!(m.umount(root, "/d", 0), 0, "nothing is in use");
+    assert!(m.has(root, "/image"));
+}
+
+/// An image that turns out not to be writable leaves no mount, no use of its device and no
+/// memory behind.
+#[test]
+fn an_image_that_cannot_be_begun_leaves_nothing() {
+    let host = common::SmallHost {
+        inner: TestHost::default(),
+        memory: 64 << 20,
+        low: Rc::new(Cell::new(false)),
+    };
+    let mut m = Machine::on(Kernel::new(host));
+    let root = m.root;
+    m.dirs(root, &["/d"]);
+    let mut image = ext_image("ext2-1k");
+    // The first inode that is not reserved: one there cannot be.
+    image[1024 + 84..1024 + 88].copy_from_slice(&1_u32.to_le_bytes());
+    m.write(root, "/image", &image);
+    m.loop_of(root, "/image");
+    // `EUCLEAN`, each time: the filesystem is not there for the next to find.
+    for _ in 0..50 {
+        let made = m.mount(root, ["/dev/loop0", "/d", "ext2"], 0, "");
+        assert_eq!(made, errno(Errno::EUCLEAN));
+    }
+}
+
+/// Images damaged at random, mounted and used through the kernel: whatever they say the kernel
+/// goes on, and no call takes long.
+#[test]
+fn fuzz_mounted_images() {
+    fuzz(120, |dice| {
+        let (name, kind, block) = *dice.of(&[
+            ("ext2-1k", "ext2", 1024),
+            ("ext4-1k-journal", "ext4", 1024),
+            ("ext4-4k", "ext4", 4096),
+            ("squash-gzip", "squashfs", 1024),
+            ("squash-lz4", "squashfs", 1024),
+            ("squash-zstd", "squashfs", 1024),
+        ]);
+        let is_ext = kind != "squashfs";
+        let mut image = if is_ext {
+            ext_image(name)
+        } else {
+            let fixtures = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../system-storage/tests/fixtures"
+            );
+            std::fs::read(format!("{fixtures}/{name}.img")).expect("the fixture is there")
+        };
+        if is_ext {
+            // Without the checksums the damage is not found before it is met.
+            image[1024 + 101] &= !0x4;
+        }
+        let used: Vec<usize> = (0..image.len() / block)
+            .filter(|at| image[at * block..][..block].iter().any(|byte| *byte != 0))
+            .collect();
+        for _ in 0..=dice.below(12) {
+            let at = dice.of(&used) * block + {
+                let span = *dice.of(&[64, 512, block]);
+                dice.below(span)
+            };
+            let value = *dice.of(&[0, 1, u32::MAX, 0x7fff, 12, 0x1_0000]);
+            let value = if dice.below(3) == 0 {
+                u32::try_from(dice.next() >> 32).expect("half")
+            } else {
+                value
+            };
+            let end = (at + dice.of(&[1, 2, 4])).min(image.len());
+            image[at..end].copy_from_slice(&value.to_le_bytes()[..end - at]);
+        }
+        let mut m = Machine::new();
+        let root = m.root;
+        m.dirs(root, &["/d", "/u", "/u/u", "/u/w", "/m"]);
+        m.write(root, "/image", &image);
+        m.loop_of(root, "/image");
+        let flags = if is_ext { 0 } else { MS_RDONLY };
+        if m.mount(root, ["/dev/loop0", "/d", kind], flags, "") != 0
+            && m.mount(root, ["/dev/loop0", "/d", kind], MS_RDONLY, "") != 0
+        {
+            return;
+        }
+        let over = "lowerdir=/d,upperdir=/u/u,workdir=/u/w";
+        let _ = m.mount(root, ["ov", "/m", "overlay"], 0, over);
+        let mut paths: Vec<String> = ["/d", "/m"].map(str::to_owned).to_vec();
+        let mut at = 0;
+        while at < paths.len() && paths.len() < 40 {
+            let top = paths[at].clone();
+            at += 1;
+            let fd = m.open(root, &top, open::O_RDONLY | open::O_DIRECTORY);
+            if fd < 0 {
+                continue;
+            }
+            for _ in 0..3 {
+                let mut frame = FrameBuilder::new(nr::GETDENTS64, 1);
+                frame.arg(0, fd).output(1, 2048).arg(2, 2048);
+                let (ret, out) = call(&mut m.kernel, root, &frame);
+                let Ok(count) = usize::try_from(ret) else {
+                    break;
+                };
+                let names = common::dirents(&out[..count]);
+                let names = names.into_iter().filter(|(name, _)| !name.starts_with('.'));
+                paths.extend(names.take(8).map(|(name, _)| format!("{top}/{name}")));
+            }
+            let _ = m.raw(root, nr::CLOSE, &[fd]);
+        }
+        for _ in 0..40 {
+            let (path, other) = (dice.of(&paths).clone(), dice.of(&paths).clone());
+            let new = format!("{other}/n{}", dice.below(3));
+            match dice.below(12) {
+                0 => {
+                    let _ = m.mkdir(root, &new);
+                }
+                1 => {
+                    let _ = m.path(root, nr::UNLINKAT, &path, &[0]);
+                }
+                2 => {
+                    let _ = m.path(root, nr::UNLINKAT, &path, &[AT_REMOVEDIR]);
+                }
+                3 => {
+                    let _ = m.rename(root, &path, &new);
+                }
+                4 => {
+                    let _ = m.path(root, nr::FCHMODAT, &path, &[0o4711]);
+                }
+                5 => {
+                    let _ = m.path(root, nr::FCHOWNAT, &path, &[5, 5, 0]);
+                }
+                6 => {
+                    let _ = m.chdir(root, &path);
+                    let _ = m.getcwd(root);
+                }
+                7 | 8 => {
+                    let flags = open::O_RDWR | open::O_CREAT | open::O_NONBLOCK;
+                    let fd = m.open(root, dice.of(&[path, new]), flags);
+                    let mut write = FrameBuilder::new(nr::WRITE, 1);
+                    write.arg(0, fd).input(1, &[5; 3000]).arg(2, 3000);
+                    let _ = call(&mut m.kernel, root, &write);
+                    let size = *dice.of(&[0, 100, 70_000, 1 << 40]);
+                    let _ = m.raw(root, nr::FTRUNCATE, &[fd, size]);
+                    let _ = m.raw(root, nr::FSYNC, &[fd]);
+                    let _ = m.raw(root, nr::CLOSE, &[fd]);
+                }
+                9 => {
+                    let mut frame = FrameBuilder::new(nr::READLINKAT, 1);
+                    frame.arg(0, CWD).input(1, &cstr(&path)).output(2, 99);
+                    let _ = call(&mut m.kernel, root, frame.arg(3, 99));
+                }
+                _ => {
+                    let flags = open::O_RDONLY | open::O_NONBLOCK;
+                    let fd = m.open(root, &path, flags);
+                    let off = *dice.of(&[0, 1, 5000, 1 << 31, 1 << 42]);
+                    let mut read = FrameBuilder::new(nr::PREAD64, 1);
+                    read.arg(0, fd).output(1, 5000).arg(2, 5000).arg(3, off);
+                    let _ = call(&mut m.kernel, root, &read);
+                    let mut stat = FrameBuilder::new(nr::FSTAT, 1);
+                    stat.arg(0, fd).output(1, Stat::SIZE);
+                    let _ = call(&mut m.kernel, root, &stat);
+                    let _ = m.raw(root, nr::CLOSE, &[fd]);
+                }
+            }
+        }
+        let _ = m.chdir(root, "/");
+        let _ = m.umount(root, "/m", MNT_DETACH);
+        let _ = m.umount(root, "/d", MNT_DETACH);
+        assert!(m.has(root, "/image"), "the kernel goes on");
+    });
+}

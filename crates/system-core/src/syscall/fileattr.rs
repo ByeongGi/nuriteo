@@ -72,7 +72,7 @@ impl Cx<'_> {
         self.copy_up(Vnode::Inode(id))?;
         let now = self.now();
         self.vfs.set_flags(id, flags, now)?;
-        self.vfs.set_attr(id, SetAttr::default(), now);
+        self.vfs.set_attr(id, SetAttr::default(), now)?;
         Ok(0)
     }
 
