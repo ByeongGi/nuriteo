@@ -210,7 +210,7 @@ Compose에서는 `compose.network-gateway.yaml`을 덧붙인다. `compose.yaml`�
 | 같은 `run.sh`(`network_gateway_sessions_end_with_access_and_are_recorded`) | 로그아웃, 읽지 않는 페이지의 권한 회수, 유휴 시간을 늘리지 않음, 중간 기록, 감사 로그나 세션 표를 쓸 수 없을 때 |
 | `cargo test -p nuriteo-server --lib config` | Compose 파일이 게이트웨이의 변수를 모두 넘김, 잘못된 규칙의 설명 |
 | `packages/browser-host/test/net/gateway.test.ts` | TypeScript의 같은 정책과 프레임, DNS 메시지, Node 게이트웨이 |
-| `cargo test -p system-core --features kernel --test inet` | 11절의 한도. uid 1000이 자기 네임스페이스에서 보내는 것으로 커널이 끝나거나 메모리와 시간을 다 쓰지 않는지, 씨앗이 고정된 잘못된 nftables 배치, 넷링크 요청, 패킷. `--features kernel`이 없으면 시험이 하나도 돌지 않는다. CI는 `cargo test --workspace`로 돌리고 거기서는 켜진다 |
+| `cargo test -p system-core --features kernel --test inet` | 11절의 한도. uid 1000이 자기 네임스페이스에서 보내는 것으로 커널이 끝나거나 메모리와 시간을 다 쓰지 않는지, 씨앗이 고정된 잘못된 nftables 배치(iptables의 모듈도), 넷링크 요청, 패킷. iptables의 규칙, `AF_PACKET`, VLAN과 macvlan이 하는 일. `--features kernel`이 없으면 시험이 하나도 돌지 않는다. CI는 `cargo test --workspace`로 돌리고 거기서는 켜진다 |
 | `pnpm test:kernel-host`(`hostile-network.test.ts`) | 브라우저에서 쓰는 wasm32 커널에 같은 배치를 보낸다. 32비트에서만 넘치는 크기를 본다 |
 | `pnpm test:elf-network` | Alpine의 `curl`, `wget`, `nc`, `git`, `pip`. HTTPS와 시험용 인증 기관, TCP로 다시 묻는 DNS, 8 MB 전송, 닫힌 주소, 주소를 바꿔 나가는 네임스페이스도 같은 정책을 지남 |
 | `pnpm test:elf-apk` | Alpine의 `apk`. 서명 확인을 켠 채로 `update`, `add`, `del`. 모르는 열쇠의 색인과 바뀐 패키지를 거절하고, 설치한 패키지가 다시 부팅한 뒤에도 남는다 |
@@ -239,6 +239,9 @@ Compose에서는 `compose.network-gateway.yaml`을 덧붙인다. `compose.yaml`�
 | `tap`, `tun`에 쓰는 패킷 | 65,535바이트와 그 앞의 헤더 | `EMSGSIZE` |
 | 줄에 선 프레임 | 16,384개, 32 MiB | 버린다 |
 | 프레임 하나가 지나는 링크 | 32개 | 버린다 |
+| 인터페이스 위의 인터페이스 | 8단계, 하나 위에 256개 | `EMFILE` |
+| `AF_PACKET` 소켓에서 읽기를 기다리는 프레임 | 소켓의 수신 버퍼 | 버리고 `PACKET_STATISTICS`에 센다 |
+| `AF_PACKET` 소켓의 `PACKET_ADD_MEMBERSHIP` | 64개 | `ENOBUFS` |
 | 넷링크의 답 | 소켓의 수신 버퍼 | `ENOBUFS`, 다시 묻는다 |
 
 **네임스페이스를 모두 합한 한도가 따로 있다.** 네임스페이스는 수천 개 만들 수 있으므로 하나의 한도만으로는 모자란다. 커널의 모든 네트워크 네임스페이스가 `socket/room.rs`의 몫을 나눠 쓴다. 기다리는 패킷에 64 MiB, 인터페이스·주소·경로·이웃·연결 추적·nftables의 표에 128 MiB, 수신 버퍼를 넘긴 넷링크의 답에 64 MiB다.
