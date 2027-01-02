@@ -1446,8 +1446,10 @@ unshare -p -f --mount-proc /sbin/init > /dev/null 2>&1 < /dev/null; echo "init e
   // The boot of a distribution: busybox's init as pid 1 of a PID namespace runs OpenRC through
   // its runlevels, which mounts what it needs, sets the host name and starts a service under
   // start-stop-daemon; rc-status sees it, and poweroff stops it and takes the namespace down.
-  // The system log and cron are the distribution's own services.
+  // The system log and cron are the distribution's own services; the log is of the group wheel,
+  // which comes with a package that is not in this root.
   const BOOTED = `export PATH=$PATH:/sbin:/usr/sbin; touch /etc/fstab; echo box > /etc/hostname
+grep -q ^wheel: /etc/group || echo wheel:x:10:root >> /etc/group
 cat > /etc/init.d/ticker <<'X'
 #!/sbin/openrc-run
 description="writes a line every second"
@@ -1478,7 +1480,8 @@ ps -o comm | grep -c sleep; rm /etc/inittab /etc/fstab; true`;
     await run(root, ["sh", "-c", BOOTED], "/bin/sh"),
     "init ended: 130\nOpenRC 0.54 is starting up\nSetting hostname ... [ ok ]\nStarting ticker ... [ ok ]\n" +
       "Stopping ticker ... [ ok ]\nKilling remaining processes ... [ ok ]\nRequesting system poweroff\n" +
-      "Runlevel: default\n ticker [ started ]\n * status: started\nbox\nticked\n0\n0\n"
+      "Runlevel: default\n crond [ started ]\n ticker [ started ]\n * status: started\nbox\n" +
+      " * status: started\n * status: stopped\n1\nticked\n0\n0\n"
   );
   console.log("  ok busybox init boots OpenRC as pid 1: runlevels, a service started and stopped, poweroff");
 

@@ -101,6 +101,9 @@ fn map_file(kernel: &mut Kernel, task: TaskId, fd: i64, pages: i64) -> i64 {
 /// What the first page of what a file held is multiplied by.
 const COPY: i64 = 1 << 20;
 
+/// The pages that are set apart for a file, however few are mapped; its copy has as many.
+const AHEAD: i64 = 1 << 12;
+
 #[test]
 fn processes_that_map_a_file_are_given_the_same_pages() {
     let (mut kernel, clock, parent) = boot();
@@ -126,7 +129,7 @@ fn processes_that_map_a_file_are_given_the_same_pages() {
         SysOutcome::Blocked
     );
     assert_eq!(
-        raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[5]),
+        raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[AHEAD + 5]),
         errno(Errno::EINVAL),
         "pages it does not fill"
     );
@@ -137,22 +140,43 @@ fn processes_that_map_a_file_are_given_the_same_pages() {
     assert_eq!(
         map_file(&mut kernel, parent, fd, 2),
         errno(Errno::EBUSY),
-        "pages it already holds"
+        "the very same part again"
     );
-    // After the two pages come two for what the file held: the next mapping is past them.
-    assert_eq!(map(&mut kernel, parent, 1), 5 * 4);
+    let inside = &[fd, 4096, 1];
+    let got = raw(&mut kernel, parent, nr::NURITEO_SHARED_MAP, inside);
+    assert_eq!(got % COPY, 2 * 4, "a part of them, where it is");
+    assert_eq!(unmap(&mut kernel, parent, 2, 1), 0);
+    // After the pages of the file come as many for what it held: the next mapping is past them.
+    let next = 1 + 2 * AHEAD;
+    assert_eq!(map(&mut kernel, parent, 1), next * 4);
     // Both let go: the next to map the file fills new pages.
     assert_eq!(unmap(&mut kernel, parent, 1, 2), 0);
+    let only = &[fd, 0, 3, 0, 1];
     assert_eq!(
-        map_file(&mut kernel, parent, fd, 3),
-        errno(Errno::EBUSY),
-        "another length while the child holds it"
+        raw(&mut kernel, parent, nr::NURITEO_SHARED_MAP, only) % COPY,
+        4,
+        "a longer part, while the child holds some of it"
     );
+    assert_eq!(
+        map_file(&mut kernel, parent, fd, AHEAD + 1),
+        errno(Errno::EBUSY),
+        "more than is set apart"
+    );
+    assert_eq!(unmap(&mut kernel, parent, 1, 3), 0);
     assert_eq!(unmap(&mut kernel, child, 1, 2), 0);
-    assert_eq!(map_file(&mut kernel, parent, fd, 3), 6 * 4 + 2);
-    assert_eq!(raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[6]), 0);
+    assert_eq!(
+        raw(&mut kernel, parent, nr::NURITEO_SHARED_MAP, only),
+        errno(Errno::ENOENT),
+        "nobody has any to join"
+    );
+    let next = next + 1;
+    assert_eq!(map_file(&mut kernel, parent, fd, 3), next * 4 + 2);
+    assert_eq!(
+        raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[next]),
+        0
+    );
     clock.advance(3 * SECOND);
-    assert_eq!(map_file(&mut kernel, child, fd, 3), 6 * 4);
+    assert_eq!(map_file(&mut kernel, child, fd, 3), next * 4);
 }
 
 #[test]
@@ -182,7 +206,8 @@ fn a_process_that_ends_while_it_fills_pages_leaves_them_to_the_next() {
         .map(|reply| reply.ret % COPY)
         .filter(|ret| *ret > 0)
         .collect();
-    assert_eq!(mapped, [5 * 4 + 2], "new pages, for the parent to fill");
+    let next = 1 + 2 * AHEAD;
+    assert_eq!(mapped, [next * 4 + 2], "new pages, for the parent to fill");
 }
 
 /// Maps `pages` pages at page `at`.

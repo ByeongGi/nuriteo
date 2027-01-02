@@ -1477,6 +1477,16 @@ heard of only when it fails:
 let go: files 0, buffers 0, again ENXIO
 `;
 
+/** One file mapped more than once, as a journal is by who writes it and who reads it. */
+const TWICE = `the whole of it starts "head!"
+in the whole: "by the first", in the middle: "far in"
+another process reads "by the first" and "far in"
+and what was stored since: "later", "later"
+one goes: 0, the first is there: "by the first"
+the others go: 0 0
+the file has "lastlat"
+`;
+
 /** Who sent what came through a Unix socket, and what else a service manager asks for. */
 const INTRODUCTIONS = `sent before anybody asked who:
   "before": from nobody, user none, group none;
@@ -1487,6 +1497,7 @@ datagrams:
   "no room", control cut: from itself, user own, group own;
 as a process that is not there: refused
 with a descriptor it has not: error 9
+a lock on a socket: ok, which another has: error 11
 a pidfd with each: ok
   "pidfd": from itself, user own, group own; a pidfd, closed on exec 1, of something alive: ok;
 a stream stops where another begins:
@@ -1684,6 +1695,12 @@ async function linuxOnly(): Promise<void> {
     assert.equal(host, INTRODUCTIONS, "introductions on the host");
   }
   console.log("  ok messages that say who sent them, and a pidfd of who did");
+  assert.equal(await run("twice", []), TWICE);
+  if (process.platform === "linux") {
+    const host = spawnSync(fixtures.threadsNative, ["twice"], { encoding: "utf8" }).stdout;
+    assert.equal(host, TWICE, "twice on the host");
+  }
+  console.log("  ok a file mapped twice, longer the second time, is one memory, and who only reads it sees what is stored");
   assert.equal(await run("tunnel", []), TUNNEL);
   if (process.platform === "linux") {
     // So does one that gives its users no network of their own, or no tunnel.

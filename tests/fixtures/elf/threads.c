@@ -4783,6 +4783,63 @@ static const char *numbered(int result) {
   return result >= 0 ? "ok" : text;
 }
 
+/*
+ * A file as a journal maps it: its first page, then all of it once it is longer, a part from the
+ * middle, and only to be read by another process. What is stored to one is in the others.
+ */
+static int mapped_twice(void) {
+  enum { PAGE_OF = 4096, PAGES = 64 };
+  const char *path = "threads-twice";
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  (void)!ftruncate(fd, PAGE_OF);
+  (void)!pwrite(fd, "head", 4, 0);
+  char *head = mmap(NULL, PAGE_OF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  head[4] = '!';
+  (void)!ftruncate(fd, PAGES * PAGE_OF);
+  char *all = mmap(NULL, PAGES * PAGE_OF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  printf("the whole of it starts \"%.5s\"\n", all);
+  memcpy(head + 8, "by the first", 12);
+  memcpy(all + 40 * PAGE_OF, "far in", 6);
+  char *middle = mmap(NULL, 8 * PAGE_OF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 36 * PAGE_OF);
+  printf("in the whole: \"%.12s\", in the middle: \"%.6s\"\n", all + 8, middle + 4 * PAGE_OF);
+  int ready[2], told[2];
+  (void)!pipe(ready);
+  (void)!pipe(told);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    char go;
+    munmap(head, PAGE_OF);
+    munmap(all, PAGES * PAGE_OF);
+    munmap(middle, 8 * PAGE_OF);
+    int again = open(path, O_RDONLY);
+    const char *first = mmap(NULL, PAGE_OF, PROT_READ, MAP_SHARED, again, 0);
+    const char *reads = mmap(NULL, PAGES * PAGE_OF, PROT_READ, MAP_SHARED, again, 0);
+    printf("another process reads \"%.12s\" and \"%.6s\"\n", first + 8, reads + 40 * PAGE_OF);
+    (void)!write(ready[1], "x", 1);
+    (void)!read(told[0], &go, 1);
+    printf("and what was stored since: \"%.5s\", \"%.5s\"\n", first + 100, reads + 50 * PAGE_OF);
+    fflush(stdout);
+    _exit(0);
+  }
+  char go;
+  (void)!read(ready[0], &go, 1);
+  memcpy(head + 100, "later", 5);
+  memcpy(all + 50 * PAGE_OF, "later", 5);
+  (void)!write(told[1], "x", 1);
+  waitpid(child, NULL, 0);
+  printf("one goes: %d, the first is there: \"%.12s\"\n", munmap(all, PAGES * PAGE_OF), head + 8);
+  memcpy(head + 200, "last", 4);
+  printf("the others go: %d %d\n", munmap(middle, 8 * PAGE_OF), munmap(head, PAGE_OF));
+  char data[8] = {0};
+  (void)!pread(fd, data, 4, 200);
+  (void)!pread(fd, data + 4, 3, 50 * PAGE_OF);
+  printf("the file has \"%s\"\n", data);
+  close(fd);
+  unlink(path);
+  return 0;
+}
+
 /* What came with a message: who sent it, as `own` knows itself, and the descriptors. */
 static void introduced(int fd, pid_t other, size_t room, size_t bytes) {
   char data[16] = {0};
@@ -4880,6 +4937,17 @@ static int introductions(void) {
   if (sent >= 0) introduced(pair[0], 0, 256, 16);
   sent = introduces(pair[1], "x", &own, 999);
   printf("with a descriptor it has not: %s\n", numbered(sent));
+  struct flock all = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+  printf("a lock on a socket: %s, ", numbered(fcntl(pair[0], F_SETLK, &all)));
+  fflush(stdout);
+  pid_t other = fork();
+  if (other == 0) {
+    int taken = fcntl(pair[0], F_SETLK, &all);
+    printf("which another has: %s\n", numbered(taken));
+    fflush(stdout);
+    _exit(0);
+  }
+  waitpid(other, NULL, 0);
   int reads = setsockopt(pair[0], SOL_SOCKET, PASSPIDFD, &on, sizeof on);
   printf("a pidfd with each: %s\n", numbered(reads));
   (void)!write(pair[1], "pidfd", 5);
@@ -7104,6 +7172,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "keys") == 0) return keyrings(argc > 2 ? argv[2] : NULL);
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
   if (strcmp(mode, "tunnel") == 0) return tunnel();
+  if (strcmp(mode, "twice") == 0) return mapped_twice();
   if (strcmp(mode, "introductions") == 0) return introductions();
   if (strcmp(mode, "news") == 0) return kernel_news();
   if (strcmp(mode, "uts") == 0) return uts_namespace(geteuid() == 0);

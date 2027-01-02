@@ -47,6 +47,8 @@ const HELD_FOR: Timespec = Timespec {
 const MSG_ERRQUEUE: u32 = 0x2000;
 /// The descriptor of who sent a message, for `SO_PASSPIDFD`.
 const SCM_PIDFD: u32 = 4;
+/// The user and the group a message is of when it is not known who sent it.
+const NOBODY: u32 = 65_534;
 
 /// The interfaces of a namespace by number.
 type Names = BTreeMap<u32, String>;
@@ -1296,8 +1298,8 @@ impl Cx<'_> {
     fn introduced(&self, by: Option<Ucred>) -> Vec<u8> {
         let by = by.unwrap_or(Ucred {
             pid: 0,
-            uid: u32::MAX,
-            gid: u32::MAX,
+            uid: NOBODY,
+            gid: NOBODY,
         });
         let mut bytes = vec![0; crate::abi::Ucred::SIZE];
         crate::abi::Ucred {

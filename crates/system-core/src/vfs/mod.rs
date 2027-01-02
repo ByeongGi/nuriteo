@@ -802,6 +802,21 @@ impl Vfs {
         self.store(id.mount).attr(id.ino).is_ok()
     }
 
+    /// What the locks on the file `node` are kept by: a pipe and a socket, which are of no
+    /// mount, can be locked as well.
+    pub(crate) fn lock_key(&self, node: Vnode) -> Option<InodeId> {
+        let of = |last: u32, ino| InodeId {
+            mount: MountId(u32::MAX - last),
+            ino: Ino(ino),
+        };
+        match self.canon_node(node) {
+            Vnode::Inode(id) => Some(id),
+            Vnode::Anon(AnonNode::Pipe(ino)) => Some(of(0, ino)),
+            Vnode::Anon(AnonNode::Socket(ino)) => Some(of(1, ino)),
+            Vnode::Anon(_) | Vnode::Proc(..) => None,
+        }
+    }
+
     pub(crate) fn inode_attr(&self, id: InodeId) -> Attr {
         self.attr_of(id)
             .unwrap_or_else(|| panic!("inode {id:?} is referenced but missing"))
