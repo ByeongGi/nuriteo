@@ -238,9 +238,15 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   if (thread === undefined && image.envp.includes(TRANSLATOR_REPORT)) space.report = true;
   if (thread === undefined && image.envp.includes(CALL_REPORT)) space.reportCalls = true;
   const run = (): never =>
-    execute(context, host, emulator.translate === false ? undefined : Jit.create(host, emulator.maxPages, {
-      keep: (name, module, bytes) => context.host.post({ kind: RUNNER_KEEP, name, module, bytes })
-    }));
+    execute(
+      context,
+      host,
+      emulator.translate === false
+        ? undefined
+        : Jit.create(host, emulator.maxPages, {
+            keep: (name, module, bytes) => context.host.post({ kind: RUNNER_KEEP, name, module, bytes })
+          })
+    );
 
   if (thread !== undefined) {
     const cell = new Int32Array(thread.started);
