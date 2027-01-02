@@ -1125,6 +1125,37 @@ static long word_call(int *word, int op, unsigned value, unsigned long more, int
   return syscall(SYS_futex, word, op, value, more, second, last);
 }
 
+static int owned_word, owned_taken, owned_waiter;
+
+static char state_of(int *id, char wanted);
+
+/* Owns the word, sees somebody wait for it, and ends: as it is, or after it gave up the word itself. */
+static void *ends_as_owner(void *gives_up) {
+  word_call(&owned_word, FUTEX_LOCK_PI, 0, 0, NULL, 0);
+  __atomic_store_n(&owned_taken, 1, __ATOMIC_SEQ_CST);
+  state_of(&owned_waiter, 'S');
+  if (gives_up == NULL) return NULL;
+  __atomic_store_n(&owned_word, FUTEX_OWNER_DIED, __ATOMIC_SEQ_CST);
+  long woken = word_call(&owned_word, FUTEX_WAKE, 1, 0, NULL, 0);
+  return (void *)(intptr_t)(woken < 0 ? errno : 0);
+}
+
+static void waits_for_owners(void) {
+  owned_waiter = syscall(SYS_gettid);
+  for (int gives_up = 0; gives_up <= 1; gives_up += 1) {
+    pthread_t owner;
+    void *answer;
+    owned_word = owned_taken = 0;
+    pthread_create(&owner, NULL, ends_as_owner, gives_up ? &owned_word : NULL);
+    while (!__atomic_load_n(&owned_taken, __ATOMIC_SEQ_CST)) usleep(1000);
+    long got = word_call(&owned_word, FUTEX_LOCK_PI, 0, 0, NULL, 0);
+    int word = owned_word;
+    pthread_join(owner, &answer);
+    printf("the owner ended%s: %ld, mine %d, its owner died %d, a plain wake E%d\n", gives_up ? " without the word" : "", got,
+           (word & FUTEX_TID_MASK) == owned_waiter, (word & FUTEX_OWNER_DIED) != 0, (int)(intptr_t)answer);
+  }
+}
+
 /* Sleeps on the word for its own bit alone, until it is woken. */
 static void *sleeps_for_a_bit(void *given) {
   int index = (int)(intptr_t)given;
@@ -1195,6 +1226,8 @@ static int waits(void) {
   for (int index = 0; index < 4; index += 1) pthread_join(threads[index], &answers[index]);
   printf("woken where it was moved to: %ld, where the last was: %ld, then nobody: %ld\n", there, left,
          word_call(&wait_word, FUTEX_WAKE_PRIVATE, 4, 0, NULL, 0));
+
+  waits_for_owners();
 
   const char *path = "/tmp/threads-waits";
   int writer = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -4732,6 +4765,29 @@ static int rings_more(void) {
   printf("by their places, and past the buffer:\n");
   ring_results(&ring);
   printf("read: \"%s\"\n", fixed + 100);
+
+  // Of a file the program has mapped as well, the ring reads what was stored there.
+  const char *mapped_path = "/tmp/threads-ring-mapped";
+  int mapped_fd = open(mapped_path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  (void)!ftruncate(mapped_fd, 4096);
+  char *mapped = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, mapped_fd, 0);
+  int replaced[1] = {mapped_fd};
+  struct io_uring_files_update update = {.offset = 2, .fds = (uint64_t)(uintptr_t)replaced};
+  printf("the last of the files replaced: %d\n", ring_register(&ring, IORING_REGISTER_FILES_UPDATE, &update, 1));
+  memcpy(mapped + 50, "stored", 6);
+  sqe = ring_sqe(&ring, IORING_OP_READ, 2, 8);
+  sqe->addr = (uint64_t)(uintptr_t)fixed + 300;
+  sqe->len = 6;
+  sqe->off = 50;
+  sqe->flags = IOSQE_FIXED_FILE;
+  ring_enter(&ring, 1, 1);
+  ring_results(&ring);
+  printf("read: \"%s\"\n", fixed + 300);
+  replaced[0] = -1;
+  ring_register(&ring, IORING_REGISTER_FILES_UPDATE, &update, 1);
+  munmap(mapped, 4096);
+  close(mapped_fd);
+  unlink(mapped_path);
 
   // A file opened into a place has no descriptor; it is read there, and closed there.
   sqe = ring_sqe(&ring, IORING_OP_OPENAT, AT_FDCWD, 9);

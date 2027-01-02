@@ -146,6 +146,19 @@ export class Waiters {
     return this.#waiting(key, ANY_BIT).length > 0;
   }
 
+  /** The keys on which somebody waits to own the futex, `PI` among their bits. */
+  owning(): number[] {
+    const words = this.#words();
+    const found = new Set<number>();
+    const high = Atomics.load(words, this.#base - ENTRIES + HIGH);
+    for (let index = 0; index < high; index += 1) {
+      const at = this.#base + index * ENTRY;
+      const key = Atomics.load(words, at + KEY);
+      if ((Atomics.load(words, at + STATE) & KIND) === WAITING && (key & PI) !== 0) found.add(key);
+    }
+    return [...found];
+  }
+
   /**
    * Wakes at most `count` of those that wait on `key` for one of `bits`; returns how many, or
    * `EINVAL` negated when who waits there waits to own it.

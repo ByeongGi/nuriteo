@@ -1,6 +1,6 @@
 //! The kernel: one instance owns every process, file, and inode, and every parked call.
 
-mod ring;
+pub(crate) mod ring;
 
 use std::collections::BTreeMap;
 

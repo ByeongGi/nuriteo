@@ -18,7 +18,7 @@ type Chain = VecDeque<Entry>;
 /// `IORING_OP_READ_MULTISHOT`.
 const READ_MULTISHOT: u8 = 49;
 /// What the host calls the first registered file, and those after it by what follows.
-const REGISTERED_FILE: i64 = 0x4000_0000;
+pub(crate) const REGISTERED_FILE: i64 = 0x4000_0000;
 /// `IORING_OP_WAITID`.
 const WAITID: u8 = 50;
 

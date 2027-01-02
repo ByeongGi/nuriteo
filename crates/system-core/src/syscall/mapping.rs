@@ -5,6 +5,7 @@ use std::rc::Rc;
 use super::{Cx, SysResult, count};
 use crate::abi::{Errno, Fd, NuriteoMappedArgs, fcntl, inotify};
 use crate::file::{FileKind, OpenFile};
+use crate::kernel::ring::REGISTERED_FILE;
 use crate::task::Pid;
 use crate::task::mappings::Sharing;
 use crate::vfs::fuse::{Handle, fopen};
@@ -207,6 +208,16 @@ impl Cx<'_> {
         length: i64,
         out: &mut [u8],
     ) -> SysResult {
+        if i64::from(fd.as_u32()) >= REGISTERED_FILE {
+            // A registered file of some ring: which one is not said, so those bytes of any file.
+            let start = u64::try_from(offset).unwrap_or(0);
+            let end = if offset < 0 {
+                u64::MAX
+            } else {
+                start.saturating_add(length.cast_unsigned())
+            };
+            return Ok(put_parts(&self.proc().maps.over(start, end, |_| true), out));
+        }
         let file = self.file(fd)?;
         let FileKind::Regular(id) = file.kind else {
             return Ok(0);

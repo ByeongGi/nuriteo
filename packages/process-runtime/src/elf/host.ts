@@ -638,6 +638,7 @@ export class ElfHost {
    */
   exit(code: number): never {
     this.#leaveRobust();
+    this.#leaveOwned();
     syncAllShared(this);
     // Who joins this thread goes on before the kernel sees its end, and may ask for what takes
     // a process of one thread.
@@ -716,6 +717,32 @@ export class ElfHost {
       entry = next;
     }
     if (pending !== undefined && pending !== 0) died(pending);
+  }
+
+  /**
+   * Who waits to own a futex of this thread has it when the thread ends, whether or not a list
+   * names it, as Linux's `exit_pi_state_list` has it. libc counts on that: it empties the list
+   * itself as a thread ends, and its wake is not of the kind that finds them.
+   */
+  #leaveOwned(): void {
+    for (const [waiters, base] of [
+      [this.space.waiters, 0],
+      [this.window.waiters, WINDOW]
+    ] as const) {
+      if (base !== 0 && !this.window.available) continue;
+      for (const key of waiters.owning()) {
+        const addr = base + ((key & ~3) >>> 0);
+        const cell = this.allows(addr, 4, RIGHT.write) ? this.cell(addr) : undefined;
+        if (cell !== undefined) {
+          const old = Atomics.load(cell.words, cell.index);
+          // Who waits marks the word as it starts to: one that changed is looked at by who did.
+          if ((old & FUTEX_TID) === this.tid) {
+            Atomics.compareExchange(cell.words, cell.index, old, (old & FUTEX_WAITERS) | FUTEX_OWNER_DIED);
+          }
+        }
+        waiters.wake(key, Number.POSITIVE_INFINITY);
+      }
+    }
   }
 
   /** `clone` as a thread: a hart of its own on this memory, in a worker of its own. */
@@ -3498,8 +3525,8 @@ function enter(host: ElfHost, addr: number, key: number, bits = ANY_BIT): Wait |
  * keeps `FUTEX_OWNER_DIED`, from which libc reports `EOWNERDEAD`. A caller that had to wait
  * leaves `FUTEX_WAITERS` in the word, so that the unlock comes here and wakes the others.
  *
- * No task has a priority to lend here, so nothing is inherited. An owner that ended without
- * its robust list naming the futex is waited for, where Linux answers `ESRCH`.
+ * No task has a priority to lend here, so nothing is inherited. An owner that had ended
+ * before the call is waited for, where Linux answers `ESRCH`.
  */
 function lockPi(host: ElfHost, addr: number, wait: boolean, shared: boolean): number {
   const { words, index } = host.cell(addr) ?? fail(ERRNO.EFAULT);

@@ -450,6 +450,8 @@ SO_SNDTIMEO, send to one that does not read: -1 Resource temporarily unavailable
 four threads that sleep on a futex: SSSS
 woken for a bit nobody has: 0, for one that one has: 1, one woken and one moved: 2
 woken where it was moved to: 1, where the last was: 1, then nobody: 0
+the owner ended: 0, mine 1, its owner died 1, a plain wake E0
+the owner ended without the word: 0, mine 1, its owner died 1, a plain wake E22
 a read lease of a file open for writing: Resource temporarily unavailable
 of one that is not: ok, it is F_RDLCK: yes
 an open for writing that does not wait: -1 Resource temporarily unavailable, its holder was told: yes
@@ -1534,6 +1536,9 @@ by their places, and past the buffer:
   6: 10
   7: -14
 read: "registered"
+the last of the files replaced: 1
+  8: 6
+read: "stored"
 opened into a place, read and closed:
   9: 0
   10: 6
