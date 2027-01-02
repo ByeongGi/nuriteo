@@ -328,7 +328,7 @@ fn check(insns: &[Insn]) -> Option<()> {
             // Only what there is to know of a packet is asked for.
             Step::Packet { indirect, .. } if !indirect && insn.k >= KNOWN => {
                 let what = insn.k - KNOWN;
-                if what >= known::MAX || what % 4 != 0 {
+                if what >= known::MAX || !what.is_multiple_of(4) {
                     return None;
                 }
             }

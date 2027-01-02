@@ -95,7 +95,7 @@ const EXIST: u64 = 2;
 /// `MAX_BPF_STACK`, the longest key of a hash table: a program has its keys on its stack.
 const LONGEST_KEY: u32 = 512;
 /// `LPM_DATA_SIZE_MAX`, and the length of a prefix before it.
-const LONGEST_PREFIX: u32 = 256;
+const LONGEST_PREFIX: usize = 256;
 const PREFIX: usize = 4;
 /// The longest value.
 const LONGEST_VALUE: u32 = 1 << 20;
@@ -189,8 +189,9 @@ impl Shape {
             return Err(Errno::EINVAL);
         }
         if kind == MapKind::Lpm {
-            let lengths = PREFIX as u32 + 1..=PREFIX as u32 + LONGEST_PREFIX;
-            if flags & flag::NO_PREALLOC == 0 || !lengths.contains(&key) {
+            // The length of the prefix, and a byte of data at least.
+            let lengths = PREFIX + 1..=PREFIX + LONGEST_PREFIX;
+            if flags & flag::NO_PREALLOC == 0 || !lengths.contains(&(key as usize)) {
                 return Err(Errno::EINVAL);
             }
         }
@@ -529,11 +530,11 @@ fn prefix(key: &[u8]) -> Option<(u32, &[u8])> {
 fn cut(key: &[u8], length: u32) -> Vec<u8> {
     let mut short = key.to_vec();
     short[..PREFIX].copy_from_slice(&length.to_le_bytes());
-    let bits = length as usize;
-    for (index, byte) in short[PREFIX..].iter_mut().enumerate() {
-        let left = bits.saturating_sub(index * 8).min(8);
+    let mut left = length;
+    for byte in &mut short[PREFIX..] {
         // The first bits are the high ones.
-        *byte &= !(0xff_u16 >> left) as u8;
+        *byte &= !0xff_u8.checked_shr(left).unwrap_or(0);
+        left = left.saturating_sub(8);
     }
     short
 }
