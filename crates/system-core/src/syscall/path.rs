@@ -389,6 +389,9 @@ impl Cx<'_> {
         let kind = match (attr.kind, node) {
             (FileType::Directory, _) => FileKind::Directory(node),
             (FileType::Regular, Vnode::Inode(id)) => FileKind::Regular(id),
+            (FileType::Regular, Vnode::Proc(_, crate::vfs::ProcNode::Ns(kind, ino))) => {
+                FileKind::Ns(self.ns_file(kind, ino)?)
+            }
             (FileType::Regular, Vnode::Proc(at, proc)) if proc.is_uuid() => {
                 let mut random = [0; 16];
                 self.fill_random(&mut random);
@@ -439,6 +442,11 @@ impl Cx<'_> {
                 });
                 FileKind::Proc(at, proc, file)
             }
+            (FileType::CharDev, Vnode::Inode(id))
+                if (attr.rdev.major, attr.rdev.minor) == crate::inet::tun::DEVICE =>
+            {
+                FileKind::Tun(id, self.open_tun())
+            }
             (FileType::CharDev, Vnode::Inode(id)) => match self.open_tty(id, attr.rdev, flags) {
                 Some(kind) => kind?,
                 None => FileKind::Device(id, Device::for_number(attr.rdev)?),
@@ -462,8 +470,7 @@ impl Cx<'_> {
                 }
             }
             (FileType::Regular, Vnode::Anon(AnonNode::Ns(kind, ino))) => {
-                // No thread is in it any more, and the link was of a file open on it.
-                FileKind::Ns(self.tasks.ns_by_ino(kind, ino).ok_or(Errno::ENOENT)?)
+                FileKind::Ns(self.ns_file(kind, ino)?)
             }
             (FileType::Anon | FileType::Socket, _) => return Err(Errno::ENXIO),
             (FileType::CharDev | FileType::BlockDev, Vnode::Proc(..))

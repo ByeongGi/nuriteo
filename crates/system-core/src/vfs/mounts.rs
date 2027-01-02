@@ -16,13 +16,14 @@ use std::rc::Rc;
 
 use system_storage::{FileStore, Held, Ino, Limits, MemStore, SetAttr};
 
+use super::NsKind;
 use super::{
     Backing, CgFile, DevNumber, Fs, InodeId, MountId, ProcNode, Store, Vfs, Vnode, index, procfs,
     stored_time,
 };
 use crate::abi::{Errno, Timespec, statfs};
 use crate::file::bell::BellKey;
-use crate::task::ns::PidNs;
+use crate::task::ns::{NsFile, PidNs};
 use crate::task::userns::UserNsRef;
 
 /// What one `/proc` shows, as the options it was mounted with say.
@@ -85,6 +86,8 @@ pub(crate) struct Mount {
     view: ProcView,
     /// Of the owner of an overlay, in place of a store: the layers it shows.
     pub(super) overlay: Option<Rc<super::overlay::Overlay>>,
+    /// Of the file of a namespace: the namespace, which is there as long as the mount.
+    pub(crate) keeps: Option<NsFile>,
 }
 
 /// A tree of mounts: that of a mount namespace, or one on its own.
@@ -169,6 +172,7 @@ impl Vfs {
             made: None,
             view: ProcView::default(),
             overlay: None,
+            keeps: None,
         });
         // Every mount holds its root; a pseudo filesystem has none to hold.
         if !matches!(root, Vnode::Anon(_)) {
@@ -259,6 +263,22 @@ impl Vfs {
         self.push_mount(fs, |id| Vnode::Proc(id, root), None, owner)
     }
 
+    /// A mount of the file of the namespace `ns`, in no place yet.
+    pub(crate) fn mount_ns(&mut self, ns: NsFile) -> MountId {
+        let node = ProcNode::Ns(ns.kind(), ns.ino());
+        let owner = Some(self.nsfs);
+        let made = self.push_mount(Fs::Nsfs, |id| Vnode::Proc(id, node), None, owner);
+        self.mount_mut(made).keeps = Some(ns);
+        made
+    }
+
+    /// The namespace of `kind` numbered `ino`, if its file is mounted somewhere.
+    pub(crate) fn mounted_ns(&self, kind: NsKind, ino: u64) -> Option<NsFile> {
+        let mut kept = self.mounts.iter().filter_map(|mount| mount.keeps.as_ref());
+        kept.find(|ns| ns.kind() == kind.of() && ns.ino() == ino)
+            .cloned()
+    }
+
     /// Another mount of the filesystem `root` is in, with `root` for its root, in no place yet
     /// and in no group.
     pub(crate) fn again(&mut self, root: Vnode) -> MountId {
@@ -316,7 +336,8 @@ impl Vfs {
             | Fs::Mqueue
             | Fs::Pipefs
             | Fs::AnonInodefs
-            | Fs::Sockfs => {
+            | Fs::Sockfs
+            | Fs::Nsfs => {
                 unreachable!("not there from boot")
             }
         };
@@ -468,7 +489,8 @@ impl Vfs {
             Vnode::Proc(mount, _) => mount,
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
             Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
-            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root) => self.anonfs,
+            Vnode::Anon(AnonNode::Ns(..)) => self.nsfs,
+            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => self.anonfs,
         }
     }
 
@@ -628,7 +650,9 @@ impl Vfs {
         };
         let (flags, foreign) = (old.flags, old.foreign);
         let (locked, unbindable, source) = (old.locked, old.unbindable, Rc::clone(&old.source));
+        let keeps = old.keeps.clone();
         let mount = self.mount_mut(made);
+        mount.keeps = keeps;
         (mount.group, mount.master) = (group, master);
         (mount.flags, mount.foreign) = (flags, foreign);
         (mount.locked, mount.unbindable, mount.source) = (locked, unbindable, source);
@@ -1057,6 +1081,7 @@ impl Vfs {
             self.set_propagation(id, Propagation::Private);
             let mount = self.mount_mut(id);
             mount.locked = false;
+            mount.keeps = None;
             let ns = mount.ns.take();
             self.table_changed(ns);
             self.release(root);

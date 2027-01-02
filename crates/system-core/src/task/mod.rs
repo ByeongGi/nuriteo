@@ -830,6 +830,11 @@ pub(crate) struct Tasks {
 }
 
 impl Tasks {
+    /// The network namespace there is from boot.
+    pub(crate) fn boot_net(&self) -> &Rc<NetNs> {
+        &self.spaces.net
+    }
+
     /// The number of a new barrier.
     pub(crate) fn next_fence(&mut self) -> u64 {
         self.fences += 1;

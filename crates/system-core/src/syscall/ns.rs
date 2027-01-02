@@ -235,6 +235,33 @@ impl Cx<'_> {
         Ok(0)
     }
 
+    /// The namespace of `kind` numbered `ino`: one a thread is in, or that is mounted, or that
+    /// a file is open on.
+    ///
+    /// # Errors
+    /// `ENOENT` for one that is not there any more.
+    pub(super) fn ns_file(&self, kind: NsKind, ino: u64) -> Result<NsFile, Errno> {
+        let open = || {
+            let files = self
+                .tasks
+                .processes()
+                .flat_map(|process| process.fds.entries());
+            files
+                .into_iter()
+                .find_map(|(_, entry)| match &entry.file.kind {
+                    FileKind::Ns(ns) if ns.kind() == kind.of() && ns.ino() == ino => {
+                        Some(ns.clone())
+                    }
+                    _ => None,
+                })
+        };
+        let found = self.tasks.ns_by_ino(kind, ino);
+        found
+            .or_else(|| self.vfs.mounted_ns(kind, ino))
+            .or_else(open)
+            .ok_or(Errno::ENOENT)
+    }
+
     /// A descriptor of the namespace `ns`, which a request on the file of another found: one
     /// that is not in those the caller is in, or under them, is not shown to it.
     pub(super) fn open_ns(&mut self, ns: NsFile) -> SysResult {

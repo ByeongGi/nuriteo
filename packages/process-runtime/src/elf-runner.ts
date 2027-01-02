@@ -12,6 +12,7 @@ import { emulatorOf } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import { adoptLimits, ELF_THREAD, ElfHost, STACK_SIZE } from "./elf/host.ts";
 import type { ElfThread } from "./elf/host.ts";
 import { load, NotRunnable } from "./elf/image.ts";
+import { RUNNER_KEEP } from "../../browser-host/src/kernel/code-keeper.ts";
 import { Jit } from "./elf/jit.ts";
 import type { Loaded } from "./elf/image.ts";
 import { EXIT, Machine, REG } from "./elf/machine.ts";
@@ -238,7 +239,15 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   if (thread === undefined && image.envp.includes(TRANSLATOR_REPORT)) space.report = true;
   if (thread === undefined && image.envp.includes(CALL_REPORT)) space.reportCalls = true;
   const run = (): never =>
-    execute(context, host, emulator.translate === false ? undefined : Jit.create(host, emulator.maxPages));
+    execute(
+      context,
+      host,
+      emulator.translate === false
+        ? undefined
+        : Jit.create(host, emulator.maxPages, {
+            keep: (name, module, bytes) => context.host.post({ kind: RUNNER_KEEP, name, module, bytes })
+          })
+    );
 
   if (thread !== undefined) {
     const cell = new Int32Array(thread.started);

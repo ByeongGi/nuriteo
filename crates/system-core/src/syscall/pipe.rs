@@ -103,6 +103,7 @@ impl Cx<'_> {
             FileKind::Perf(event) => return Ok(self.perf_read(event, bufs)?),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
+            FileKind::Tun(_, tun) => return self.tun_read(fd, &file, tun, bufs),
             FileKind::Socket(_) => {
                 let received = self.sock_recv(fd, bufs, 0)?;
                 for file in received.fds {
@@ -175,6 +176,7 @@ impl Cx<'_> {
             | FileKind::Ns(_) => {
                 return Err(Errno::EINVAL.into());
             }
+            FileKind::Tun(_, tun) => return Ok(count(self.tun_write(&file, tun, bufs)?)),
             FileKind::Socket(_) => return self.sock_send(fd, bufs, 0, None, &[]),
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => {
                 if !file.access().writable() {

@@ -10,8 +10,6 @@ use crate::abi::Errno;
 
 /// `sizeof(struct seccomp_data)`.
 pub(crate) const DATA_SIZE: usize = 64;
-/// The same, as a filter that loads the length of its data reads it.
-const DATA_WORD: u32 = 64;
 /// `AUDIT_ARCH_RISCV64`, which `seccomp_data.arch` holds.
 #[cfg(test)]
 const ARCH: u32 = 0xc000_00f3;
@@ -46,6 +44,14 @@ mod op {
     pub(super) const TAX: u16 = 0x07;
     pub(super) const RET_A: u16 = 0x16;
     pub(super) const LD_ABS: u16 = 0x20;
+    /// These read a packet, which a filter of calls may not.
+    pub(super) const LD_ABS_HALF: u16 = 0x28;
+    pub(super) const LD_ABS_BYTE: u16 = 0x30;
+    pub(super) const LD_IND: u16 = 0x40;
+    pub(super) const LD_IND_HALF: u16 = 0x48;
+    pub(super) const LD_IND_BYTE: u16 = 0x50;
+    pub(super) const LDX_MSH: u16 = 0xb1;
+    pub(super) const MOD: u16 = 0x90;
     pub(super) const LD_MEM: u16 = 0x60;
     pub(super) const LDX_MEM: u16 = 0x61;
     pub(super) const LD_LEN: u16 = 0x80;
@@ -73,7 +79,7 @@ mod op {
 
 /// `struct sock_filter`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Insn {
+pub(crate) struct Insn {
     code: u16,
     jt: u8,
     jf: u8,
@@ -92,11 +98,43 @@ enum Kind {
     Return,
 }
 
-fn kind(code: u16) -> Option<Kind> {
+/// What a program is run over, which says what may be in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reads {
+    /// A `struct seccomp_data`, in whole words of this machine.
+    Call,
+    /// A packet, in the order of the network.
+    Packet,
+}
+
+/// Where Linux has what it knows of a packet besides its bytes: nothing of it is here.
+const ANCILLARY: u32 = 0xffff_f000;
+
+/// A load from a packet: how many bytes, and whether X is added to where.
+fn load(code: u16) -> Option<(usize, bool)> {
+    Some(match code {
+        op::LD_ABS => (4, false),
+        op::LD_ABS_HALF => (2, false),
+        op::LD_ABS_BYTE => (1, false),
+        op::LD_IND => (4, true),
+        op::LD_IND_HALF => (2, true),
+        op::LD_IND_BYTE => (1, true),
+        _ => return None,
+    })
+}
+
+fn kind(code: u16, reads: Reads) -> Option<Kind> {
     use op::{
         ADD, ALU, AND, DIV, JA, JEQ, JGE, JGT, JMP, JSET, LD_ABS, LD_IMM, LD_LEN, LD_MEM, LDX_IMM,
         LDX_LEN, LDX_MEM, LSH, MUL, NEG, OR, RET_A, RET_K, RSH, ST, STX, SUB, TAX, TXA, X, XOR,
     };
+    let of_packets = load(code).is_some() || code == op::LDX_MSH;
+    if of_packets && reads == Reads::Packet {
+        return Some(Kind::Plain);
+    }
+    if code & !X == ALU | op::MOD && reads == Reads::Packet {
+        return Some(Kind::Alu(op::MOD));
+    }
     let plain = [
         LD_IMM, LDX_IMM, ST, STX, TAX, TXA, LD_ABS, LD_MEM, LDX_MEM, LD_LEN, LDX_LEN, NEG,
     ];
@@ -131,22 +169,10 @@ impl Filter {
     /// only the instructions seccomp allows, every jump inside the program, no read of a slot
     /// nothing wrote, and a return at the end.
     pub(crate) fn new(bytes: &[u8], before: Option<Rc<Filter>>) -> Result<Self, Errno> {
-        let count = bytes.len() / 8;
-        if bytes.is_empty() || !bytes.len().is_multiple_of(8) || count > MAX_PROGRAM {
-            return Err(Errno::EINVAL);
-        }
-        let program: Vec<Insn> = bytes
-            .chunks_exact(8)
-            .map(|raw| Insn {
-                code: u16::from_le_bytes([raw[0], raw[1]]),
-                jt: raw[2],
-                jf: raw[3],
-                k: u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]),
-            })
-            .collect();
-        check(&program)?;
+        let program = read(bytes)?;
+        check(&program, Reads::Call)?;
         let length = before.as_ref().map_or(0, |before| before.path());
-        if length + count + 4 > MAX_PATH {
+        if length + program.len() + 4 > MAX_PATH {
             return Err(Errno::ENOMEM);
         }
         Ok(Self { program, before })
@@ -184,7 +210,7 @@ impl Filter {
     pub(crate) fn verdict(&self, data: &[u8; DATA_SIZE]) -> u32 {
         let severity = |verdict: u32| (verdict & ret::ACTION).cast_signed();
         self.chain().fold(ret::ALLOW, |worst, filter| {
-            let said = run(&filter.program, data);
+            let said = run(&filter.program, data, Reads::Call);
             if severity(said) < severity(worst) {
                 said
             } else {
@@ -194,17 +220,40 @@ impl Filter {
     }
 }
 
+/// The instructions of a program of `struct sock_filter`.
+///
+/// # Errors
+/// `EINVAL` for none, or too many.
+pub(crate) fn read(bytes: &[u8]) -> Result<Vec<Insn>, Errno> {
+    let count = bytes.len() / 8;
+    if bytes.is_empty() || !bytes.len().is_multiple_of(8) || count > MAX_PROGRAM {
+        return Err(Errno::EINVAL);
+    }
+    let insns = bytes.chunks_exact(8).map(|raw| Insn {
+        code: u16::from_le_bytes([raw[0], raw[1]]),
+        jt: raw[2],
+        jf: raw[3],
+        k: u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]),
+    });
+    Ok(insns.collect())
+}
+
 /// `bpf_check_classic` and `seccomp_check_filter`.
-fn check(program: &[Insn]) -> Result<(), Errno> {
+pub(crate) fn check(program: &[Insn], reads: Reads) -> Result<(), Errno> {
     let length = program.len();
     // The slots written on every way to an instruction.
     let mut written_at = vec![u16::MAX; length];
     let mut written = 0u16;
     for (pc, insn) in program.iter().enumerate() {
-        let kind = kind(insn.code).ok_or(Errno::EINVAL)?;
+        let kind = kind(insn.code, reads).ok_or(Errno::EINVAL)?;
         written &= written_at[pc];
         let slot = |k: u32| (k < SLOTS).then(|| 1u16 << k).ok_or(Errno::EINVAL);
         match (kind, insn.code) {
+            (Kind::Plain, code) if reads == Reads::Packet && load(code).is_some() => {
+                if insn.k >= ANCILLARY {
+                    return Err(Errno::EINVAL);
+                }
+            }
             (Kind::Plain, op::LD_ABS) => {
                 let inside = usize::try_from(insn.k).is_ok_and(|at| at + 4 <= DATA_SIZE);
                 if !inside || insn.k % 4 != 0 {
@@ -217,7 +266,7 @@ fn check(program: &[Insn]) -> Result<(), Errno> {
                     return Err(Errno::EINVAL);
                 }
             }
-            (Kind::Alu(op::DIV), code) if code & op::X == 0 && insn.k == 0 => {
+            (Kind::Alu(op::DIV | op::MOD), code) if code & op::X == 0 && insn.k == 0 => {
                 return Err(Errno::EINVAL);
             }
             (Kind::Alu(op::LSH | op::RSH), code) if code & op::X == 0 && insn.k >= 32 => {
@@ -246,14 +295,15 @@ fn check(program: &[Insn]) -> Result<(), Errno> {
             _ => {}
         }
     }
-    match program.last().and_then(|last| kind(last.code)) {
+    match program.last().and_then(|last| kind(last.code, reads)) {
         Some(Kind::Return) => Ok(()),
         _ => Err(Errno::EINVAL),
     }
 }
 
 /// Runs a checked program over `data`. Jumps only go forward, so it ends.
-fn run(program: &[Insn], data: &[u8; DATA_SIZE]) -> u32 {
+pub(crate) fn run(program: &[Insn], data: &[u8], reads: Reads) -> u32 {
+    let length = u32::try_from(data.len()).unwrap_or(u32::MAX);
     let (mut a, mut x) = (0u32, 0u32);
     let mut slots = [0u32; SLOTS as usize];
     let mut pc = 0;
@@ -261,7 +311,7 @@ fn run(program: &[Insn], data: &[u8; DATA_SIZE]) -> u32 {
         let insn = program[pc];
         pc += 1;
         let operand = if insn.code & op::X == 0 { insn.k } else { x };
-        match kind(insn.code).expect("checked when installed") {
+        match kind(insn.code, reads).expect("checked when installed") {
             Kind::Return => return if insn.code == op::RET_K { insn.k } else { a },
             Kind::Jump => pc += insn.k as usize,
             Kind::Branch(comparison) => {
@@ -279,7 +329,8 @@ fn run(program: &[Insn], data: &[u8; DATA_SIZE]) -> u32 {
                     op::SUB => a.wrapping_sub(operand),
                     op::MUL => a.wrapping_mul(operand),
                     // A division by an X of zero ends the program with 0, as Linux's does.
-                    op::DIV if operand == 0 => return 0,
+                    op::DIV | op::MOD if operand == 0 => return 0,
+                    op::MOD => a % operand,
                     op::DIV => a / operand,
                     op::OR => a | operand,
                     op::AND => a & operand,
@@ -288,7 +339,23 @@ fn run(program: &[Insn], data: &[u8; DATA_SIZE]) -> u32 {
                     _ => a ^ operand,
                 };
             }
+            Kind::Plain if reads == Reads::Packet && load(insn.code).is_some() => {
+                let (size, indirect) = load(insn.code).expect("checked by the guard");
+                let at = insn.k.wrapping_add(if indirect { x } else { 0 }) as usize;
+                // Reading past the end ends the program with 0.
+                let Some(bytes) = data.get(at..).and_then(|rest| rest.get(..size)) else {
+                    return 0;
+                };
+                a = bytes
+                    .iter()
+                    .fold(0, |word, byte| word << 8 | u32::from(*byte));
+            }
             Kind::Plain => match insn.code {
+                // The length of the header of an IPv4 packet.
+                op::LDX_MSH => match data.get(insn.k as usize) {
+                    Some(byte) => x = u32::from(byte & 0xf) * 4,
+                    None => return 0,
+                },
                 op::LD_IMM => a = insn.k,
                 op::LDX_IMM => x = insn.k,
                 op::ST => slots[insn.k as usize] = a,
@@ -301,8 +368,8 @@ fn run(program: &[Insn], data: &[u8; DATA_SIZE]) -> u32 {
                 }
                 op::LD_MEM => a = slots[insn.k as usize],
                 op::LDX_MEM => x = slots[insn.k as usize],
-                op::LD_LEN => a = DATA_WORD,
-                op::LDX_LEN => x = DATA_WORD,
+                op::LD_LEN => a = length,
+                op::LDX_LEN => x = length,
                 _ => a = a.wrapping_neg(),
             },
         }

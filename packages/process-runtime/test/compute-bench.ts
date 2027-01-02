@@ -27,13 +27,23 @@ const MIB = 1 << 20;
 const SAMPLE_US = INTERPRETED ? 20_000 : 10_000;
 const WARM_US = INTERPRETED ? 20_000 : 1_500_000;
 
-type Work = { readonly name: string; readonly source: string; readonly which: number; readonly accesses?: number };
+type Work = {
+  readonly name: string;
+  readonly source: string;
+  readonly which: number;
+  readonly accesses?: number;
+  readonly flags?: readonly string[];
+};
 const WORKS: readonly Work[] = [
   ...["sort", "matrix", "hash", "map", "pack", "machine", "calls"].map((name, which) => ({
     name,
     source: "compute-bench",
     which
   })),
+  ...["bodies", "escape", "norm", "single", "mixed"].flatMap((name, which) => [
+    { name, source: "float-bench", which, flags: ["-ffp-contract=off"] },
+    { name: `${name}, fused`, source: "float-bench", which }
+  ]),
   { name: "load 8 bytes", source: "shared-bench", which: 0, accesses: MIB / 8 },
   { name: "store 8 bytes", source: "shared-bench", which: 1, accesses: MIB / 8 },
   { name: "load 1 byte", source: "shared-bench", which: 2, accesses: MIB },
@@ -56,16 +66,17 @@ const sides: readonly Side[] =
       ? [plain, { root: ROOT, extended: true }]
       : [plain];
 const programs = new Map<string, Uint8Array>();
-for (const source of new Set(WORKS.map((work) => work.source)))
-  for (const extended of new Set(sides.map((side) => side.extended)))
-    programs.set(`${source} ${extended}`, benchProgram(source, extended));
+const program = ({ source, flags = [] }: Work, extended: boolean): Uint8Array => {
+  const key = `${source} ${extended} ${flags.join(" ")}`;
+  const built = programs.get(key) ?? benchProgram(source, extended, flags);
+  programs.set(key, built);
+  return built;
+};
 
 const ratios: number[] = [];
 for (const work of WORKS.filter(({ name }) => ONLY.test(name))) {
   const processes = await Promise.all(
-    sides.map(({ root, extended }) =>
-      startProcess(root, programs.get(`${work.source} ${extended}`) as Uint8Array, HEAP)
-    )
+    sides.map(({ root, extended }) => startProcess(root, program(work, extended), HEAP))
   );
   let rounds = 1;
   for (const of of processes) {
