@@ -24,9 +24,7 @@ use crate::socket::{Link, Pending, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
-use crate::task::{
-    Birth, Child, Cred, ExitStatus, Life, Pid, Process, ProcessImage, TaskId, Tasks,
-};
+use crate::task::{Birth, Child, Cred, ExitStatus, Pid, Process, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
 use crate::vfs::{Follow, Kind, Memory, NsKind, SeedError, Update, Vfs, Vnode, Walker};
 use crate::wait::WaitKey;

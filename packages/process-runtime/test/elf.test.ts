@@ -867,6 +867,11 @@ a directory in open, which is not handled: ok
 write drop/w: ok, 2
 truncate it: EACCES
 open it truncating: EACCES
+make drop/new truncating: ok
+truncate it: EACCES
+remove drop/new: ok
+remove a directory as a file: EACCES
+look into the parent: EPERM
 rename in open: ok
 to same, which allows no more: ok
 to drop, where it could be written: EXDEV

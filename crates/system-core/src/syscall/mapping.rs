@@ -65,6 +65,11 @@ impl Cx<'_> {
         if !access.readable() || sharing == Sharing::Writable && !access.writable() {
             return Err(Errno::EACCES);
         }
+        // No program code comes from where there is none, `mmap` says.
+        let flags = self.vfs.mount_entry(id.mount).flags;
+        if a.fd != BEHIND && a.kind & RUNS != 0 && flags & crate::abi::statfs::ST_NOEXEC != 0 {
+            return Err(Errno::EPERM);
+        }
         // One that was mapped before it was sealed can still be moved.
         let sealed = fcntl::F_SEAL_WRITE | fcntl::F_SEAL_FUTURE_WRITE;
         let seals = self.vfs.seals.get(&self.vfs.canon(id)).copied();

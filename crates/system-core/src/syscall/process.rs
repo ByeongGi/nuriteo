@@ -189,17 +189,21 @@ struct Found {
     change: Change,
     /// CPU time of the child and of the children it waited for.
     cpu: CpuTime,
+    /// The most memory it, or one of the children it waited for, had at a time.
+    resident: u64,
 }
 
-/// What `wait4` and `waitid` say a child used: its CPU time, and zeros for the rest.
-fn usage(cpu: CpuTime) -> Rusage {
+/// What `wait4` and `waitid` say a child used: its CPU time and its memory, and zeros for the
+/// rest.
+fn usage(found: &Found) -> Rusage {
+    let cpu = found.cpu;
     let user = cpu.user();
     Rusage {
         ru_utime_sec: user.tv_sec,
         ru_utime_usec: user.tv_nsec / 1000,
         ru_stime_sec: cpu.system.tv_sec,
         ru_stime_usec: cpu.system.tv_nsec / 1000,
-        ..Rusage::default()
+        ru_maxrss: (found.resident / 1024).cast_signed(),
     }
 }
 
@@ -282,7 +286,7 @@ impl Cx<'_> {
                     out.copy_from_slice(&found.change.wstatus().to_le_bytes());
                 }
                 if let Some(out) = rusage {
-                    usage(found.cpu).encode(out);
+                    usage(&found).encode(out);
                 }
                 Ok(i64::from(found.pid.as_u32()))
             }
@@ -353,7 +357,7 @@ impl Cx<'_> {
         }
         if let Some(out) = rusage {
             found
-                .map_or_else(Rusage::default, |found| usage(found.cpu))
+                .map_or_else(Rusage::default, |found| usage(&found))
                 .encode(out);
         }
         Ok(0)
@@ -402,6 +406,7 @@ impl Cx<'_> {
             }
             let process = self.tasks.get(child).expect("children exist");
             let cpu = self.tasks.cpu_time(process, now).plus(process.children_cpu);
+            let resident = process.max_resident.max(process.children_max_resident);
             let process = self.tasks.get_mut(child).expect("children exist");
             let uid = process.cred.uid;
             let change = match (process.life, process.report) {
@@ -443,6 +448,7 @@ impl Cx<'_> {
                 uid,
                 change,
                 cpu,
+                resident,
             }));
         }
         Ok(None)
@@ -477,6 +483,7 @@ impl Cx<'_> {
                     uid: gone.uid,
                     change: Change::Exited(gone.status),
                     cpu: CpuTime::default(),
+                    resident: 0,
                 }),
             );
         }
@@ -497,6 +504,7 @@ impl Cx<'_> {
                     uid: process.cred.uid,
                     change: Change::Exited(status),
                     cpu: self.tasks.cpu_time(process, now).plus(process.children_cpu),
+                    resident: process.max_resident.max(process.children_max_resident),
                 };
                 if consume == Consume::Yes {
                     self.sys().unhold(pid);
@@ -529,6 +537,7 @@ impl Cx<'_> {
                 uid: process.cred.uid,
                 change: Change::Traced(code),
                 cpu: self.tasks.cpu_time(process, now).plus(process.children_cpu),
+                resident: process.max_resident.max(process.children_max_resident),
             };
             return (true, Some(found));
         }

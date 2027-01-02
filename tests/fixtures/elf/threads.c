@@ -2580,6 +2580,15 @@ static void in_a_domain(void) {
   printf("truncate it: %s\n", named(ftruncate(writing, 0)));
   printf("open it truncating: %s\n", named(closed_after(open("drop/w", O_WRONLY | O_TRUNC))));
   close(writing);
+  /* A file that is made now has nothing to cut, and may not be cut later. */
+  writing = open("drop/new", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  printf("make drop/new truncating: %s\n", named(writing));
+  printf("truncate it: %s\n", named(ftruncate(writing, 0)));
+  close(writing);
+  printf("remove drop/new: %s\n", named(unlink("drop/new")));
+  printf("remove a directory as a file: %s\n", named(unlink("drop")));
+  struct iovec here = {&byte, 1}, there = {&byte, 1};
+  printf("look into the parent: %s\n", named(syscall(SYS_process_vm_readv, getppid(), &here, 1, &there, 1, 0)));
 
   printf("rename in open: %s\n", named(rename("open/a", "open/c")));
   printf("to same, which allows no more: %s\n", named(rename("open/c", "same/c")));

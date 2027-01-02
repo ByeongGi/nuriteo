@@ -74,7 +74,7 @@ impl Cx<'_> {
         if program.is_empty() || !program.len().is_multiple_of(8) {
             return Err(Errno::EINVAL);
         }
-        let cred = self.cred();
+        let cred = self.cred().clone();
         if !cred.caps.no_new_privs && !cred.can_here(cap::SYS_ADMIN) {
             return Err(Errno::EACCES);
         }
@@ -97,9 +97,18 @@ impl Cx<'_> {
         if let Some(thread) = apart {
             return Ok(i64::from(thread.as_u32()));
         }
+        // A thread that gets the filters gains no privilege from now on either, when the
+        // caller does not.
+        let bound = cred.caps.no_new_privs;
         for thread in threads {
             let entry = self.tasks.task_mut(thread).expect("live tasks exist");
             entry.seccomp = Seccomp::Filter(Rc::clone(&filter));
+            if let Some(own) = entry.cred.as_mut().filter(|_| bound) {
+                own.caps.no_new_privs = true;
+            }
+        }
+        if bound && flags & FLAG_TSYNC != 0 {
+            self.proc_mut().cred.caps.no_new_privs = true;
         }
         Ok(0)
     }

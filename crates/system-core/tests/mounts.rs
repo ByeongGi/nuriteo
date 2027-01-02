@@ -1002,3 +1002,23 @@ fn a_namespace_has_so_many_mounts_and_no_more() {
     let table = m.read(root, "/proc/self/mounts");
     assert_eq!(table.lines().count(), most - 1024);
 }
+
+#[test]
+fn no_program_code_is_mapped_from_where_there_is_none() {
+    const RUNS: i64 = 1 << 8;
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/tmp/a", "/tmp/b"]);
+    m.mount("a", "/tmp/a", "tmpfs", 8);
+    m.mount("b", "/tmp/b", "tmpfs", 0);
+    for (at, want) in [("/tmp/a/f", errno(Errno::EPERM)), ("/tmp/b/f", 4)] {
+        m.put(root, at, "code");
+        let fd = m.open(root, at, open::O_RDONLY);
+        for (kind, want) in [(1, 4), (1 | RUNS, want)] {
+            let mut frame = FrameBuilder::new(nr::NURITEO_MAPPED, 1);
+            frame.arg(0, fd).arg(1, 0x10_0000).arg(2, 4096).arg(3, 0);
+            frame.arg(4, kind).arg(5, 0);
+            assert_eq!(call(&mut m.kernel, root, &frame).0, want, "{at} {kind}");
+        }
+    }
+}

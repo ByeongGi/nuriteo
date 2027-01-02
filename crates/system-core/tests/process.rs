@@ -577,3 +577,19 @@ fn the_signal_for_a_parents_death_comes_with_the_thread_that_made_the_child() {
     rig.submit(parent, nr::EXIT_GROUP, &[0]);
     assert_eq!(rig.pending(child), bit(signal::SIGUSR1));
 }
+
+#[test]
+fn a_waiting_parent_is_told_what_memory_the_child_had() {
+    let mut rig = Rig::new();
+    let shell = rig.shell;
+    let child = rig.child(shell);
+    rig.raw(child, nr::NURITEO_MEMORY, &[8 << 20, 3 << 20, 3 << 20]);
+    let pid = rig.pid(child);
+    assert_eq!(rig.submit(child, nr::EXIT_GROUP, &[0]), SysOutcome::Exited);
+    let mut frame = FrameBuilder::new(nr::WAIT4, 1);
+    frame.arg(0, pid).arg(2, 0).output(3, 144);
+    let (ret, out) = call(&mut rig.kernel, shell, &frame);
+    assert_eq!(ret, pid);
+    let most = i64::from_le_bytes(out[32..40].try_into().expect("8 bytes"));
+    assert_eq!(most, 3 << 10, "ru_maxrss is in KiB");
+}

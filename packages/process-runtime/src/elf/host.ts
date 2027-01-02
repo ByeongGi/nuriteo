@@ -266,6 +266,8 @@ const SECCOMP_SET_MODE_FILTER = 1;
 const SECCOMP_GET_ACTION_AVAIL = 2;
 /** `BPF_MAXINSNS`: the most instructions a filter holds. */
 const SECCOMP_MAX_PROGRAM = 4096;
+/** Every `SECCOMP_FILTER_FLAG_*` there is; the kernel refuses some of them. */
+const SECCOMP_FILTER_FLAGS = 0x3f;
 /** `SECCOMP_RET_*`: the action is the high half of a verdict and its data the low. */
 const SECCOMP_RET_ACTION = 0xffff_0000;
 const SECCOMP_RET_ERRNO = 0x0005_0000;
@@ -3917,6 +3919,8 @@ function receiveOne(host: ElfHost, at: number, flags: number): number {
 function seccomp(host: ElfHost, operation: number, flags: number, addr: number): number {
   let args: Uint8Array = new Uint8Array(0);
   if (operation === SECCOMP_SET_MODE_FILTER) {
+    // Flags that there are not are refused before the program is looked at.
+    if ((flags & ~SECCOMP_FILTER_FLAGS) !== 0) return fail(ERRNO.EINVAL);
     const program = host.fields(addr, 16);
     const length = program.getUint16(0, true);
     if (length === 0 || length > SECCOMP_MAX_PROGRAM) return fail(ERRNO.EINVAL);
