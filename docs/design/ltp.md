@@ -1,6 +1,6 @@
 # Linux Test Project
 
-시스템 콜 하나하나와 네임스페이스, 제어 그룹이 Linux와 같게 동작하는지 LTP의 시스템 콜 테스트, 컨테이너 테스트, 제어 그룹 테스트로 재는 방법과 그 결과를 적는다. riscv64 Linux 프로그램을 돌리는 실행기(`virtual-kernel-g4.md`)와 커널을 함께 잰다.
+시스템 콜 하나하나와 네임스페이스, 제어 그룹, 터미널이 Linux와 같게 동작하는지 LTP의 시스템 콜 테스트, 컨테이너 테스트, 제어 그룹 테스트, 터미널 테스트로 재는 방법과 그 결과를 적는다. riscv64 Linux 프로그램을 돌리는 실행기(`virtual-kernel-g4.md`)와 커널을 함께 잰다.
 
 ## 1. 빌드와 실행
 
@@ -12,7 +12,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 ```
 
 - **빌드.** 고정한 릴리스(20260930)를 받아 sha256을 확인하고 zig의 C 컴파일러로 riscv64 musl 정적 프로그램을 만든다. LTP의 make는 쓰지 않는다. `configure`가 만드는 `config.h`는 한 번 만들어 `tooling/elf/ltp-config.h`로 두었고, 만든 방법이 그 파일의 머리에 있다.
-- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`, `runtest/controllers`)에서 `testcases/kernel/syscalls`와 `testcases/kernel/containers` 아래의 것, 그리고 `testcases/kernel/controllers`의 `cgroup`과 `memcg`에 있는 C 프로그램을 모두 고른다. 나머지 제어 그룹 테스트는 cgroup v1의 셸 스크립트다. 컨테이너 테스트 가운데 네트워크 네임스페이스의 셸 스크립트(`netns_breakns`, `netns_comm`, `netns_sysfs`)는 LTP의 셸 라이브러리와 `ping`이 있어야 해서 뺐다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
+- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`, `runtest/controllers`, `runtest/pty`)에서 `testcases/kernel/syscalls`, `testcases/kernel/containers`, `testcases/kernel/pty` 아래의 것, 그리고 `testcases/kernel/controllers`의 `cgroup`과 `memcg`에 있는 C 프로그램을 모두 고른다. 나머지 제어 그룹 테스트는 cgroup v1의 셸 스크립트다. 컨테이너 테스트 가운데 네트워크 네임스페이스의 셸 스크립트(`netns_breakns`, `netns_comm`, `netns_sysfs`)는 LTP의 셸 라이브러리와 `ping`이 있어야 해서 뺐다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
 - **환경.** 테스트마다 기계를 새로 부팅한다. 앞 테스트가 남긴 것이 뒤 테스트에 닿지 않는다. LTP가 요구하는 대로 모두 root로 돌리고, 사용자 권한이 필요한 테스트는 스스로 `nobody`가 된다. 루트에는 Alpine의 busybox, `/etc/passwd`와 `/etc/group`, 커널에 있는 기능을 적은 `ltp-kconfig`가 있다. 장치에 파일 시스템을 만들어 붙이는 테스트에는 LTP의 설정(`LTP_DEV_FS_TYPE`)으로 `mkfs`가 필요 없는 tmpfs를 준다. 장치에 쓸 수 있는 파일 시스템이 없기 때문이다.
 - **결과.** LTP의 종료 코드로 정한다. 0은 통과, 32(`TCONF`)만 있으면 해당 없음, 나머지는 실패다. 테스트마다 출력과 끝난 방식은 `target/ltp-results.json`에 남는다.
 - **골라 돌리기.** `LTP=<정규식>`은 이름이 맞는 것만 돌리고 출력을 보이며 목록과 견주지 않는다. `LTP_SHARD=1/4`는 네 개마다 하나를 돌리고 견준다. `LTP_MACHINES`는 한꺼번에 돌리는 기계 수다.
@@ -29,14 +29,14 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 
 | | 테스트 |
 | --- | --: |
-| 목록에서 고른 것 | 1423 |
-| 빌드한 것 | 1420 |
-| 통과 | 1152 |
-| 해당 없음 | 190 |
+| 목록에서 고른 것 | 1439 |
+| 빌드한 것 | 1436 |
+| 통과 | 1162 |
+| 해당 없음 | 195 |
 | 실패 | 61 |
-| 견주지 않음 | 17 |
+| 견주지 않음 | 18 |
 
-해당 없는 것을 빼면 1230개 가운데 1152개(93%)가 통과한다.
+해당 없는 것을 빼면 1241개 가운데 1162개(94%)가 통과한다.
 
 ### 3.1 실패
 
@@ -68,15 +68,15 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --: | --- | --- |
 | 1 | `na-calls` | 없는 시스템 콜이다 |
 | 35 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
-| 33 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
+| 34 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
-| 41 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
+| 45 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
 | 27 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
 | 7 | `na-swap` | 스왑이 없다 |
 | 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |
 | 2 | `na-settings` | 없는 `/proc/sys` 값을 읽는다 |
 
-견주지 않는 17개 가운데 열둘은 대기가 얼마나 늦게 끝나는지나 두 시각이 얼마나 떨어졌는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄운다. 셋(`timerfd04`, `waitpid10`, `sendmsg02`)은 `fork`한 프로세스가 정해진 시간 안에 끝나야 하는데 여기서는 그때마다 워커를 띄운다. 하나(`timer_settime01`)는 50ms마다 울리는 타이머를 두 번만 받고 지우는데, 그 사이 50ms를 멈추면 세 번째 시그널을 다음 타이머의 것으로 센다.
+견주지 않는 18개 가운데 열둘은 대기가 얼마나 늦게 끝나는지나 두 시각이 얼마나 떨어졌는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄운다. 셋(`timerfd04`, `waitpid10`, `sendmsg02`)은 `fork`한 프로세스가 정해진 시간 안에 끝나야 하는데 여기서는 그때마다 워커를 띄운다. 하나(`timer_settime01`)는 50ms마다 울리는 타이머를 두 번만 받고 지우는데, 그 사이 50ms를 멈추면 세 번째 시그널을 다음 타이머의 것으로 센다. 하나(`fanotify05`)는 파일 16385개를 만들고 여는 데 40초를 주는데, 한가한 기계에서 10초쯤 걸린다.
 
 ## 4. 찾아서 고친 것
 

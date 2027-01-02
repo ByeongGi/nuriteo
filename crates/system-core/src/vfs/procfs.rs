@@ -6,8 +6,7 @@ use std::rc::Rc;
 
 use super::cgroupfs::CgFile;
 use super::{
-    Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, Mount, MountId, PTS_MAJOR, Vnode,
-    Walker,
+    Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, Mount, MountId, Vnode, Walker,
 };
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::file::bell::BellKey;
@@ -134,6 +133,12 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/net", None),
     ("/proc/net/dev", Some(FixedFile::NetDev)),
     ("/proc/sys", None),
+    ("/proc/sys/dev", None),
+    ("/proc/sys/dev/tty", None),
+    (
+        "/proc/sys/dev/tty/legacy_tiocsti",
+        Some(FixedFile::Settings(&[Setting::LegacyTiocsti])),
+    ),
     ("/proc/sys/fs", None),
     (
         "/proc/sys/fs/file-max",
@@ -2023,12 +2028,8 @@ impl Walker<'_> {
         let now = info.uptime;
         let (tty_nr, tpgid) = process.ctty.as_ref().map_or((0, -1), |pty| {
             let pty = pty.borrow();
-            let device = DevNumber {
-                major: PTS_MAJOR,
-                minor: pty.index,
-            };
             (
-                device.encode(),
+                pty.device().encode(),
                 pty.pgrp.map_or(0, |pgrp| {
                     i64::from(self.viewer(mount).number(pgrp.as_u32()))
                 }),
@@ -2743,9 +2744,9 @@ pub(crate) fn cpuinfo_riscv64(info: &SystemInfo) -> Vec<u8> {
     for cpu in 0..info.cpus {
         writeln!(
             out,
-            "processor\t: {cpu}\nhart\t\t: {cpu}\nisa\t\t: {}\nmmu\t\t: sv39\n\
-             mvendorid\t: 0x0\nmarchid\t\t: 0x0\nmimpid\t\t: 0x0\n",
-            identity::RISCV64_ISA
+            "processor\t: {cpu}\nhart\t\t: {cpu}\nisa\t\t: {isa}\nmmu\t\t: sv39\n\
+             mvendorid\t: 0x0\nmarchid\t\t: 0x0\nmimpid\t\t: 0x0\nhart isa\t: {isa}\n",
+            isa = identity::RISCV64_ISA
         )
         .expect("write to string");
     }
