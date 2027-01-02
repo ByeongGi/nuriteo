@@ -560,6 +560,7 @@ impl Cx<'_> {
             | IoctlRequest::Blkgetsize64(_)
             | IoctlRequest::Rndgetentcnt(_)
             | IoctlRequest::UserfaultfdIocNew(_)
+            | IoctlRequest::FuseDevIocClone(_)
             | IoctlRequest::FsIocGetflags(_)
             | IoctlRequest::FsIocSetflags(_)
             | IoctlRequest::FsIocFsgetxattr(_)

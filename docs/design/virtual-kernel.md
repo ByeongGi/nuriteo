@@ -488,6 +488,16 @@ Linux와 다른 점은 둘이다. id와 능력은 스레드가 아니라 프로�
   - 거절하는 옵션(`EINVAL`): `index=on`, `nfs_export=on`, `metacopy=on`, `verity=on`, 모르는 것. 층에 `metacopy`로 적힌 파일이 있으면 빈 내용을 보이지 않고 여는 것을 `EPERM`으로 막는다. 핸들(`name_to_handle_at`)은 `EOPNOTSUPP`다.
   - 일반 사용자는 자기 사용자·마운트 네임스페이스에서 붙인다. `userxattr`이면 속성이 `user.overlay.*`이고 `redirect`는 따르지 않는다. `userxattr` 없이 붙이면 속성을 적지 못하므로, 가려야 하는 디렉터리를 만드는 것이 `EIO`다. 네임스페이스에 없는 소유자의 파일은 옮겨 적지 못한다(`EOVERFLOW`).
   - 확장 속성은 커널 메모리에만 있다. 저장되는 루트에 위층을 두면 whiteout은 다시 부팅해도 남지만 `opaque`와 `redirect`는 사라져, 지우고 다시 만든 디렉터리에 아래층의 것이 다시 보인다.
+- FUSE(`vfs/fuse/`, `syscall/fuse.rs`): 게스트의 프로그램이 `/dev/fuse`(10, 229)로 파일을 내어 주는 파일 시스템이다. `mount -t fuse`, `fuse.<이름>`, `fuseblk`와 새 마운트 API로 붙인다. Alpine의 squashfuse, fuse2fs(libfuse 2), fuse-overlayfs, sshfs를 고치지 않고 돌린다(`elf-fuse.test.ts`). 기대하는 답은 같은 스크립트를 Linux에서 돌려 맞추었다.
+  - 프로토콜은 7.31이고, 서버의 부버전은 12부터 받는다. `FUSE_INIT`에서는 실제로 하는 것만 제안한다: `ASYNC_READ`, `ATOMIC_O_TRUNC`, `BIG_WRITES`, `DONT_MASK`, splice 셋, `AUTO_INVAL_DATA`, `READDIRPLUS`와 그 자동, `NO_OPEN_SUPPORT`, `NO_OPENDIR_SUPPORT`, `PARALLEL_DIROPS`, `ABORT_ERROR`, `MAX_PAGES`. 쓰기 되쓰기(writeback), POSIX ACL, 잠금(`FUSE_GETLK`), `FUSE_IOCTL`, `FUSE_POLL`, `FUSE_BMAP`, `copy_file_range`, `EXPORT_SUPPORT`는 제안하지 않는다. 잠금은 커널이 스스로 하고, `ioctl`은 `ENOTTY`, `name_to_handle_at`은 `EOPNOTSUPP`이다.
+  - 답을 기다리는 호출은 커널을 붙잡지 않는다. 호출은 물은 것과 받은 답의 기록(`call.rs`의 `Log`)을 갖고 잠들고, 답이 오면 처음부터 다시 돌면서 기록에 있는 답은 다시 묻지 않는다. 그래서 경로 해석이나 `execve`처럼 여러 번 묻는 호출도 다른 파일 시스템의 코드를 그대로 쓴다. 답이 바꾸는 상태(알게 된 이름, 열린 핸들)는 처음 받을 때 한 번만 적용한다.
+  - 시그널이 오면 서버가 읽은 요청에 `FUSE_INTERRUPT`를 보내고 계속 기다린다. 서버가 `EINTR`로 답하면 호출도 그렇게 끝난다. 죽는 호출자는 바로 떠난다(Linux는 서버가 읽은 요청의 답을 기다린다). 그 뒤에 온 답이 만든 것은 되돌린다: 알려 준 번호는 `FORGET`으로, 연 파일은 `RELEASE`로 돌려준다.
+  - 붙인 사람과 그 사람의 프로세스만 본다(`EACCES`). `allow_other`면 붙인 사용자 네임스페이스와 그 아래의 누구나 본다. `default_permissions`면 커널이 권한 비트를 보고, 아니면 서버가 정한다. `access`와 `chdir`은 `FUSE_ACCESS`로 묻는다. 서버는 붙인 네임스페이스의 uid, gid, pid를 받는다.
+  - 사용자 네임스페이스의 root도 붙일 수 있고, 그 마운트는 늘 `nodev`다. `fuseblk`는 부팅 네임스페이스의 권한과 블록 장치가 있어야 한다. 일반 사용자는 setuid인 `fusermount3`로 붙이고 뗀다. `/etc/fuse.conf`는 그 프로그램만 읽는다.
+  - 장치를 쥔 마지막 디스크립터가 닫히면 기다리던 호출은 `ECONNABORTED`, 그 뒤의 호출은 `ENOTCONN`이다. `umount -f`도 연결을 끊는다. 길이가 틀린 답, 묻지 않은 번호의 답, 종류가 바뀐 파일, 끝없이 답하지 않는 서버는 그 파일을 쓰는 호출에만 탈이 된다. `tests/fuse.rs`가 연산마다 잘못된 답과 군데군데 깨진 답을 준다.
+  - 알림은 `INVAL_INODE`, `INVAL_ENTRY`, `DELETE`를 받고 나머지는 `EINVAL`이다. 읽은 것은 파일마다 마지막 창(128 KiB) 하나만 간직하고, 쓰기는 모두 바로 서버로 간다. 매핑은 다른 파일과 같은 길로 읽고 쓰며, `FOPEN_DIRECT_IO`인 파일의 공유 매핑은 `ENODEV`다.
+  - `/sys/fs/fuse/connections`(fusectl)는 없다. 커널의 overlay는 FUSE의 디렉터리를 층으로 받지 않는다(`EINVAL`).
+  - 서버가 `splice`로 답하면 실행기가 파이프의 것을 읽어 한 번에 쓴다. Linux에서 `vmsplice`로 넣은 머리말은 여전히 서버의 메모리여서, libfuse는 파일이 먼저 끝나면 그 길이를 나중에 고친다. 여기서는 복사이므로 머리말의 길이가 실제보다 크면 실행기가 고쳐 쓴다.
 - loop 장치(`vfs/loopdev.rs`, `syscall/loopdev.rs`): `/dev/loop0`~`/dev/loop7`은 블록 장치(7, N)이고 `/dev/loop-control`(10, 237)이 빈 장치 번호를 알려 준다. 둘 다 root만 연다.
   - `LOOP_CTL_GET_FREE`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`와 `BLKGETSIZE64`, `BLKGETSIZE`, `BLKSSZGET`, `BLKROGET`을 받는다. busybox `mount`와 `losetup`이 이것으로 파일을 붙인다.
   - 장치는 파일의 `lo_offset`부터 `lo_sizelimit`까지를 읽기 전용으로 보여 준다. 장치에 쓰면 `EPERM`이다(`mke2fs /dev/loop0`은 안 된다. 이미지는 파일에 직접 만든다).

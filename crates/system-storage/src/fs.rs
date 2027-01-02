@@ -180,6 +180,8 @@ pub enum Error {
     NoSpace,
     /// The device failed.
     Device(DeviceError),
+    /// What keeps the files is a program, which answered with this errno.
+    Server(i32),
     /// Stored bytes inside the committed region fail a check.
     Corrupt(String),
     /// A stored file was written by an unsupported format version.
@@ -206,6 +208,7 @@ impl std::fmt::Display for Error {
             Self::NotPermitted => f.write_str("operation not permitted"),
             Self::NoSpace => f.write_str("no space left on device"),
             Self::Device(err) => write!(f, "storage device failed: {err}"),
+            Self::Server(errno) => write!(f, "filesystem server answered with errno {errno}"),
             Self::Corrupt(what) => write!(f, "storage is corrupt: {what}"),
             Self::Version {
                 file,

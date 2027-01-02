@@ -140,6 +140,11 @@ impl Watches {
         self.instances.push((by, Rc::downgrade(inotify)));
     }
 
+    /// Whether `node` itself is watched, by whichever way.
+    pub(super) fn is_marked(&self, node: Vnode) -> bool {
+        self.marks.contains_key(&node) || self.fan.has_node(node)
+    }
+
     /// Whether who `charge` is may have one more watch.
     pub(crate) fn has_room(&mut self, charge: &Charge, system: &Settings) -> bool {
         // An instance watches a node once: counting is for where that is not enough to know.

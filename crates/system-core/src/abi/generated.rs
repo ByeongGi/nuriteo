@@ -2227,6 +2227,8 @@ pub mod ioctl {
     pub const SIOCDELRT: u32 = 35084;
     /// `SIOCSIFHWADDR`.
     pub const SIOCSIFHWADDR: u32 = 35108;
+    /// `FUSE_DEV_IOC_CLONE`.
+    pub const FUSE_DEV_IOC_CLONE: u32 = 2147804416;
 }
 
 /// `magic` constants.
@@ -8449,6 +8451,8 @@ pub enum IoctlRequest<'f> {
     Siocdelrt(&'f [u8]),
     /// `SIOCSIFHWADDR` with its input bytes.
     Siocsifhwaddr(&'f [u8]),
+    /// `FUSE_DEV_IOC_CLONE` with its input bytes.
+    FuseDevIocClone(&'f [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -9596,6 +9600,7 @@ pub(super) fn decode_args<'f>(
                 ioctl::SIOCADDRT => IoctlRequest::Siocaddrt(r.input(a[2], 120)?),
                 ioctl::SIOCDELRT => IoctlRequest::Siocdelrt(r.input(a[2], 120)?),
                 ioctl::SIOCSIFHWADDR => IoctlRequest::Siocsifhwaddr(r.input(a[2], 40)?),
+                ioctl::FUSE_DEV_IOC_CLONE => IoctlRequest::FuseDevIocClone(r.input(a[2], 4)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),

@@ -72,6 +72,12 @@ pub(super) const TYPES: [&[u8]; 14] = [
     b"overlay",
 ];
 
+/// Whether there is a filesystem of the type `name` to be mounted. That of a served one may say
+/// by whom, after a dot.
+pub(super) fn is_type(name: &[u8]) -> bool {
+    TYPES.contains(&name) || super::fuse::type_of(name).is_some()
+}
+
 /// The mode of the root of a `bpf` filesystem.
 fn bpf_options(asked: &Asked) -> Result<u32, Errno> {
     let mut perm = 0o1777;
@@ -272,15 +278,14 @@ impl Cx<'_> {
         // What is mounted on the root of the caller does not show in its path.
         let target = self.vfs.cross(target);
         self.require_here(target)?;
-        if !self.walker().attr(target).is_dir() {
+        // The root of a served filesystem may be a file.
+        let fstype = a.fstype.as_ref().map_or(&b""[..], |name| name.as_bytes());
+        let served = super::fuse::type_of(fstype).is_some();
+        if !served && !self.walker().attr(target).is_dir() {
             return Err(Errno::ENOTDIR);
         }
         let mut asked = Asked {
-            fstype: a
-                .fstype
-                .as_ref()
-                .map_or(&b""[..], |name| name.as_bytes())
-                .to_vec(),
+            fstype: fstype.to_vec(),
             source: a.source.as_ref().map(|source| source.as_bytes().to_vec()),
             options: Vec::new(),
             read_only: flags & MS_RDONLY != 0,
@@ -288,8 +293,12 @@ impl Cx<'_> {
         add_options(&mut asked, data);
         let kept = mount_flags(flags);
         let made = self.make_filesystem(&asked, kept)?;
-        let fs = self.vfs.mount_entry(made).fs;
-        if let Err(errno) = self.may_show(fs, kept) {
+        let entry = self.vfs.mount_entry(made);
+        let (fs, root) = (entry.fs, entry.root);
+        let may = self
+            .may_show(fs, kept)
+            .and_then(|()| self.require_alike(root, target));
+        if let Err(errno) = may {
             self.vfs.discard(made);
             return Err(errno);
         }
@@ -428,6 +437,7 @@ impl Cx<'_> {
             b"bpf" => bpf_options(asked).map(|_| ()),
             b"proc" => self.proc_view(ProcView::default(), asked).map(|_| ()),
             b"overlay" => super::overlay::check(asked),
+            name if super::fuse::type_of(name).is_some() => self.served_options(asked).map(|_| ()),
             _ => Ok(()),
         }
     }
@@ -492,9 +502,13 @@ impl Cx<'_> {
                 };
                 self.vfs.again(Vnode::Inode(root))
             }
+            name if super::fuse::type_of(name).is_some() => self.served_filesystem(asked)?,
             _ => return Err(Errno::ENODEV),
         };
         let source = asked.source.as_deref().unwrap_or(b"none");
+        // A device anyone could make up is none.
+        let made_up = self.vfs.fuse_of(made).is_some() && !self.cred().user_ns.is_boot();
+        let flags = flags | if made_up { statfs::ST_NODEV } else { 0 };
         self.vfs.describe(made, source, flags);
         // The one there is stays as it is, whoever mounts it again.
         let first = self.vfs.owner(made) == made;
@@ -551,6 +565,7 @@ impl Cx<'_> {
             b"cgroup2" => spaces.cgroup.owner.clone(),
             b"mqueue" => spaces.ipc.owner.clone(),
             b"ext2" | b"ext3" | b"ext4" | b"squashfs" | b"devtmpfs" | b"bpf" => UserNsRef::BOOT,
+            name if super::fuse::type_of(name).is_some_and(|(blk, _)| blk) => UserNsRef::BOOT,
             _ => return Ok(()),
         };
         if self.cred().can_in(&of, cap::SYS_ADMIN) {
@@ -743,6 +758,12 @@ impl Cx<'_> {
             };
             self.reseal(id, &asked)?;
             return Ok(0);
+        }
+        // Forced, a server that does not answer is given up, whatever comes of the rest.
+        if flags & MNT_FORCE != 0
+            && let Some(fuse) = self.vfs.fuse_of(self.vfs.mount_of(root))
+        {
+            fuse.conn.borrow_mut().abort();
         }
         self.vfs.unmount(root, lazy)?;
         Ok(0)

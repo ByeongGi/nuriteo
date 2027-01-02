@@ -777,7 +777,8 @@ export const SYSCALL_FLAGS = Object.freeze({
     "TUNSETOFFLOAD": 1074025680,
     "SIOCADDRT": 35083,
     "SIOCDELRT": 35084,
-    "SIOCSIFHWADDR": 35108
+    "SIOCSIFHWADDR": 35108,
+    "FUSE_DEV_IOC_CLONE": 2147804416
   }),
   "magic": Object.freeze({
     "TMPFS_MAGIC": 16914836,

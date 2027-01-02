@@ -897,6 +897,9 @@ impl Sys<'_> {
         }
         let joined = joined.map_or_else(Vec::new, crate::file::FdTable::into_entries);
         for (_, entry) in fds.into_entries().into_iter().chain(joined) {
+            if let Some(handle) = &entry.file.fuse {
+                self.vfs.fuse.flush_later(handle, pid.as_u32());
+            }
             self.release(entry.file);
         }
         if let Some(exe) = exe {

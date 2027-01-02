@@ -26,6 +26,9 @@ fn short(value: u32) -> i16 {
 
 impl Cx<'_> {
     pub(super) fn close(&mut self, fd: Fd) -> SysResult {
+        if let Some(done) = self.close_served(fd) {
+            return done;
+        }
         let entry = self.proc_mut().fds.remove(fd)?;
         self.close_entry(entry);
         Ok(0)
@@ -33,13 +36,18 @@ impl Cx<'_> {
 
     /// Closes a descriptor of the calling process: the process's record locks on the file go
     /// with it, whichever descriptor took them.
-    fn close_entry(&mut self, entry: FdEntry) {
-        if let Some(inode) = self.vfs.lock_key(entry.file.kind.vnode())
+    pub(super) fn close_entry(&mut self, entry: FdEntry) {
+        self.drop_record_locks(&entry.file);
+        self.tell_closed(&entry.file);
+        self.release(entry);
+    }
+
+    pub(super) fn drop_record_locks(&mut self, file: &OpenFile) {
+        if let Some(inode) = self.vfs.lock_key(file.kind.vnode())
             && self.vfs.locks.release(inode, self.pid)
         {
             self.woken.push(WaitKey::Lock(inode));
         }
-        self.release(entry);
     }
 
     /// `flock`: the description's lock on the whole file.
@@ -97,6 +105,9 @@ impl Cx<'_> {
             FileKind::Directory(_) => return Err(Errno::EISDIR),
             _ => return Err(Errno::ENODEV),
         };
+        if file.fuse.is_some() {
+            return self.allocate_served(&file, id, mode, offset, len);
+        }
         let zero = match mode {
             0 | KEEP_SIZE => false,
             ZERO_RANGE => true,
@@ -179,6 +190,7 @@ impl Cx<'_> {
             Ok(seek::SEEK_SET) => 0,
             Ok(seek::SEEK_CUR) => i64::try_from(file.offset.get()).expect("offsets fit in i64"),
             Ok(seek::SEEK_END) => {
+                self.look_again(file.kind.vnode())?;
                 let size = self.walker().attr(file.kind.vnode()).size;
                 i64::try_from(size).expect("sizes fit in i64")
             }
@@ -292,6 +304,9 @@ impl Cx<'_> {
         let FileKind::Directory(dir) = file.kind else {
             return Err(Errno::ENOTDIR);
         };
+        if let Some(handle) = &file.fuse {
+            return self.served_entries(&file, handle, dir, out);
+        }
         let walker = self.walker();
         if walker.attr(dir).nlink == 0 {
             return Err(Errno::ENOENT);
@@ -356,6 +371,7 @@ impl Cx<'_> {
         }
         self.resize(id, length)?;
         self.drop_file_privilege(id);
+        self.vfs.fuse.settled()?;
         self.vfs
             .notify_path(Vnode::Inode(id), crate::abi::inotify::IN_MODIFY);
         Ok(0)
@@ -370,6 +386,7 @@ impl Cx<'_> {
         if !walker.permits(node, MAY_EXEC) {
             return Err(Errno::EACCES);
         }
+        self.ask_access(node, MAY_EXEC)?;
         self.set_cwd(node);
         Ok(0)
     }
