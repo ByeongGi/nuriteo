@@ -128,6 +128,36 @@ enum Kin {
 /// The numbers of the trees that are of no namespace, which is more than any namespace has.
 pub(super) const FIRST_APART: u64 = 1 << 40;
 
+/// Mounts by the number of a peer group.
+#[derive(Debug, Default)]
+struct ByGroup(BTreeMap<u32, BTreeSet<MountId>>);
+
+impl ByGroup {
+    fn change(&mut self, id: MountId, from: Option<u32>, to: Option<u32>) {
+        if let Some(from) = from
+            && let Some(all) = self.0.get_mut(&from)
+        {
+            all.remove(&id);
+            if all.is_empty() {
+                self.0.remove(&from);
+            }
+        }
+        if let Some(to) = to {
+            self.0.entry(to).or_default().insert(id);
+        }
+    }
+}
+
+/// Who is in which peer group, and who is a slave of one: [`Mount::group`] and
+/// [`Mount::master`] the other way round, for there may be thousands of each.
+#[derive(Debug, Default)]
+pub(super) struct Kinship {
+    peers: ByGroup,
+    slaves: ByGroup,
+    /// No number below this is free.
+    free: u32,
+}
+
 impl Vfs {
     /// The mount every path starts from.
     pub(crate) const ROOT_MOUNT: MountId = MountId(0);
@@ -761,9 +791,9 @@ impl Vfs {
         let keeps = old.keeps.clone();
         let mount = self.mount_mut(made);
         mount.keeps = keeps;
-        (mount.group, mount.master) = (group, master);
         (mount.flags, mount.foreign) = (flags, foreign);
         (mount.locked, mount.unbindable, mount.source) = (locked, unbindable, source);
+        self.relate(made, group, master);
         made
     }
 
@@ -966,9 +996,8 @@ impl Vfs {
             return Err(Errno::EINVAL);
         }
         let (group, master) = (a.group, a.master);
-        let mount = self.mount_mut(target);
-        (mount.group, mount.master) = (group, master);
-        mount.unbindable = false;
+        self.relate(target, group, master);
+        self.mount_mut(target).unbindable = false;
         Ok(())
     }
 
@@ -985,63 +1014,73 @@ impl Vfs {
         self.detach(self.tree(top));
     }
 
+    /// Puts the mount `id` in the peer group `group`, as a slave of `master`.
+    fn relate(&mut self, id: MountId, group: Option<u32>, master: Option<u32>) {
+        let mount = self.mount_mut(id);
+        let was = (mount.group, mount.master);
+        (mount.group, mount.master) = (group, master);
+        self.kin.peers.change(id, was.0, group);
+        self.kin.slaves.change(id, was.1, master);
+        // The number may be nobody's now.
+        for number in [was.0, was.1].into_iter().flatten() {
+            self.kin.free = self.kin.free.min(number);
+        }
+    }
+
     /// The smallest number no peer group has.
-    fn new_group(&self) -> u32 {
-        let used: BTreeSet<u32> = self
-            .mounts
-            .iter()
-            .flat_map(|mount| [mount.group, mount.master])
-            .flatten()
-            .collect();
-        (1..)
-            .find(|number| !used.contains(number))
-            .expect("few groups")
+    fn new_group(&mut self) -> u32 {
+        let kin = &mut self.kin;
+        let used =
+            |number: &u32| kin.peers.0.contains_key(number) || kin.slaves.0.contains_key(number);
+        kin.free = (kin.free.max(1)..)
+            .find(|number| !used(number))
+            .expect("few groups");
+        kin.free
     }
 
     /// The mounts in the peer group `group`.
     fn members(&self, group: u32) -> Vec<MountId> {
-        self.standing()
-            .filter(|(_, mount)| mount.group == Some(group))
-            .map(|(id, _)| id)
-            .collect()
+        self.in_place(&self.kin.peers, group).collect()
     }
 
     /// The mounts that are slaves of `group`.
     fn slaves(&self, group: u32) -> Vec<MountId> {
-        self.standing()
-            .filter(|(_, mount)| mount.master == Some(group))
-            .map(|(id, _)| id)
-            .collect()
+        self.in_place(&self.kin.slaves, group).collect()
+    }
+
+    fn in_place<'a>(&'a self, of: &'a ByGroup, group: u32) -> impl Iterator<Item = MountId> + 'a {
+        let all = of.0.get(&group).into_iter().flatten().copied();
+        all.filter(|id| self.mount_ref(*id).ns.is_some())
     }
 
     /// Changes how mounting spreads from and to the mount `id`.
     pub(crate) fn set_propagation(&mut self, id: MountId, kind: Propagation) {
         if kind == Propagation::Shared {
-            if self.mount_ref(id).group.is_none() {
-                self.mount_mut(id).group = Some(self.new_group());
+            let Mount { group, master, .. } = *self.mount_ref(id);
+            if group.is_none() {
+                let group = self.new_group();
+                self.relate(id, Some(group), master);
             }
             self.mount_mut(id).unbindable = false;
             return;
         }
         // Out of its group, a mount is a slave of it. The last of a group leaves its slaves to
         // its own master, and is a slave of that only.
-        if let Some(group) = self.mount_mut(id).group.take() {
-            let others = self.mounts.iter().any(|mount| mount.group == Some(group));
-            if others {
-                self.mount_mut(id).master = Some(group);
+        let Mount { group, master, .. } = *self.mount_ref(id);
+        if let Some(group) = group {
+            self.relate(id, None, master);
+            if self.kin.peers.0.contains_key(&group) {
+                self.relate(id, None, Some(group));
             } else {
-                let master = self.mount_ref(id).master;
-                for mount in &mut self.mounts {
-                    if mount.master == Some(group) {
-                        mount.master = master;
-                    }
+                for slave in self.kin.slaves.0.remove(&group).unwrap_or_default() {
+                    let own = self.mount_ref(slave).group;
+                    self.relate(slave, own, master);
                 }
             }
         }
         if kind != Propagation::Slave {
-            let mount = self.mount_mut(id);
-            mount.master = None;
-            mount.unbindable = kind == Propagation::Unbindable;
+            self.relate(id, None, None);
+            self.mount_mut(id).unbindable = kind == Propagation::Unbindable;
         }
     }
 
@@ -1050,36 +1089,28 @@ impl Vfs {
     pub(super) fn dominating(&self, id: MountId, seen: impl Fn(&Mount) -> bool) -> Option<u32> {
         let mut group = self.mount_ref(id).master?;
         loop {
-            let mut members = self
-                .standing()
-                .filter(|(_, mount)| mount.group == Some(group));
-            if members.any(|(_, mount)| seen(mount)) {
+            let mut members = self.in_place(&self.kin.peers, group);
+            if members.any(|id| seen(self.mount_ref(id))) {
                 return Some(group);
             }
-            let (_, member) = self
-                .mounts()
-                .find(|(_, mount)| mount.group == Some(group))?;
-            group = member.master?;
+            let member = self.kin.peers.0.get(&group)?.first()?;
+            group = self.mount_ref(*member).master?;
         }
     }
 
     /// Every mount that what happens in `group` spreads to.
     fn receivers(&self, group: u32) -> Vec<MountId> {
         let mut groups = vec![group];
-        let mut found = Vec::new();
-        let mut known = BTreeSet::new();
-        let mut at = 0;
-        while at < groups.len() {
-            for (id, mount) in self.standing() {
-                let of = Some(groups[at]);
-                if (mount.group == of || mount.master == of) && known.insert(id) {
-                    found.push(id);
-                    groups.extend(mount.group.filter(|own| !groups.contains(own)));
-                }
+        let mut seen = BTreeSet::from([group]);
+        let mut found = BTreeSet::new();
+        while let Some(group) = groups.pop() {
+            let peers = self.in_place(&self.kin.peers, group);
+            for id in peers.chain(self.in_place(&self.kin.slaves, group)) {
+                found.insert(id);
+                groups.extend(self.mount_ref(id).group.filter(|own| seen.insert(*own)));
             }
-            at += 1;
         }
-        found
+        found.into_iter().collect()
     }
 
     /// The mounts that go with `gone`: those where taking away the mounts of `gone` spreads to,

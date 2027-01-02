@@ -613,6 +613,8 @@ pub(crate) struct Vfs {
     seated: BTreeMap<MountId, BTreeMap<MountId, Vnode>>,
     /// The mounts that are in a namespace or a tree of their own.
     standing: BTreeSet<MountId>,
+    /// How mounts spread to each other.
+    kin: mounts::Kinship,
     /// The trees of mounts, by the number of the mount namespace.
     trees: BTreeMap<u64, mounts::Tree>,
     /// The number the next tree of its own gets.
@@ -719,6 +721,7 @@ impl Vfs {
             covered: BTreeMap::new(),
             seated: BTreeMap::new(),
             standing: BTreeSet::new(),
+            kin: mounts::Kinship::default(),
             trees: BTreeMap::new(),
             next_apart: mounts::FIRST_APART,
             booted: false,
