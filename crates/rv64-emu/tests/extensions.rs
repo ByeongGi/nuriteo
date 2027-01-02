@@ -118,6 +118,7 @@ fn low(value: u64, width: u32) -> u64 {
 }
 
 type Binary = fn(u64, u64) -> u64;
+type Unary = fn(u64) -> u64;
 
 #[test]
 fn instructions_of_two_registers_follow_their_pseudocode() {
@@ -262,7 +263,7 @@ fn instructions_of_one_register_follow_their_pseudocode() {
     fn ones(value: u64, width: u32) -> u64 {
         (0..width).map(|at| bit(value, at)).sum()
     }
-    let all: &[(&str, u32, fn(u64) -> u64)] = &[
+    let all: &[(&str, u32, Unary)] = &[
         ("clz", one(0x600, 1, IMM), |a| leading(a, 64)),
         ("ctz", one(0x601, 1, IMM), |a| trailing(a, 64)),
         ("cpop", one(0x602, 1, IMM), |a| ones(a, 64)),
