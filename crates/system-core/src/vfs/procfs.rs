@@ -12,6 +12,7 @@ use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::file::bell::BellKey;
 use crate::identity;
 use crate::socket::netif::{Conf, ConfOf};
+use crate::socket::shown::{self, Listed};
 use crate::task::cpu::CpuTime;
 use crate::task::ns::PidNs;
 use crate::task::settings::Setting;
@@ -57,6 +58,8 @@ pub(crate) enum ProcNode {
 enum FixedFile {
     Filesystems,
     NetDev,
+    /// The sockets of one family and type in the reader's network namespace.
+    Sockets(Listed),
     CapLastCap,
     NgroupsMax,
     Osrelease,
@@ -155,6 +158,13 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/keys", Some(FixedFile::Keys)),
     ("/proc/net", None),
     ("/proc/net/dev", Some(FixedFile::NetDev)),
+    ("/proc/net/raw", Some(FixedFile::Sockets(Listed::Raw))),
+    ("/proc/net/raw6", Some(FixedFile::Sockets(Listed::Raw6))),
+    ("/proc/net/tcp", Some(FixedFile::Sockets(Listed::Tcp))),
+    ("/proc/net/tcp6", Some(FixedFile::Sockets(Listed::Tcp6))),
+    ("/proc/net/udp", Some(FixedFile::Sockets(Listed::Udp))),
+    ("/proc/net/udp6", Some(FixedFile::Sockets(Listed::Udp6))),
+    ("/proc/net/unix", Some(FixedFile::Sockets(Listed::Unix))),
     ("/proc/sys", None),
     ("/proc/sys/dev", None),
     ("/proc/sys/dev/tty", None),
@@ -2231,6 +2241,24 @@ impl Walker<'_> {
             .map(|((_, name), queue)| (name.clone(), Rc::clone(queue)))
     }
 
+    /// The sockets of the reader's network namespace that a descriptor leads to, oldest first.
+    fn sockets(&self) -> Vec<crate::socket::SocketRef> {
+        let ns = self.tasks.spaces_of(self.pid).net.ino;
+        let mut all: Vec<_> = (self.tasks.processes())
+            .flat_map(|process| process.fds.entries())
+            .filter_map(|(_, entry)| match &entry.file.kind {
+                crate::file::FileKind::Socket(sock) if sock.borrow().ns.ino == ns => {
+                    Some(shown::with_waiting(sock))
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        all.sort_by_key(shown::ino);
+        all.dedup_by_key(|sock| shown::ino(sock));
+        all
+    }
+
     /// What a file that is always there says right now.
     fn fixed_content(&self, fixed: Fixed, info: &SystemInfo) -> Vec<u8> {
         let line = |value: &dyn std::fmt::Display| format!("{value}\n").into_bytes();
@@ -2255,6 +2283,7 @@ impl Walker<'_> {
                 .flat_map(String::into_bytes)
                 .collect(),
             Some(FixedFile::NetDev) => net_dev(&self.tasks.spaces_of(self.pid).net),
+            Some(FixedFile::Sockets(listed)) => listed.text(&self.sockets()),
             Some(FixedFile::Settings(settings)) => {
                 let values: Vec<String> = settings
                     .iter()

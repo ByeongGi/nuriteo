@@ -404,6 +404,7 @@ impl Cx<'_> {
             reuseaddr: sock.opts.reuseaddr,
             reuseport: sock.opts.reuseport,
             uid: sock.cred.uid,
+            device: sock.opts.device,
             ports: self.ephemeral_ports(),
         }
     }
@@ -699,6 +700,7 @@ impl Cx<'_> {
         let dest = connect_addr(domain, addr, sock.borrow().opts.v6only)?;
         let dest = self.ask_connect(sock, dest)?;
         let dest = loopback_default(dest);
+        same_family(&sock.borrow(), dest)?;
         let from = Rc::clone(&sock.borrow().ns);
         let to = canonical(dest);
         let route = from.route(to.ip(), wish(&sock.borrow(), dest))?;
@@ -728,9 +730,13 @@ impl Cx<'_> {
         self.source_bind(sock, source)?;
         let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
         let local = local.expect("it was bound");
-        let listener = self
-            .net
-            .find(from.ino, Proto::Tcp, dest, local, Socket::listening);
+        let listener = self.net.find(from.ino, Proto::Tcp, dest, local, |other| {
+            other.listening()
+                && other
+                    .opts
+                    .device
+                    .is_none_or(|index| index == crate::inet::LOOPBACK)
+        });
         {
             let mut s = sock.borrow_mut();
             s.remote = Some(SockAddr::Inet(dest));
@@ -804,7 +810,8 @@ impl Cx<'_> {
     fn release_port(&mut self, sock: &SocketRef) {
         let release = {
             let s = sock.borrow();
-            s.bound && !s.port_locked
+            // A port that `bind` was left to pick stays only to a datagram socket.
+            s.bound && !(if s.tcp() { s.port_asked } else { s.port_locked })
         };
         if release {
             self.net.unbind(sock);
@@ -923,8 +930,18 @@ impl Cx<'_> {
             connect_addr(domain, addr, v6only)?
         };
         let dest = loopback_default(self.ask_connect(sock, dest)?);
+        same_family(&sock.borrow(), dest)?;
         let ns = Rc::clone(&sock.borrow().ns);
-        let route = ns.route(canonical(dest).ip(), wish(&sock.borrow(), dest))?;
+        let to = canonical(dest).ip();
+        let all = ns.address_type(to, None) == crate::inet::fib::BROADCAST;
+        if all && !sock.borrow().opts.broadcast {
+            return Err(Errno::EACCES);
+        }
+        let route = if all || to.is_multicast() {
+            Route::There(super::sockio::way_to_many(&ns, &sock.borrow(), dest)?.0)
+        } else {
+            ns.route(to, wish(&sock.borrow(), dest))?
+        };
         let source = match route {
             Route::Here(source) | Route::There(source) => source,
             Route::Outside => {
@@ -1265,6 +1282,13 @@ impl Cx<'_> {
         };
         conn::stop_listening(sock, self.host);
         let tcp = sock.borrow().tcp();
+        for waiter in &listener.waiting {
+            if let Some(client) = waiter.upgrade()
+                && conn::still_waiting(waiter, sock)
+            {
+                conn::reset(&mut client.borrow_mut(), self.woken);
+            }
+        }
         let mut orphans = Vec::new();
         for child in listener.ready {
             let client = child.borrow().peer();
@@ -1337,7 +1361,11 @@ impl Cx<'_> {
         let (_, sock) = self.socket_of(fd)?;
         let mut out = addr.ok_or(Errno::EFAULT)?;
         let s = sock.borrow();
-        let name = s.local.clone().unwrap_or_else(|| unbound(s.domain));
+        let mut name = s.local.clone().unwrap_or_else(|| unbound(s.domain));
+        if let (Kind::Raw, SockAddr::Inet(name)) = (s.kind, &mut name) {
+            // It has no port: Linux shows the protocol there.
+            name.set_port(u16::try_from(s.protocol).unwrap_or(0));
+        }
         out.put(&name.encode(v6(&s)));
         Ok(0)
     }
@@ -1362,6 +1390,19 @@ impl Cx<'_> {
             .ok_or(Errno::ENOTCONN)?;
         out.put(&name.encode(v6(&s)));
         Ok(0)
+    }
+}
+
+/// What an IPv6 socket bound to an address of one family cannot reach is the other.
+pub(super) fn same_family(s: &Socket, dest: SocketAddr) -> Result<(), Errno> {
+    let local = s.local.as_ref().and_then(SockAddr::inet).map(canonical);
+    let Some(local) = local.filter(|local| s.addr_locked && !local.ip().is_unspecified()) else {
+        return Ok(());
+    };
+    match (local.is_ipv4(), canonical(dest).is_ipv4()) {
+        (false, true) => Err(Errno::ENETUNREACH),
+        (true, false) => Err(Errno::EAFNOSUPPORT),
+        _ => Ok(()),
     }
 }
 
@@ -1486,7 +1527,7 @@ pub(super) fn relay_ip(dest: SocketAddr) -> IpAddr {
 }
 
 /// Linux connects to the unspecified address as to loopback.
-fn loopback_default(dest: SocketAddr) -> SocketAddr {
+pub(super) fn loopback_default(dest: SocketAddr) -> SocketAddr {
     let ip = match canonical(dest).ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => match dest {
             SocketAddr::V6(_) => IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),

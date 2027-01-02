@@ -674,11 +674,13 @@ export class ElfHost {
         const old = Atomics.load(words, index);
         if ((old & FUTEX_TID) !== tid) return;
         if (Atomics.compareExchange(words, index, old, (old & FUTEX_WAITERS) | FUTEX_OWNER_DIED) !== old) continue;
-        // A plain futex wakes one waiter; those of a priority-inheritance futex all look again.
-        // A futex of the kind that lends its priority has waiters of its own kind, and the others none.
+        // A plain futex wakes one waiter; those who wait to own one all look again, whether or
+        // not the list says that it lends its priority: Linux has who waits from the owner too.
         const key = futexKey(addr);
         if (entry % 2 === 0) this.waiters(addr).wake(key, 1);
-        else this.waiters(addr).wake(key | PI, Number.POSITIVE_INFINITY);
+        for (const one of [key, futexKey(addr, false)]) {
+          this.waiters(addr).wake(one | PI, Number.POSITIVE_INFINITY);
+        }
         return;
       }
     };
@@ -2019,7 +2021,7 @@ function vmsplice(host: ElfHost): number {
   const nonblock = (host.uint(3) & SPLICE_F_NONBLOCK) !== 0;
   if (!writes) {
     if (nonblock && held(host, fd) === 0) return -ERRNO.EAGAIN;
-    return pass(NR.readv, "i", { iov: "out", count: 2 }, "i")(host) ?? 0;
+    return readv(host) ?? 0;
   }
   // What fits is written and the rest is not waited for; only a full pipe is.
   const room = host.invoke(NR.fcntl, [fd, F_GETPIPE_SZ, 0]) - held(host, fd);
@@ -2066,7 +2068,7 @@ function sized(
     const { args, outs } = lead(host, ROOM - capacity - 4);
     if (addr === 0 || lengthAt === 0) return host.invoke(nr, [...args, 0, 0, ...trailing(host, nr)], outs);
     const tail: Out[] = [
-      { addr, length: capacity, written: late ? "next" : "all", unit: 1 },
+      { addr, length: capacity, written: "next", unit: 1 },
       { addr: lengthAt, length: 4, written: "all", unit: 1 }
     ];
     return host.invoke(
@@ -3578,16 +3580,21 @@ function pselect(host: ElfHost): number {
   return ready;
 }
 
-/** The buffers a guest `msghdr` names: the address, the vectors, and the control bytes. */
+/**
+ * The buffers a guest `msghdr` names: the address, the vectors without the first `past` bytes
+ * in them and no more than a frame holds, and the control bytes. `more` says that there is more.
+ */
 function message(
   host: ElfHost,
-  at: number
+  at: number,
+  past = 0
 ): {
   name: number;
   nameLength: number;
   spans: { addr: number; length: number }[];
   control: number;
   controlLength: number;
+  more: boolean;
 } {
   const head = host.fields(at, MSGHDR_SIZE);
   const small = (offset: number): number => {
@@ -3598,28 +3605,125 @@ function message(
   if (head.getBigUint64(24, true) > BigInt(IOV_MAX)) return fail(ERRNO.EMSGSIZE);
   const count = small(24);
   const vectors = host.fields(small(16), count * IOVEC_SIZE);
-  let room = ROOM;
+  let [room, skip, more] = [ROOM, past, false];
   const spans = Array.from({ length: count }, (_, index) => {
     const base = vectors.getBigUint64(index * IOVEC_SIZE, true);
     const asked = vectors.getBigUint64(index * IOVEC_SIZE + 8, true);
     if (base >> 32n !== 0n || asked >> 32n !== 0n) return fail(ERRNO.EFAULT);
-    const length = Math.min(Number(asked), room);
+    const skipped = Math.min(Number(asked), skip);
+    skip -= skipped;
+    const left = Number(asked) - skipped;
+    const length = Math.min(left, room);
     room -= length;
-    return { addr: Number(base), length };
+    more ||= length < left;
+    return { addr: Number(base) + skipped, length };
   });
-  return { name: small(0), nameLength: head.getUint32(8, true), spans, control: small(32), controlLength: small(40) };
+  return {
+    more,
+    name: small(0),
+    nameLength: head.getUint32(8, true),
+    spans,
+    control: small(32),
+    controlLength: small(40)
+  };
 }
 
-/** `sendmsg` of the guest `msghdr` at `at`. */
+/**
+ * `sendmsg` of the guest `msghdr` at `at`. What a stream is sent goes on until all of it is
+ * there, however much that is; what goes with it goes with its beginning.
+ */
 function sendOne(host: ElfHost, at: number, flags: number): number {
-  const { name, nameLength, spans, control, controlLength } = message(host, at);
+  const { name, nameLength, spans, control, controlLength, more } = message(host, at);
+  const parts = (of: typeof spans): Uint8Array[] => of.map(({ addr, length }) => host.span(addr, length));
   const frame = msghdrIn(
     name === 0 ? null : host.span(name, nameLength),
-    spans.map(({ addr, length }) => host.span(addr, length)),
+    parts(spans),
     host.span(control, control === 0 ? 0 : controlLength)
   );
-  return host.invoke(NR.sendmsg, [host.int(0), frame, flags]);
+  const fd = host.int(0);
+  const sent = host.invoke(NR.sendmsg, [fd, frame, flags]);
+  if (!more || sent < ROOM || !isStream(host, fd)) return sent;
+  return onwards(sent, (done) => {
+    const rest = message(host, at, done);
+    const wrote = host.invoke(NR.sendmsg, [fd, msghdrIn(null, parts(rest.spans), new Uint8Array(0)), flags]);
+    return { wrote, more: rest.more && wrote === ROOM };
+  });
 }
+
+/** Goes on with a write of which `done` bytes are written; an error then ends it with what is written. */
+function onwards(done: number, next: (done: number) => { wrote: number; more: boolean }): number {
+  for (let more = true; more;) {
+    let wrote: number;
+    try {
+      ({ wrote, more } = next(done));
+    } catch (error) {
+      // So does memory the program has not, as on Linux.
+      if (refused(error) || error instanceof Fault) break;
+      throw error;
+    }
+    done += wrote;
+  }
+  return done;
+}
+
+/** The `count` vectors at `addr` without the first `past` bytes in them, and no more than a frame holds. */
+function vectorsPast(host: ElfHost, addr: number, count: number, past: number): Span[] {
+  const vectors = host.fields(addr, count * IOVEC_SIZE);
+  let [skip, room] = [past, ROOM];
+  return Array.from({ length: count }, (_, at) => {
+    const length = low(vectors, at * IOVEC_SIZE + 8);
+    const skipped = Math.min(length, skip);
+    skip -= skipped;
+    const taken = Math.min(length - skipped, room);
+    room -= taken;
+    return { addr: low(vectors, at * IOVEC_SIZE) + skipped, length: taken };
+  }).filter(({ length }) => length > 0);
+}
+
+const WRITEV = pass(NR.writev, "i", { iov: "in", count: 2 }, "i");
+const READV = pass(NR.readv, "i", { iov: "out", count: 2 }, "i");
+
+/** `writev`, which goes on until all that is more than a frame holds is written, as one call of Linux's does. */
+function writev(host: ElfHost): number {
+  const [fd, addr, count] = [host.int(0), host.ptr(1), host.count(2)];
+  const first = WRITEV(host) ?? 0;
+  if (first < ROOM) return first;
+  return onwards(first, (done) => {
+    const spans = vectorsPast(host, addr, count, done);
+    if (spans.length === 0) return { wrote: 0, more: false };
+    const parts = reachable(host, spans, RIGHT.read).map((span) => host.span(span.addr, span.length));
+    const wrote = host.invoke(NR.writev, [fd, iovecIn(parts), parts.length]);
+    return { wrote, more: wrote === ROOM };
+  });
+}
+
+/** `readv`, which goes on in a regular file as `read` does. */
+function readv(host: ElfHost): number {
+  const [fd, addr, count] = [host.int(0), host.ptr(1), host.count(2)];
+  const first = READV(host) ?? 0;
+  if (first < ROOM || (host.sys.fstat(fd).st_mode & S_IFMT) !== S_IFREG) return first;
+  return onwards(first, (done) => {
+    const spans = reachable(host, vectorsPast(host, addr, count, done), RIGHT.write);
+    if (spans.length === 0) return { wrote: 0, more: false };
+    const outs: Out[] = spans.map((span) => ({ ...span, written: "seq", unit: 1 }));
+    const lengths = iovecOut(spans.map(({ length }) => length));
+    const wrote = host.invoke(NR.readv, [fd, lengths, spans.length], outs);
+    return { wrote, more: wrote === ROOM };
+  });
+}
+
+/** `sendto`, which goes on as `sendmsg` does. */
+function sendto(host: ElfHost): number {
+  const [fd, addr, count] = [host.int(0), host.ptr(1), host.count(2)];
+  const sent = SENDTO(host) ?? 0;
+  if (count <= ROOM || sent < ROOM || !isStream(host, fd)) return sent;
+  return onwards(sent, (done) => {
+    const length = Math.min(count - done, ROOM);
+    const wrote = host.invoke(NR.sendto, [fd, input(host.span(addr + done, length)), length, host.uint(3), 0, 0]);
+    return { wrote, more: wrote === ROOM && done + wrote < count };
+  });
+}
+const SENDTO = pass(NR.sendto, "i", data(2), "u", "u", { ...sockaddr(5), nullable: true }, "u");
 
 function sendmsg(host: ElfHost): number {
   return sendOne(host, host.ptr(1), host.uint(2));
@@ -5675,26 +5779,14 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.lseek, pass(NR.lseek, "i", "l", "i")],
   [NR.read, coherent(readAll(NR.read, false), 0, undefined, 2)],
   [NR.write, coherent(writeAll(NR.write, false), 0, undefined, 2)],
-  [NR.readv, coherent(pass(NR.readv, "i", { iov: "out", count: 2 }, "i"))],
-  [NR.writev, coherent(pass(NR.writev, "i", { iov: "in", count: 2 }, "i"))],
+  [NR.readv, coherent(readv)],
+  [NR.writev, coherent(writev)],
   [NR.pread64, coherent(readAll(NR.pread64, true), 0, 3, 2)],
   [NR.pwrite64, coherent(writeAll(NR.pwrite64, true), 0, 3, 2)],
   [NR.preadv, coherent(pass(NR.preadv, "i", { iov: "out", count: 2 }, "i", "l"), 0, 3)],
   [NR.pwritev, coherent(pass(NR.pwritev, "i", { iov: "in", count: 2 }, "i", "l"), 0, 3)],
-  [
-    NR.preadv2,
-    vectored(
-      pass(NR.preadv, "i", { iov: "out", count: 2 }, "i", "l"),
-      pass(NR.readv, "i", { iov: "out", count: 2 }, "i")
-    )
-  ],
-  [
-    NR.pwritev2,
-    vectored(
-      pass(NR.pwritev, "i", { iov: "in", count: 2 }, "i", "l"),
-      pass(NR.writev, "i", { iov: "in", count: 2 }, "i")
-    )
-  ],
+  [NR.preadv2, vectored(pass(NR.preadv, "i", { iov: "out", count: 2 }, "i", "l"), readv)],
+  [NR.pwritev2, vectored(pass(NR.pwritev, "i", { iov: "in", count: 2 }, "i", "l"), writev)],
   [NR.pselect6, pselect],
   [NR.ppoll, ppoll],
   [NR.readlinkat, pass(NR.readlinkat, "i", "path", buffer(3), "u")],
@@ -5860,9 +5952,11 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       // As much of the set as is asked for, which may be none of it.
       const size = host.count(1);
       if (size > SIGSET_SIZE) return -ERRNO.EINVAL;
-      const set = host.take(NR.rt_sigpending, [output(SIGSET_SIZE), SIGSET_SIZE]);
-      host.put(host.ptr(0), set.subarray(0, size));
-      return 0;
+      const args = [output(SIGSET_SIZE), SIGSET_SIZE];
+      return host.process.raw.invoke(NR.rt_sigpending, args, ({ value, outputs: [set] }) => {
+        if (set !== undefined) host.put(host.ptr(0), set.subarray(0, size));
+        return value;
+      });
     }
   ],
   [
@@ -5971,7 +6065,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.connect, pass(NR.connect, "i", sockaddr(2), "u")],
   [NR.getsockname, sized(NR.getsockname, 1, fdOnly)],
   [NR.getpeername, sized(NR.getpeername, 1, fdOnly)],
-  [NR.sendto, pass(NR.sendto, "i", data(2), "u", "u", { ...sockaddr(5), nullable: true }, "u")],
+  [NR.sendto, sendto],
   [
     NR.recvfrom,
     sized(NR.recvfrom, 4, (host, room) => {

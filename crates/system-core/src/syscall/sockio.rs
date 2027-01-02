@@ -4,7 +4,9 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
-use super::socket::{NETLINK_NETFILTER, NETLINK_ROUTE, for_many, relay_ip, wish};
+use super::socket::{
+    NETLINK_NETFILTER, NETLINK_ROUTE, for_many, loopback_default, relay_ip, same_family, wish,
+};
 use super::{CallResult, Cx, Stop, count};
 use crate::abi::{
     Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
@@ -66,13 +68,91 @@ struct Ancillary {
     fds: Vec<Rc<OpenFile>>,
     /// Who the sender says it is.
     cred: Option<Ucred>,
+    /// How this one datagram goes, whatever the socket's options say.
+    way: Chosen,
 }
+
+/// What `IP_PKTINFO`, `IP_TTL`, and `IP_TOS`, and those of IPv6, say of one datagram.
+#[derive(Debug, Default, Clone, Copy)]
+struct Chosen {
+    from: Option<IpAddr>,
+    device: Option<u32>,
+    ttl: Option<u8>,
+    tos: Option<u8>,
+}
+
+impl Chosen {
+    /// Reads a control message of `IPPROTO_IP` or `IPPROTO_IPV6`, as Linux `ip_cmsg_send` and
+    /// `ip6_datagram_send_ctl` do.
+    fn read(&mut self, sixth: bool, kind: u32, body: &[u8]) -> Result<(), Errno> {
+        let word = |at: usize| {
+            let bytes = body.get(at..at + 4)?;
+            Some(u32::from_le_bytes(bytes.try_into().expect("four")))
+        };
+        let index = |index: u32| (index != 0).then_some(index);
+        let octet = |low: i32| {
+            let value = word(0).filter(|_| body.len() == 4).ok_or(Errno::EINVAL)?;
+            let value = value.cast_signed();
+            if value == -1 && sixth {
+                return Ok(None);
+            }
+            let value = u8::try_from(value).map_err(|_| Errno::EINVAL)?;
+            (i32::from(value) >= low)
+                .then_some(Some(value))
+                .ok_or(Errno::EINVAL)
+        };
+        match (sixth, kind) {
+            (false, SEND_TTL) => self.ttl = octet(1)?,
+            (false, so::IP_TOS) if body.len() == 1 => self.tos = Some(body[0]),
+            (false, so::IP_TOS) | (true, SEND_TCLASS) => self.tos = octet(0)?,
+            (true, SEND_HOPLIMIT) => self.ttl = octet(0)?,
+            (false, SEND_PKTINFO) if body.len() == 12 => {
+                self.device = word(0).and_then(index);
+                let from: [u8; 4] = body[4..8].try_into().expect("four");
+                self.from = Some(IpAddr::from(from)).filter(|ip| !ip.is_unspecified());
+            }
+            (true, SEND_PKTINFO6) if body.len() >= 20 => {
+                self.device = word(16).and_then(index);
+                let from: [u8; 16] = body[..16].try_into().expect("sixteen");
+                let from = IpAddr::from(from).to_canonical();
+                self.from = Some(from).filter(|ip| !ip.is_unspecified());
+            }
+            _ => return Err(Errno::EINVAL),
+        }
+        Ok(())
+    }
+
+    /// Whether the namespace has the address it is to be from.
+    fn check(&self, ns: &NetNs) -> Result<(), Errno> {
+        if self.from.is_some_and(|from| !ns.has(from)) {
+            return Err(Errno::EINVAL);
+        }
+        Ok(())
+    }
+
+    fn apply(&self, sent: &mut Sent) {
+        sent.ttl = self.ttl.unwrap_or(sent.ttl);
+        sent.tos = self.tos.unwrap_or(sent.tos);
+    }
+
+    fn wish(&self, mut wish: crate::socket::netif::Wish) -> crate::socket::netif::Wish {
+        wish.from = self.from.or(wish.from);
+        wish.device = self.device.or(wish.device);
+        wish
+    }
+}
+
+const SEND_TTL: u32 = 2;
+const SEND_PKTINFO: u32 = 8;
+const SEND_PKTINFO6: u32 = 50;
+const SEND_HOPLIMIT: u32 = 52;
+const SEND_TCLASS: u32 = 67;
 
 /// Who a message is from that was not to say.
 const UNNAMED: Ucred = Ucred {
     pid: 0,
-    uid: u32::MAX,
-    gid: u32::MAX,
+    uid: crate::task::userns::OVERFLOW,
+    gid: crate::task::userns::OVERFLOW,
 };
 
 /// `skb->protocol` of what a socket is sent.
@@ -369,9 +449,12 @@ impl Cx<'_> {
         if sock.borrow().domain == Domain::Netlink {
             return Ok(self.netlink_send(sock, data, dest)?);
         }
-        if sock.borrow().shutdown & SEND_SHUTDOWN != 0 {
+        // To a raw socket the end of sending is nothing.
+        if sock.borrow().shutdown & SEND_SHUTDOWN != 0 && sock.borrow().kind != Kind::Raw {
             return Err(Errno::EPIPE.into());
         }
+        let way = with.way;
+        way.check(&Rc::clone(&sock.borrow().ns))?;
         if sock.borrow().opts.tell_errors || sock.borrow().remote.is_some() {
             // What a datagram before this one met is told first.
             if let Some(errno) = sock.borrow_mut().take_error() {
@@ -379,7 +462,7 @@ impl Cx<'_> {
             }
         }
         if portless(&sock.borrow()) {
-            return Ok(self.portless_send(sock, data, dest)?);
+            return Ok(self.portless_send(sock, data, dest, way)?);
         }
         let (domain, v6only) = {
             let s = sock.borrow();
@@ -400,7 +483,8 @@ impl Cx<'_> {
         let dest = match dest {
             _ if let Some(dest) = begun_for => dest,
             Some(bytes) => {
-                let dest = udp_dest(domain, bytes, v6only)?;
+                let dest = loopback_default(udp_dest(domain, bytes, v6only)?);
+                same_family(&sock.borrow(), dest)?;
                 let hook = match canonical(dest) {
                     SocketAddr::V4(_) => hook::SENDMSG4,
                     SocketAddr::V6(_) => hook::SENDMSG6,
@@ -430,10 +514,12 @@ impl Cx<'_> {
         }
         let many = all || to.ip().is_multicast();
         let (route, by) = if many {
-            let (source, device) = way_to_many(&ns, &sock.borrow(), dest)?;
+            let asked = way.wish(wish(&sock.borrow(), dest));
+            let (source, device) = many_by(&ns, &sock.borrow(), dest, &asked)?;
             (Route::There(source), Some(device))
         } else {
-            (ns.route(to.ip(), wish(&sock.borrow(), dest))?, None)
+            let asked = way.wish(wish(&sock.borrow(), dest));
+            (ns.route(to.ip(), asked)?, None)
         };
         let route_source = match route {
             Route::Outside => {
@@ -459,6 +545,7 @@ impl Cx<'_> {
                 reuseaddr: false,
                 reuseport: false,
                 uid: sock.borrow().cred.uid,
+                device: sock.borrow().opts.device,
                 ports: self.ephemeral_ports(),
             };
             let port = self.net.bind(sock, request)?;
@@ -473,7 +560,9 @@ impl Cx<'_> {
                 .as_ref()
                 .and_then(SockAddr::inet)
                 .expect("bound above");
-            let ip = if local.ip().is_unspecified() || for_many(canonical(local).ip()) {
+            let ip = if let Some(from) = way.from {
+                super::socket::as_named(from, domain)
+            } else if local.ip().is_unspecified() || for_many(canonical(local).ip()) {
                 route_source
             } else {
                 local.ip()
@@ -482,7 +571,8 @@ impl Cx<'_> {
         };
         let here = matches!(route, Route::Here(_));
         let mut of = Sent::of(&sock.borrow(), Some(canonical(from).ip()), to.ip(), UDP);
-        of.device = by.or(wish(&sock.borrow(), dest).device);
+        of.device = by.or(way.wish(wish(&sock.borrow(), dest)).device);
+        way.apply(&mut of);
         // What the rules let go as it is needs no packets.
         let plain = !matches!(route, Route::There(_))
             && self.stack().plain(&ns, &of, (canonical(from), to), here);
@@ -496,11 +586,16 @@ impl Cx<'_> {
             return Ok(count(sent));
         }
         let receiver = self.net.find(ns.ino, Proto::Udp, dest, from, |other| {
-            other
-                .remote
-                .as_ref()
-                .and_then(SockAddr::inet)
-                .is_none_or(|peer| canonical(peer) == canonical(from))
+            let device = other
+                .opts
+                .device
+                .is_none_or(|index| index == crate::inet::LOOPBACK);
+            device
+                && other
+                    .remote
+                    .as_ref()
+                    .and_then(SockAddr::inet)
+                    .is_none_or(|peer| canonical(peer) == canonical(from))
         });
         let (ttl, tos) = (of.ttl, of.tos);
         let now = self.host.now();
@@ -542,6 +637,7 @@ impl Cx<'_> {
         sock: &SocketRef,
         data: &[u8],
         dest: Option<&[u8]>,
+        chosen: Chosen,
     ) -> super::SysResult {
         let (domain, kind, protocol) = {
             let s = sock.borrow();
@@ -588,13 +684,14 @@ impl Cx<'_> {
             let number = self.message_number(sock)?;
             body[4..6].copy_from_slice(&number.to_be_bytes());
         }
-        let asked = wish(&sock.borrow(), dest);
+        let asked = chosen.wish(wish(&sock.borrow(), dest));
         let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
         let from = local
             .map(|local| local.ip())
             .filter(|ip| !ip.is_unspecified());
-        let mut sent = Sent::of(&sock.borrow(), from, to, proto);
+        let mut sent = Sent::of(&sock.borrow(), chosen.from.or(from), to, proto);
         sent.device = asked.device;
+        chosen.apply(&mut sent);
         if kind == Kind::Raw && sock.borrow().opts.whole && domain == Domain::Inet {
             let length = u16::try_from(body.len()).map_err(|_| Errno::EMSGSIZE)?;
             if body.len() < packet::V4 || body[0] >> 4 != 4 {
@@ -883,6 +980,13 @@ impl Cx<'_> {
                     so::SCM_CREDENTIALS => with.cred = Some(self.credentials(body)?),
                     _ => return Err(Errno::EINVAL),
                 }
+            } else if matches!(sock.domain, Domain::Inet | Domain::Inet6) {
+                let sixth = header.cmsg_level == so::IPPROTO_IPV6.cast_signed();
+                let fourth = header.cmsg_level == so::IPPROTO_IP.cast_signed();
+                if fourth || sixth && sock.domain == Domain::Inet6 {
+                    let kind = header.cmsg_type.cast_unsigned();
+                    with.way.read(sixth, kind, &control[Cmsghdr::SIZE..len])?;
+                }
             }
             control = &control[len.next_multiple_of(8).min(control.len())..];
         }
@@ -1107,7 +1211,10 @@ impl Cx<'_> {
             if !peek {
                 self.made_room(&mut s);
             }
-            s.stamp = taken.at.or(s.stamp);
+            // One told with the message is not kept for `SIOCGSTAMP`.
+            if !(s.opts.tell_time || s.opts.tell_nanos) {
+                s.stamp = taken.at.or(s.stamp);
+            }
             if let Some(charge) = taken.charge {
                 charge.free(self.woken);
             }
@@ -1311,9 +1418,22 @@ fn peeked(s: &mut Socket, peek: bool, bytes: usize) {
 
 /// Where a datagram for many goes out, as Linux `udp_sendmsg` and `ip_route_output_key` choose
 /// it: the address it is from, and the interface.
-fn way_to_many(ns: &NetNs, s: &Socket, dest: SocketAddr) -> Result<(IpAddr, u32), Errno> {
+pub(super) fn way_to_many(
+    ns: &NetNs,
+    s: &Socket,
+    dest: SocketAddr,
+) -> Result<(IpAddr, u32), Errno> {
+    many_by(ns, s, dest, &wish(s, dest))
+}
+
+/// The same with what one datagram asks for.
+fn many_by(
+    ns: &NetNs,
+    s: &Socket,
+    dest: SocketAddr,
+    asked: &crate::socket::netif::Wish,
+) -> Result<(IpAddr, u32), Errno> {
     let to = canonical(dest).ip();
-    let asked = wish(s, dest);
     let group = to
         .is_multicast()
         .then(|| s.opts.multicast[usize::from(to.is_ipv6())]);

@@ -15,6 +15,7 @@ pub(crate) mod netif;
 pub(crate) mod netlink;
 pub(crate) mod queue;
 pub(crate) mod rtnl;
+pub(crate) mod shown;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -537,7 +538,9 @@ impl Socket {
         record: queue::Record,
         woken: &mut Vec<crate::wait::WaitKey>,
     ) {
-        if self.rx.bytes() + record.data.len() <= self.opts.rcvbuf as usize {
+        // As on Linux, one that is larger than all the room is taken where nothing else waits.
+        let held = self.rx.bytes();
+        if held == 0 || held + record.data.len() <= self.opts.rcvbuf as usize {
             self.rx.push(record);
             self.queues.wake_readers(woken);
         }

@@ -1275,6 +1275,36 @@ one with no access: size grew yes, resident grew no
 unmapped: size fell by both yes, resident fell yes
 `;
 
+/** What sockets do at the edges, and calls that are refused: numbers of errors, which every C library has the same. */
+const SOCKET_RULES = `with room for 64: 1, 32 bytes of control, cut short: no, from this process: yes
+with room for 20: 1, 20 bytes of control, cut short: yes, from this process: no
+with room for 0: 1, 0 bytes of control, cut short: yes, from this process: no
+a peek from 2: 4 cdef, another: E11, a read: 6 abcdef
+states: 10 1 1, after the peer closed: 8; a receive that drops: 4, and the memory is kept
+sends to nobody: 1 E111 1; not connected any more: address 0, port 0
+the time of the last datagram, before one came: E2, and after: 0
+an option into more room than it takes: 0, 4 bytes, past it -1
+a message of 3 MiB: 3145728, and it came: yes
+an abstract name of a stream socket, to a datagram one: E111, and it can have it too: 0
+to a group: 5, one of it has 5, another bound to it 5
+60 connections to a port three share: 60, each had some: yes
+a datagram with its own way: 1, from 7f000002, ttl 42, tos 16; a ttl of 256: E22
+nobody listens: E111, and the port is another's: 0
+`;
+const CALL_RULES = `lseek of no file, a bad whence: E9, of a file: E22
+clock_nanosleep of no clock, with no time: E22, of the thread's: E95
+getrandom with both flags into nothing: E22
+F_SETOWN to nobody: E3, to what has no opposite: E22
+with O_PATH, fadvise: E9, lseek: E9, F_SETOWN: E9
+copy_file_range onto itself: E22, to a pipe: E22
+sendfile to a file that appends: E22
+a shared mapping of /dev/zero that a child wrote to: 7
+flock of a pipe: 0, of its other end: E11
+ppoll of nothing: 0, time left 0
+rt_sigpending of 9 bytes: E22, of none: 0
+waitid that waits for nothing: E22
+`;
+
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */
 const MAPS = `a local variable is in: [stack]
 a mapping it made is there: yes
@@ -2163,6 +2193,22 @@ async function linuxOnly(): Promise<void> {
   }
   console.log(
     "  ok a user adds, finds, links, limits and ends keys; a fork, a thread and an exec have the rings they should"
+  );
+  for (const [mode, expected] of [
+    ["socketrules", SOCKET_RULES],
+    ["callrules", CALL_RULES]
+  ] as const) {
+    assert.equal(await run(mode, []), expected);
+    if (process.platform === "linux") {
+      assert.equal(
+        spawnSync(fixtures.threadsNative, [mode], { encoding: "utf8" }).stdout,
+        expected,
+        `${mode} on the host`
+      );
+    }
+  }
+  console.log(
+    "  ok sockets at the edges: credentials, peeking, late errors, groups, shared ports; and what is refused"
   );
   assert.equal(await run("memory", []), MEMORY);
   if (process.platform === "linux") {

@@ -49,7 +49,7 @@ const BUDGET: usize = 20_000;
 /// The frames that may wait, past which the next are lost.
 const FRAMES_MAX: usize = 65_536;
 /// The index of the loopback in every namespace.
-const LOOPBACK: u32 = 1;
+pub(crate) const LOOPBACK: u32 = 1;
 /// How long a bridge remembers behind which port an address is.
 const LEARNED: i64 = 300;
 /// How long a neighbour is known to be there, how often it is asked for, and how many times.
@@ -1076,10 +1076,6 @@ impl Stack<'_> {
                 ..whole
             };
         }
-        if !packet::intact(&parcel.bytes, &parcel.ip) {
-            device.stats.refused();
-            return;
-        }
         match self.judge(ns, Hook::Input, &mut parcel, Some(device), None) {
             Judged::Goes => {}
             Judged::Dropped => return,
@@ -1088,7 +1084,12 @@ impl Stack<'_> {
         if let Some(tracked) = &parcel.tracked {
             ns.tracks.confirm(tracked);
         }
+        // A raw socket checks what it gets by itself.
         let raw = self.give_raw(ns, device, &parcel);
+        if !packet::intact(&parcel.bytes, &parcel.ip) {
+            device.stats.refused();
+            return;
+        }
         match parcel.ip.proto {
             ICMP if parcel.ip.src.is_ipv4() => self.icmp(ns, device, &parcel),
             ICMPV6 if parcel.ip.src.is_ipv6() => self.icmp(ns, device, &parcel),

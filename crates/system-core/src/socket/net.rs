@@ -129,6 +129,8 @@ pub(crate) struct BindRequest {
     pub(crate) reuseaddr: bool,
     pub(crate) reuseport: bool,
     pub(crate) uid: u32,
+    /// The interface it is bound to (`SO_BINDTODEVICE`).
+    pub(crate) device: Option<u32>,
     /// The first and the last port to pick one from, `net.ipv4.ip_local_port_range`.
     pub(crate) ports: (u16, u16),
 }
@@ -193,10 +195,13 @@ impl Net {
             .filter(|binding| binding.proto == request.proto && binding.port == port)
             .filter(|binding| binding.cover.overlaps(cover))
             .any(|binding| {
-                let listening = binding
-                    .sock
-                    .upgrade()
-                    .is_some_and(|sock| sock.borrow().listening());
+                let other = binding.sock.upgrade();
+                let device = other.as_ref().and_then(|sock| sock.borrow().opts.device);
+                // What comes by one interface does not come by another.
+                if device.is_some() && request.device.is_some() && device != request.device {
+                    return false;
+                }
+                let listening = other.is_some_and(|sock| sock.borrow().listening());
                 let reuse = request.reuseaddr
                     && binding.reuseaddr
                     && (request.proto == Proto::Udp || !listening);
@@ -291,6 +296,8 @@ impl Net {
             if !accept(&sock.borrow()) {
                 continue;
             }
+            // One that is bound to the interface, which `accept` saw to, comes before all others.
+            let score = score + 2 * u8::from(sock.borrow().opts.device.is_some());
             let found = (binding.reuseport, sock);
             match &mut best {
                 Some((top, _)) if score < *top => {}

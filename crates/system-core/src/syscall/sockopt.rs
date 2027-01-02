@@ -25,6 +25,7 @@ const MSS_LOOPBACK: i32 = 65_483;
 const NO_ID: u32 = u32::MAX;
 
 const SO_BINDTODEVICE: u32 = 25;
+const IFNAMSIZ: usize = 16;
 const SO_ATTACH_FILTER: u32 = 26;
 const SO_MARK: u32 = 36;
 const IP_HDRINCL: u32 = 3;
@@ -498,6 +499,15 @@ impl Cx<'_> {
         let (_, sock) = self.socket_of(fd)?;
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
+        if let Some(words) = filter_words(&s, level_raw)
+            && name == ICMP_FILTER
+            && s.kind == Kind::Raw
+        {
+            let all = s.unwanted[..words].iter();
+            let mut out = out.ok_or(Errno::EFAULT)?;
+            out.put_min(&all.flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>());
+            return Ok(0);
+        }
         let bytes: Vec<u8> = match level(level_raw) {
             Level::Socket => match name {
                 so::SO_LINGER => {
@@ -536,6 +546,9 @@ impl Cx<'_> {
                 }
                 SO_BINDTODEVICE => {
                     let device = s.opts.device.and_then(|index| s.ns.device(index));
+                    if device.is_some() && out.as_ref().is_some_and(|out| out.room() < IFNAMSIZ) {
+                        return Err(Errno::EINVAL);
+                    }
                     device.map_or_else(Vec::new, |device| [device.name.as_bytes(), &[0]].concat())
                 }
                 SO_PEEK_OFF if s.tcp() => return Err(Errno::EOPNOTSUPP),
@@ -745,6 +758,15 @@ fn multicast_interface(s: &mut Socket, value: &[u8]) -> Result<(), Errno> {
     Ok(())
 }
 
+/// How many words the filter of ICMP messages has that `level` is of.
+fn filter_words(s: &Socket, level: i32) -> Option<usize> {
+    match (level, s.domain, s.protocol) {
+        (SOL_RAW, Domain::Inet, 1) => Some(1),
+        (SOL_ICMPV6, Domain::Inet6, 58) => Some(8),
+        _ => None,
+    }
+}
+
 /// Which ICMP messages a raw socket does not want; `None` for another option.
 fn of_messages(s: &mut Socket, level: i32, name: u32, value: &[u8]) -> Option<Result<(), Errno>> {
     // Where the sum of a message is: the kernel puts it there without being told.
@@ -753,11 +775,7 @@ fn of_messages(s: &mut Socket, level: i32, name: u32, value: &[u8]) -> Option<Re
     {
         return Some(int(value).map(|_| ()));
     }
-    let words = match (level, s.domain, s.protocol) {
-        (SOL_RAW, Domain::Inet, 1) => 1,
-        (SOL_ICMPV6, Domain::Inet6, 58) => 8,
-        _ => return None,
-    };
+    let words = filter_words(s, level)?;
     if s.kind != Kind::Raw || name != ICMP_FILTER {
         return Some(Err(Errno::ENOPROTOOPT));
     }
@@ -822,17 +840,6 @@ fn to_ipv4(s: &mut Socket, family: i32) -> Result<(), Errno> {
 fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<Result<(), Errno>> {
     /// `igmp_max_memberships`.
     const MOST: usize = 20;
-    if s.kind == Kind::Stream && level == Level::Ipv6 && name != so::IPV6_V6ONLY {
-        let joins = [
-            so::MCAST_JOIN_GROUP,
-            so::MCAST_LEAVE_GROUP,
-            so::IPV6_ADD_MEMBERSHIP,
-            so::IPV6_DROP_MEMBERSHIP,
-        ];
-        if joins.contains(&name) {
-            return Some(Err(Errno::EPROTO));
-        }
-    }
     let v6 = level == Level::Ipv6;
     let join = match (level, name) {
         (Level::Ip | Level::Ipv6, so::MCAST_JOIN_GROUP)
@@ -847,6 +854,10 @@ fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<R
         Ok(asked) => asked,
         Err(errno) => return Some(Err(errno)),
     };
+    // TCP has no groups; IPv4 takes them all the same.
+    if s.kind == Kind::Stream && v6 {
+        return Some(Err(Errno::EPROTO));
+    }
     let at = s.groups.iter().position(|held| *held == (index, group));
     Some(match (join, at) {
         (true, Some(_)) => Err(Errno::EADDRINUSE),
