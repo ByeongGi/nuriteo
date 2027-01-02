@@ -113,6 +113,30 @@ ext4 -O ^extents,^64bit -I 128: 0
 99
 `;
 
+/** The flags of `chattr`, which the image keeps. */
+const FLAGS = `cd /var/w; rm -f k.img; truncate -s 8M k.img; mkfs.ext4 -q k.img; mount -o loop k.img /mnt/m; cd /mnt/m; mkdir d; echo a > i; echo b > a
+chattr +i i; chattr +a a; chattr +d d; echo x > d/f; echo c >> a; lsattr . d | sort -k 2; lsattr -d d; echo x >> i; rm i 2>&1; echo x > a; cat a
+stat -c %s i; cd /; umount /mnt/m; fsck.ext4 -fn /var/w/k.img > /dev/null 2>&1; echo "fsck.ext4: $?"
+mount -o loop /var/w/k.img /mnt/m; lsattr /mnt/m/i /mnt/m/a; rm /mnt/m/i 2>&1; chattr -i /mnt/m/i; rm /mnt/m/i; echo "rm: $?"; umount /mnt/m; rm /var/w/k.img`;
+const FLAGS_OUTPUT = `-----a--------e------- ./a
+------d-------e------- ./d
+----i---------e------- ./i
+--------------e------- ./lost+found
+------d-------e------- d/f
+------d-------e------- d
+sh: can't create i: Operation not permitted
+rm: cannot remove 'i': Operation not permitted
+sh: can't create a: Operation not permitted
+b
+c
+2
+fsck.ext4: 0
+----i---------e------- /mnt/m/i
+-----a--------e------- /mnt/m/a
+rm: cannot remove '/mnt/m/i': Operation not permitted
+rm: 0
+`;
+
 /**
  * What is not mounted, or not written, and what is asked of a filesystem that is there. Linux differs
  * in one answer: it replays the journal, where the image is only read here, and with `noload`.
@@ -171,6 +195,8 @@ try {
   done("an ext4 image is used as a disk is, and fsck.ext4 finds it whole");
   assert.equal(await run(root, KINDS), KINDS_OUTPUT);
   done("mount -o loop writes ext2, ext3 and ext4 images of each make");
+  assert.equal(await run(root, FLAGS), FLAGS_OUTPUT);
+  done("chattr's flags are kept in the image and forbid what they do");
   assert.equal(await run(root, REFUSED), REFUSED_OUTPUT);
   done("what is read-only, damaged or within a file is mounted as it may be");
 } catch (failure) {

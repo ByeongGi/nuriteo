@@ -58,6 +58,8 @@ pub(crate) mod flag {
     pub(crate) const APPEND: u32 = 0x20;
     pub(crate) const NODUMP: u32 = 0x40;
     pub(crate) const NOATIME: u32 = 0x80;
+    /// Those every filesystem here has; an ext image has more, which are kept and shown.
+    pub(crate) const COMMON: u32 = IMMUTABLE | APPEND | NODUMP | NOATIME;
 }
 
 /// Identifies one entry of the mount table.
@@ -1579,23 +1581,43 @@ impl Vfs {
 
     /// The [`flag`]s of `id`.
     pub(crate) fn flags(&self, id: InodeId) -> u32 {
-        // This is on the way of every change: with no flags anywhere there is nothing to ask.
-        if self.flags.is_empty() {
-            return 0;
-        }
         if let Some(overlay) = self.overlay(id.mount) {
             return Self::overlay_real(&overlay, id).map_or(0, |real| self.flags(real));
+        }
+        // An ext image keeps them itself, those it was made with too.
+        if let Some(flags) = self.store(id.mount).flags(id.ino) {
+            return flags;
+        }
+        // This is on the way of every change, and mostly nothing has any.
+        if self.flags.is_empty() {
+            return 0;
         }
         self.flags.get(&self.canon(id)).copied().unwrap_or(0)
     }
 
     /// Sets the [`flag`]s of `id`, which is in the upper layer where it is of an overlay.
-    pub(crate) fn set_flags(&mut self, id: InodeId, flags: u32) {
+    ///
+    /// # Errors
+    /// `EOPNOTSUPP` for a flag its filesystem has not, or cannot change.
+    pub(crate) fn set_flags(
+        &mut self,
+        id: InodeId,
+        flags: u32,
+        now: Timespec,
+    ) -> Result<(), Errno> {
         if let Some(overlay) = self.overlay(id.mount) {
-            if let Some(real) = Self::overlay_real(&overlay, id) {
-                self.set_flags(real, flags);
-            }
-            return;
+            return match Self::overlay_real(&overlay, id) {
+                Some(real) => self.set_flags(real, flags, now),
+                None => Ok(()),
+            };
+        }
+        let store = self.store_mut(id.mount);
+        if store.flags(id.ino).is_some() {
+            let set = store.set_flags(id.ino, flags, stored_time(now));
+            return set.map_err(store_errno);
+        }
+        if flags & !flag::COMMON != 0 {
+            return Err(Errno::EOPNOTSUPP);
         }
         let id = self.canon(id);
         if flags == 0 {
@@ -1603,6 +1625,7 @@ impl Vfs {
         } else {
             self.flags.insert(id, flags);
         }
+        Ok(())
     }
 
     /// Refuses a change of `node` that one of the flags `against` forbids, root's too.

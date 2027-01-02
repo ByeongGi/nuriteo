@@ -89,7 +89,8 @@ impl Cx<'_> {
         };
         // `STATX_ATTR_*` are the inode flags of the same names.
         attributes |= u64::from(
-            self.inode_flags(node).unwrap_or(0) & (flag::IMMUTABLE | flag::APPEND | flag::NODUMP),
+            self.inode_flags(node).unwrap_or(0)
+                & (flag::IMMUTABLE | flag::APPEND | flag::NODUMP | COMPRESSED),
         );
         let stamp = |time: Timespec| {
             (
@@ -456,7 +457,9 @@ impl Cx<'_> {
 }
 
 /// `STATX_ATTR_COMPRESSED` and `STATX_ATTR_ENCRYPTED`, which ext2 and ext4 list.
-const EXT_ATTRIBUTES: u64 = 0x4 | 0x800;
+const EXT_ATTRIBUTES: u64 = COMPRESSED as u64 | 0x800;
+/// Nothing is compressed by ext4 either: the flag is kept and shown.
+const COMPRESSED: u32 = 0x4;
 /// `STATX_ATTR_AUTOMOUNT`, which Linux lists in every attributes mask.
 const AUTOMOUNT: u64 = 0x1000;
 /// `STATX_ATTR_DAX`, which Linux lists in every attributes mask.
