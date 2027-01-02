@@ -14,6 +14,7 @@ import zlib from "node:zlib";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import {
   alpineRoot,
+  DEFAULT_NETWORK_PACKAGES,
   NFT_PACKAGES,
   PODMAN_PACKAGES,
   RUNTIMES_ROOT,
@@ -202,17 +203,21 @@ SERVE='while :; do echo "by $(hostname)" | nc -l -p 80; done'; ASK='ask() { for 
 `;
 
 /**
- * The network podman gives containers of root: a bridge, with addresses and ports by nftables.
+ * The network podman gives containers of root: a bridge, with addresses and ports by iptables,
+ * which makes rules of nftables, and on a network of its own names too, by aardvark-dns.
  * The image is there from `PODMAN`. Who asks for the published port is this machine by two of
  * its addresses, and a container by the address of the bridge; the last is on another network.
  */
-const PODMAN_NETWORK = `${SERVER}mkdir -p /var/run /etc/containers; printf '[network]\\nfirewall_driver = "nftables"\\n' > /etc/containers/containers.conf
+const PODMAN_NETWORK = `${SERVER}mkdir -p /var/run
 podman run -d --name web --hostname web --pull=never -p 8080:80 box sh -c "$SERVE" > id
 podman inspect -f '{{.NetworkSettings.IPAddress}} {{.NetworkSettings.Gateway}}' web
 ask 127.0.0.1 8080; ask 10.0.2.15 8080
 podman run --rm --pull=never box sh -c "$ASK; ask 10.88.0.2 80; ask 10.88.0.1 8080"
 podman network create --disable-dns --subnet 10.90.0.0/24 apart; podman run --rm --pull=never --network apart box sh -c "$ASK"'; ip route; ask 10.88.0.2 80'
 podman rm -f -t 0 web; podman network rm apart; ls /sys/class/net | xargs
+podman network create named > id; podman run -d --name db --hostname db --network named --pull=never box sh -c "$SERVE" > id
+podman run --rm --pull=never --network named --network-alias me box sh -c "$ASK; ask db 80"
+podman rm -f -t 0 db; podman network rm named
 `;
 const PODMAN_NETWORK_OUTPUT = `10.88.0.2 10.88.0.1
 by web
@@ -226,9 +231,16 @@ by web
 web
 apart
 eth0 lo podman0 podman1
+by db
+db
+named
 `;
 
-/** A user's: slirp4netns, as pasta does not run. */
+/** A user's: pasta, which copies the addresses of the machine, and slirp4netns. */
+const PODMAN_PASTA = `${SERVER}podman run -d --name web --hostname web --pull=never -p 8080:80 box sh -c "$SERVE" > id
+podman exec web ip -4 -o addr show eth0 | tr -s " " | cut -d " " -f 4; ask 127.0.0.1 8080; podman rm -f -t 0 web
+`;
+const PODMAN_PASTA_OUTPUT = "10.0.2.15/24\nby web\nweb\n";
 const PODMAN_TUNNEL = `${SERVER}podman run -d --name web --hostname web --pull=never --network slirp4netns -p 8080:80 box sh -c "$SERVE" > id
 podman exec web ip -4 -o addr show tap0 | tr -s " " | cut -d " " -f 4; ask 127.0.0.1 8080; podman rm -f -t 0 web
 `;
@@ -257,7 +269,15 @@ try {
   await installRoot(root.shell, [
     ...alpineRoot(
       withPodman
-        ? [...new Set([...RUNTIMES_ROOT, ...PODMAN_PACKAGES, ...NFT_PACKAGES, ...TUNNEL_PACKAGES])]
+        ? [
+            ...new Set([
+              ...RUNTIMES_ROOT,
+              ...PODMAN_PACKAGES,
+              ...NFT_PACKAGES,
+              ...DEFAULT_NETWORK_PACKAGES,
+              ...TUNNEL_PACKAGES
+            ])
+          ]
         : RUNTIMES_ROOT
     ),
     ...IMAGE
@@ -289,6 +309,8 @@ chmod 700 /run/user/1000; mount --make-rshared /`;
     done("and for a user with subordinate ids");
     assert.equal(await run(root, PODMAN_NETWORK, [...ENV, "HOME=/root"]), PODMAN_NETWORK_OUTPUT);
     done("its containers reach each other over a bridge, and a published port is open, for root");
+    assert.equal(await run(machine, PODMAN_PASTA, USER_ENV), PODMAN_PASTA_OUTPUT);
+    done("and through pasta, for a user");
     assert.equal(await run(machine, PODMAN_TUNNEL, USER_ENV), PODMAN_TUNNEL_OUTPUT);
     done("and through slirp4netns, for a user");
   }

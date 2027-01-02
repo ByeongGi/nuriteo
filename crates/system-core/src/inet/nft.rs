@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use super::packet::Ip;
 use super::track::{Range, Side, Tracked};
+use super::xt;
 use crate::abi::{Errno, Timespec};
 use crate::socket::netlink::{attribute, attributes, value_of};
 
@@ -182,6 +183,9 @@ enum Does {
     Masquerade(Option<(Reg, Reg)>),
     /// To this machine itself.
     Redirect(Option<(Reg, Reg)>),
+    /// The modules of iptables.
+    Match(xt::Match),
+    Target(xt::Target),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,7 +219,14 @@ impl Expression {
             Does::Masquerade(_) if base.hook != Hook::PostRouting => return false,
             Does::Masquerade(_) => Side::Source,
             Does::Redirect(_) => Side::Destination,
-            Does::Refuse(_) => return base.kind != Kind::Nat,
+            Does::Refuse(_) | Does::Target(xt::Target::Refuse(_)) => {
+                return base.kind != Kind::Nat;
+            }
+            Does::Target(xt::Target::Translate(side, _)) => *side,
+            Does::Target(xt::Target::Masquerade(_)) => {
+                return base.kind == Kind::Nat && base.hook == Hook::PostRouting;
+            }
+            Does::Target(xt::Target::Redirect(_)) => Side::Destination,
             _ => return true,
         };
         base.kind == Kind::Nat && base.hook.side() == Some(side)
@@ -855,6 +866,12 @@ impl Does {
             }
             Self::Masquerade(p) => return Step::Fate(Fate::Masquerade(ports(r, p))),
             Self::Redirect(p) => return Step::Fate(Fate::Redirect(ports(r, p))),
+            Self::Match(module) => return next(module.is(seen, *mark)),
+            Self::Target(module) => {
+                if let Some(fate) = module.run(seen, mark) {
+                    return Step::Fate(fate);
+                }
+            }
         }
         Step::Next
     }
@@ -1054,13 +1071,14 @@ pub(crate) fn told(data: &Data) -> Vec<u8> {
 /// `ENOENT` for one there is not, `EOPNOTSUPP` for a part of one, and `EINVAL`.
 pub(crate) fn expression(
     raw: &[u8],
+    family: u8,
     chains: Numbered<'_>,
     sets: Numbered<'_>,
 ) -> Result<Expression, Errno> {
     let outer = attributes(raw);
     let name = text(value_of(&outer, 1).ok_or(Errno::EINVAL)?)?;
     let raw = value_of(&outer, 2).unwrap_or(&[]);
-    let does = read(&name, raw, chains, sets)?;
+    let does = read(&name, raw, family, chains, sets)?;
     // What a request names by a number is told by its name.
     let found = attributes(raw);
     let mut plain = Vec::new();
@@ -1084,7 +1102,13 @@ pub(crate) fn expression(
     })
 }
 
-fn read(name: &str, raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Result<Does, Errno> {
+fn read(
+    name: &str,
+    raw: &[u8],
+    family: u8,
+    chains: Numbered<'_>,
+    sets: Numbered<'_>,
+) -> Result<Does, Errno> {
     let found = attributes(raw);
     let given = |kind| value_of(&found, kind).ok_or(Errno::EINVAL);
     let num = |kind| given(kind).and_then(number);
@@ -1297,6 +1321,16 @@ fn read(name: &str, raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Res
         }
         "masq" => Does::Masquerade(pair(2, 3, 2)?),
         "redir" => Does::Redirect(pair(1, 2, 2)?),
+        // The modules are those of one family: a table of both has none.
+        "match" | "target" if ![IPV4, IPV6].contains(&family) => return Err(Errno::ENOENT),
+        "match" | "target" => {
+            let (module, revision, info) = (text(given(1)?)?, num(2)?, given(3)?);
+            if name == "match" {
+                Does::Match(xt::Match::read(family, &module, revision, info)?)
+            } else {
+                Does::Target(xt::Target::read(family, &module, revision, info)?)
+            }
+        }
         _ => return Err(Errno::ENOENT),
     })
 }

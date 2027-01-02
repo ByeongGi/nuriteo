@@ -311,9 +311,11 @@ if (!isMainThread) {
     });
     console.log(watched);
     await fsp.rm("seen.txt");
-    process.on("SIGUSR1", () => { console.log("a signal"); });
-    process.kill(process.pid, "SIGUSR1");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => {
+      const late = setTimeout(resolve, 10_000);
+      process.on("SIGUSR1", () => { console.log("a signal"); clearTimeout(late); resolve(); });
+      process.kill(process.pid, "SIGUSR1");
+    });
   })();
 }
 `;

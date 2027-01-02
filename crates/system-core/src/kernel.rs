@@ -573,6 +573,7 @@ impl Kernel {
             maps: crate::task::mappings::Mappings::default(),
             barriers: 0,
             joins: None,
+            lent: None,
             shares_place: false,
             apart: None,
             actions: Actions::default(),

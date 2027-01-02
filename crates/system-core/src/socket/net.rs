@@ -107,6 +107,8 @@ pub(crate) struct Net {
     portless: Vec<Weak<std::cell::RefCell<Socket>>>,
     /// The netlink sockets, each of which has a port of its own in its namespace.
     netlinks: Vec<Weak<std::cell::RefCell<Socket>>>,
+    /// The sockets that see what goes over the links.
+    taps: Vec<Weak<std::cell::RefCell<Socket>>>,
     /// The events of devices told so far.
     pub(crate) events: u64,
     /// The packets on their way, and the connections they are of.
@@ -349,6 +351,40 @@ impl Net {
         let others = (0..).map(|step: u32| (-4097_i32).cast_unsigned() - step);
         let mut all = std::iter::once(pid).chain(others);
         all.find(|port| !taken.contains(port)).expect("one is free")
+    }
+
+    pub(crate) fn add_tap(&mut self, sock: &SocketRef) {
+        self.taps.retain(|known| known.strong_count() > 0);
+        self.taps.push(Rc::downgrade(sock));
+    }
+
+    /// Whether nobody looks at the links: then there is nothing to do for every frame.
+    pub(crate) fn taps_idle(&self) -> bool {
+        self.taps.is_empty()
+    }
+
+    pub(crate) fn all_taps(&self) -> Vec<SocketRef> {
+        self.taps.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Those of the network namespace `ns`.
+    pub(crate) fn taps(&mut self, ns: u64) -> Vec<SocketRef> {
+        self.taps.retain(|known| known.strong_count() > 0);
+        let all = self.taps.iter().filter_map(Weak::upgrade);
+        all.filter(|sock| sock.borrow().ns.ino == ns).collect()
+    }
+
+    /// The process `pid` has nothing more at `start` up to `end`: nor the frames of a socket.
+    pub(crate) fn unmapped(&mut self, pid: crate::task::Pid, start: u64, end: u64) {
+        for sock in self.all_taps() {
+            if let Some(tap) = sock.borrow_mut().tap.as_deref_mut()
+                && let Some((owner, at)) = tap.mapped
+                && owner == pid
+                && (start..end).contains(&at)
+            {
+                tap.mapped = None;
+            }
+        }
     }
 
     /// The netlink sockets of `protocol` that listen to any group.

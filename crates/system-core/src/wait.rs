@@ -132,6 +132,8 @@ pub enum WaitKey {
     Key(i32),
     /// The server of a filesystem answered the request with this number.
     Fuse(u64),
+    /// This child of a `vfork` gave its parent something, or the parent took it or goes on.
+    Lent(Pid),
 }
 
 /// The two wait queues of a pollable object, with the count of wakeups each has seen.

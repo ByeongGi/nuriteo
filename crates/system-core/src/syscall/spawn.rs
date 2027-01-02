@@ -41,6 +41,7 @@ enum Format {
 
 const CLONE_FS: u32 = 0x200;
 const CLONE_FILES: u32 = 0x400;
+const CLONE_VFORK: u32 = 0x4000;
 const CLONE_PARENT: u32 = 0x8000;
 const CLONE_SYSVSEM: u32 = 0x4_0000;
 const CLONE_CLEAR_SIGHAND: u64 = 1 << 32;
@@ -107,6 +108,7 @@ impl Cx<'_> {
             mask: self.me().mask,
             start: self.host.monotonic(),
             joins: None,
+            lent: None,
             shares_place: false,
             apart: self.apart().cloned(),
             cred: None,
@@ -338,6 +340,7 @@ impl Cx<'_> {
             mask: self.me().mask,
             start: self.host.monotonic(),
             joins: (low & CLONE_FILES != 0).then(|| parent.fds.share()),
+            lent: (low & CLONE_VFORK != 0).then(|| super::vfork::Lent::new(self.pid)),
             shares_place,
             apart: self.apart().cloned(),
             cred: Some(cred.clone()),
@@ -558,6 +561,7 @@ impl Cx<'_> {
             self.vfs.release(Vnode::Inode(file));
         }
         self.arena_settle();
+        self.sys().vfork_over(pid);
         let image = self.become_image(loaded);
         self.sys().perf_execed(main);
         let counted = self.host.instructions(main);

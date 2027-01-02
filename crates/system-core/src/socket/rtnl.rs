@@ -2,8 +2,9 @@
 //! dumps, makes, changes and deletes links, addresses, routes, the rules that choose among
 //! tables of them, and neighbours, and tells the sockets of a group what changed.
 //!
-//! Of the kinds of links there are `dummy`, `veth` and `bridge`, and `tun` is shown, which
-//! `/dev/net/tun` makes ([`crate::inet`]). Routes with several ways and the parts of a bridge
+//! Of the kinds of links there are `dummy`, `veth`, `bridge`, `vlan` and `macvlan`, and `tun` is
+//! shown, which `/dev/net/tun` makes ([`crate::inet`]); any other is `EOPNOTSUPP`, as in a Linux
+//! without its module. Routes with several ways and the parts of a bridge
 //! that are switches' own (VLANs, the spanning tree) are `EOPNOTSUPP`.
 
 use std::cmp::Ordering;
@@ -16,12 +17,13 @@ use super::netif::{
     SCOPE_UNIVERSE, Tap, Way, link_local, set_mtu, valid_name,
 };
 use super::netlink::{
-    Answers, Asked, HEADER, NLM_F_ACK, NLM_F_APPEND, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL,
-    NLM_F_MULTI, NLM_F_REPLACE, NLM_F_REQUEST, NLMSG_DONE, NLMSG_ERROR, NLMSG_MIN_TYPE, attribute,
-    attributes, message, refusal, value_of, word,
+    Answers, Asked, HEADER, NLM_F_ACK, NLM_F_APPEND, NLM_F_CREATE, NLM_F_DUMP, NLM_F_DUMP_FILTERED,
+    NLM_F_EXCL, NLM_F_MULTI, NLM_F_REPLACE, NLM_F_REQUEST, NLMSG_DONE, NLMSG_ERROR, NLMSG_MIN_TYPE,
+    attribute, attributes, message, refusal, value_of, word,
 };
 use crate::abi::{Errno, socket};
 use crate::inet::fib::{self, Flow, Hop, Prefix, Route, Rule, TABLE_LOCAL, TABLE_MAIN};
+use crate::inet::upper::{ETH_VLAN, Mode, Upper, UpperKind};
 use crate::inet::{Neighbour, Nud};
 
 const RTM_NEWLINK: u16 = 16;
@@ -191,6 +193,10 @@ fn link(ns: &NetNs, interface: &Interface, flags: u16, asked: Asked) -> Vec<u8> 
         Link::Dummy => Some(&b"dummy\0"[..]),
         Link::Bridge(_) => Some(&b"bridge\0"[..]),
         Link::Tun(_) => Some(&b"tun\0"[..]),
+        Link::Upper(ref upper) => Some(match upper.kind {
+            UpperKind::Vlan(_) => &b"vlan\0"[..],
+            UpperKind::Macvlan(_) => &b"macvlan\0"[..],
+        }),
         Link::Loopback | Link::Relay => None,
     };
     if let Some(kind) = kind {
@@ -202,9 +208,74 @@ fn link(ns: &NetNs, interface: &Interface, flags: u16, asked: Asked) -> Vec<u8> 
         if let Link::Tun(tap) = &interface.link {
             attribute(&mut info, IFLA_INFO_DATA, &tap_data(tap));
         }
+        if let Link::Upper(upper) = &interface.link {
+            attribute(&mut info, IFLA_INFO_DATA, &upper_data(upper));
+        }
         attribute(&mut body, IFLA_LINKINFO, &info);
     }
     message(RTM_NEWLINK, flags, asked, &body)
+}
+
+const IFLA_VLAN_ID: u16 = 1;
+const IFLA_VLAN_FLAGS: u16 = 2;
+const IFLA_VLAN_PROTOCOL: u16 = 5;
+/// `VLAN_FLAG_REORDER_HDR`: who looks at a frame does not see the tag.
+const VLAN_REORDER: u32 = 1;
+const IFLA_MACVLAN_MODE: u16 = 1;
+const MODES: [(u32, Mode); 3] = [(1, Mode::Private), (2, Mode::Vepa), (4, Mode::Bridge)];
+
+/// What is told of an interface on top of another.
+fn upper_data(upper: &Upper) -> Vec<u8> {
+    let mut data = Vec::new();
+    match upper.kind {
+        UpperKind::Vlan(id) => {
+            attribute(&mut data, IFLA_VLAN_PROTOCOL, &ETH_VLAN.to_be_bytes());
+            attribute(&mut data, IFLA_VLAN_ID, &id.to_le_bytes());
+            let flags = [VLAN_REORDER, u32::MAX].map(u32::to_le_bytes).concat();
+            attribute(&mut data, IFLA_VLAN_FLAGS, &flags);
+        }
+        UpperKind::Macvlan(mode) => {
+            let known = MODES.iter().find(|(_, known)| *known == mode);
+            let number = known.map_or(0, |(number, _)| *number);
+            attribute(&mut data, IFLA_MACVLAN_MODE, &number.to_le_bytes());
+        }
+    }
+    data
+}
+
+/// What a request for an interface on top of another says it is to be.
+fn upper_asked(kind: &[u8], data: &[(u16, &[u8])]) -> Result<UpperKind, Errno> {
+    let half =
+        |value: &[u8]| -> Result<[u8; 2], Errno> { value.try_into().map_err(|_| Errno::ERANGE) };
+    if kind == b"vlan" {
+        if let Some(protocol) = value_of(data, IFLA_VLAN_PROTOCOL)
+            && half(protocol)? != ETH_VLAN.to_be_bytes()
+        {
+            return Err(Errno::EPROTONOSUPPORT);
+        }
+        // What else Linux can do with the tag is not here.
+        if let Some(flags) = value_of(data, IFLA_VLAN_FLAGS)
+            && word(flags, 0)? & word(flags, 4)? & !VLAN_REORDER != 0
+        {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let id = value_of(data, IFLA_VLAN_ID).ok_or(Errno::EINVAL)?;
+        return match u16::from_le_bytes(half(id)?) {
+            id @ 0..4095 => Ok(UpperKind::Vlan(id)),
+            _ => Err(Errno::ERANGE),
+        };
+    }
+    let Some(mode) = value_of(data, IFLA_MACVLAN_MODE) else {
+        return Ok(UpperKind::Macvlan(Mode::Vepa));
+    };
+    let mode = word(mode, 0)?;
+    let known = MODES.iter().find(|(number, _)| *number == mode);
+    match (known, mode) {
+        (Some((_, mode)), _) => Ok(UpperKind::Macvlan(*mode)),
+        // Passing all through, and choosing by the source.
+        (None, 8 | 16) => Err(Errno::EOPNOTSUPP),
+        (None, _) => Err(Errno::EINVAL),
+    }
 }
 
 /// What is told of a `tun` or `tap` interface, as `ip tuntap` asks for it.
@@ -440,6 +511,24 @@ fn new_link(ns: &Rc<NetNs>, flags: u16, body: &[u8], find: Find<'_>) -> Result<(
             }
             let index = home.add(asked.name()?, "bridge", Link::Bridge(Rc::default()))?;
             plain.apply(&home, index, find)
+        }
+        kind @ (b"vlan" | b"macvlan") => {
+            let data = value_of(&info, IFLA_INFO_DATA).map(attributes);
+            let kind = upper_asked(kind, &data.unwrap_or_default())?;
+            let lower = value_of(&asked.found, IFLA_LINK).ok_or(Errno::EINVAL)?;
+            let lower = ns.device(word(lower, 0)?).ok_or(Errno::ENODEV)?;
+            if let Some(mtu) = value_of(&asked.found, IFLA_MTU)
+                && word(mtu, 0)? > lower.mtu
+            {
+                return Err(Errno::EINVAL);
+            }
+            let upper = Upper::on(ns, &lower, kind)?;
+            let index = ns.add_upper(&home, asked.name()?, &upper, &lower)?;
+            let done = plain.apply(&home, index, find);
+            if done.is_err() {
+                home.remove(index)?;
+            }
+            done
         }
         b"veth" => {
             let data = value_of(&info, IFLA_INFO_DATA)
@@ -1209,6 +1298,16 @@ fn namespace_asked(body: &[u8], find: Find<'_>) -> Result<(Rc<NetNs>, i32), Errn
     Ok((find(named)?, id))
 }
 
+/// `SIOCSIFADDR` and `SIOCDIFADDR` of IPv6: the request of a routing socket a `struct in6_ifreq`
+/// is the same as. It has the address, the length of its prefix and the index of the interface.
+pub(crate) fn address_by_request(ns: &NetNs, add: bool, entry: &[u8]) -> Result<(), Errno> {
+    let prefix = u8::try_from(word(entry, 16)?).map_err(|_| Errno::EINVAL)?;
+    let mut body = vec![family_byte(false), prefix, 0, SCOPE_UNIVERSE];
+    body.extend_from_slice(&entry[20..24]);
+    attribute(&mut body, IFA_LOCAL, &entry[..16]);
+    change_address(ns, add, 0, &body)
+}
+
 /// `SIOCADDRT` and `SIOCDELRT`: the request of a routing socket a `struct rtentry` is the same
 /// as. The interface is there by its index, or 0.
 pub(crate) fn route_by_request(ns: &Rc<NetNs>, add: bool, entry: &[u8]) -> Result<(), Errno> {
@@ -1288,7 +1387,7 @@ pub(crate) fn route_by_request(ns: &Rc<NetNs>, add: bool, entry: &[u8]) -> Resul
     };
     let asked = Asked { seq: 0, port: 0 };
     let request = message(kind, NLM_F_REQUEST | NLM_F_ACK | create, asked, &body);
-    let answers = answer(ns, &request, 0, true, &|_| Err(Errno::EINVAL));
+    let answers = answer(ns, &request, 0, EVERYTHING, &|_| Err(Errno::EINVAL));
     let result = answers
         .all
         .last()
@@ -1299,14 +1398,107 @@ pub(crate) fn route_by_request(ns: &Rc<NetNs>, add: bool, entry: &[u8]) -> Resul
     }
 }
 
+/// A change the kernel makes by itself.
+const EVERYTHING: Sender = Sender {
+    able: true,
+    strict: false,
+};
+
+/// What of the socket that asks matters to the answer.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sender {
+    /// Whether it may change the interfaces.
+    pub(crate) able: bool,
+    /// Whether the head and the attributes of a request for all there is say which of them
+    /// (`NETLINK_GET_STRICT_CHK`). Without that, Linux goes by the family alone.
+    pub(crate) strict: bool,
+}
+
+/// Which routes a request for all of them wants.
+struct RoutesAsked {
+    table: u32,
+    protocol: u8,
+    kind: u8,
+    device: u32,
+}
+
+impl RoutesAsked {
+    fn read(ns: &NetNs, body: &[u8]) -> Result<Self, Errno> {
+        let head = body.get(..RTMSG).ok_or(Errno::EINVAL)?;
+        // Length, source length and class say nothing of a route that is asked for.
+        if head[1..4] != [0; 3] {
+            return Err(Errno::EINVAL);
+        }
+        let found = attributes(&body[RTMSG..]);
+        let number = |kind| {
+            let value = value_of(&found, kind);
+            value.map(|value| word(value, 0)).transpose()
+        };
+        let device = number(RTA_OIF)?.unwrap_or(0);
+        if device != 0 && ns.device(device).is_none() {
+            return Err(Errno::ENODEV);
+        }
+        Ok(Self {
+            table: number(RTA_TABLE)?.unwrap_or(u32::from(head[4])),
+            protocol: head[5],
+            kind: head[7],
+            device,
+        })
+    }
+
+    fn fits(&self, route: &Route) -> bool {
+        (self.table == 0 || self.table == route.table)
+            && (self.protocol == 0 || self.protocol == route.protocol)
+            && (self.kind == 0 || self.kind == route.kind)
+            && (self.device == 0 || route.hop.is_some_and(|hop| hop.device == self.device))
+    }
+
+    /// Whether it leaves any out.
+    fn filters(&self) -> bool {
+        self.table != 0 || self.protocol != 0 || self.kind != 0 || self.device != 0
+    }
+}
+
+/// The routes a request for all of them gets, as its messages.
+fn all_routes(ns: &NetNs, body: &[u8], by: Sender, asked: Asked) -> Result<Vec<Vec<u8>>, Errno> {
+    let wanted = family(body).unwrap_or(None);
+    let only = if by.strict {
+        Some(RoutesAsked::read(ns, body)?)
+    } else {
+        None
+    };
+    let mut all = ns.fib.borrow().routes.clone();
+    all.sort_by(in_order);
+    all.extend(ns.local_routes());
+    all.retain(|one| wanted.is_none_or(|v4| v4 == one.to.ip.is_ipv4()));
+    let mut flags = NLM_F_MULTI;
+    if let Some(only) = &only {
+        // The tables there always are may be empty, and another is there with its first route.
+        let there = only.table == 0
+            || (TABLE_MAIN - 1..=TABLE_LOCAL).contains(&only.table)
+            || all.iter().any(|one| one.table == only.table);
+        if !there && wanted.is_some() {
+            return Err(Errno::ENOENT);
+        }
+        all.retain(|one| only.fits(one));
+        if only.filters() {
+            flags |= NLM_F_DUMP_FILTERED;
+        }
+    }
+    let told = all.iter();
+    Ok(told
+        .map(|one| route(ns, RTM_NEWROUTE, one, None, flags, asked))
+        .collect())
+}
+
 /// What the kernel answers to one datagram a routing socket of `ns` sent it, as the datagrams
-/// the socket then reads. `port` is the socket's own address, which every answer names; `able`
-/// is whether the sender may change the interfaces, and `find` finds other namespaces for it.
+/// the socket then reads. `port` is the socket's own address, which every answer names, and
+/// `find` finds other namespaces for the sender.
 pub(crate) fn answer(
     ns: &Rc<NetNs>,
     mut sent: &[u8],
     port: u32,
-    able: bool,
+    by: Sender,
     find: Find<'_>,
 ) -> Answers {
     let mut answers = Answers::default();
@@ -1354,13 +1546,24 @@ pub(crate) fn answer(
             RTM_GETADDR if dump => {
                 // The family the request names, or both; Linux dumps one after the other.
                 let wanted = u32::from(body.first().copied().unwrap_or(0));
+                // And with the strict reading of it the one interface it names.
+                let device = if by.strict {
+                    word(body, 4).unwrap_or(0)
+                } else {
+                    0
+                };
+                if device != 0 && ns.device(device).is_none() {
+                    answers.push(refusal(Errno::ENODEV, request, asked));
+                    continue;
+                }
                 let interfaces = ns.interfaces();
                 let mut addresses = Vec::new();
                 for (family, v4) in [(socket::AF_INET, true), (socket::AF_INET6, false)] {
                     if wanted != socket::AF_UNSPEC && wanted != family {
                         continue;
                     }
-                    for one in &interfaces {
+                    let named = |one: &&Interface| device == 0 || one.index == device;
+                    for one in interfaces.iter().filter(named) {
                         for own in one.addresses.iter().filter(|own| own.ip.is_ipv4() == v4) {
                             addresses.push(address(one, own, asked));
                         }
@@ -1370,19 +1573,19 @@ pub(crate) fn answer(
                 answers.push(done());
                 continue;
             }
-            RTM_GETROUTE | RTM_GETRULE | RTM_GETNEIGH if dump => {
+            RTM_GETROUTE if dump => match all_routes(ns, body, by, asked) {
+                Ok(told) => {
+                    answers.extend(datagrams(told));
+                    answers.push(done());
+                    continue;
+                }
+                Err(errno) => Err(errno),
+            },
+            RTM_GETRULE | RTM_GETNEIGH if dump => {
                 let wanted = family(body).unwrap_or(None);
                 let fits = |v4: bool| wanted.is_none_or(|wanted| wanted == v4);
                 let flags = NLM_F_MULTI;
                 let told: Vec<Vec<u8>> = match kind {
-                    RTM_GETROUTE => {
-                        let mut all = ns.fib.borrow().routes.clone();
-                        all.sort_by(in_order);
-                        all.extend(ns.local_routes());
-                        let all = all.iter().filter(|one| fits(one.to.ip.is_ipv4()));
-                        all.map(|one| route(ns, RTM_NEWROUTE, one, None, flags, asked))
-                            .collect()
-                    }
                     RTM_GETRULE => {
                         let fib = ns.fib.borrow();
                         let all = fib.rules.iter().filter(|one| fits(one.v4));
@@ -1416,7 +1619,7 @@ pub(crate) fn answer(
             RTM_NEWLINK | RTM_SETLINK | RTM_DELLINK | RTM_NEWADDR | RTM_DELADDR | RTM_NEWROUTE
             | RTM_DELROUTE | RTM_NEWNEIGH | RTM_DELNEIGH | RTM_NEWRULE | RTM_DELRULE
             | RTM_NEWNSID
-                if !able =>
+                if !by.able =>
             {
                 Err(Errno::EPERM)
             }
@@ -1495,7 +1698,10 @@ mod tests {
     }
 
     fn answer(sent: &[u8], port: u32) -> Vec<Vec<u8>> {
-        super::answer(&NetNs::boot(), sent, port, true, &|_| Err(Errno::ESRCH)).all
+        super::answer(&NetNs::boot(), sent, port, super::EVERYTHING, &|_| {
+            Err(Errno::ESRCH)
+        })
+        .all
     }
 
     /// The attributes after the first `skip` bytes of a body.
@@ -1597,7 +1803,7 @@ mod tests {
 
     fn change(ns: &Rc<NetNs>, kind: u16, flags: u16, body: &[u8], to: &Rc<NetNs>) -> i32 {
         let sent = ask(kind, NLM_F_REQUEST | NLM_F_ACK | flags, 1, body);
-        let answers = super::answer(ns, &sent, 1, true, &|_| Ok(Rc::clone(to))).all;
+        let answers = super::answer(ns, &sent, 1, super::EVERYTHING, &|_| Ok(Rc::clone(to))).all;
         let (kind, _, _, _, body) = messages(&answers[0]).remove(0);
         assert_eq!(kind, NLMSG_ERROR);
         i32::from_le_bytes(body[..4].try_into().expect("four"))
@@ -1708,7 +1914,11 @@ mod tests {
     fn who_may_not_change_an_interface_is_told_so() {
         let ns = NetNs::made(100, UserNsRef::BOOT, Rooms::default());
         let sent = ask(RTM_NEWLINK, NLM_F_REQUEST, 1, &of_link(1, true, &[]));
-        let answers = super::answer(&ns, &sent, 1, false, &|_| Err(Errno::ESRCH)).all;
+        let nobody = super::Sender {
+            able: false,
+            strict: false,
+        };
+        let answers = super::answer(&ns, &sent, 1, nobody, &|_| Err(Errno::ESRCH)).all;
         let body = &messages(&answers[0])[0].4;
         assert_eq!(body[..4], (-Errno::EPERM.as_raw()).to_le_bytes());
     }

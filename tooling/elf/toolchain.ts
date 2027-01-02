@@ -467,6 +467,40 @@ const ROOT_PACKAGES = {
     sha256: "1cd7b67932c93d5e1a1dc6b4314dee4a97259d884f5cddcc923eea8370f115b9",
     community: true
   },
+  libxtables: {
+    file: "libxtables-1.8.10-r3.apk",
+    sha256: "aba0f0b1eae2677c73890a27101626e427a939db2f794ec8c6823582aef3e856"
+  },
+  iptables: {
+    file: "iptables-1.8.10-r3.apk",
+    sha256: "11e15c970b189f30b05fc9bb1b78c70bba8222406fddd808a36e9be36d7dd299"
+  },
+  passt: {
+    file: "passt-2024.11.21-r0.apk",
+    sha256: "59ef05c9bb30fbb503bd1c7ae92140336e29af05c19a53079e530a16c8795473",
+    community: true
+  },
+  "aardvark-dns": {
+    file: "aardvark-dns-1.12.2-r0.apk",
+    sha256: "2ffef655eeb2c0108f2f6dc312790f414fe0b643fea793e58bc3b2e0bfd4d7f3",
+    community: true
+  },
+  libpcap: {
+    file: "libpcap-1.10.4-r1.apk",
+    sha256: "ab01a54774e38a30fcc25d54da6849567a941da64e53bb3e3b388a1e925c9c77"
+  },
+  tcpdump: {
+    file: "tcpdump-4.99.4-r1.apk",
+    sha256: "c7752d294eee9416d263a31653a84d01376eacae4cc6ddf6c78952b77f48a47c"
+  },
+  "iputils-arping": {
+    file: "iputils-arping-20240117-r0.apk",
+    sha256: "19710098d1e11a49e1400650e7a10e2666899a56655df68c33412e926aba83ff"
+  },
+  "net-tools": {
+    file: "net-tools-2.10-r3.apk",
+    sha256: "52bdfdf8498247f3bebaaf5c78a0def8e85b456c303d65ac65f71210078ced04"
+  },
   slirp4netns: {
     file: "slirp4netns-1.2.3-r0.apk",
     sha256: "e8c8444f14c7b205a5bfd9b85a6976394f853dc6a2aa0cd43b082620687fc5f5",
@@ -1155,8 +1189,14 @@ export const NFT_PACKAGES: readonly RootPackage[] = [
   "nftables"
 ];
 
-/** slirp4netns, which gives a user's network namespace a way out through a tunnel, and glib, which it loads with libseccomp and pcre2. */
-export const TUNNEL_PACKAGES: readonly RootPackage[] = ["libintl", "glib", "libslirp", "slirp4netns"];
+/** What podman has for its networks when nobody chose: `iptables`, which makes rules of nftables, and aardvark-dns, which knows containers by name. */
+export const DEFAULT_NETWORK_PACKAGES: readonly RootPackage[] = ["libxtables", "iptables", "aardvark-dns"];
+
+/** What looks at a link, and `iptables`, which makes rules of nftables. They also need `libmnl` and `libnftnl` of `NFT_PACKAGES`. */
+export const LINK_PACKAGES: readonly RootPackage[] = ["libpcap", "tcpdump", "libxtables", "iptables"];
+
+/** pasta and slirp4netns, which give a user's network namespace a way out through a tunnel, and glib, which the latter loads with libseccomp and pcre2. */
+export const TUNNEL_PACKAGES: readonly RootPackage[] = ["passt", "libintl", "glib", "libslirp", "slirp4netns"];
 
 /**
  * gdb with what it loads, Python's library among it: gdb runs its own scripts at its start. The

@@ -1000,6 +1000,16 @@ of every thread and no processor: EINVAL
 a read format nobody knows: EINVAL
 `;
 
+/** `threads lent`: a child of vfork, splice where there is no room, and what a connection tells. */
+const LENT = `the child left 2, 3, m and 7
+an exec that failed: ENOENT
+through a pipe and a socket: 1000000, 0 wrong, with waits
+to a page read in part: EAGAIN, and 4 are left
+a segment of 87: EINVAL, of 1000: 0
+dropped 4, then 6 "456789"
+TCP_INFO 0, state 1, who listens 10
+`;
+
 /** `threads filters`: what sockets get through a filter in the classic language. */
 const FILTERS = `nothing is kept: ok, sent 8, received EAGAIN
 three bytes are: ok, sent 8, received 3
@@ -2225,6 +2235,10 @@ async function linuxOnly(): Promise<void> {
     assert.equal(native("exclusive"), EXCLUSIVE, "exclusive on the host");
   }
   console.log("  ok classic filters say what a socket gets, and EPOLLEXCLUSIVE wakes one that waits");
+  assert.equal(await run("lent", []), LENT);
+  if (process.platform === "linux")
+    assert.equal(spawnSync(fixtures.threadsNative, ["lent"], { encoding: "utf8" }).stdout, LENT, "lent on the host");
+  console.log("  ok a child of vfork writes to its parent's memory, and a splice loses nothing where there is no room");
   assert.equal(await run("bpf", []), "no bpf\n");
   assert.equal(await run("bpf", [], await asRoot(machine)), BPF);
   if (process.platform === "linux") {

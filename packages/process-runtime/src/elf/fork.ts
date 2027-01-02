@@ -14,10 +14,13 @@ import { GUARD, KIND } from "./rights.ts";
 import type { Rights } from "./rights.ts";
 import { PAGE } from "./space.ts";
 import { followsForks, forkWatched } from "./userfault.ts";
+import { Borrowed } from "./vfork.ts";
 import { inWindow, WINDOW } from "./window.ts";
 
 const { open: O, signal: SIG } = SYSCALL_FLAGS;
 
+/** `CLONE_VM` and `CLONE_VFORK`: the parent waits for the child, and sees what it writes. */
+const SHARES = 0x4100;
 const MAGIC = 0x4b52_4f46;
 /** The numbers of the header, eight bytes each, after the magic and the range count. */
 const FIELDS = 17;
@@ -302,6 +305,7 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
     if (table !== 0) Atomics.store(machine.words, table / 4, 0);
   }
   sys.close(read);
+  if ((flags & SHARES) === SHARES) host.borrowed = new Borrowed(host);
   host.cloneChild({ flags, stack, tls, ctid }, sys.gettid());
   sys.rt_sigprocmask(SIG.SIG_SETMASK, mask);
 }

@@ -84,7 +84,9 @@
     "ioctl.SIOCADDRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.SIOCDELRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.SIOCSIFHWADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
-    "ioctl.FUSE_DEV_IOC_CLONE": "libc does not define it; the value is linux/fuse.h's"
+    "ioctl.FUSE_DEV_IOC_CLONE": "libc does not define it; the value is linux/fuse.h's",
+    "ioctl.SIOCSIFADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
+    "ioctl.SIOCDIFADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's"
   },
   "frame": {
     "magic": "CCON",
@@ -527,6 +529,8 @@
       "TUNSETOFFLOAD": 1074025680,
       "SIOCADDRT": 35083,
       "SIOCDELRT": 35084,
+      "SIOCSIFADDR": 35094,
+      "SIOCDIFADDR": 35126,
       "SIOCSIFHWADDR": 35108,
       "FUSE_DEV_IOC_CLONE": 2147804416
     },
@@ -3623,6 +3627,18 @@
               "dir": "in",
               "size": {
                 "fixed": 120
+              }
+            },
+            "SIOCSIFADDR": {
+              "dir": "in",
+              "size": {
+                "fixed": 24
+              }
+            },
+            "SIOCDIFADDR": {
+              "dir": "in",
+              "size": {
+                "fixed": 24
               }
             },
             "SIOCSIFHWADDR": {
@@ -10195,6 +10211,116 @@
       "ret": "pid"
     },
     {
+      "name": "nuriteo_vfork_give",
+      "nr": 32818,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the runner of a child made with CLONE_VFORK gives its parent, which has not gone on yet, what the child changed of the memory it shares with it (CLONE_VM). Waits until the parent took what it was given before, and with no bytes only does that. Returns at once in a process no parent waits for",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_vfork_wait",
+      "nr": 32819,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the runner of a parent waits for its child pid made with CLONE_VFORK: takes the bytes the child gave, or 0 when the child has run another program or ended. EINTR when something is asked for the memory of the caller, which it does before it calls again",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_splice",
+      "nr": 32820,
+      "extension": true,
+      "status": "implemented",
+      "doc": "splice from the pipe source: writes up to length bytes of what it holds to target, at offset or with -1 where target is, and takes from the pipe what target took and no more. flags are those of splice. Waits for the pipe to hold something and for target to take some of it, unless either end or flags say not to",
+      "args": [
+        {
+          "name": "source",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "target",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_pipe_room",
+      "nr": 32821,
+      "extension": true,
+      "status": "implemented",
+      "doc": "how many bytes the pipe fd takes without waiting, which is less than its size and what it holds say, as a page read in part still fills its place. Waits for room unless the pipe or flags, those of splice, say not to. Of a pipe nobody reads it is the size, so that the write finds out",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
+    },
+    {
       "name": "nuriteo_exec",
       "nr": 32773,
       "extension": true,
@@ -11301,6 +11427,96 @@
           "type": "size",
           "dir": "in",
           "sizeOf": "records"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_packet_map",
+      "nr": 32815,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the caller's runner has made memory at addr for the frames of the AF_PACKET socket fd, all of what PACKET_RX_RING asked for. ENODEV for another file, EINVAL for another length and without PACKET_RX_RING, EBUSY for a socket that has memory already",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_packet_work",
+      "nr": 32816,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the first memory for frames of the caller's process above the address after, as seven 64-bit numbers: its address, or 0 when there is none, the bytes of a block, the bytes of a frame, how many frames there are, which is next, the version of their headers from 0 on, and twice what PACKET_RESERVE set, with 1 added for a socket of SOCK_DGRAM",
+      "args": [
+        {
+          "name": "after",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "work",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 56
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_packet_take",
+      "nr": 32817,
+      "extension": true,
+      "status": "implemented",
+      "doc": "takes one frame for the memory at addr, which goes to the place slot; nothing when another is next by now, when there is no frame, and with a buffer of 32 bytes or less. unread is whether the program has still to read the frame before. What is given is a struct sockaddr_ll, the length of the whole frame, the seconds and the nanoseconds as 32-bit numbers, and as much of the frame as fits",
+      "args": [
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "slot",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "unread",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "frame",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "frame"
         }
       ],
       "ret": "count",

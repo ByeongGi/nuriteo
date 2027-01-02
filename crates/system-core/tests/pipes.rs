@@ -373,3 +373,114 @@ fn sync_file_range_checks_what_linux_checks() {
     assert_eq!(k.ret(&range(r, 0, 0, 0)), errno(Errno::ESPIPE));
     assert_eq!(k.ret(&range(99, 0, 0, 0)), errno(Errno::EBADF));
 }
+
+fn splice(from: i64, to: i64, length: usize, flags: i64) -> FrameBuilder {
+    let mut frame = FrameBuilder::new(nr::NURITEO_SPLICE, 1);
+    frame.arg(0, from).arg(1, to).arg(2, -1);
+    frame.arg(3, count(length)).arg(4, flags);
+    frame
+}
+
+/// `SPLICE_F_NONBLOCK`.
+const NOW: i64 = 2;
+
+#[test]
+fn a_splice_takes_from_a_pipe_only_what_the_other_end_took() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let (r2, w2) = k.pipe(0);
+    assert_eq!(k.ret(&splice(r, w2, 10, NOW)), errno(Errno::EAGAIN));
+    let data: Vec<u8> = (0..=250).cycle().take(CAPACITY).collect();
+    assert_eq!(k.ret(&write(w, &data)), count(CAPACITY));
+    assert_eq!(
+        k.ret(&write(w2, &data[..CAPACITY - 4096])),
+        count(CAPACITY - 4096)
+    );
+    // There is one page of room, and what does not go there is still to be had.
+    assert_eq!(k.ret(&splice(r, w2, CAPACITY, NOW)), 4096);
+    assert_eq!(k.ret(&splice(r, w2, CAPACITY, NOW)), errno(Errno::EAGAIN));
+    let left = k.done(k.main, &read(r, CAPACITY));
+    assert_eq!(
+        (left.ret, &left.output()[..CAPACITY - 4096]),
+        (count(CAPACITY - 4096), &data[4096..])
+    );
+    assert_eq!(k.ret(&splice(r, w, 1, NOW)), errno(Errno::EINVAL));
+    assert_eq!(k.ret(&close(w)), 0);
+    assert_eq!(k.ret(&splice(r, w2, 10, 0)), 0);
+    assert_eq!(k.ret(&splice(r2, w2, 1, NOW)), errno(Errno::EINVAL));
+}
+
+#[test]
+fn a_splice_waits_for_the_pipe_to_hold_something() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let (r2, w2) = k.pipe(0);
+    let other = k.thread();
+    assert_eq!(k.submit(other, &splice(r, w2, 10, 0)), SysOutcome::Blocked);
+    assert_eq!(k.ret(&write(w, b"now")), 3);
+    assert_eq!(k.completions(), [(other, 3)]);
+    assert_eq!(k.ret(&read(r2, 10)), 3);
+}
+
+#[test]
+fn the_room_of_a_pipe_is_what_a_write_finds() {
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let room = |flags: i64| {
+        let mut frame = FrameBuilder::new(nr::NURITEO_PIPE_ROOM, 1);
+        frame.arg(0, w).arg(1, flags);
+        frame
+    };
+    assert_eq!(k.ret(&room(NOW)), count(CAPACITY));
+    assert_eq!(k.ret(&write(w, &vec![1; CAPACITY])), count(CAPACITY));
+    assert_eq!(k.ret(&room(NOW)), errno(Errno::EAGAIN));
+    // A page that was read in part is still one of those it holds.
+    assert_eq!(k.ret(&read(r, 4095)), 4095);
+    assert_eq!(k.ret(&room(NOW)), errno(Errno::EAGAIN));
+    let other = k.thread();
+    assert_eq!(k.submit(other, &room(0)), SysOutcome::Blocked);
+    assert_eq!(k.ret(&read(r, 1)), 1);
+    assert_eq!(k.completions(), [(other, 4096)]);
+    assert_eq!(k.ret(&close(r)), 0);
+    assert_eq!(k.ret(&room(NOW)), count(CAPACITY));
+}
+
+#[test]
+fn a_parent_waits_for_what_its_child_has_for_it() {
+    /// `CLONE_VFORK` and `SIGCHLD`.
+    const VFORK: i64 = 0x4000;
+    fn give(data: &[u8]) -> FrameBuilder {
+        let mut frame = FrameBuilder::new(nr::NURITEO_VFORK_GIVE, 1);
+        frame.input(0, data).arg(1, count(data.len()));
+        frame
+    }
+    fn wait(pid: i64, most: usize) -> FrameBuilder {
+        let mut frame = FrameBuilder::new(nr::NURITEO_VFORK_WAIT, 1);
+        frame.arg(0, pid).output(1, most).arg(2, count(most));
+        frame
+    }
+    let mut k = Pipes::new();
+    let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
+    fork.arg(0, 0).arg(1, VFORK).arg(2, 17);
+    let pid = k.ret(&fork);
+    assert!(pid > 0, "{pid}");
+    let child = TaskId::from_raw(u32::try_from(pid).expect("a pid"));
+    let main = k.main;
+    assert_eq!(k.submit(main, &wait(pid, 3)), SysOutcome::Blocked);
+    assert_eq!(k.done(child, &give(b"bytes")).ret, 0);
+    assert_eq!(k.completions(), [(main, 3)]);
+    // Not all was taken, so there is no room for more yet.
+    assert_eq!(k.submit(child, &give(b"more")), SysOutcome::Blocked);
+    assert_eq!(k.ret(&wait(pid, 9)), 2);
+    assert_eq!(k.completions(), [(child, 0)]);
+    assert_eq!(k.ret(&wait(pid, 9)), 4);
+    let much = give(&vec![0; (256 << 10) + 1]);
+    assert_eq!(k.done(child, &much).ret, errno(Errno::EINVAL));
+    // With its end nobody is waited for, and who never had a parent waiting gives nothing.
+    assert_eq!(k.submit(main, &wait(pid, 3)), SysOutcome::Blocked);
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    k.submit(child, &exit);
+    assert!(k.completions().contains(&(main, 0)));
+    assert_eq!(k.done(main, &give(b"none")).ret, 0);
+}
