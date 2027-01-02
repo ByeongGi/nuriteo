@@ -18,7 +18,7 @@ use crate::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
 use crate::inet::{Stack, packet};
 use crate::socket::addr::{SockAddr, canonical};
 use crate::socket::net::{Net, Proto};
-use crate::socket::netif::{RELAY_V4, RELAY_V6};
+use crate::socket::netif::{RELAY_INDEX, RELAY_V4, RELAY_V6};
 use crate::socket::queue::Record;
 use crate::socket::{Link, Pending, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
@@ -445,6 +445,7 @@ impl Kernel {
             NsKind::Net.boot_ino(),
             Proto::Udp,
             SocketAddr::new(local, port),
+            from,
             |sock| {
                 sock.remote
                     .as_ref()
@@ -463,11 +464,11 @@ impl Kernel {
             if r.rx.bytes() + data.len() > r.opts.rcvbuf as usize {
                 return;
             }
-            let record = Record::new(
-                data[..kept].to_vec(),
-                Some(SockAddr::Inet(from)),
-                Vec::new(),
-            );
+            let from = Some(SockAddr::Inet(from));
+            let mut record = Record::new(data[..kept].to_vec(), from, Vec::new());
+            let to = SocketAddr::new(local, port);
+            record.at = Some(self.host.now());
+            record.told = r.told_of(to, RELAY_INDEX, 64, 0, self.host.now());
             r.rx.push(record);
             r.queues.wake_readers(&mut woken);
         }
@@ -489,7 +490,13 @@ impl Kernel {
     pub fn net_accept(&mut self, dest: SocketAddr, peer: SocketAddr) -> Result<ConnId, Errno> {
         let listener = self
             .net
-            .find(NsKind::Net.boot_ino(), Proto::Tcp, dest, Socket::listening)
+            .find(
+                NsKind::Net.boot_ino(),
+                Proto::Tcp,
+                dest,
+                peer,
+                Socket::listening,
+            )
             .ok_or(Errno::ECONNREFUSED)?;
         if matches!(&listener.borrow().link, Link::Listen(queue) if queue.full()) {
             return Err(Errno::EAGAIN);

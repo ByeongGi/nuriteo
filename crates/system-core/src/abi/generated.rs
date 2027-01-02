@@ -2250,6 +2250,10 @@ pub mod ioctl {
     pub const SIOCDELRT: u32 = 35084;
     /// `SIOCSIFHWADDR`.
     pub const SIOCSIFHWADDR: u32 = 35108;
+    /// `SIOCGSTAMP`.
+    pub const SIOCGSTAMP: u32 = 35078;
+    /// `SIOCGSTAMPNS`.
+    pub const SIOCGSTAMPNS: u32 = 35079;
 }
 
 /// `magic` constants.
@@ -8529,6 +8533,10 @@ pub enum IoctlRequest<'f> {
     Siocdelrt(&'f [u8]),
     /// `SIOCSIFHWADDR` with its input bytes.
     Siocsifhwaddr(&'f [u8]),
+    /// `SIOCGSTAMP` with its output bytes.
+    Siocgstamp(&'f mut [u8]),
+    /// `SIOCGSTAMPNS` with its output bytes.
+    Siocgstampns(&'f mut [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -9695,6 +9703,8 @@ pub(super) fn decode_args<'f>(
                 ioctl::SIOCADDRT => IoctlRequest::Siocaddrt(r.input(a[2], 120)?),
                 ioctl::SIOCDELRT => IoctlRequest::Siocdelrt(r.input(a[2], 120)?),
                 ioctl::SIOCSIFHWADDR => IoctlRequest::Siocsifhwaddr(r.input(a[2], 40)?),
+                ioctl::SIOCGSTAMP => IoctlRequest::Siocgstamp(r.output(a[2], 16)?),
+                ioctl::SIOCGSTAMPNS => IoctlRequest::Siocgstampns(r.output(a[2], 16)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),

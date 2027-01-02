@@ -663,6 +663,8 @@ fn flag_values_match_libc() {
     assert_eq!(abi::ioctl::SIOCSPGRP, libc::SIOCSPGRP as u32, "SIOCSPGRP");
     assert_eq!(abi::ioctl::FIOGETOWN, libc::FIOGETOWN as u32, "FIOGETOWN");
     assert_eq!(abi::ioctl::SIOCGPGRP, libc::SIOCGPGRP as u32, "SIOCGPGRP");
+    assert_eq!(abi::ioctl::SIOCGSTAMP, libc::SIOCGSTAMP as u32, "SIOCGSTAMP");
+    assert_eq!(abi::ioctl::SIOCGSTAMPNS, libc::SIOCGSTAMPNS as u32, "SIOCGSTAMPNS");
     assert_eq!(abi::magic::TMPFS_MAGIC, libc::TMPFS_MAGIC as i64, "TMPFS_MAGIC");
     assert_eq!(abi::magic::PROC_SUPER_MAGIC, libc::PROC_SUPER_MAGIC as i64, "PROC_SUPER_MAGIC");
     assert_eq!(abi::magic::SYSFS_MAGIC, libc::SYSFS_MAGIC as i64, "SYSFS_MAGIC");

@@ -529,6 +529,8 @@ impl Cx<'_> {
             | IoctlRequest::Siocspgrp(_)
             | IoctlRequest::Fiogetown(_)
             | IoctlRequest::Siocgpgrp(_)
+            | IoctlRequest::Siocgstamp(_)
+            | IoctlRequest::Siocgstampns(_)
             | IoctlRequest::PerfEventIocEnable(_)
             | IoctlRequest::PerfEventIocDisable(_)
             | IoctlRequest::PerfEventIocRefresh(_)

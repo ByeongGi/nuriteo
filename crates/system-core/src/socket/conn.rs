@@ -42,6 +42,11 @@ pub(crate) fn join(client: &SocketRef, server: &SocketRef) {
     s.remote = c.local.clone().or(Some(super::addr::SockAddr::Unix(
         super::addr::UnixAddr::Unnamed,
     )));
+    for side in [&mut *c, &mut *s] {
+        if side.tcp() && !side.sndbuf_locked {
+            side.opts.sndbuf = super::TCP_SNDBUF_CONNECTED;
+        }
+    }
     c.peer_cred = Some(s.cred);
     s.peer_cred = Some(c.cred);
 }
@@ -130,8 +135,11 @@ pub(crate) fn close(
     net.unbind_unix(sock);
     let mut gone = sock.borrow_mut();
     for record in gone.rx.drain() {
-        let Record { fds, .. } = record;
+        let Record { fds, charge, .. } = record;
         orphans.extend(fds);
+        if let Some(charge) = charge {
+            charge.free(woken);
+        }
     }
     // Who waits for room to send it a datagram finds that there is nobody.
     gone.queues.wake_all(woken);

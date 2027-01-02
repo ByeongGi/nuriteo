@@ -285,6 +285,8 @@ pub(crate) struct Sent {
     pub(crate) device: Option<u32>,
     /// The user and the group of the socket.
     pub(crate) owner: Option<(u32, u32)>,
+    /// Who is here in the multicast group gets it too: `IP_MULTICAST_LOOP`.
+    pub(crate) looped: bool,
 }
 
 impl Sent {
@@ -299,17 +301,28 @@ impl Sent {
             mark: 0,
             device: None,
             owner: None,
+            looped: true,
         }
     }
 
     /// What a socket sends from `from` to `to`.
     pub(crate) fn of(sock: &Socket, from: Option<IpAddr>, to: IpAddr, proto: u8) -> Self {
+        let opts = &sock.opts;
+        let (ttl, tos) = match to {
+            _ if to.is_multicast() => (
+                u32::from(opts.multicast[usize::from(to.is_ipv6())].ttl),
+                if to.is_ipv4() { opts.tos } else { opts.tclass },
+            ),
+            IpAddr::V4(_) => (opts.ttl, opts.tos),
+            IpAddr::V6(_) => (u32::try_from(opts.hops).unwrap_or(64), opts.tclass),
+        };
         Self {
-            ttl: u8::try_from(sock.opts.ttl).unwrap_or(64),
-            tos: u8::try_from(sock.opts.tos & 0xff).unwrap_or(0),
+            ttl: u8::try_from(ttl).unwrap_or(64),
+            tos: u8::try_from(tos & 0xff).unwrap_or(0),
             mark: sock.opts.mark,
             device: sock.opts.device,
             owner: Some((sock.cred.uid, sock.cred.gid)),
+            looped: opts.multicast[usize::from(to.is_ipv6())].here,
             ..Self::own(from, to, proto)
         }
     }
@@ -438,6 +451,9 @@ impl Stack<'_> {
             return Ok(());
         }
         let device = ns.device(way.device).ok_or(Errno::ENODEV)?;
+        if device.loopback() {
+            return Ok(());
+        }
         if from.is_ipv4() && (device.conf.route_localnet || ns.conf_all.get().route_localnet) {
             return Ok(());
         }
@@ -485,7 +501,7 @@ impl Stack<'_> {
             })?;
             Self::leaves(ns, parcel.ip.src, &way)?;
         }
-        self.leave(ns, parcel, &way, None)
+        self.leave(ns, parcel, &way, None, sent.looped)
     }
 
     /// The interface of a way: what is for this namespace goes over the loopback.
@@ -501,6 +517,7 @@ impl Stack<'_> {
         mut parcel: Parcel,
         way: &Way,
         input: Option<&Interface>,
+        looped: bool,
     ) -> Result<(), Errno> {
         let out = self.leaving(ns, way)?;
         match self.judge(ns, Hook::PostRouting, &mut parcel, input, Some(&out)) {
@@ -510,8 +527,10 @@ impl Stack<'_> {
         if let Some(tracked) = &parcel.tracked {
             ns.tracks.confirm(tracked);
         }
-        let all = way.kind == fib::BROADCAST || way.next.is_multicast();
-        if way.here() || way.kind == fib::BROADCAST && input.is_none() {
+        let broadcast = way.kind == fib::BROADCAST || way.next == IpAddr::V4(Ipv4Addr::BROADCAST);
+        let group = way.next.is_multicast() && (looped || out.loopback());
+        let all = broadcast || way.next.is_multicast();
+        if way.here() || (broadcast || group) && input.is_none() {
             count(&out.stats.tx, parcel.bytes.len());
             self.net.wire.push(Frame {
                 ns: Rc::downgrade(ns),
@@ -555,7 +574,10 @@ impl Stack<'_> {
             Link::Dummy => count(&out.stats.tx, bytes.len()),
             Link::Relay => {
                 count(&out.stats.tx, bytes.len());
-                self.outwards(ns, bytes);
+                // There is nobody else on this link.
+                if !all {
+                    self.outwards(ns, bytes);
+                }
             }
             Link::Tun(tap) if !tap.ethernet => {
                 let file = tap.file();
@@ -1038,7 +1060,7 @@ impl Stack<'_> {
             Judged::Dropped => return,
             Judged::Refused(how) => return self.refuse(ns, &parcel, how),
         }
-        let _ = self.leave(ns, parcel, &way, Some(device));
+        let _ = self.leave(ns, parcel, &way, Some(device), false);
     }
 
     /// A packet is for this namespace.
@@ -1093,11 +1115,13 @@ impl Stack<'_> {
                 && other.opts.device.is_none_or(|index| index == device.index)
         };
         let all = ip.dst.is_multicast() || ns.address_type(ip.dst, None) == fib::BROADCAST;
-        let sockets = if all {
+        let sockets = if ip.dst.is_multicast() {
+            self.net.hearers(ns.ino, device.index, to, heard)
+        } else if all {
             self.net.all(ns.ino, Proto::Udp, to, heard)
         } else {
             self.net
-                .find(ns.ino, Proto::Udp, to, heard)
+                .find(ns.ino, Proto::Udp, to, from, heard)
                 .into_iter()
                 .collect()
         };
@@ -1107,17 +1131,10 @@ impl Stack<'_> {
         let scoped = scoped(from, device);
         for sock in sockets {
             let mut s = sock.borrow_mut();
-            if ip.dst.is_multicast() {
-                let joined = |(index, group): &(u32, IpAddr)| {
-                    *group == ip.dst && [0, device.index].contains(index)
-                };
-                if !s.groups.iter().any(joined) {
-                    continue;
-                }
-            }
-            let told = s.told_of(ip.dst, device.index, ip.ttl, ip.tos, self.host.now());
+            let told = s.told_of(to, device.index, ip.ttl, ip.tos, self.host.now());
             let mut record = Record::new(data.to_vec(), Some(SockAddr::Inet(scoped)), Vec::new());
             record.told = told;
+            record.at = Some(self.host.now());
             let header = udp_header(from.port(), to.port(), data.len());
             self.give(&mut s, &header, record);
         }

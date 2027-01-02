@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::{Rc, Weak};
 
 use super::addr::{SockAddr, UnixAddr, canonical};
-use super::{Link, Socket, SocketRef};
+use super::{Kind, Link, Socket, SocketRef};
 use crate::abi::{Errno, Timespec};
 use crate::vfs::InodeId;
 use crate::wait::WaitKey;
@@ -94,8 +94,9 @@ pub(crate) const RELAY_BUFFER: usize = 262_144;
 pub(crate) struct Net {
     bindings: Vec<Binding>,
     unix_paths: BTreeMap<InodeId, Weak<std::cell::RefCell<Socket>>>,
-    /// By the network namespace each is of, and the name.
-    unix_abstract: BTreeMap<(u64, Vec<u8>), Weak<std::cell::RefCell<Socket>>>,
+    /// By the network namespace each is of, the type, as Linux keeps those of each apart, and
+    /// the name.
+    unix_abstract: BTreeMap<(u64, u32, Vec<u8>), Weak<std::cell::RefCell<Socket>>>,
     last_ephemeral: u16,
     last_autobind: u32,
     last_number: u16,
@@ -105,6 +106,8 @@ pub(crate) struct Net {
     held: Vec<(Weak<std::cell::RefCell<Socket>>, Timespec)>,
     /// The sockets without ports: of ICMP messages, and raw ones.
     portless: Vec<Weak<std::cell::RefCell<Socket>>>,
+    /// The sockets that joined a multicast group at any time.
+    members: Vec<Weak<std::cell::RefCell<Socket>>>,
     /// The netlink sockets, each of which has a port of its own in its namespace.
     netlinks: Vec<Weak<std::cell::RefCell<Socket>>>,
     /// The packets on their way, and the connections they are of.
@@ -128,6 +131,22 @@ pub(crate) struct BindRequest {
     pub(crate) uid: u32,
     /// The first and the last port to pick one from, `net.ipv4.ip_local_port_range`.
     pub(crate) ports: (u16, u16),
+}
+
+/// A number that is the same for what comes from one place, and spreads over places that are
+/// close to each other.
+fn spread(from: SocketAddr) -> u32 {
+    let ip = match from.ip() {
+        IpAddr::V4(ip) => u32::from(ip),
+        IpAddr::V6(ip) => ip.octets().chunks(4).fold(0, |sum, four| {
+            sum ^ u32::from_be_bytes(four.try_into().expect("four"))
+        }),
+    };
+    let mut hash = ip ^ u32::from(from.port());
+    for (shift, factor) in [(16, 0x85eb_ca6b), (13, 0xc2b2_ae35)] {
+        hash = (hash ^ hash >> shift).wrapping_mul(factor);
+    }
+    hash ^ hash >> 16
 }
 
 impl Net {
@@ -245,17 +264,20 @@ impl Net {
         });
     }
 
-    /// The best socket of the network namespace `ns` bound for `dest` on `proto` that `accept` passes, preferring a named
-    /// address over a wildcard, then the earliest binding.
+    /// The best socket of the network namespace `ns` bound for `dest` on `proto` that `accept`
+    /// passes, preferring a named address over a wildcard. Those that share it by
+    /// `SO_REUSEPORT` share what comes, each what comes from some of the senders; `from` says
+    /// which. Of others the last one bound has it.
     pub(crate) fn find(
         &self,
         ns: u64,
         proto: Proto,
         dest: SocketAddr,
+        from: SocketAddr,
         accept: impl Fn(&Socket) -> bool,
     ) -> Option<SocketRef> {
         let dest = canonical(dest);
-        let mut best: Option<(u8, SocketRef)> = None;
+        let mut best: Option<(u8, Vec<(bool, SocketRef)>)> = None;
         for binding in &self.bindings {
             if binding.ns != ns || binding.proto != proto || binding.port != dest.port() {
                 continue;
@@ -269,11 +291,21 @@ impl Net {
             if !accept(&sock.borrow()) {
                 continue;
             }
-            if best.as_ref().is_none_or(|(top, _)| score > *top) {
-                best = Some((score, sock));
+            let found = (binding.reuseport, sock);
+            match &mut best {
+                Some((top, _)) if score < *top => {}
+                Some((top, all)) if score == *top => all.push(found),
+                _ => best = Some((score, vec![found])),
             }
         }
-        best.map(|(_, sock)| sock)
+        let (_, mut all) = best?;
+        let (shared, last) = all.last().cloned()?;
+        if !shared || all.len() == 1 {
+            return Some(last);
+        }
+        all.retain(|(shared, _)| *shared);
+        let at = usize::try_from(spread(canonical(from))).expect("32 bits") % all.len();
+        Some(all.swap_remove(at).1)
     }
 
     /// Every socket of the network namespace `ns` bound for `dest` that `accept` passes, as what
@@ -293,6 +325,46 @@ impl Net {
             .filter_map(|one| one.sock.upgrade())
             .filter(|sock| accept(&sock.borrow()))
             .collect()
+    }
+
+    /// Notes that a socket joined a multicast group.
+    pub(crate) fn add_member(&mut self, sock: &SocketRef) {
+        self.members.retain(|known| known.strong_count() > 0);
+        if !self
+            .members
+            .iter()
+            .any(|known| known.as_ptr() == Rc::as_ptr(sock))
+        {
+            self.members.push(Rc::downgrade(sock));
+        }
+    }
+
+    /// Who gets what `from` sent to a multicast group on the interface `index`: every socket
+    /// that could, once any here joined the group there, but one that joined it elsewhere only
+    /// (`IP_MULTICAST_ALL`).
+    pub(crate) fn hearers(
+        &self,
+        ns: u64,
+        index: u32,
+        dest: SocketAddr,
+        accept: impl Fn(&Socket) -> bool,
+    ) -> Vec<SocketRef> {
+        let ip = canonical(dest).ip();
+        // The group of all hosts is one that every interface is in.
+        let everyone = [
+            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
+            IpAddr::V6(Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1)),
+        ];
+        let there = |s: &Socket| s.groups.contains(&(index, ip)) || s.groups.contains(&(0, ip));
+        let mut members = self.members.iter().filter_map(Weak::upgrade);
+        if !everyone.contains(&ip)
+            && !members.any(|s| s.borrow().ns.ino == ns && there(&s.borrow()))
+        {
+            return Vec::new();
+        }
+        self.all(ns, Proto::Udp, dest, |s| {
+            accept(s) && (there(s) || s.groups.iter().all(|(_, group)| *group != ip))
+        })
     }
 
     /// Notes a socket of ICMP messages or a raw one.
@@ -380,7 +452,7 @@ impl Net {
 
     /// Takes an abstract name; `EADDRINUSE` when a live socket holds it.
     pub(crate) fn bind_abstract(&mut self, name: Vec<u8>, sock: &SocketRef) -> Result<(), Errno> {
-        let key = (sock.borrow().ns.ino, name);
+        let key = (sock.borrow().ns.ino, sock.borrow().kind.raw(), name);
         if self
             .unix_abstract
             .get(&key)
@@ -404,15 +476,19 @@ impl Net {
     }
 
     /// The socket bound to a Unix name, if it is still open. An abstract name is one of the
-    /// network namespace `ns`; a file is the same one in each.
+    /// network namespace `ns` and of sockets of one type; a file is the same one in each.
     pub(crate) fn unix(
         &self,
         ns: u64,
+        kind: Kind,
         inode: Option<InodeId>,
         name: &UnixAddr,
     ) -> Option<SocketRef> {
         match (name, inode) {
-            (UnixAddr::Abstract(name), _) => self.unix_abstract.get(&(ns, name.clone()))?.upgrade(),
+            (UnixAddr::Abstract(name), _) => {
+                let key = (ns, kind.raw(), name.clone());
+                self.unix_abstract.get(&key)?.upgrade()
+            }
             (UnixAddr::Path(_), Some(inode)) => self.unix_paths.get(&inode)?.upgrade(),
             (UnixAddr::Path(_) | UnixAddr::Unnamed, _) => None,
         }

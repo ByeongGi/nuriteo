@@ -494,7 +494,9 @@
       "TUNSETOFFLOAD": 1074025680,
       "SIOCADDRT": 35083,
       "SIOCDELRT": 35084,
-      "SIOCSIFHWADDR": 35108
+      "SIOCSIFHWADDR": 35108,
+      "SIOCGSTAMP": 35078,
+      "SIOCGSTAMPNS": 35079
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3527,6 +3529,20 @@
               "size": {
                 "fixed": 40
               }
+            },
+            "SIOCGSTAMP": {
+              "dir": "out",
+              "size": {
+                "fixed": 16
+              },
+              "written": "all"
+            },
+            "SIOCGSTAMPNS": {
+              "dir": "out",
+              "size": {
+                "fixed": 16
+              },
+              "written": "all"
             }
           }
         },

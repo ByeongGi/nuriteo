@@ -104,6 +104,8 @@ impl Cx<'_> {
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
             FileKind::Tun(_, tun) => return self.tun_read(fd, &file, tun, bufs),
+            // A read of nothing is nothing, where a `recv` of nothing waits for something.
+            FileKind::Socket(_) if bufs.iter().all(|buf| buf.is_empty()) => return Ok(0),
             FileKind::Socket(_) => {
                 let received = self.sock_recv(fd, bufs, 0)?;
                 for file in received.fds {

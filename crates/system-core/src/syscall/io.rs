@@ -429,6 +429,7 @@ impl Cx<'_> {
             let args = [i64::from(fd.as_u32()), request.cast_signed(), *arg, 0, 0, 0];
             self.tasks.note_unsupported(self.pid, kind, request, args);
         }
+        let nanos = matches!(request, IoctlRequest::Siocgstampns(_));
         match request {
             IoctlRequest::Fioclex => self.proc().fds.set_cloexec(fd, Cloexec::Close)?,
             IoctlRequest::Fionclex => self.proc().fds.set_cloexec(fd, Cloexec::Keep)?,
@@ -476,6 +477,13 @@ impl Cx<'_> {
                     s.rx.bytes()
                 };
                 out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
+            }
+            IoctlRequest::Siocgstamp(out) | IoctlRequest::Siocgstampns(out)
+                if let FileKind::Socket(sock) = &file.kind =>
+            {
+                let at = sock.borrow().stamp.ok_or(Errno::ENOENT)?;
+                let part = if nanos { at.tv_nsec } else { at.tv_nsec / 1000 };
+                out.copy_from_slice(&[at.tv_sec.to_le_bytes(), part.to_le_bytes()].concat());
             }
             // What a connection of this kernel sends is there at once; only a Unix socket counts
             // what its peer did not read yet.
@@ -668,6 +676,8 @@ impl Cx<'_> {
             | IoctlRequest::Siocspgrp(_)
             | IoctlRequest::Fiogetown(_)
             | IoctlRequest::Siocgpgrp(_)
+            | IoctlRequest::Siocgstamp(_)
+            | IoctlRequest::Siocgstampns(_)
             | IoctlRequest::PerfEventIocEnable(_)
             | IoctlRequest::PerfEventIocDisable(_)
             | IoctlRequest::PerfEventIocRefresh(_)

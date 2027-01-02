@@ -349,6 +349,8 @@ const IOCTL_SHAPES = [
   ["SIOCSPGRP", "in", 4],
   ["FIOGETOWN", "out", 4],
   ["SIOCGPGRP", "out", 4],
+  ["SIOCGSTAMP", "out", 16],
+  ["SIOCGSTAMPNS", "out", 16],
   ["TCGETS", "out", 36],
   ["TCSETS", "in", 36],
   ["TCSETSW", "in", 36],
@@ -2249,12 +2251,22 @@ const SIOCATMARK = 0x8905;
 const SO_TYPE = 3;
 const SOCK_STREAM = 1;
 
-/** Whether `fd` is a stream socket. */
-function isStream(host: ElfHost, fd: number): boolean {
-  const args = [fd, SOL_SOCKET, SO_TYPE, output(4), inout(new Uint8Array([4, 0, 0, 0]))];
-  const type = errnoOf(() => host.process.raw.invoke(NR.getsockopt, args, ({ outputs: [bytes] }) => bytes?.[0] ?? 0));
-  return type === SOCK_STREAM;
+/** An option of the socket `fd` whose value is a small number, or an error. */
+function socketOption(host: ElfHost, fd: number, option: number): number {
+  const args = [fd, SOL_SOCKET, option, output(4), inout(new Uint8Array([4, 0, 0, 0]))];
+  return errnoOf(() => host.process.raw.invoke(NR.getsockopt, args, ({ outputs: [bytes] }) => bytes?.[0] ?? 0));
 }
+
+/** Whether `fd` is a stream socket. */
+const isStream = (host: ElfHost, fd: number): boolean => socketOption(host, fd, SO_TYPE) === SOCK_STREAM;
+
+const MSG_TRUNC = 0x20;
+const SO_PROTOCOL = 38;
+const IPPROTO_TCP = 6;
+
+/** Whether a receive drops what it takes, as `MSG_TRUNC` of TCP asks: the program's memory stays as it is. */
+const drops = (host: ElfHost, flags: number): boolean =>
+  (flags & MSG_TRUNC) !== 0 && socketOption(host, host.int(0), SO_PROTOCOL) === IPPROTO_TCP;
 
 /** `getcwd`: that the path is too long for the room is told before that the room is not there. */
 function getcwd(host: ElfHost): number {
@@ -3709,8 +3721,14 @@ export const receivingFrame = ({ nameRoom, spans, controlRoom }: Receiving): Fra
     controlRoom
   );
 
-/** Puts the outputs of a `recvmsg` of `value` bytes where `asked` says. */
-export function received(host: ElfHost, asked: Receiving, value: number, outputs: readonly Uint8Array[]): number {
+/** Puts the outputs of a `recvmsg` of `value` bytes where `asked` says, but not the bytes that were `dropped`. */
+export function received(
+  host: ElfHost,
+  asked: Receiving,
+  value: number,
+  outputs: readonly Uint8Array[],
+  dropped = false
+): number {
   const { at, name, nameRoom, spans, control, controlRoom } = asked;
   const [header, ...rest] = outputs;
   if (header === undefined) return value;
@@ -3722,7 +3740,7 @@ export function received(host: ElfHost, asked: Receiving, value: number, outputs
   const controlBytes = controlRoom > 0 ? rest.pop() : undefined;
   if (nameBytes !== undefined) host.put(name, nameBytes.subarray(0, Math.min(gotName, nameRoom)));
   if (controlBytes !== undefined) host.put(control, controlBytes.subarray(0, Math.min(gotControl, controlRoom)));
-  let left = value;
+  let left = dropped ? 0 : value;
   rest.forEach((bytes, index) => {
     const span = spans[index];
     if (span === undefined) return;
@@ -3739,8 +3757,9 @@ export function received(host: ElfHost, asked: Receiving, value: number, outputs
 /** `recvmsg` into the guest `msghdr` at `at`. */
 function receiveOne(host: ElfHost, at: number, flags: number): number {
   const asked = receiving(host, at);
+  const dropped = drops(host, flags);
   return host.process.raw.invoke(NR.recvmsg, [host.int(0), receivingFrame(asked), flags], ({ value, outputs }) =>
-    received(host, asked, value, outputs)
+    received(host, asked, value, outputs, dropped)
   );
 }
 
@@ -5961,7 +5980,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       if (length === 0 && asked > 0) return fail(ERRNO.EFAULT);
       return {
         args: [host.int(0), output(length), length, host.uint(3)],
-        outs: [{ addr, length, written: "ret", unit: 1 }]
+        outs: [{ addr, length: drops(host, host.uint(3)) ? 0 : length, written: "ret", unit: 1 }]
       };
     })
   ],

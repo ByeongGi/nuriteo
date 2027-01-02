@@ -999,6 +999,12 @@ impl SizedOut<'_> {
         self.set_len(n);
     }
 
+    /// How many bytes the caller has room for.
+    #[must_use]
+    pub fn room(&self) -> usize {
+        self.buf.len()
+    }
+
     /// Stores `len` in the caller's length word.
     pub fn set_len(&mut self, len: usize) {
         let len = u32::try_from(len).expect("socket values are small");

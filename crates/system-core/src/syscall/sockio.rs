@@ -4,13 +4,14 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 
-use super::socket::{NETLINK_NETFILTER, NETLINK_ROUTE, relay_ip, wish};
+use super::socket::{NETLINK_NETFILTER, NETLINK_ROUTE, for_many, relay_ip, wish};
 use super::{CallResult, Cx, Stop, count};
 use crate::abi::{
     Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
 };
 use crate::bpf::hook;
 use crate::file::{FdEntry, FileKind, OpenFile};
+use crate::inet::fib::Flow;
 use crate::inet::packet::{self, UDP};
 use crate::inet::{Sent, portless};
 use crate::socket::addr::{SockAddr, canonical, family_of, parse_v4, parse_v6};
@@ -18,10 +19,11 @@ use crate::socket::conn::{self, v6};
 use crate::socket::filter::Reader;
 use crate::socket::net::{Proto, RELAY_BUFFER};
 use crate::socket::netif::{NetNs, Route};
-use crate::socket::queue::Record;
+use crate::socket::queue::{Charge, Manner, Record};
 use crate::socket::rtnl::{self, Named, Picture};
 use crate::socket::{
-    Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef, Told,
+    Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef, TCP_INQ,
+    Told, Ucred,
 };
 use crate::task::Pid;
 use crate::task::caps::cap;
@@ -54,7 +56,24 @@ pub(super) struct Received {
     pub(super) fds: Vec<Rc<OpenFile>>,
     /// The control messages besides the descriptors.
     pub(super) told: Vec<Told>,
+    /// Who sent it, which is nobody at the end of a file.
+    pub(super) cred: Ucred,
 }
+
+/// What the control messages of a send say.
+#[derive(Debug, Default)]
+struct Ancillary {
+    fds: Vec<Rc<OpenFile>>,
+    /// Who the sender says it is.
+    cred: Option<Ucred>,
+}
+
+/// Who a message is from that was not to say.
+const UNNAMED: Ucred = Ucred {
+    pid: 0,
+    uid: u32::MAX,
+    gid: u32::MAX,
+};
 
 /// `skb->protocol` of what a socket is sent.
 pub(crate) fn packet_protocol(to: &Socket) -> u16 {
@@ -111,11 +130,15 @@ impl Cx<'_> {
         let (file, sock) = self.socket_of(fd)?;
         let nonblock = file.flags.get().has(open::O_NONBLOCK) || flags & so::MSG_DONTWAIT != 0;
         let tcp = sock.borrow().tcp();
-        let fds = if tcp {
-            Vec::new()
+        let mut with = if tcp {
+            Ancillary::default()
         } else {
-            self.rights(&sock.borrow(), control)?
+            self.ancillary(&sock.borrow(), control)?
         };
+        if sock.borrow().domain == Domain::Unix {
+            self.name_to_tell(&sock);
+            with.cred = with.cred.or_else(|| self.cred_told(&sock, dest));
+        }
         let data = bufs.concat();
         let kind = sock.borrow().kind;
         // Urgent data is a stream's.
@@ -125,10 +148,10 @@ impl Cx<'_> {
         let result = match kind {
             Kind::Stream => {
                 let late = tcp.then_some(control);
-                self.stream_send(&sock, &data, fds, flags, dest, nonblock, late)
+                self.stream_send(&sock, &data, with, flags, dest, nonblock, late)
             }
-            Kind::Seqpacket => self.seqpacket_send(&sock, &data, fds, flags, nonblock),
-            Kind::Dgram | Kind::Raw => self.dgram_send(&sock, &data, fds, dest, nonblock, flags),
+            Kind::Seqpacket => self.seqpacket_send(&sock, &data, with, flags, nonblock),
+            Kind::Dgram | Kind::Raw => self.dgram_send(&sock, &data, with, dest, nonblock, flags),
         };
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
@@ -166,7 +189,7 @@ impl Cx<'_> {
         &mut self,
         sock: &SocketRef,
         data: &[u8],
-        mut fds: Vec<Rc<OpenFile>>,
+        mut with: Ancillary,
         flags: u32,
         dest: Option<&[u8]>,
         nonblock: bool,
@@ -190,8 +213,10 @@ impl Cx<'_> {
             if sock.borrow().shutdown & SEND_SHUTDOWN != 0 {
                 return Err(self.epipe(flags));
             }
+        } else if sock.borrow().shutdown & SEND_SHUTDOWN != 0 {
+            return Ok(count(done));
         } else {
-            fds.clear();
+            with.fds.clear();
         }
         let link = match &sock.borrow().link {
             Link::Closed | Link::Listen(_) => None,
@@ -200,6 +225,8 @@ impl Cx<'_> {
             Link::Remote(conn) => Some(Ok(Err(Some(*conn)))),
         };
         let target = match link {
+            // What was taken before the other side went was sent.
+            None if done > 0 => return Ok(count(done)),
             None if tcp => return Err(self.epipe(flags)),
             None => return Err(Errno::ENOTCONN.into()),
             Some(Err(())) if nonblock => return Err(Errno::EAGAIN.into()),
@@ -211,7 +238,7 @@ impl Cx<'_> {
             Some(Ok(target)) => target,
         };
         if let Some(control) = control {
-            self.rights(&sock.borrow(), control)?;
+            self.ancillary(&sock.borrow(), control)?;
         }
         if data.is_empty() {
             return Ok(0);
@@ -238,17 +265,18 @@ impl Cx<'_> {
                     } else {
                         sock.borrow().local.clone()
                     };
-                    p.rx.push(Record::new(
-                        data[done..done + n].to_vec(),
-                        from,
-                        std::mem::take(&mut fds),
-                    ));
+                    let fds = std::mem::take(&mut with.fds);
+                    let record = Record::new(data[done..done + n].to_vec(), from, fds);
+                    p.rx.push(record.sent_by(with.cred));
                     p.queues.wake_readers(self.woken);
                     done += n;
                 }
             }
             Err(Some(conn)) => {
                 let Some((out, _)) = self.net.outgoing(conn) else {
+                    if done > 0 {
+                        return Ok(count(done));
+                    }
                     return Err(self.epipe(flags));
                 };
                 let was_empty = out.is_empty();
@@ -294,7 +322,7 @@ impl Cx<'_> {
         &mut self,
         sock: &SocketRef,
         data: &[u8],
-        fds: Vec<Rc<OpenFile>>,
+        with: Ancillary,
         flags: u32,
         nonblock: bool,
     ) -> CallResult {
@@ -315,21 +343,13 @@ impl Cx<'_> {
         let Some(kept) = self.filtered(&peer, &[], data) else {
             return Ok(count(data.len()));
         };
+        sends_more(sock, nonblock)?;
+        let charge = Charge::new(sock, data.len());
         let mut p = peer.borrow_mut();
-        if sock.borrow().room(&p) < data.len() {
-            if nonblock {
-                return Err(Errno::EAGAIN.into());
-            }
-            drop(p);
-            return Err(Stop::Block(vec![WaitKey::Writable(
-                sock.borrow().queues.id,
-            )]));
-        }
-        p.rx.push(Record::new(
-            data[..kept].to_vec(),
-            sock.borrow().local.clone(),
-            fds,
-        ));
+        let from = sock.borrow().local.clone();
+        let mut record = Record::new(data[..kept].to_vec(), from, with.fds);
+        record.charge = Some(charge);
+        p.rx.push(record.sent_by(with.cred));
         p.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
@@ -338,16 +358,25 @@ impl Cx<'_> {
         &mut self,
         sock: &SocketRef,
         data: &[u8],
-        fds: Vec<Rc<OpenFile>>,
+        with: Ancillary,
         dest: Option<&[u8]>,
         nonblock: bool,
         flags: u32,
     ) -> CallResult {
         if sock.borrow().domain == Domain::Unix {
-            return self.unix_dgram_send(sock, data, fds, dest, nonblock);
+            return self.unix_dgram_send(sock, data, with, dest, nonblock);
         }
         if sock.borrow().domain == Domain::Netlink {
             return Ok(self.netlink_send(sock, data, dest)?);
+        }
+        if sock.borrow().shutdown & SEND_SHUTDOWN != 0 {
+            return Err(Errno::EPIPE.into());
+        }
+        if sock.borrow().opts.tell_errors || sock.borrow().remote.is_some() {
+            // What a datagram before this one met is told first.
+            if let Some(errno) = sock.borrow_mut().take_error() {
+                return Err(errno.into());
+            }
         }
         if portless(&sock.borrow()) {
             return Ok(self.portless_send(sock, data, dest)?);
@@ -399,7 +428,13 @@ impl Cx<'_> {
         if all && !sock.borrow().opts.broadcast {
             return Err(Errno::EACCES.into());
         }
-        let route = ns.route(to.ip(), wish(&sock.borrow(), dest))?;
+        let many = all || to.ip().is_multicast();
+        let (route, by) = if many {
+            let (source, device) = way_to_many(&ns, &sock.borrow(), dest)?;
+            (Route::There(source), Some(device))
+        } else {
+            (ns.route(to.ip(), wish(&sock.borrow(), dest))?, None)
+        };
         let route_source = match route {
             Route::Outside => {
                 self.outside(sock, dest)?;
@@ -438,7 +473,7 @@ impl Cx<'_> {
                 .as_ref()
                 .and_then(SockAddr::inet)
                 .expect("bound above");
-            let ip = if local.ip().is_unspecified() {
+            let ip = if local.ip().is_unspecified() || for_many(canonical(local).ip()) {
                 route_source
             } else {
                 local.ip()
@@ -447,7 +482,7 @@ impl Cx<'_> {
         };
         let here = matches!(route, Route::Here(_));
         let mut of = Sent::of(&sock.borrow(), Some(canonical(from).ip()), to.ip(), UDP);
-        of.device = wish(&sock.borrow(), dest).device;
+        of.device = by.or(wish(&sock.borrow(), dest).device);
         // What the rules let go as it is needs no packets.
         let plain = !matches!(route, Route::There(_))
             && self.stack().plain(&ns, &of, (canonical(from), to), here);
@@ -460,7 +495,7 @@ impl Cx<'_> {
             self.host.net_datagram(from.port(), to, data);
             return Ok(count(sent));
         }
-        let receiver = self.net.find(ns.ino, Proto::Udp, dest, |other| {
+        let receiver = self.net.find(ns.ino, Proto::Udp, dest, from, |other| {
             other
                 .remote
                 .as_ref()
@@ -480,7 +515,8 @@ impl Cx<'_> {
                 let push = |r: &mut Socket, woken: &mut Vec<WaitKey>| {
                     let from = Some(SockAddr::Inet(from));
                     let mut record = Record::new(data.to_vec(), from, Vec::new());
-                    record.told = r.told_of(to.ip(), 1, ttl, tos, now);
+                    record.at = Some(now);
+                    record.told = r.told_of(to, 1, ttl, tos, now);
                     r.take_record(record, woken);
                 };
                 if same {
@@ -705,7 +741,7 @@ impl Cx<'_> {
         &mut self,
         sock: &SocketRef,
         data: &[u8],
-        fds: Vec<Rc<OpenFile>>,
+        with: Ancillary,
         dest: Option<&[u8]>,
         nonblock: bool,
     ) -> CallResult {
@@ -716,13 +752,20 @@ impl Cx<'_> {
                 _ => return Err(Errno::ENOTCONN.into()),
             },
         };
+        if let Some(errno) = sock.borrow_mut().take_error() {
+            return Err(errno.into());
+        }
+        if sock.borrow().shutdown & SEND_SHUTDOWN != 0 {
+            return Err(Errno::EPIPE.into());
+        }
         if data.len() + 32 > sock.borrow().opts.sndbuf as usize {
             return Err(Errno::EMSGSIZE.into());
         }
+        sends_more(sock, nonblock)?;
         let same = Rc::ptr_eq(&target, sock);
         let from = sock.borrow().local.clone();
         let kept = self.filtered(&target, &[], data);
-        let mut t = if same {
+        let t = if same {
             sock.borrow_mut()
         } else {
             target.borrow_mut()
@@ -739,7 +782,10 @@ impl Cx<'_> {
         if t.shutdown & RCV_SHUTDOWN != 0 {
             return Err(Errno::EPIPE.into());
         }
-        if t.rx.messages() > MAX_DGRAM_QLEN {
+        // One that is connected back takes what the send buffer holds.
+        let back =
+            matches!(&t.link, Link::Peer(peer) if std::ptr::eq(peer.as_ptr(), Rc::as_ptr(sock)));
+        if !back && t.rx.messages() > MAX_DGRAM_QLEN {
             if nonblock {
                 return Err(Errno::EAGAIN.into());
             }
@@ -749,7 +795,13 @@ impl Cx<'_> {
         let Some(kept) = kept else {
             return Ok(count(data.len()));
         };
-        t.rx.push(Record::new(data[..kept].to_vec(), from, fds));
+        let mut record = Record::new(data[..kept].to_vec(), from, with.fds);
+        let now = self.host.now();
+        (record.at, record.told) = (Some(now), t.time_told(now).into_iter().collect());
+        drop(t);
+        record.charge = Some(Charge::new(sock, data.len()));
+        let mut t = target.borrow_mut();
+        t.rx.push(record.sent_by(with.cred));
         t.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
@@ -758,14 +810,49 @@ impl Cx<'_> {
         if family_of(bytes) != Some(so::AF_UNIX) {
             return Err(Errno::EINVAL);
         }
-        let (target, _) = self.unix_target(bytes)?;
+        let (target, _) = self.unix_target(Kind::Dgram, bytes)?;
         Ok(target)
     }
 
-    /// The descriptors a send's control messages pass, as Linux `__scm_send` and
-    /// `__sock_cmsg_send` check them.
-    fn rights(&self, sock: &Socket, mut control: &[u8]) -> Result<Vec<Rc<OpenFile>>, Errno> {
-        let mut fds = Vec::new();
+    /// A Unix socket that is told who sent something, by `SO_PASSCRED`, has a name from when
+    /// it first sends or connects, as Linux has it.
+    pub(super) fn name_to_tell(&mut self, sock: &SocketRef) {
+        let unnamed = {
+            let s = sock.borrow();
+            s.opts.passcred && s.local.is_none()
+        };
+        if unnamed {
+            let name = self.net.autobind(sock);
+            sock.borrow_mut().local = Some(SockAddr::Unix(name));
+        }
+    }
+
+    /// Who the caller is, for a message that says so because its sender or its receiver is a
+    /// socket with `SO_PASSCRED`.
+    fn cred_told(&self, sock: &SocketRef, dest: Option<&[u8]>) -> Option<Ucred> {
+        let own = sock.borrow().opts.passcred;
+        let told = own || {
+            let to = match dest {
+                Some(bytes) if sock.borrow().kind == Kind::Dgram => {
+                    self.unix_dgram_target(bytes).ok()
+                }
+                _ => sock.borrow().peer(),
+            };
+            to.is_some_and(|to| !Rc::ptr_eq(&to, sock) && to.borrow().opts.passcred)
+        };
+        let cred = self.cred();
+        told.then(|| Ucred {
+            pid: self.pid.as_u32(),
+            uid: cred.ruid,
+            gid: cred.rgid,
+        })
+    }
+
+    /// What a send's control messages pass, as Linux `__scm_send` and `__sock_cmsg_send` check
+    /// them.
+    fn ancillary(&self, sock: &Socket, mut control: &[u8]) -> Result<Ancillary, Errno> {
+        let mut with = Ancillary::default();
+        let fds = &mut with.fds;
         while control.len() >= Cmsghdr::SIZE {
             let header = Cmsghdr::decode(control);
             let len = usize::try_from(header.cmsg_len).map_err(|_| Errno::EINVAL)?;
@@ -773,11 +860,10 @@ impl Cx<'_> {
                 return Err(Errno::EINVAL);
             }
             if header.cmsg_level == so::SOL_SOCKET.cast_signed() {
-                if sock.domain != Domain::Unix {
-                    return Err(Errno::EINVAL);
-                }
                 let body = &control[Cmsghdr::SIZE..len];
                 match header.cmsg_type.cast_unsigned() {
+                    // They mean something to Unix sockets only, and are no error for others.
+                    so::SCM_RIGHTS | so::SCM_CREDENTIALS if sock.domain != Domain::Unix => {}
                     so::SCM_RIGHTS => {
                         let words = body.chunks_exact(4);
                         if fds.len() + words.len() > SCM_MAX_FD {
@@ -794,31 +880,38 @@ impl Cx<'_> {
                             fds.push(file);
                         }
                     }
-                    so::SCM_CREDENTIALS => self.check_credentials(body)?,
+                    so::SCM_CREDENTIALS => with.cred = Some(self.credentials(body)?),
                     _ => return Err(Errno::EINVAL),
                 }
             }
             control = &control[len.next_multiple_of(8).min(control.len())..];
         }
-        Ok(fds)
+        Ok(with)
     }
 
-    /// `SCM_CREDENTIALS` may only claim the sender's own pid, user, and group.
-    fn check_credentials(&self, body: &[u8]) -> Result<(), Errno> {
+    /// `SCM_CREDENTIALS`: the sender says it has one of its own ids, or any with the right to
+    /// have them.
+    fn credentials(&self, body: &[u8]) -> Result<Ucred, Errno> {
         if body.len() != crate::abi::Ucred::SIZE {
             return Err(Errno::EINVAL);
         }
         let claimed = crate::abi::Ucred::decode(body);
-        let own = self.ucred();
-        // Its pid as the sender knows it, which is how it goes to the receiver: one in
-        // another PID namespace is not given the number it knows the sender by.
-        if claimed.pid.cast_unsigned() != self.pid_out(own.pid)
-            || claimed.uid != self.uid_out(own.uid)
-            || claimed.gid != self.gid_out(own.gid)
-        {
+        let uid = self.uid_in(Some(claimed.uid))?.ok_or(Errno::EINVAL)?;
+        let gid = self.gid_in(Some(claimed.gid))?.ok_or(Errno::EINVAL)?;
+        let cred = self.cred();
+        let pid = claimed.pid.cast_unsigned();
+        let own = pid == self.pid_out(self.pid.as_u32());
+        let same = (own || cred.can_in(&self.proc().pid_ns.owner, cap::SYS_ADMIN))
+            && ([cred.ruid, cred.uid, cred.suid].contains(&uid) || cred.can_here(cap::SETUID))
+            && ([cred.rgid, cred.gid, cred.sgid].contains(&gid) || cred.can_here(cap::SETGID));
+        if !same {
             return Err(Errno::EPERM);
         }
-        Ok(())
+        let pid = self.pid_in(pid);
+        if !own && self.tasks.get(Pid::new(pid)).is_none() {
+            return Err(Errno::ESRCH);
+        }
+        Ok(Ucred { pid, uid, gid })
     }
 
     /// `read`, `readv`, `recvfrom`, and `recvmsg` on a socket.
@@ -832,7 +925,7 @@ impl Cx<'_> {
         let nonblock = file.flags.get().has(open::O_NONBLOCK) || flags & so::MSG_DONTWAIT != 0;
         if flags & MSG_ERRQUEUE != 0 && sock.borrow().domain != Domain::Unix {
             let mut s = sock.borrow_mut();
-            let taken = s.failures.read_message(bufs, false).ok_or(Errno::EAGAIN)?;
+            let taken = s.failures.read_message(bufs, None).ok_or(Errno::EAGAIN)?;
             if s.failures.is_empty() {
                 s.error = None;
             }
@@ -847,6 +940,7 @@ impl Cx<'_> {
                 flags: MSG_ERRQUEUE | cut,
                 fds: Vec::new(),
                 told: taken.told,
+                cred: Ucred::default(),
             });
         }
         let kind = sock.borrow().kind;
@@ -901,20 +995,34 @@ impl Cx<'_> {
         }
         let want: usize = bufs.iter().map(|buf| buf.len()).sum();
         let mut done = self.written();
-        if want == 0 {
-            return Ok(Received::default());
-        }
         let peek = flags & so::MSG_PEEK != 0;
         let mut s = sock.borrow_mut();
-        if !s.rx.is_empty() {
-            let discard = tcp && flags & so::MSG_TRUNC != 0;
-            let taken = s.rx.read_stream(bufs, done, peek, discard);
+        let ahead = s.opts.peek_off.unwrap_or(0);
+        let more = if peek {
+            s.rx.bytes() > ahead
+        } else {
+            !s.rx.is_empty()
+        };
+        if more {
+            let manner = Manner {
+                peek: peek.then_some(ahead),
+                discard: tcp && flags & so::MSG_TRUNC != 0,
+                one_sender: s.opts.passcred,
+            };
+            let taken = s.rx.read_stream(bufs, done, manner);
+            peeked(&mut s, peek, taken.bytes);
             done += taken.bytes;
             let carried = !taken.fds.is_empty();
             if !peek {
                 self.made_room(&mut s);
             }
             let from = taken.from;
+            let mut told = Vec::new();
+            told.extend(s.time_told(self.host.now()).filter(|_| tcp));
+            if s.opts.tell_left {
+                let left = u32::try_from(s.rx.bytes()).unwrap_or(u32::MAX);
+                told.push((so::IPPROTO_TCP, TCP_INQ, left.to_le_bytes().to_vec()));
+            }
             let waitall = flags & so::MSG_WAITALL != 0 && !nonblock && !peek;
             if waitall
                 && done < want
@@ -930,7 +1038,8 @@ impl Cx<'_> {
                 from,
                 flags: 0,
                 fds: taken.fds,
-                told: Vec::new(),
+                told,
+                cred: taken.cred.unwrap_or(UNNAMED),
             });
         }
         if done > 0 {
@@ -989,10 +1098,21 @@ impl Cx<'_> {
         if s.kind == Kind::Seqpacket && !matches!(s.link, Link::Peer(_)) && s.shutdown == 0 {
             return Err(Errno::ENOTCONN.into());
         }
-        if let Some(taken) = s.rx.read_message(bufs, peek) {
+        // What went wrong is told before what has come.
+        if let Some(errno) = s.take_error() {
+            return Err(errno.into());
+        }
+        let ahead = s.opts.peek_off.unwrap_or(0);
+        if let Some(taken) = s.rx.read_message(bufs, peek.then_some(ahead)) {
             if !peek {
                 self.made_room(&mut s);
             }
+            s.stamp = taken.at.or(s.stamp);
+            if let Some(charge) = taken.charge {
+                charge.free(self.woken);
+            }
+            let moved = if peek { taken.bytes } else { taken.message };
+            peeked(&mut s, peek, moved);
             let truncated = taken.message > taken.bytes;
             let ret = if flags & so::MSG_TRUNC != 0 {
                 taken.message
@@ -1006,12 +1126,11 @@ impl Cx<'_> {
                 flags: if truncated { so::MSG_TRUNC } else { 0 },
                 fds: taken.fds,
                 told: taken.told,
+                cred: taken.cred.unwrap_or(UNNAMED),
             });
         }
-        if let Some(errno) = s.take_error() {
-            return Err(errno.into());
-        }
-        if s.shutdown & RCV_SHUTDOWN != 0 {
+        // The end of datagrams is told only to who would wait for more.
+        if s.shutdown & RCV_SHUTDOWN != 0 && (!nonblock || s.kind == Kind::Seqpacket) {
             return Ok(Received::default());
         }
         if nonblock {
@@ -1052,24 +1171,27 @@ impl Cx<'_> {
             (Some(_) | None, _) => 0,
         };
         let cloexec = flags & so::MSG_CMSG_CLOEXEC != 0;
-        let (mut controllen, mut truncated) =
-            self.put_rights(msg.control.as_deref_mut(), received.fds, cloexec);
-        for (level, kind, value) in &received.told {
-            let rest = msg.control.as_deref_mut();
-            let rest = rest.and_then(|control| control.get_mut(controllen..));
-            let length = Cmsghdr::SIZE + value.len();
-            let Some(rest) = rest.filter(|rest| rest.len() >= length) else {
-                truncated = true;
-                break;
-            };
-            Cmsghdr {
-                cmsg_len: length as u64,
-                cmsg_level: level.cast_signed(),
-                cmsg_type: kind.cast_signed(),
-            }
-            .encode(rest);
-            rest[Cmsghdr::SIZE..length].copy_from_slice(value);
-            controllen += length.next_multiple_of(8).min(rest.len());
+        let (mut controllen, mut truncated) = (0, false);
+        let mut control: &mut [u8] = msg.control.as_deref_mut().unwrap_or_default();
+        if self.socket_of(fd)?.1.borrow().opts.passcred {
+            let Ucred { pid, uid, gid } = received.cred;
+            let pid = if pid == 0 { 0 } else { self.pid_out(pid) };
+            let ids = [pid, self.uid_out(uid), self.gid_out(gid)].map(u32::to_le_bytes);
+            let told = (so::SOL_SOCKET, so::SCM_CREDENTIALS, ids.concat());
+            let (taken, cut) = put_told(control, &told);
+            control = &mut control[taken..];
+            controllen += taken;
+            truncated |= cut;
+        }
+        let (taken, cut) = self.put_rights(control, received.fds, cloexec);
+        control = &mut control[taken..];
+        controllen += taken;
+        truncated |= cut;
+        for told in &received.told {
+            let (taken, cut) = put_told(control, told);
+            control = &mut control[taken..];
+            controllen += taken;
+            truncated |= cut;
         }
         let mut out_flags = received.flags | (flags & so::MSG_CMSG_CLOEXEC);
         if truncated {
@@ -1083,17 +1205,17 @@ impl Cx<'_> {
     /// Returns the control bytes used and whether descriptors were dropped for lack of room.
     fn put_rights(
         &mut self,
-        control: Option<&mut [u8]>,
+        control: &mut [u8],
         fds: Vec<Rc<OpenFile>>,
         cloexec: bool,
     ) -> (usize, bool) {
         if fds.is_empty() {
             return (0, false);
         }
-        let Some(control) = control.filter(|control| control.len() >= Cmsghdr::SIZE) else {
+        if control.len() < Cmsghdr::SIZE {
             self.drop_files(fds);
             return (0, true);
-        };
+        }
         let fit = (control.len() - Cmsghdr::SIZE) / 4;
         let mut fds = fds.into_iter();
         let mut installed = Vec::new();
@@ -1145,6 +1267,88 @@ impl Cx<'_> {
     }
 }
 
+/// Waits while the send buffer of a datagram socket is full of what nobody read.
+fn sends_more(sock: &SocketRef, nonblock: bool) -> Result<(), Stop> {
+    let s = sock.borrow();
+    if s.unread.get() < s.opts.sndbuf as usize {
+        return Ok(());
+    }
+    if nonblock {
+        return Err(Errno::EAGAIN.into());
+    }
+    Err(Stop::Block(vec![WaitKey::Writable(s.queues.id)]))
+}
+
+/// Writes a control message at the beginning of `control`, as Linux `put_cmsg`: the bytes it
+/// takes there, and whether it was cut short.
+fn put_told(control: &mut [u8], (level, kind, value): &Told) -> (usize, bool) {
+    if control.len() < Cmsghdr::SIZE {
+        return (0, true);
+    }
+    let whole = Cmsghdr::SIZE + value.len();
+    let length = whole.min(control.len());
+    Cmsghdr {
+        cmsg_len: length as u64,
+        cmsg_level: level.cast_signed(),
+        cmsg_type: kind.cast_signed(),
+    }
+    .encode(control);
+    control[Cmsghdr::SIZE..length].copy_from_slice(&value[..length - Cmsghdr::SIZE]);
+    (whole.next_multiple_of(8).min(control.len()), length < whole)
+}
+
+/// Where the next look ahead begins after a read of `bytes`: past what this one saw, or nearer
+/// by what is gone (`SO_PEEK_OFF`).
+fn peeked(s: &mut Socket, peek: bool, bytes: usize) {
+    if let Some(ahead) = &mut s.opts.peek_off {
+        *ahead = if peek {
+            *ahead + bytes
+        } else {
+            ahead.saturating_sub(bytes)
+        };
+    }
+}
+
+/// Where a datagram for many goes out, as Linux `udp_sendmsg` and `ip_route_output_key` choose
+/// it: the address it is from, and the interface.
+fn way_to_many(ns: &NetNs, s: &Socket, dest: SocketAddr) -> Result<(IpAddr, u32), Errno> {
+    let to = canonical(dest).ip();
+    let asked = wish(s, dest);
+    let group = to
+        .is_multicast()
+        .then(|| s.opts.multicast[usize::from(to.is_ipv6())]);
+    let chosen = group.map(|group| IpAddr::V4(group.address));
+    let chosen = chosen.filter(|ip| !ip.is_unspecified() && to.is_ipv4());
+    let from = asked
+        .from
+        .filter(|from| from.is_ipv4() == to.is_ipv4())
+        .or(chosen);
+    let has = |from: IpAddr| {
+        let all = ns.interfaces();
+        let mut own = all
+            .iter()
+            .filter(|one| one.addresses.iter().any(|own| own.ip == from));
+        own.next().map(|one| one.index)
+    };
+    let index = (asked.device)
+        .or(group.map(|group| group.index).filter(|index| *index != 0))
+        .or_else(|| from.and_then(has));
+    let output = index.and_then(|index| ns.device(index));
+    if output.as_ref().is_some_and(|output| !output.up) {
+        return Err(Errno::ENETUNREACH);
+    }
+    let way = ns.way(&Flow {
+        to,
+        from,
+        mark: asked.mark,
+        input: None,
+        output: output
+            .as_ref()
+            .map(|output| (output.index, output.name.as_str())),
+    })?;
+    Ok((from.unwrap_or(way.source), way.device))
+}
+
 /// The destination of a UDP `sendto`; IPv4-mapped destinations reach IPv4 from dual-stack
 /// sockets.
 fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, Errno> {
@@ -1159,7 +1363,16 @@ fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, Er
         }
         Domain::Inet6 => {
             if family_of(bytes) == Some(so::AF_INET) {
-                return Err(Errno::EAFNOSUPPORT);
+                // An address of IPv4 is one to this socket too.
+                if v6only {
+                    return Err(Errno::ENETUNREACH);
+                }
+                let addr = parse_v4(bytes)?;
+                if addr.port() == 0 {
+                    return Err(Errno::EINVAL);
+                }
+                let ip = IpAddr::V6(addr.ip().to_ipv6_mapped());
+                return Ok(SocketAddr::new(ip, addr.port()));
             }
             let addr = parse_v6(bytes)?;
             if addr.ip().to_ipv4_mapped().is_some() && v6only {
