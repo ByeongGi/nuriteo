@@ -256,13 +256,13 @@ impl Sys<'_> {
         for task in tasks {
             let counts = self.tasks.task(task).is_some_and(|entry| entry.counts);
             let want = counts || self.catchable(task).is_some() || self.owes(task);
-            // A file that is mapped was cut: the program must not run on without its runner
+            // A file that is mapped was cut or written to: the program must not run on without its runner
             // knowing, but a call that waits need not end for it.
             let perf = self.owes_perf(pid, task);
             let cut = self
                 .tasks
                 .get(pid)
-                .is_some_and(|process| process.maps.is_cut());
+                .is_some_and(|process| process.maps.is_cut() || process.maps.is_fresh(task));
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
             let raise = want || cut || perf || entry.fence.is_some();
             if entry.raised != raise {

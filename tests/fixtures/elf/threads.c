@@ -7939,6 +7939,85 @@ static int lent(void) {
   return 0;
 }
 
+/* What is written to a file by a descriptor shows in the mappings of it, for who wrote when the
+ * call is over: databases map their file to read and write it with pwrite. */
+static atomic_int shown_over;
+
+static void *shown_busy(void *arg) {
+  (void)arg;
+  while (!atomic_load(&shown_over)) syscall(SYS_getppid);
+  return NULL;
+}
+
+static int shown(void) {
+  const size_t page = 4096;
+  char path[] = "/tmp/threads-seen-XXXXXX";
+  int fd = mkstemp(path);
+  if (fd < 0 || ftruncate(fd, 4 * 4096) != 0) return 1;
+  /* More is mapped than the file has yet. */
+  volatile char *reads = mmap(NULL, 8 * page, PROT_READ, MAP_SHARED, fd, 0);
+  if (reads == MAP_FAILED) return 1;
+  /* Other threads are in the kernel all the time: none of them may have the news in its place. */
+  pthread_t busy[3];
+  for (int at = 0; at < 3; at++) pthread_create(&busy[at], NULL, shown_busy, NULL);
+  int stale = 0;
+  for (int round = 1; round <= 2000; round++) {
+    int at = round * 37 % (3 * 1024);
+    pwrite(fd, &round, sizeof round, at * 4);
+    stale += ((volatile int *)reads)[at] != round;
+  }
+  atomic_store(&shown_over, 1);
+  for (int at = 0; at < 3; at++) pthread_join(busy[at], NULL);
+  printf("of 2000 writes %d not seen\n", stale);
+  pwrite(fd, "grown", 5, 6 * 4096);
+  printf("past the old end: %c%c\n", reads[6 * 4096], reads[6 * 4096 + 4]);
+
+  /* Of a store and a write to the same place the later stays, and what is next to it does. */
+  char *both = mmap(NULL, 4 * page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (both == MAP_FAILED) return 1;
+  memcpy(both, "stored--", 8);
+  pwrite(fd, "WROTE", 5, 1);
+  printf("a write over a store: %.8s, and the other mapping: %c%c\n", both, reads[0], reads[1]);
+  both[2] = 'x';
+  char back[9] = "";
+  msync(both, 4096, MS_SYNC);
+  pread(fd, back, 8, 0);
+  printf("a store over a write: %.8s\n", back);
+
+  /* By the other calls that write. */
+  struct iovec parts[2] = {{"two", 3}, {" parts", 6}};
+  pwritev(fd, parts, 2, 4096);
+  printf("pwritev: %.9s\n", both + 4096);
+  lseek(fd, 2 * 4096, SEEK_SET);
+  write(fd, "write", 5);
+  printf("write: %.5s\n", both + 2 * 4096);
+  int source = memfd_create("source", 0);
+  write(source, "sent along", 10);
+  off_t from = 0;
+  lseek(fd, 3 * 4096, SEEK_SET);
+  sendfile(fd, source, &from, 10);
+  printf("sendfile: %.10s\n", both + 3 * 4096);
+
+  /* In another process, once it was told. */
+  int tell[2];
+  pipe(tell);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    char byte;
+    read(tell[0], &byte, 1);
+    printf("another process: %c%c%c %c%c%c\n", reads[100], reads[101], reads[102], both[4200], both[4201], both[4202]);
+    fflush(stdout);
+    _exit(0);
+  }
+  pwrite(fd, "one", 3, 100);
+  pwrite(fd, "two", 3, 4200);
+  write(tell[1], "", 1);
+  waitpid(child, NULL, 0);
+  unlink(path);
+  return 0;
+}
+
 #endif
 
 int main(int argc, char **argv) {
@@ -8056,6 +8135,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "highmem") == 0) return high_memory();
   if (strcmp(mode, "farmem") == 0) return reach_far();
   if (strcmp(mode, "lent") == 0) return lent();
+  if (strcmp(mode, "shown") == 0) return shown();
   if (strcmp(mode, "reserve") == 0) return reserve_far();
   if (strcmp(mode, "clock") == 0) return wall_clock();
   if (strcmp(mode, "cputimes") == 0) return cpu_times();

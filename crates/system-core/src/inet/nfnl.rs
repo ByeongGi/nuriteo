@@ -12,18 +12,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use super::ctnl::{self, CONNTRACK};
 use super::nft::{
     self, BRIDGE, Base, CATCH_ALL, Chain, Data, Element, Hook, INET, INTERVAL_END, IPV4, IPV6,
     Kind, Part, Place, Rule, Ruleset, SET_ANONYMOUS, SET_INTERVAL, SET_MAP, Set, Table, number,
     text,
 };
 use super::xt;
-use crate::abi::Errno;
+use crate::abi::{Errno, Timespec};
 use crate::socket::netif::NetNs;
 use crate::socket::netlink::{
     Answers, Asked, HEADER, NLM_F_ACK, NLM_F_APPEND, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL,
-    NLM_F_MULTI, NLM_F_REPLACE, NLM_F_REQUEST, NLMSG_DONE, NLMSG_ERROR, NLMSG_MIN_TYPE, VALUE_MAX,
-    attribute, attributes, message, refusal, value_of,
+    NLM_F_MULTI, NLM_F_REPLACE, NLM_F_REQUEST, NLMSG_ERROR, NLMSG_MIN_TYPE, VALUE_MAX, attribute,
+    attributes, message, refusal, value_of,
 };
 
 /// A change asks to be told of what was made.
@@ -54,6 +55,9 @@ const COST_MAX: usize = nft::STEPS_MAX / 4;
 /// What the changes of one batch may look through, in names and expressions: most look for
 /// what they name one by one.
 const WORK_MAX: usize = 100_000_000;
+/// The connections the requests of one datagram may go through: it has room for thousands that
+/// each look at all. This is a full table some dozens of times.
+const WALKED_MAX: usize = 4_000_000;
 /// `NFT_RULE_MAXEXPRS`, and `NFT_USERDATA_MAXLEN` with the byte of its length.
 const EXPRESSIONS_MAX: usize = 128;
 const USERDATA_MAX: usize = 256;
@@ -1227,10 +1231,11 @@ fn policy(found: &Found<'_>) -> Result<Option<bool>, Errno> {
 /// What the kernel answers to one datagram of a `NETLINK_NETFILTER` socket of `ns`, as the
 /// datagrams the socket then reads. `able` is whether the sender may have anything to do with
 /// it, `port` the socket's own address.
-pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Answers {
+pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool, now: Timespec) -> Answers {
     let mut answers = Answers::default();
     let mut batch: Option<Batch> = None;
     let mut failed = false;
+    let mut walked = 0;
     while sent.len() >= HEADER && answers.room() {
         let field = |at: usize| u32::from_le_bytes(sent[at..at + 4].try_into().expect("four"));
         let length = field(0) as usize;
@@ -1254,13 +1259,13 @@ pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Answ
             break;
         }
         let body = &request[HEADER..];
+        let dump = flags & NLM_F_DUMP != 0 && (is_read(kind) || ctnl::is_dump(kind));
         let result = match body.get(..NFGENMSG) {
             None => Err(Errno::EINVAL),
             Some(header) => {
                 let family = header[0];
                 let found = attributes(&body[NFGENMSG..]);
                 let current = Rc::clone(&ns.rules.borrow());
-                let dump = flags & NLM_F_DUMP != 0 && is_read(kind);
                 let teller = |flags| Teller {
                     generation: current.generation,
                     flags,
@@ -1297,22 +1302,26 @@ pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Answ
                         _ => Ok(()),
                     },
                     COMPAT => compat(family, &found, asked).map(|told| answers.push(told)),
+                    _ if kind & 0xff00 == CONNTRACK => {
+                        // Of who ends all of them, the family is asked only since this version.
+                        let family = if dump || header[1] != 0 { family } else { 0 };
+                        let multi = if dump { NLM_F_MULTI } else { 0 };
+                        if ctnl::walks(kind, dump, &found) {
+                            walked += ns.tracks.count();
+                        }
+                        let all = if walked > WALKED_MAX {
+                            Err(Errno::ENOMEM)
+                        } else {
+                            let request = (kind, dump, multi);
+                            ctnl::answer(&ns.tracks, request, family, &found, asked, now)
+                        };
+                        all.map(|all| answers.tell(all, dump.then_some(asked)))
+                    }
                     _ if kind & 0xff00 != NFTABLES => Err(Errno::EINVAL),
                     _ if is_read(kind) => {
                         let multi = if dump { NLM_F_MULTI } else { 0 };
                         let all = read(&current, kind & 0xff, family, &found, &teller(multi), dump);
-                        match all {
-                            Ok(all) => {
-                                answers.extend(all);
-                                if dump {
-                                    let none = 0_i32.to_le_bytes();
-                                    answers.push(message(NLMSG_DONE, NLM_F_MULTI, asked, &none));
-                                    continue;
-                                }
-                                Ok(())
-                            }
-                            Err(errno) => Err(errno),
-                        }
+                        all.map(|all| answers.tell(all, dump.then_some(asked)))
                     }
                     _ => match &mut batch {
                         // A change is part of a batch.
@@ -1332,7 +1341,8 @@ pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Answ
         };
         match result {
             Err(errno) => answers.push(refusal(errno, request, asked)),
-            Ok(()) if flags & NLM_F_ACK != 0 => {
+            // The end of all there is says enough.
+            Ok(()) if flags & NLM_F_ACK != 0 && !dump => {
                 let body = [&0_i32.to_le_bytes()[..], &request[..HEADER]].concat();
                 answers.push(message(NLMSG_ERROR, 0, asked, &body));
             }

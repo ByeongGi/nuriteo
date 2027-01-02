@@ -576,6 +576,7 @@ impl Cx<'_> {
             Syscall::NuriteoMapWrite(a) => cx.map_write(a.addr, a.data),
             Syscall::NuriteoMapPath(a) => cx.map_path(a.addr, a.buf),
             Syscall::NuriteoMapCuts(a) => cx.map_cuts(a.cuts),
+            Syscall::NuriteoMapFresh(a) => cx.map_fresh(a.parts),
             Syscall::NuriteoPerfMap(a) => cx.perf_map(a.fd, a.addr, a.length),
             Syscall::NuriteoPerfWork(a) => cx.perf_work(a.after, a.all != 0, a.work),
             Syscall::NuriteoPerfTake(a) => cx.perf_take(a.addr, a.tail, a.records),

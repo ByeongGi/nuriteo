@@ -861,7 +861,8 @@ impl Cx<'_> {
         let able = self.cred().can_in(&ns.owner, cap::NET_ADMIN);
         let protocol = sock.borrow().protocol;
         let answers = if protocol == NETLINK_NETFILTER {
-            crate::inet::nfnl::answer(&ns, data, port, able)
+            let now = self.host.monotonic();
+            crate::inet::nfnl::answer(&ns, data, port, able, now)
         } else {
             let before = self.picture();
             let up = |ns: &NetNs| -> Vec<u32> {

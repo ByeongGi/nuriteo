@@ -174,6 +174,45 @@ impl Cx<'_> {
         Ok(count(written))
     }
 
+    /// `nuriteo_map_fresh`: the parts of shared mappings the caller is to read from their files
+    /// again, as many as there is room for: for each its addresses, and whether the caller wrote
+    /// what is there.
+    pub(super) fn map_fresh(&mut self, out: &mut [u8]) -> SysResult {
+        let (mut written, task) = (0, self.task);
+        for record in out.chunks_exact_mut(CUT) {
+            let Some((part, own)) = self.proc_mut().maps.take_fresh(task) else {
+                break;
+            };
+            let fields = [part.start, part.end, u64::from(own)];
+            for (bytes, value) in record.chunks_exact_mut(8).zip(fields) {
+                bytes.copy_from_slice(&value.to_le_bytes());
+            }
+            written += CUT;
+        }
+        let pid = self.pid;
+        self.sys().settle(pid);
+        Ok(count(written))
+    }
+
+    /// The bytes from `from` to `to` of the file `id` were written by a call of the program:
+    /// whoever has them mapped shared sees them, the caller before its call returns.
+    pub(super) fn show_written(&mut self, id: InodeId, from: u64, to: u64) {
+        let file = self.vfs.canon(id);
+        let vfs = &*self.vfs;
+        let is = |open: &OpenFile| vfs.canon_node(open.kind.vnode()).inode() == Some(file);
+        let (pid, task) = (self.pid, self.task);
+        let mut told: Vec<Pid> = Vec::new();
+        for process in self.tasks.processes_mut() {
+            let by = (process.pid == pid).then_some(task);
+            if process.maps.wrote((from, to), by, is) {
+                told.push(process.pid);
+            }
+        }
+        for pid in told {
+            self.sys().settle(pid);
+        }
+    }
+
     /// The file mapped at `addr`, where in it that is, and how much of the mapping is left.
     fn behind(&self, addr: i64) -> Result<(InodeId, u64, u64), Errno> {
         let (file, offset, left) = self

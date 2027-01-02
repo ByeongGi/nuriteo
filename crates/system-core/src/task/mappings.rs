@@ -4,12 +4,13 @@
 //! changed (`nuriteo_map_read`, `nuriteo_map_write`). The kernel is told of each mapping so
 //! that it can do what follows from one: the file stays open as long as it is mapped, one that
 //! is mapped to be written is not sealed against writing, and the runner learns when the file
-//! was made shorter.
+//! was made shorter or was written to.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::file::OpenFile;
+use crate::task::TaskId;
 
 /// The addresses of a page, on which mappings start and end.
 const PAGE: u64 = 4096;
@@ -34,7 +35,14 @@ struct Mapping {
     sharing: Sharing,
     /// The least size the file was cut to since the runner was told.
     cut: Option<u64>,
+    /// The bytes of the file somebody else wrote since the runner was told, and maybe some
+    /// between them.
+    fresh: Option<(u64, u64)>,
 }
+
+/// How many parts the threads of a process have to show that they wrote themselves. A call
+/// writes one, but for `io_uring_enter`, and each may be mapped many times over.
+const OWN_MAX: usize = 1024;
 
 /// The mappings of a process, by where they start.
 #[derive(Debug, Clone, Default)]
@@ -42,6 +50,17 @@ pub(crate) struct Mappings {
     by_start: BTreeMap<u64, Mapping>,
     /// Whether any of them may have been cut.
     cut: bool,
+    /// Whether any of them may have something new to show.
+    fresh: bool,
+    /// What threads of the process wrote themselves, each before its call returned.
+    own: Vec<(TaskId, Fresh)>,
+}
+
+/// Addresses of a shared mapping whose file was written to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Fresh {
+    pub(crate) start: u64,
+    pub(crate) end: u64,
 }
 
 /// Part of a mapping that lost its file: the pages from `start` to `end`, and before them the
@@ -69,6 +88,7 @@ impl Mappings {
             file,
             sharing,
             cut: None,
+            fresh: None,
         };
         self.by_start.insert(start, mapping);
     }
@@ -157,6 +177,97 @@ impl Mappings {
         }
         self.cut |= lost;
         lost
+    }
+
+    /// The bytes from `from` to `to` of a file that `is` the one in question were written, by
+    /// the thread `by` if it is one of this process; whether a shared mapping is to show them.
+    ///
+    /// A thread is told of its own parts alone and exactly: it shows them before its call
+    /// returns, and if another thread were told, this one could read on before that was done.
+    /// Past [`OWN_MAX`] parts it is told as another process is.
+    pub(crate) fn wrote(
+        &mut self,
+        (from, to): (u64, u64),
+        by: Option<TaskId>,
+        is: impl Fn(&OpenFile) -> bool,
+    ) -> bool {
+        let mut met = false;
+        for (at, mapping) in &mut self.by_start {
+            let last = mapping.offset + (mapping.end - at);
+            let (start, end) = (from.max(mapping.offset), to.min(last));
+            if mapping.sharing == Sharing::Private || start >= end || !is(&mapping.file) {
+                continue;
+            }
+            met = true;
+            if let Some(task) = by.filter(|_| self.own.len() < OWN_MAX) {
+                let here = |offset: u64| at + (offset - mapping.offset);
+                let part = Fresh {
+                    start: here(start),
+                    end: here(end),
+                };
+                self.own.push((task, part));
+            } else {
+                let (low, high) = mapping.fresh.unwrap_or((start, end));
+                mapping.fresh = Some((low.min(start), high.max(end)));
+                self.fresh = true;
+            }
+        }
+        met
+    }
+
+    /// Whether `task` is to show what was written to a file.
+    pub(crate) fn is_fresh(&self, task: TaskId) -> bool {
+        self.fresh || self.own.iter().any(|(by, _)| *by == task)
+    }
+
+    /// The next part `task` is to show, and whether it wrote that itself.
+    pub(crate) fn take_fresh(&mut self, task: TaskId) -> Option<(Fresh, bool)> {
+        if let Some(at) = self.own.iter().position(|(by, _)| *by == task) {
+            return Some((self.own.remove(at).1, true));
+        }
+        for (at, mapping) in &mut self.by_start {
+            let Some((from, to)) = mapping.fresh.take() else {
+                continue;
+            };
+            // A mapping that was cut in two has what was written to both.
+            let last = mapping.offset + (mapping.end - at);
+            let (from, to) = (from.max(mapping.offset), to.min(last));
+            if from < to {
+                let here = |offset: u64| at + (offset - mapping.offset);
+                return Some((
+                    Fresh {
+                        start: here(from),
+                        end: here(to),
+                    },
+                    false,
+                ));
+            }
+        }
+        self.fresh = false;
+        None
+    }
+
+    /// The mappings as a forked child has them: what the parent's threads were to show, it shows.
+    pub(crate) fn of_child(&self) -> Self {
+        let mut all = self.clone();
+        for (_, part) in std::mem::take(&mut all.own) {
+            let found = all.by_start.range_mut(..=part.start).next_back();
+            if let Some((at, mapping)) = found.filter(|(_, mapping)| part.start < mapping.end) {
+                let (from, to) = (
+                    mapping.offset + (part.start - at),
+                    mapping.offset + (part.end - at),
+                );
+                let (low, high) = mapping.fresh.unwrap_or((from, to));
+                mapping.fresh = Some((low.min(from), high.max(to)));
+                all.fresh = true;
+            }
+        }
+        all
+    }
+
+    /// The thread `task` ended.
+    pub(crate) fn thread_ended(&mut self, task: TaskId) {
+        self.own.retain(|(by, _)| *by != task);
     }
 
     /// Whether the runner is to be told of a file that was cut.

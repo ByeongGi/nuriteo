@@ -14,10 +14,12 @@
  * the process's own memory, and then two processes see each other's changes only through the
  * file.
  *
- * What Linux does that this does not: what another process writes to the file with `write`
- * shows in a mapping already made only after `msync` with `MS_INVALIDATE`, and a process killed
- * by a signal writes nothing back, so what was stored to a mapping is lost when every process
- * that had it was killed.
+ * What a program writes to the file with `write` shows in its mappings before the call returns,
+ * and in those of other processes the next time they ask the kernel for something, or are
+ * interrupted for it (`nuriteo_map_fresh`).
+ *
+ * What Linux does that this does not: a process killed by a signal writes nothing back, so what
+ * was stored to a mapping is lost when every process that had it was killed.
  *
  * The table of mappings is in a page of the guest's memory that the program was not told of,
  * so every thread has it and a forked child gets its own. The kernel has the file of each
@@ -377,6 +379,38 @@ export function refreshShared(host: ElfHost, addr: number, length: number): void
     if (!shared || changed) continue;
     each(Math.max(addr, start), Math.min(end, last), (page, data) => host.held(page, PAGE).set(data));
   }
+}
+
+/**
+ * The calling thread wrote the bytes of a file that are mapped from `start` to `end`: they are
+ * there now, whatever the program had stored there before. Only those, since what is next to
+ * them may have been stored since and not be in the file yet.
+ */
+export function showOwn(host: ElfHost, start: number, end: number): void {
+  for (let at = start; at < end;) {
+    const held = quiet(() => host.sys.nuriteo_map_read(at, Math.min(CHUNK, end - at)));
+    if (held === undefined || held.byteLength === 0) return;
+    const last = at + held.byteLength;
+    // A page that was past the end of the file is read whole when it is touched.
+    while (at < last) {
+      const to = Math.min(last, at - (at % PAGE) + PAGE);
+      if (!lost(host, at)) put(host, at, held.subarray(held.byteLength - (last - at), held.byteLength - (last - to)));
+      at = to;
+    }
+  }
+}
+
+/** Puts `data` in the page of a shared mapping it is in, and in the copy of what the file holds. */
+function put(host: ElfHost, addr: number, data: Uint8Array): void {
+  const page = addr - (addr % PAGE);
+  const written = withTable(host, false, (entries) => {
+    const entry = entries.find((other) => page >= other.addr && page < other.addr + other.length && other.copy !== 0);
+    if (entry === undefined) return false;
+    // The copy first: whoever compares the two meanwhile finds a change, and writes what is there.
+    for (const bytes of [...pagesOf(host, entry, page)].reverse()) bytes.set(data, addr - page);
+    return true;
+  });
+  if (written !== true) host.held(addr, data.byteLength).set(data);
 }
 
 /**

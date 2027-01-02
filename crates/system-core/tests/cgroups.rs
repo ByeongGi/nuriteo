@@ -581,6 +581,18 @@ fn what_a_process_says_of_itself_decides_who_ends_first() {
     assert_eq!(m.get(&adj(one)), "0");
     assert_eq!(m.write(one, &adj(one), "500"), 0);
     assert_eq!(m.write(one, &adj(one), "1001"), errno(Errno::EINVAL));
+    // As runc writes it, and with more after the zero than a number has.
+    assert_eq!(m.write(one, &adj(one), "7\0"), 0);
+    assert_eq!(m.get(&adj(one)), "7");
+    assert_eq!(m.write(one, &adj(one), "8\0x"), 0);
+    assert_eq!(m.write(one, &adj(one), "\0"), errno(Errno::EINVAL));
+    assert_eq!(
+        m.write(one, "a/memory.high", "8388608\0"),
+        errno(Errno::EACCES)
+    );
+    m.set("a/memory.high", "8388608\0");
+    assert_eq!(m.get("a/memory.high"), "8388608");
+    m.set("a/memory.high", "max");
     assert_eq!(m.write(one, &adj(one), "0"), 0, "back to where it was");
     assert_eq!(m.write(one, &adj(one), "-1"), errno(Errno::EACCES));
     m.set(&adj(one), "-1000");

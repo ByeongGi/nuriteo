@@ -1208,6 +1208,7 @@ impl Tasks {
         process.ended_cpu = process.ended_cpu.plus(removed.cpu.used(now));
         process.ended_parks += removed.cpu.parks;
         process.tasks.retain(|other| *other != task);
+        process.maps.thread_ended(task);
         process.tasks.is_empty()
     }
 
