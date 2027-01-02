@@ -14,6 +14,7 @@
  * - bpftool loads a program clang made, which says where a control group may connect to.
  * - unshare, nsenter, ip and bubblewrap make containers: a user's own, and root's with a network.
  * - crun runs an OCI bundle, for root and for a user, and sees to one that goes on by itself.
+ * - keyctl asks for keys, and the kernel has request-key make them.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -32,6 +33,7 @@ import {
   GCC_ROOT,
   GIT_PACKAGES,
   GNU_PACKAGES,
+  KEY_PACKAGES,
   NAMESPACE_PACKAGES,
   OPENRC_PACKAGES,
   PERF_PACKAGES,
@@ -544,6 +546,20 @@ int main(void) {
 }
 `;
 
+/** What `keyctl` says of the keys it asks for. */
+const KEYS = `hello
+hello
+HELLO
+request_key: Key was rejected by service
+request_key: Key was rejected by service
+request_key: Required key not available
+ keys in keyring:
+: --alswrv  1000  1000 user: said:one
+: --alswrv  1000  1000 user: piped:two
+: --alswrv  1000  1000 user: never:three
+: --alswrv  1000  1000 user: other:four
+`;
+
 /** A program that is three times as long in one function as in another. */
 const SAMPLED = `volatile unsigned long x;
 __attribute__((noinline)) void hot(void) { for (long i = 0; i < 90000000; i++) x += i; }
@@ -578,6 +594,7 @@ try {
     ...DEBUG_PACKAGES,
     ...SQUASHFS_PACKAGES,
     ...CONTAINER_PACKAGES,
+    ...KEY_PACKAGES,
     ...WATCH_PACKAGES,
     ...PERF_PACKAGES
   ];
@@ -615,7 +632,7 @@ try {
       ["sh", "-c", "id -u; ls /bin | wc -l; echo three two one | tr ' ' '\\n' | sort | head -n 1; readlink /bin/sh"],
       "/bin/sh"
     ),
-    "1000\n83\none\n/bin/busybox\n"
+    "1000\n84\none\n/bin/busybox\n"
   );
   console.log("  ok busybox made its links as root; a user's shell runs a pipeline of them");
 
@@ -736,6 +753,44 @@ mount: mounting none on /mnt/a failed: No such device
     "mount: permission denied (are you root?)\n"
   );
   console.log("  ok root mounts a tmpfs with mount and takes it away with umount; a user cannot");
+
+  // keyutils: the kernel starts request-key for a key that is not there, which goes by its rules.
+  started = performance.now();
+  await run(
+    root,
+    [
+      "sh",
+      "-c",
+      `mkdir -p /etc/request-key.d; cat > /etc/request-key.d/test.conf <<'EOF'
+create user said:* * /bin/keyctl instantiate %k %c %S
+create user piped:* * |/usr/bin/tr a-z A-Z
+create user never:* * /bin/keyctl reject %k 30 rejected %S
+EOF`
+    ],
+    "/bin/sh"
+  );
+  assert.equal(
+    await run(
+      machine,
+      [
+        "sh",
+        "-c",
+        `keyctl session - sh -c '
+keyctl print $(keyctl request2 user said:one hello)
+keyctl print $(keyctl request user said:one)
+keyctl print $(keyctl request2 user piped:two hello)
+keyctl request2 user never:three hello; keyctl request user never:three
+keyctl request2 user other:four hello; keyctl list @s | sed "s/^ *[0-9]*//"
+' 2>&1 | grep -v ^Joined; true`
+      ],
+      "/bin/sh"
+    ),
+    KEYS
+  );
+  await run(root, ["rm", "/etc/request-key.d/test.conf"], "/bin/rm");
+  console.log(
+    `  ok keyctl asks for keys, which request-key makes as its configuration says (${Math.round(performance.now() - started)} ms)`
+  );
 
   // strace: a pipeline with every process of it, the table of calls, and a process that sleeps.
   started = performance.now();

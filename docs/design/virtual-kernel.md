@@ -624,10 +624,14 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - **소유.** 키는 그것을 가리키는 키링과 스레드가 잡고 있고 마지막 것이 놓으면 사라진다. 키링은 서로를 돌아 가리킬 수 없어(`EDEADLK`) 세는 것으로 충분하다.
 - **키링.** 스레드, 프로세스, 세션, 사용자, 사용자 세션, 오래 남는(persistent) 키링이 있다. 스레드가 만드는 스레드는 프로세스와 세션의 것을 함께 쓰고, 만든 쪽에 스레드 키링이 있으면 자기 것을 새로 받는다. `fork`와 `execve`는 세션만 넘긴다. 파일 시스템 사용자(`fsuid`)가 바뀌면 스레드 키링의 주인도 바뀐다. 사용자의 키링은 사용자 네임스페이스마다 따로 있고, 이름으로 들어가는 세션도 그 네임스페이스 안에서만 찾는다.
 - **권한.** 가진 이, 주인, 그룹, 나머지의 비트를 Linux처럼 본다. 가졌다는 것은 자기 키링에서 찾아갈 수 있다는 뜻이고, 여섯 단계 아래까지 찾는다. 번호는 부른 쪽의 사용자 네임스페이스에서 본 것이다.
-- **없는 키를 청하면.** Linux는 `/sbin/request-key`를 띄워 키를 만들게 한다. 커널이 프로그램을 띄우는 일은 여기 없으므로 그 프로그램이 없는 Linux와 같이 답한다. 처음에는 `ENOENT`이고, 60초 동안 없는 키로 기억해 그동안은 `ENOKEY`다. 그래서 키를 만들 권한(`KEYCTL_ASSUME_AUTHORITY`)을 얻는 이가 없고 `KEYCTL_INSTANTIATE`, `KEYCTL_NEGATE`, `KEYCTL_REJECT`는 늘 `EPERM`이다.
+- **없는 키를 청하면.** 알려 줄 말(callout)을 함께 준 `request_key`는 Linux처럼 `/sbin/request-key`를 띄워 키를 만들게 한다. 커널이 스스로 시작하는 프로그램은 이것뿐이다. init의 자식으로, root로, 기계가 시작할 때의 네임스페이스에서, 디스크립터 없이 돈다. 인자는 `create`, 키의 번호, 청한 이의 uid와 gid, 청한 이의 스레드·프로세스·세션 키링의 번호다. 새 세션 키링에는 그 키를 만들 권한(`.request_key_auth`)이 들어 있다.
+  - 도우미는 `KEYCTL_ASSUME_AUTHORITY`로 권한을 쥐고 `KEYCTL_INSTANTIATE`, `INSTANTIATE_IOV`, `NEGATE`, `REJECT` 가운데 하나로 끝낸다. 권한은 한 번 쓰면 끝난다. 쥐고 있는 동안은 청한 이의 키링에 있는 것도 청한 이의 자격으로 찾고, `KEY_SPEC_REQKEY_AUTH_KEY`와 `KEY_SPEC_REQUESTOR_KEYRING`이 통한다. 권한이 없으면 전처럼 `EPERM`이다.
+  - 청한 호출은 도우미가 끝날 때까지 기다리고 `SIGKILL` 말고는 끊지 못한다. 만드는 중인 키를 쓰려는 다른 호출은 만들어질 때까지 기다리며, 이것은 시그널이 끊는다. 도우미가 아무것도 하지 않고 끝나면 60초 동안 `ENOKEY`로 기억한다.
+  - 프로그램이 없으면 그 프로그램이 없는 Linux와 같다. 처음에는 `ENOENT`이고 60초 동안은 `ENOKEY`다. `/sbin`에는 root만 쓸 수 있으므로 사용자가 root로 도는 프로그램을 넣을 길은 아니다.
+- **Diffie-Hellman.** `KEYCTL_DH_COMPUTE`는 `user` 키 셋(비밀 수, 소수, 밑)으로 공유 비밀을 셈하고, 청하면 SHA-256으로 키를 끌어낸다(`modular.rs`, `hash.rs`). 셈하는 동안 커널 전체가 기다리므로 소수는 1536비트부터 4096비트까지다(`EINVAL`). Linux는 위를 이렇게 막지 않는다. 다른 해시는 `ENOENT`다.
 - **끝.** 만료되거나 취소된 키는 `/proc/sys/kernel/keys/gc_delay`초 뒤에 키링에서 빠진다. 따로 도는 것이 없어 키를 다루는 다음 호출이 뺀다. 무효로 한 키는 바로 빠진다.
 - **한도.** 사용자마다 키의 수와 바이트를 세고 `maxkeys`, `maxbytes`, `root_maxkeys`, `root_maxbytes`를 넘으면 `EDQUOT`이다. `/proc/keys`는 읽는 이가 볼 수 있는 키를, `/proc/key-users`는 사용자마다의 합을 보인다.
-- **없는 것.** `KEYCTL_DH_COMPUTE`, 공개 키 연산(`KEYCTL_PKEY_*`), `KEYCTL_WATCH_KEY`는 그 기능 없이 빌드한 Linux처럼 `EOPNOTSUPP`이고 `KEYCTL_CAPABILITIES`에도 없다. `asymmetric`, `encrypted`, `trusted` 종류가 없고, 규칙으로 제한하는 키링(`KEYCTL_RESTRICT_KEYRING`에 종류를 준 것)은 규칙을 가진 종류가 없어 `ENOENT`다. 아무것도 더 받지 않게 하는 제한은 있다.
+- **없는 것.** 공개 키 연산(`KEYCTL_PKEY_*`)과 `KEYCTL_WATCH_KEY`는 그 기능 없이 빌드한 Linux처럼 `EOPNOTSUPP`이고 `KEYCTL_CAPABILITIES`에도 없다. `asymmetric`, `encrypted`, `trusted` 종류는 `ENODEV`다. `asymmetric`은 커널이 X.509와 RSA를 새로 가져야 하고, 그것을 쓸 모듈 서명이나 IMA가 여기 없다. `trusted`는 TPM이 지키는 키인데 TPM이 없어 지킨다고 말할 수 없다. `encrypted`는 디스크의 파일 시스템이 쓸 키를 사용자에게서 감추는 것인데 여기에는 그 키를 쓸 암호화가 없다. 규칙으로 제한하는 키링(`KEYCTL_RESTRICT_KEYRING`에 종류를 준 것)은 규칙을 가진 종류가 없어 `ENOENT`다. 아무것도 더 받지 않게 하는 제한은 있다.
 
 ### 6.17 eBPF
 

@@ -143,6 +143,22 @@ function pagesOf(host: ElfHost, entry: Entry, page: number): readonly [now: Uint
 
 const same = (a: Uint8Array, b: Uint8Array): boolean => a.every((byte, index) => byte === b[index]);
 
+/**
+ * Has the page `now` show what its file holds, `data`, where nothing was stored to it since
+ * `was` was read. Word by word, so that what another thread or process stores meanwhile stays.
+ */
+function merge(now: Uint8Array, was: Uint8Array, data: Uint8Array): void {
+  const [mine, old, next] = [now, was, data].map(
+    ({ buffer, byteOffset }) => new BigInt64Array(buffer, byteOffset, PAGE / 8)
+  ) as [BigInt64Array, BigInt64Array, BigInt64Array];
+  next.forEach((word, index) => {
+    const before = old[index] ?? 0n;
+    if (word === before) return;
+    Atomics.compareExchange(mine, index, before, word);
+    old[index] = word;
+  });
+}
+
 /** Writes the pages of `[start, end)` that changed since they were read or last written, up to the file's end. */
 function write(host: ElfHost, entry: Entry, start: number, end: number): void {
   if (!entry.writable) return;
@@ -308,10 +324,7 @@ export function refreshShared(host: ElfHost, addr: number, length: number): void
       const [from, to] = [Math.max(addr, entry.addr), Math.min(end, entry.addr + entry.length)];
       each(from, to, (page, data) => {
         const [now, was] = pagesOf(host, entry, page);
-        // What the program stored was just written back: the file is the newer wherever they differ.
-        if (same(data, was)) return;
-        now.set(data);
-        was.set(data);
+        if (!same(data, was)) merge(now, was, data);
       });
     }
   });
@@ -321,6 +334,24 @@ export function refreshShared(host: ElfHost, addr: number, length: number): void
     if (!shared || changed) continue;
     each(Math.max(addr, start), Math.min(end, last), (page, data) => host.held(page, PAGE).set(data));
   }
+}
+
+/**
+ * Has the page at `page` of a shared mapping show what is in its file, with what the process
+ * stored to other mappings of that part of it.
+ */
+export function refreshPage(host: ElfHost, page: number): void {
+  withTable(host, false, (entries) => {
+    const here = entries.find((entry) => page >= entry.addr && page < entry.addr + entry.length);
+    if (here === undefined) return;
+    const offset = here.offset + page - here.addr;
+    for (const entry of entries) {
+      const at = entry.addr + offset - entry.offset;
+      // One of another file may be met too, which is written back a little early.
+      if (entry !== here && at >= entry.addr && at < entry.addr + entry.length) write(host, entry, at, at + PAGE);
+    }
+  });
+  refreshShared(host, page, PAGE);
 }
 
 /** `msync`: writes back what changed in `[addr, addr + length)`. */

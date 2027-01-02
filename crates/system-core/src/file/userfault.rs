@@ -16,18 +16,83 @@ use crate::wait::{FileId, Queues};
 pub(crate) const MESSAGE: usize = 32;
 const UFFD_EVENT_PAGEFAULT: u8 = 0x12;
 
-/// `UFFD_FEATURE_*`: what this kernel has. There are no events but faults, and no memory but a
-/// process's own that is no file's.
+/// `UFFD_FEATURE_*`: what this kernel has. There are no huge pages.
 pub(crate) mod feature {
     pub(crate) const PAGEFAULT_FLAG_WP: u64 = 1 << 0;
+    pub(crate) const EVENT_FORK: u64 = 1 << 1;
+    pub(crate) const EVENT_REMAP: u64 = 1 << 2;
+    pub(crate) const EVENT_REMOVE: u64 = 1 << 3;
+    pub(crate) const MISSING_SHMEM: u64 = 1 << 5;
+    pub(crate) const EVENT_UNMAP: u64 = 1 << 6;
     pub(crate) const SIGBUS: u64 = 1 << 7;
     pub(crate) const THREAD_ID: u64 = 1 << 8;
+    pub(crate) const MINOR_SHMEM: u64 = 1 << 10;
     pub(crate) const EXACT_ADDRESS: u64 = 1 << 11;
+    pub(crate) const WP_SHMEM: u64 = 1 << 12;
     pub(crate) const WP_UNPOPULATED: u64 = 1 << 13;
     pub(crate) const POISON: u64 = 1 << 14;
+    pub(crate) const WP_ASYNC: u64 = 1 << 15;
     pub(crate) const MOVE: u64 = 1 << 16;
-    pub(crate) const ALL: u64 =
-        PAGEFAULT_FLAG_WP | SIGBUS | THREAD_ID | EXACT_ADDRESS | WP_UNPOPULATED | POISON | MOVE;
+    pub(crate) const ALL: u64 = PAGEFAULT_FLAG_WP
+        | EVENT_FORK
+        | EVENT_REMAP
+        | EVENT_REMOVE
+        | MISSING_SHMEM
+        | EVENT_UNMAP
+        | SIGBUS
+        | THREAD_ID
+        | MINOR_SHMEM
+        | EXACT_ADDRESS
+        | WP_SHMEM
+        | WP_UNPOPULATED
+        | POISON
+        | WP_ASYNC
+        | MOVE;
+}
+
+/// `UFFDIO_REGISTER_MODE_*`.
+pub(crate) mod mode {
+    pub(crate) const MISSING: u64 = 1;
+    pub(crate) const PROTECT: u64 = 2;
+    pub(crate) const MINOR: u64 = 4;
+}
+
+/// What a process did to the memory it has registered, `UFFD_EVENT_*`. The thread that did it
+/// waits until somebody read of it.
+#[derive(Debug)]
+pub(crate) enum Event {
+    /// A child was made, whose copy of the memory this is the file of.
+    Fork(Rc<RefCell<UserFault>>),
+    Remap {
+        from: u64,
+        to: u64,
+        length: u64,
+    },
+    Remove {
+        start: u64,
+        end: u64,
+    },
+    Unmap {
+        start: u64,
+        end: u64,
+    },
+}
+
+impl Event {
+    fn message(&self, child: u32) -> [u8; MESSAGE] {
+        let (kind, words) = match *self {
+            Self::Fork(_) => (0x13, [u64::from(child), 0, 0]),
+            Self::Remap { from, to, length } => (0x14, [from, to, length]),
+            Self::Remove { start, end } => (0x15, [start, end, 0]),
+            Self::Unmap { start, end } => (0x16, [start, end, 0]),
+        };
+        let mut message = [0; MESSAGE];
+        message[0] = kind;
+        for (at, word) in words.iter().enumerate() {
+            message[8 + at * 8..16 + at * 8].copy_from_slice(&word.to_le_bytes());
+        }
+        message
+    }
 }
 
 /// A range of addresses registered in the modes `UFFDIO_REGISTER_MODE_*`.
@@ -61,6 +126,8 @@ pub(crate) struct UserFault {
     pub(crate) nonblocking: Cell<bool>,
     ranges: Vec<Range>,
     faults: VecDeque<Fault>,
+    /// What nobody read of yet, and the threads that wait for that.
+    events: VecDeque<(TaskId, Event)>,
 }
 
 impl UserFault {
@@ -73,7 +140,96 @@ impl UserFault {
             nonblocking: Cell::new(nonblocking),
             ranges: Vec::new(),
             faults: VecDeque::new(),
+            events: VecDeque::new(),
         }
+    }
+
+    /// The file for the copy of the memory that the child `owner` has.
+    pub(crate) fn of_child(&self, id: FileId, owner: Pid) -> Self {
+        Self {
+            features: self.features,
+            ranges: self.ranges.clone(),
+            ..Self::new(id, owner, self.user_only, self.nonblocking.get())
+        }
+    }
+
+    /// Something is to be read of first: pages that are put in place now may be of no use.
+    pub(crate) fn is_changing(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    pub(crate) fn has_ranges(&self) -> bool {
+        !self.ranges.is_empty()
+    }
+
+    /// `task` did this, and waits until somebody read of it.
+    pub(crate) fn tell(&mut self, task: TaskId, event: Event) {
+        self.events.push_back((task, event));
+    }
+
+    pub(crate) fn tells_for(&self, task: TaskId) -> bool {
+        self.events.iter().any(|(by, _)| *by == task)
+    }
+
+    /// The next event nobody read of.
+    pub(crate) fn next_event(&mut self) -> Option<(TaskId, Event)> {
+        self.events.pop_front()
+    }
+
+    /// It could not be read after all.
+    pub(crate) fn put_back(&mut self, task: TaskId, event: Event) {
+        self.events.push_front((task, event));
+    }
+
+    pub(crate) fn event_message(event: &Event, child: u32) -> [u8; MESSAGE] {
+        event.message(child)
+    }
+
+    /// What is registered of the `length` bytes at `from` is so at `to`, where they are
+    /// `grown` bytes long, and not where it was.
+    pub(crate) fn move_ranges(&mut self, from: u64, length: u64, to: u64, grown: u64) {
+        let end = from + length;
+        let moved: Vec<Range> = self
+            .ranges
+            .iter()
+            .filter(|range| range.start < end && from < range.end)
+            .map(|range| Range {
+                start: to + (range.start.max(from) - from).min(grown),
+                // What it grew by is of the last mapping.
+                end: if range.end >= end {
+                    to + grown
+                } else {
+                    to + (range.end - from).min(grown)
+                },
+                modes: range.modes,
+            })
+            .filter(|range| range.start < range.end)
+            .collect();
+        self.forget(from, end);
+        for range in moved {
+            self.register(range.start, range.end, range.modes);
+        }
+    }
+
+    /// What is registered between `start` and `end`, by address.
+    pub(crate) fn parts(&self, start: u64, end: u64) -> Vec<(u64, u64)> {
+        let mut parts: Vec<(u64, u64)> = self
+            .ranges
+            .iter()
+            .filter(|range| range.start < end && start < range.end)
+            .map(|range| (range.start.max(start), range.end.min(end)))
+            .collect();
+        parts.sort_unstable();
+        parts
+    }
+
+    /// The modes the page at `addr` is registered in.
+    pub(crate) fn modes_at(&self, addr: u64) -> u64 {
+        let holds = |range: &&Range| (range.start..range.end).contains(&addr);
+        self.ranges
+            .iter()
+            .find(holds)
+            .map_or(0, |range| range.modes)
     }
 
     pub(crate) fn has(&self, feature: u64) -> bool {
@@ -83,7 +239,7 @@ impl UserFault {
     pub(crate) fn poll(&self) -> u32 {
         if self.features.is_none() || !self.nonblocking.get() {
             epoll::EPOLLERR
-        } else if self.faults.iter().any(|fault| !fault.told) {
+        } else if self.faults.iter().any(|fault| !fault.told) || !self.events.is_empty() {
             epoll::EPOLLIN
         } else {
             0
@@ -143,7 +299,12 @@ impl UserFault {
 
     /// `task` waits for the page at `addr`.
     pub(crate) fn add_fault(&mut self, task: TaskId, addr: u64, flags: u32) {
-        self.drop_fault(task);
+        // One that served another process meanwhile waits for the same, which was told.
+        let same = |fault: &Fault| (fault.task, fault.addr, fault.flags) == (task, addr, flags);
+        if self.faults.iter().any(same) {
+            return;
+        }
+        self.faults.retain(|fault| fault.task != task);
         self.faults.push_back(Fault {
             task,
             addr,
@@ -152,8 +313,10 @@ impl UserFault {
         });
     }
 
+    /// `task` waits for nothing any more.
     pub(crate) fn drop_fault(&mut self, task: TaskId) {
         self.faults.retain(|fault| fault.task != task);
+        self.events.retain(|(by, _)| *by != task);
     }
 
     pub(crate) fn awaits(&self, task: TaskId) -> bool {
@@ -169,6 +332,13 @@ impl UserFault {
         self.faults = kept;
         let woken: VecDeque<Fault> = woken;
         woken.into_iter().map(|fault| fault.task).collect()
+    }
+
+    /// The file is closed: every thread that waited for it.
+    pub(crate) fn close(&mut self) -> Vec<TaskId> {
+        let mut woken = self.wake(0, u64::MAX);
+        woken.extend(self.events.drain(..).map(|(task, _)| task));
+        woken
     }
 
     /// The `struct uffd_msg` of the next fault nobody was told of; `named` gives a thread's id.

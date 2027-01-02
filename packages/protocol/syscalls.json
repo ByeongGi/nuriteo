@@ -7692,7 +7692,7 @@
       "name": "request_key",
       "nr": 218,
       "status": "implemented",
-      "doc": "finds a key in the keyrings of the caller. There is no helper to make one that is not there: with callout information the request is remembered as a negative key for 60 seconds and is ENOENT, and ENOKEY from then on",
+      "doc": "finds a key in the keyrings of the caller. One that is not there is made by /sbin/request-key when there is callout information: the kernel starts it as root, as Linux does, and the call waits for its end. Where there is none the request is remembered as a negative key for 60 seconds and is ENOENT, and ENOKEY from then on",
       "args": [
         {
           "name": "type",
@@ -7724,7 +7724,7 @@
       "name": "keyctl",
       "nr": 219,
       "status": "implemented",
-      "doc": "what Linux has pointers for comes in data: the payload, the name of a session (arg2 is 1 when there is one), the type and the description of a search apart by a NUL, the type and the rule of KEYCTL_RESTRICT_KEYRING (arg3 has bit 0 and bit 1 when there is the one and the other), and the flags of KEYCTL_MOVE. An option that fills a buffer returns the length of what nuriteo_keyctl_get gives. No key is ever to be instantiated (EPERM); Diffie-Hellman, operations on public keys and KEYCTL_WATCH_KEY are EOPNOTSUPP",
+      "doc": "what Linux has pointers for comes in data: the payload, the name of a session (arg2 is 1 when there is one), the type and the description of a search apart by a NUL, the type and the rule of KEYCTL_RESTRICT_KEYRING (arg3 has bit 0 and bit 1 when there is the one and the other), the flags of KEYCTL_MOVE, the keyring of KEYCTL_REJECT, and for KEYCTL_DH_COMPUTE the numbers of the three keys, the room, and the name of a hash and what goes into it besides, apart by a NUL. An option that fills a buffer returns the length of what nuriteo_keyctl_get gives. KEYCTL_INSTANTIATE has its keyring in arg4. Diffie-Hellman takes primes of 1536 to 4096 bits and sha256. Operations on public keys and KEYCTL_WATCH_KEY are EOPNOTSUPP",
       "args": [
         {
           "name": "option",
@@ -10238,7 +10238,7 @@
       "nr": 32787,
       "extension": true,
       "status": "implemented",
-      "doc": "what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result, 6 the core was written when value is 1, or could not be), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, or of smaps when the address in reply is 1, and then call with op 5; reply has the address and the length, and the bytes to write. With bit 5 set a read or write reaches only what the program itself may read or write, as process_vm_readv and process_vm_writev do, and without it all that is mapped. With bit 4 alone it writes the core of the process (nuriteo_core), whose other threads wait, and then calls with op 6. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler",
+      "doc": "what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result, 6 the core was written when value is 1, or could not be), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, or of smaps when the address in reply is 1, and then call with op 5; reply has the address and the length, and the bytes to write. With bit 5 set a read or write reaches only what the program itself may read or write, as process_vm_readv and process_vm_writev do, and without it all that is mapped. With bit 4 alone it writes the core of the process (nuriteo_core), whose other threads wait, and then calls with op 6. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler. With 64 it does the request of a userfaultfd whose number is the address, for which the reply has what it is given. Op 7 is a thread that waits in the middle of a call, which does not stop there and only does what is asked for the memory, and answers with op 8",
       "args": [
         {
           "name": "op",
@@ -10269,7 +10269,7 @@
           "type": "bytes",
           "dir": "out",
           "size": {
-            "fixed": 4112
+            "fixed": 4176
           },
           "written": "all"
         }
@@ -10604,7 +10604,7 @@
       "nr": 32805,
       "extension": true,
       "status": "implemented",
-      "doc": "what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. With an fd of -1 op 2 is for every userfaultfd of the process, as the memory is unmapped. ESRCH when the memory the file is for is not the caller's",
+      "doc": "what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg and returns the features that were asked for, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), with 256 in arg EAGAIN while an event is unread, 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. 10 says whether fd is the caller's /proc/<pid>/pagemap. An fd of -2 is the file whose request the caller does for another process (nuriteo_trace). With -1 it is what the caller does to its memory, for every userfaultfd of the process, and above 0 when it is to wait by op 5 until the event was read: 2 unmaps, 6 moves it, arg having the page it goes to and from bit 32 on the pages it has there, 7 is about to lose what it holds; 8 says whether all of it is registered to be written without anybody being told, and 9 whether a child's memory would be registered. ESRCH when the memory the file is for is not the caller's",
       "args": [
         {
           "name": "fd",
@@ -10639,7 +10639,7 @@
       "nr": 32806,
       "extension": true,
       "status": "implemented",
-      "doc": "the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, and 2 when it is to fail with SIGBUS",
+      "doc": "the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, 2 when it is to fail with SIGBUS, 3 when the page may be used as it is and 4 when it may be written from now on. The 4 of the flags says that there is such a page, which processes share",
       "args": [
         {
           "name": "addr",
@@ -10663,6 +10663,50 @@
         }
       ],
       "ret": "count"
+    },
+    {
+      "name": "nuriteo_userfault_ask",
+      "nr": 32813,
+      "extension": true,
+      "status": "implemented",
+      "doc": "an ioctl of the userfaultfd fd, which is for the memory of another process: the runner there does it. data is what the request is given, and for UFFDIO_COPY the page after it; reply is its result, an errno below 0 or 0, in eight bytes and then the fields as they are after it. ESRCH when the process has that memory no more",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "request",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "length"
+          }
+        },
+        {
+          "name": "length",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        },
+        {
+          "name": "reply",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 48
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "count",
+      "retName": "length"
     },
     {
       "name": "nuriteo_next_mask",
