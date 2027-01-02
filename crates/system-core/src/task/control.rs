@@ -528,7 +528,7 @@ impl Sys<'_> {
             file::Closed::Nothing => Vec::new(),
             // Who waited for a page finds that nothing watches it.
             file::Closed::UserFault(file) => {
-                let tasks = file.borrow_mut().wake(0, u64::MAX);
+                let tasks = file.borrow_mut().close();
                 woken.extend(tasks.into_iter().map(WaitKey::Fault));
                 Vec::new()
             }
@@ -931,6 +931,13 @@ impl Sys<'_> {
         // The parent's wait returns only once the child's writes survive a reload; a device
         // failure leaves them pending for the commit timer.
         self.vfs.commit().ok();
+        let helps = self
+            .tasks
+            .get_mut(pid)
+            .and_then(|process| process.helps.take());
+        if let Some(helps) = helps {
+            self.key_helped(&helps);
+        }
         self.notify_exit(pid, status);
     }
 

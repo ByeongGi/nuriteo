@@ -425,7 +425,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
       - 링크: `veth` 쌍, `bridge`(주소를 배우고 5분 뒤 잊는다), `dummy`, `tun`과 `tap`. 이더넷 프레임, ARP와 IPv6의 이웃 찾기, 이웃의 상태가 있다.
       - IPv4와 IPv6: 조각내기와 모으기, TTL, 경로 표와 규칙(`ip route`, `ip rule`), `net.ipv4.ip_forward`와 `net.ipv6.conf.*.forwarding`에 따른 전달, 닿지 못할 때의 ICMP 오류. 오류는 소켓의 `SO_ERROR`가 되고 `IP_RECVERR`를 켠 소켓은 `MSG_ERRQUEUE`로 읽는다.
       - TCP: 연결, 창과 그 배율, 혼잡 제어(느린 시작), 재전송, 재설정, 반만 닫기. 선택 확인(SACK)은 없고, 순서가 어긋난 세그먼트는 버려 다시 받는다.
-      - ICMP 소켓(`net.ipv4.ping_group_range` 안의 그룹)과 원시 소켓(`CAP_NET_RAW`). `SO_ATTACH_FILTER`는 이 둘과 netlink 소켓에 있고, 나머지 소켓에서는 `ENOPROTOOPT`다.
+      - ICMP 소켓(`net.ipv4.ping_group_range` 안의 그룹)과 원시 소켓(`CAP_NET_RAW`).
     - **netfilter**(`inet/nft.rs`, `inet/nfnl.rs`). `nft`와 netavark가 쓰는 nftables의 netlink를 받는다. 표의 종류는 `ip`, `ip6`, `inet`이고, 사슬은 `filter`, `nat`, `route`와 훅 다섯이다. 묶음(batch)은 모두 되거나 하나도 되지 않는다. 식은 `payload`, `meta`, `ct`, `cmp`, `bitwise`, `lookup`, `immediate`, `counter`, `limit`, `log`, `reject`, `masquerade`, `snat`과 `dnat`, `redirect`, `fib`이고, 집합은 구간과 맵, 판정 맵까지 된다. 연결 추적은 TCP, UDP, ICMP를 안다. 그 밖(flowtable, 이름 있는 객체, 시간이 지나면 빠지는 원소, 패킷 고쳐 쓰기, `iptables-nft`가 쓰는 xt 호환 식)은 그것이 없는 커널처럼 `EOPNOTSUPP`나 `ENOENT`다. iptables의 `setsockopt`도 없다.
     - **`/dev/net/tun`**(`inet/tun.rs`, `syscall/tundev.rs`). `TUNSETIFF`로 `tun`이나 `tap` 인터페이스를 만들고 패킷을 읽고 쓴다. 파일을 닫으면 인터페이스도 없어지고, `TUNSETPERSIST`(`ip tuntap add`)면 남는다. 파일 여럿을 한 인터페이스에 붙이기(`IFF_MULTI_QUEUE`)와 체크섬을 미루는 머리(`IFF_VNET_HDR`)는 `EINVAL`이다.
     - 호스트의 중계(`eth0`)는 부팅 때의 네임스페이스에만 있다. 다른 네임스페이스의 패킷은 `masquerade` 등으로 `eth0`의 주소를 얻어야 나가고, 그때도 같은 게이트웨이의 같은 정책을 지난다([네트워크](network.md) 3절).
@@ -632,10 +632,14 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - **소유.** 키는 그것을 가리키는 키링과 스레드가 잡고 있고 마지막 것이 놓으면 사라진다. 키링은 서로를 돌아 가리킬 수 없어(`EDEADLK`) 세는 것으로 충분하다.
 - **키링.** 스레드, 프로세스, 세션, 사용자, 사용자 세션, 오래 남는(persistent) 키링이 있다. 스레드가 만드는 스레드는 프로세스와 세션의 것을 함께 쓰고, 만든 쪽에 스레드 키링이 있으면 자기 것을 새로 받는다. `fork`와 `execve`는 세션만 넘긴다. 파일 시스템 사용자(`fsuid`)가 바뀌면 스레드 키링의 주인도 바뀐다. 사용자의 키링은 사용자 네임스페이스마다 따로 있고, 이름으로 들어가는 세션도 그 네임스페이스 안에서만 찾는다.
 - **권한.** 가진 이, 주인, 그룹, 나머지의 비트를 Linux처럼 본다. 가졌다는 것은 자기 키링에서 찾아갈 수 있다는 뜻이고, 여섯 단계 아래까지 찾는다. 번호는 부른 쪽의 사용자 네임스페이스에서 본 것이다.
-- **없는 키를 청하면.** Linux는 `/sbin/request-key`를 띄워 키를 만들게 한다. 커널이 프로그램을 띄우는 일은 여기 없으므로 그 프로그램이 없는 Linux와 같이 답한다. 처음에는 `ENOENT`이고, 60초 동안 없는 키로 기억해 그동안은 `ENOKEY`다. 그래서 키를 만들 권한(`KEYCTL_ASSUME_AUTHORITY`)을 얻는 이가 없고 `KEYCTL_INSTANTIATE`, `KEYCTL_NEGATE`, `KEYCTL_REJECT`는 늘 `EPERM`이다.
+- **없는 키를 청하면.** 알려 줄 말(callout)을 함께 준 `request_key`는 Linux처럼 `/sbin/request-key`를 띄워 키를 만들게 한다. 커널이 스스로 시작하는 프로그램은 이것뿐이다. init의 자식으로, root로, 기계가 시작할 때의 네임스페이스에서, 디스크립터 없이 돈다. 인자는 `create`, 키의 번호, 청한 이의 uid와 gid, 청한 이의 스레드·프로세스·세션 키링의 번호다. 새 세션 키링에는 그 키를 만들 권한(`.request_key_auth`)이 들어 있다.
+  - 도우미는 `KEYCTL_ASSUME_AUTHORITY`로 권한을 쥐고 `KEYCTL_INSTANTIATE`, `INSTANTIATE_IOV`, `NEGATE`, `REJECT` 가운데 하나로 끝낸다. 권한은 한 번 쓰면 끝난다. 쥐고 있는 동안은 청한 이의 키링에 있는 것도 청한 이의 자격으로 찾고, `KEY_SPEC_REQKEY_AUTH_KEY`와 `KEY_SPEC_REQUESTOR_KEYRING`이 통한다. 권한이 없으면 전처럼 `EPERM`이다.
+  - 청한 호출은 도우미가 끝날 때까지 기다리고 `SIGKILL` 말고는 끊지 못한다. 만드는 중인 키를 쓰려는 다른 호출은 만들어질 때까지 기다리며, 이것은 시그널이 끊는다. 도우미가 아무것도 하지 않고 끝나면 60초 동안 `ENOKEY`로 기억한다.
+  - 프로그램이 없으면 그 프로그램이 없는 Linux와 같다. 처음에는 `ENOENT`이고 60초 동안은 `ENOKEY`다. `/sbin`에는 root만 쓸 수 있으므로 사용자가 root로 도는 프로그램을 넣을 길은 아니다.
+- **Diffie-Hellman.** `KEYCTL_DH_COMPUTE`는 `user` 키 셋(비밀 수, 소수, 밑)으로 공유 비밀을 셈하고, 청하면 SHA-256으로 키를 끌어낸다(`modular.rs`, `hash.rs`). 셈하는 동안 커널 전체가 기다리므로 소수는 1536비트부터 4096비트까지다(`EINVAL`). Linux는 위를 이렇게 막지 않는다. 다른 해시는 `ENOENT`다.
 - **끝.** 만료되거나 취소된 키는 `/proc/sys/kernel/keys/gc_delay`초 뒤에 키링에서 빠진다. 따로 도는 것이 없어 키를 다루는 다음 호출이 뺀다. 무효로 한 키는 바로 빠진다.
 - **한도.** 사용자마다 키의 수와 바이트를 세고 `maxkeys`, `maxbytes`, `root_maxkeys`, `root_maxbytes`를 넘으면 `EDQUOT`이다. `/proc/keys`는 읽는 이가 볼 수 있는 키를, `/proc/key-users`는 사용자마다의 합을 보인다.
-- **없는 것.** `KEYCTL_DH_COMPUTE`, 공개 키 연산(`KEYCTL_PKEY_*`), `KEYCTL_WATCH_KEY`는 그 기능 없이 빌드한 Linux처럼 `EOPNOTSUPP`이고 `KEYCTL_CAPABILITIES`에도 없다. `asymmetric`, `encrypted`, `trusted` 종류가 없고, 규칙으로 제한하는 키링(`KEYCTL_RESTRICT_KEYRING`에 종류를 준 것)은 규칙을 가진 종류가 없어 `ENOENT`다. 아무것도 더 받지 않게 하는 제한은 있다.
+- **없는 것.** 공개 키 연산(`KEYCTL_PKEY_*`)과 `KEYCTL_WATCH_KEY`는 그 기능 없이 빌드한 Linux처럼 `EOPNOTSUPP`이고 `KEYCTL_CAPABILITIES`에도 없다. `asymmetric`, `encrypted`, `trusted` 종류는 `ENODEV`다. `asymmetric`은 커널이 X.509와 RSA를 새로 가져야 하고, 그것을 쓸 모듈 서명이나 IMA가 여기 없다. `trusted`는 TPM이 지키는 키인데 TPM이 없어 지킨다고 말할 수 없다. `encrypted`는 디스크의 파일 시스템이 쓸 키를 사용자에게서 감추는 것인데 여기에는 그 키를 쓸 암호화가 없다. 규칙으로 제한하는 키링(`KEYCTL_RESTRICT_KEYRING`에 종류를 준 것)은 규칙을 가진 종류가 없어 `ENOENT`다. 아무것도 더 받지 않게 하는 제한은 있다.
 
 ### 6.17 eBPF
 
@@ -645,7 +649,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 | 프로그램 | 어디서 도나 |
 | --- | --- |
-| `SOCKET_FILTER` | UDP 소켓과 유닉스 소켓이 받는 것(`SO_ATTACH_BPF`, `SO_DETACH_BPF`, `SO_LOCK_FILTER`) |
+| `SOCKET_FILTER` | TCP가 아닌 소켓이 받는 것(`SO_ATTACH_BPF`, `SO_DETACH_BPF`, `SO_LOCK_FILTER`). 고전 BPF의 `SO_ATTACH_FILTER`도 같은 자리에서 돈다(`socket/filter.rs`) |
 | `CGROUP_DEVICE` | 장치를 열고 만들 때 |
 | `CGROUP_SOCK` | 소켓을 만들 때(`INET_SOCK_CREATE`) |
 | `CGROUP_SOCK_ADDR` | `bind`, `connect`, UDP `sendmsg`(IPv4와 IPv6). 주소와 포트를 바꿀 수 있다 |
@@ -656,14 +660,13 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 | 없는 것 | 답 | 까닭 |
 | --- | --- | --- |
-| `CGROUP_SKB` | 붙일 때 `EOPNOTSUPP` | 이 커널에는 패킷이 없다. 연결은 바이트 큐 둘이다. 올리는 것은 된다: runc와 podman의 라이브러리가 그룹에 프로그램을 붙일 수 있는지 이것으로 알아본다. 패킷을 들여다보는 프로그램은 올라가지 않는다(`EACCES`) |
+| `CGROUP_SKB` | 붙일 때 `EOPNOTSUPP` | 한 네임스페이스 안의 연결은 패킷이 아니라 바이트 큐 둘이어서 셀 것이 없다. 올리는 것은 된다: runc와 podman의 라이브러리가 그룹에 프로그램을 붙일 수 있는지 이것으로 알아본다. 패킷을 들여다보는 프로그램은 올라가지 않는다(`EACCES`) |
 | XDP, tc | `EINVAL` | 위와 같다 |
 | TCP 소켓의 `SO_ATTACH_BPF` | `EOPNOTSUPP` | 위와 같다 |
 | kprobe, 추적점, `perf_event`, LSM, struct_ops | `EINVAL` | 프로그램이 들여다볼 Linux의 함수와 구조체가 없다 |
 | `RINGBUF` | `EINVAL` | 읽는 쪽이 `mmap`한 메모리를 커널과 함께 고친다. 커널은 프로그램의 메모리를 보지 않는다 |
 | LRU, LPM, 맵 안의 맵, `MMAPABLE` | `EINVAL` | 아직 쓰는 것을 보지 못했다 |
 | BTF, 링크(`BPF_LINK_CREATE`), 묶음 명령, 프로그램 사이의 호출 | `EINVAL` | 위의 네 종류는 이것 없이 올라간다. libbpf가 스스로 물러선다 |
-| 고전 BPF의 `SO_ATTACH_FILTER` | `ENOPROTOOPT` | 아직 없다 |
 | 다른 종류의 `BPF_PROG_TEST_RUN` | `EOPNOTSUPP` | Linux는 524(`ENOTSUPP`)다 |
 
 `unprivileged_bpf_disabled`는 2로 정해져 있다. `CAP_BPF`(또는 `CAP_SYS_ADMIN`)가 없으면 `EPERM`이고, 제어 그룹의 프로그램에는 `CAP_NET_ADMIN`도 있어야 한다.

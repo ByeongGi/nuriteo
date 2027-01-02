@@ -358,6 +358,7 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_barrier": 0x8024,
   "nuriteo_userfault": 0x8025,
   "nuriteo_userfault_wait": 0x8026,
+  "nuriteo_userfault_ask": 0x802d,
   "nuriteo_next_mask": 0x802a,
   "nuriteo_keyctl_get": 0x801b,
   "nuriteo_key_data": 0x801c,

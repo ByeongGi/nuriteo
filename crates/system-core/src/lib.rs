@@ -15,6 +15,8 @@ mod bpf;
 #[cfg(feature = "kernel")]
 mod file;
 #[cfg(feature = "kernel")]
+mod hash;
+#[cfg(feature = "kernel")]
 pub mod host;
 #[cfg(feature = "kernel")]
 mod identity;
@@ -22,6 +24,8 @@ mod identity;
 mod inet;
 #[cfg(feature = "kernel")]
 mod kernel;
+#[cfg(feature = "kernel")]
+mod modular;
 #[cfg(feature = "kernel")]
 mod socket;
 #[cfg(feature = "kernel")]

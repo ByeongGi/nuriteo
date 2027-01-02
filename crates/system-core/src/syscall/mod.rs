@@ -167,6 +167,8 @@ pub(crate) fn dispatch(
         Syscall::Membarrier(a) => cx.membarrier(&a),
         Syscall::NuriteoBarrier => cx.own_barrier(),
         Syscall::NuriteoUserfaultWait(a) => cx.userfault_wait(&a),
+        Syscall::NuriteoUserfault(a) => cx.userfault(&a),
+        Syscall::NuriteoUserfaultAsk(a) => cx.userfault_ask(a.fd, a.request, a.data, a.reply),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
@@ -243,6 +245,10 @@ pub(crate) fn dispatch(
             let done = cx.open_by_handle_at(a.mount_fd, a.handle, a.flags);
             cx.or_asked(done.map_err(Stop::Fail))
         }
+        Syscall::AddKey(a) => cx.with_keys(|cx| cx.add_key(&a)),
+        Syscall::RequestKey(a) => cx.request_key(&a),
+        Syscall::Keyctl(a) => cx.with_keys(|cx| cx.keyctl(&a)),
+        Syscall::NuriteoKeyctlGet(a) => cx.with_keys(|cx| cx.keyctl_get(a.option, a.key, a.buf)),
         Syscall::Connect(a) => cx.connect(a.fd, a.addr),
         Syscall::Accept(a) => cx.accept4(a.fd, a.addr, 0),
         Syscall::Accept4(a) => cx.accept4(a.fd, a.addr, a.flags),
@@ -568,10 +574,6 @@ impl Cx<'_> {
             Syscall::Seccomp(a) => cx
                 .seccomp(a.operation, a.flags, a.args)
                 .map(|tid| cx.pid_ret(tid)),
-            Syscall::AddKey(a) => cx.add_key(&a),
-            Syscall::RequestKey(a) => cx.request_key(&a),
-            Syscall::Keyctl(a) => cx.keyctl(&a),
-            Syscall::NuriteoKeyctlGet(a) => cx.keyctl_get(a.option, a.key, a.buf),
             Syscall::NuriteoKeyData(a) => cx.key_data(a.data),
             Syscall::LandlockCreateRuleset(a) => cx.landlock_create_ruleset(a.attr, a.flags),
             Syscall::LandlockAddRule(a) => {
@@ -630,7 +632,6 @@ impl Cx<'_> {
             Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
             Syscall::NuriteoAsleep(a) => cx.asleep(a.asleep),
             Syscall::Userfaultfd(a) => cx.userfaultfd(a.flags),
-            Syscall::NuriteoUserfault(a) => cx.userfault(&a),
             Syscall::NuriteoTask(a) => cx.task_lives(a.task),
             Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
             Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),
@@ -660,6 +661,10 @@ impl Cx<'_> {
             | Syscall::NuriteoWritefile(_)
             | Syscall::OpenByHandleAt(_)
             | Syscall::Truncate(_)
+            | Syscall::AddKey(_)
+            | Syscall::RequestKey(_)
+            | Syscall::Keyctl(_)
+            | Syscall::NuriteoKeyctlGet(_)
             | Syscall::Connect(_)
             | Syscall::Accept(_)
             | Syscall::Accept4(_)
@@ -694,6 +699,8 @@ impl Cx<'_> {
             | Syscall::EpollPwait2(_)
             | Syscall::Ppoll(_)
             | Syscall::Nanosleep(_)
+            | Syscall::NuriteoUserfault(_)
+            | Syscall::NuriteoUserfaultAsk(_)
             | Syscall::ClockNanosleep(_) => {
                 unreachable!("dispatch routes blocking calls")
             }
@@ -1116,6 +1123,10 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::RECVMSG
             | nr::SENDTO
             | nr::SENDMSG
+            | nr::ADD_KEY
+            | nr::REQUEST_KEY
+            | nr::KEYCTL
+            | nr::NURITEO_KEYCTL_GET
     )
 }
 

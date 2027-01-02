@@ -53,11 +53,14 @@ import {
 import { FILE_BEHIND, inWindow, Window, WINDOW, WINDOW_SIZE } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageDown, pageUp } from "./space.ts";
+import { PAGEMAP_SCAN, scanPages } from "./pagemap.ts";
 import type { Space } from "./space.ts";
 import {
   awaitPage,
   dropWatched,
   forgetWatched,
+  losesWatched,
+  moveWatched,
   rightOfFault,
   USERFAULT_IOCTLS,
   userfaultRequest,
@@ -432,7 +435,8 @@ export const ELF_IOCTLS: readonly string[] = [
   ...IOCTL_SHAPES.map(([name]) => name),
   ...Object.keys(NETDEVICE),
   ...Object.keys(TERMIO),
-  ...USERFAULT_IOCTLS.values()
+  ...USERFAULT_IOCTLS.values(),
+  "PAGEMAP_SCAN"
 ];
 
 /** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
@@ -824,7 +828,8 @@ export class ElfHost {
       ? this.machine.windowRights.kind((pageDown(addr) - WINDOW) / PAGE)
       : this.machine.rights.kind(pageDown(addr) / PAGE);
     if ((kind & KIND.pastEnd) !== 0) return followFile(this, pageDown(addr));
-    if (!far && this.machine.rights.guarded && wouldAllow(kind, right)) return awaitPage(this, addr, right, inside);
+    const { guarded } = far ? this.machine.windowRights : this.machine.rights;
+    if (guarded && wouldAllow(kind, right)) return awaitPage(this, addr, right, inside);
     if (kind !== 0 || far || addr >= this.machine.limit || this.space.has(addr, 1)) return false;
     return this.space.growDown(addr, STACK_SIZE, STACK_GAP);
   }
@@ -837,7 +842,7 @@ export class ElfHost {
     const kind = (far ? machine.windowRights : machine.rights).kind(page);
     if ((kind & KIND.pastEnd) !== 0) return [SIG.SIGBUS, BUS_ADRERR];
     // `mend` found nobody to put the page there, or one that no one may have.
-    const held = far ? 0 : machine.rights.guards(page) & ~(GUARD.sealed | GUARD.watched);
+    const held = (far ? machine.windowRights : machine.rights).guards(page) & ~(GUARD.sealed | GUARD.watched);
     if (held !== 0 && wouldAllow(kind, rightOfFault(this, addr))) return [SIG.SIGBUS, BUS_ADRERR];
     if (!this.mapped(addr, 1)) return [SIG.SIGSEGV, SEGV_MAPERR];
     return this.misaligned(addr) ? [SIG.SIGBUS, BUS_ADRALN] : [SIG.SIGSEGV, SEGV_ACCERR];
@@ -2164,6 +2169,7 @@ function ioctl(host: ElfHost): number {
   if (NETDEVICES.has(request)) return netdevice(host, fd, request);
   if (TERMIOS.has(request)) return termio(host, fd, request);
   if (request === LOOP_STATUS.set || request === LOOP_STATUS.get) return loopStatus(host, fd, request);
+  if (request === PAGEMAP_SCAN) return scanPages(host, fd, host.ptr(2));
   if (USERFAULT_IOCTLS.has(request)) return userfaultRequest(host, fd, request, host.ptr(2));
   if (request === IOCTL.TUNSETIFF >>> 0) return attachTun(host, fd);
   if (request === IOCTL.SIOCADDRT || request === IOCTL.SIOCDELRT) return changeRoute(host, fd, request);
@@ -2583,7 +2589,9 @@ function mapMemory(host: ElfHost): number {
 /** What is mapped of the window at `addr` goes: what changed is written back first. */
 function releaseWindow(host: ElfHost, addr: number, length: number): number {
   releaseShared(host, addr, length);
-  return host.window.unmap(addr, length);
+  const result = host.window.unmap(addr, length);
+  forgetWatched(host, addr, length);
+  return result;
 }
 
 const RLIMIT_DATA = 2;
@@ -2759,6 +2767,7 @@ function moveTo(host: ElfHost, old: number, oldLength: number, newLength: number
   protectAs(host, old, oldLength, target, newLength);
   forgetMapped(host, target, newLength);
   moveFiles(host, old, oldLength, target, newLength);
+  moveWatched(host, old, oldLength, target, newLength);
   forgetMapped(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return target;
@@ -2778,7 +2787,9 @@ function moveShared(host: ElfHost, old: number, oldLength: number, newLength: nu
   bytes.copyWithin(at - WINDOW, old - WINDOW, old - WINDOW + kept);
   host.window.protect(at, newLength, kind & PROT.all);
   markPastEnd(host, at, newLength, kept);
+  moveWatched(host, old, oldLength, at, newLength);
   host.window.unmap(old, oldLength);
+  forgetWatched(host, old, oldLength);
   return at;
 }
 
@@ -2821,6 +2832,7 @@ function remap(host: ElfHost): number {
   if (inWindow(old)) return movable ? moveShared(host, old, oldLength, newLength, 0) : -ERRNO.ENOMEM;
   if (host.space.free(old + oldLength, old + newLength) && host.space.mapAt(old + oldLength, newLength - oldLength)) {
     protectAs(host, old, oldLength, old, newLength);
+    moveWatched(host, old, oldLength, old, newLength);
     return old;
   }
   if ((flags & MREMAP_MAYMOVE) === 0) return -ERRNO.ENOMEM;
@@ -2829,6 +2841,7 @@ function remap(host: ElfHost): number {
   host.bytes.copyWithin(at, old, old + oldLength);
   protectAs(host, old, oldLength, at, newLength);
   moveFiles(host, old, oldLength, at, newLength);
+  moveWatched(host, old, oldLength, at, newLength);
   forgetMapped(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return at;
@@ -2926,7 +2939,13 @@ function madvise(host: ElfHost): number {
   if (refused !== 0) return refused;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
   if (keepsSealed(host, addr, length, advice)) return -ERRNO.EPERM;
-  if (inWindow(addr)) return 0;
+  if (advice === MADV.DONTNEED || advice === MADV.FREE || advice === MADV.REMOVE) losesWatched(host, addr, length);
+  if (inWindow(addr)) {
+    // What is shared with no file is nowhere else; a file keeps what it holds.
+    if (advice === MADV.REMOVE && fileBehind(host, addr) === undefined) host.held(addr, pageUp(length)).fill(0);
+    if (advice === MADV.DONTNEED || advice === MADV.REMOVE) dropWatched(host, addr, length);
+    return 0;
+  }
   if (advice === MADV.DONTNEED) dropPages(host, addr, length);
   if (advice === MADV.DONTDUMP || advice === MADV.DODUMP) {
     return host.space.hide(addr, length, advice === MADV.DONTDUMP) ? 0 : -ERRNO.ENOMEM;
@@ -3544,6 +3563,9 @@ const KEYCTL = {
   READ: 11,
   INSTANTIATE: 12,
   GET_SECURITY: 17,
+  REJECT: 19,
+  INSTANTIATE_IOV: 20,
+  DH_COMPUTE: 23,
   RESTRICT_KEYRING: 29,
   MOVE: 30,
   CAPABILITIES: 31
@@ -3560,6 +3582,13 @@ function keyString(host: ElfHost, addr: number, limit = PATH_MAX): Uint8Array {
   return text.length > limit ? fail(ERRNO.EINVAL) : text;
 }
 
+/** What of a payload goes with its call: the kernel is given the rest before. */
+function keyPayload(host: ElfHost, payload: Uint8Array): Uint8Array {
+  if (payload.length <= ROOM) return payload;
+  host.invoke(NR.nuriteo_key_data, [input(payload.subarray(0, ROOM)), ROOM]);
+  return payload.subarray(ROOM);
+}
+
 /** `add_key(type, description, payload, plen, ringid)`. */
 function addKey(host: ElfHost): number {
   const length = host.count(3);
@@ -3567,11 +3596,7 @@ function addKey(host: ElfHost): number {
   const type = keyString(host, host.ptr(0), KEY_TYPE);
   const name = host.ptr(1);
   const description = name === 0 ? 0 : input(keyString(host, name));
-  let payload = length === 0 ? new Uint8Array(0) : host.span(host.ptr(2), length);
-  if (length > ROOM) {
-    host.invoke(NR.nuriteo_key_data, [input(payload.subarray(0, ROOM)), ROOM]);
-    payload = payload.subarray(ROOM);
-  }
+  const payload = keyPayload(host, length === 0 ? new Uint8Array(0) : host.span(host.ptr(2), length));
   return host.invoke(NR.add_key, [input(type), description, input(payload), payload.length, host.int(4)]);
 }
 
@@ -3617,8 +3642,37 @@ function keyctl(host: ElfHost): number {
       const type = keyString(host, host.ptr(2), KEY_TYPE);
       return call(host.int(4), 0, strings(type, keyString(host, host.ptr(3))));
     }
-    case KEYCTL.INSTANTIATE:
-      return host.count(3) > KEY_PAYLOAD ? fail(ERRNO.EINVAL) : call(0, 0, new Uint8Array(0));
+    case KEYCTL.INSTANTIATE: {
+      const length = host.count(3);
+      if (length > KEY_PAYLOAD) return fail(ERRNO.EINVAL);
+      const payload = host.ptr(2) === 0 ? new Uint8Array(0) : host.span(host.ptr(2), length);
+      return call(0, host.int(4), keyPayload(host, payload));
+    }
+    case KEYCTL.INSTANTIATE_IOV: {
+      const count = host.ptr(2) === 0 ? 0 : host.count(3);
+      if (count > IOV_MAX) return fail(ERRNO.EINVAL);
+      const vectors = host.fields(host.ptr(2), count * IOVEC_SIZE);
+      const parts = Array.from({ length: count }, (_, index) => ({
+        addr: host.address(vectors.getBigUint64(index * IOVEC_SIZE, true)),
+        length: Number(vectors.getBigUint64(index * IOVEC_SIZE + 8, true))
+      }));
+      const length = parts.reduce((sum, part) => sum + part.length, 0);
+      if (length > KEY_PAYLOAD) return fail(ERRNO.EINVAL);
+      const payload = new Uint8Array(length);
+      let at = 0;
+      for (const part of parts) {
+        payload.set(host.span(part.addr, part.length), at);
+        at += part.length;
+      }
+      return call(0, host.int(4), keyPayload(host, payload));
+    }
+    case KEYCTL.REJECT: {
+      const ring = new Uint8Array(4);
+      new DataView(ring.buffer).setInt32(0, host.int(4), true);
+      return call(host.int(2), host.int(3), ring);
+    }
+    case KEYCTL.DH_COMPUTE:
+      return diffieHellman(host);
     case KEYCTL.RESTRICT_KEYRING: {
       const [type, rule] = [host.ptr(2), host.ptr(3)];
       const given = (type === 0 ? 0 : 1) | (rule === 0 ? 0 : 2);
@@ -3639,6 +3693,37 @@ function keyctl(host: ElfHost): number {
     default:
       return call(host.int(2), host.int(3), new Uint8Array(0));
   }
+}
+
+/** The longest name of a hash, and `struct keyctl_kdf_params`. */
+const KEY_HASH = 128;
+const KDF = { hash: 0, other: 8, otherLength: 16, spare: 20, size: 56, most: 64 } as const;
+
+/** `KEYCTL_DH_COMPUTE(params, buffer, size, kdf)`: the kernel computes, and gives the result after. */
+function diffieHellman(host: ElfHost): number {
+  const [params, buffer, size, kdf] = [host.ptr(1), host.ptr(2), host.count(3), host.ptr(4)];
+  if (params === 0 || (buffer === 0 && size > 0)) return fail(ERRNO.EINVAL);
+  let derive = new Uint8Array(0);
+  // The private number, the prime and the base.
+  const keys = host.span(params, 12).slice();
+  if (kdf !== 0) {
+    const bytes = host.span(kdf, KDF.size);
+    const fields = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const length = fields.getUint32(KDF.otherLength, true);
+    if (bytes.subarray(KDF.spare, KDF.spare + 32).some((byte) => byte !== 0)) return fail(ERRNO.EINVAL);
+    if (length > KDF.most) return fail(ERRNO.EMSGSIZE);
+    const [hash, other] = [KDF.hash, KDF.other].map((at) => host.address(fields.getBigUint64(at, true)));
+    const name = keyString(host, hash ?? 0, KEY_HASH);
+    derive = new Uint8Array(name.length + (other === 0 ? 0 : length));
+    derive.set(name);
+    if (other !== undefined && other !== 0) derive.set(host.span(other, length), name.length);
+  }
+  const data = new Uint8Array(16 + derive.length);
+  data.set(keys);
+  new DataView(data.buffer).setUint32(12, Math.min(size, 0xffff_ffff), true);
+  data.set(derive, 16);
+  const length = host.invoke(NR.keyctl, [KEYCTL.DH_COMPUTE, 0, 0, 0, input(data), data.length]);
+  return size === 0 ? length : keyctlGet(host, KEYCTL.DH_COMPUTE, 0, buffer, size);
 }
 
 /** What `operation` says of a key into the `size` bytes at `addr`; returns how long it is. */
@@ -4638,7 +4723,7 @@ function munlockall(host: ElfHost): number {
  * file that holds nothing but zeros and is not locked is told as one that was never touched,
  * which is what it mostly is.
  */
-function presence(host: ElfHost, addr: number, end: number): (page: number) => "file" | "memory" | undefined {
+export function presence(host: ElfHost, addr: number, end: number): (page: number) => "file" | "memory" | undefined {
   const files = inWindow(addr) ? [] : filesOf(host);
   const locked = host.space.lockedWithin(addr, end - addr);
   return (page) => {
@@ -5528,7 +5613,11 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       if (isSealed(host, addr, length)) return -ERRNO.EPERM;
       releaseShared(host, addr, length);
       host.space.unlock(addr, length);
-      if (inWindow(addr)) return host.window.unmap(addr, length);
+      if (inWindow(addr)) {
+        const result = host.window.unmap(addr, length);
+        forgetWatched(host, addr, length);
+        return result;
+      }
       if (!host.space.unmap(addr, length)) return -ERRNO.ENOMEM;
       forgetMapped(host, addr, length);
       return 0;

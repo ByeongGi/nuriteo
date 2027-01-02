@@ -443,6 +443,8 @@ impl JobReport {
 
 #[derive(Debug)]
 pub(crate) struct Process {
+    /// The key it is to make, when it is a helper the kernel started for that.
+    pub(crate) helps: Option<keys::Helps>,
     /// Which of the processes of its id it is: 0 while no id was given twice, and then a
     /// number no other process has.
     pub(crate) generation: u32,
@@ -855,6 +857,7 @@ impl Tasks {
         tasks.processes.insert(
             pid,
             Process {
+                helps: None,
                 generation: 0,
                 pid,
                 parent: Pid::NONE,
@@ -1019,6 +1022,7 @@ impl Tasks {
             mnt: Rc::clone(&from.mnt),
         });
         let process = Process {
+            helps: None,
             generation: self.reuses,
             pid,
             parent,

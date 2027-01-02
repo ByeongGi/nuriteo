@@ -13,6 +13,7 @@ import { CPU_STATE } from "./machine.ts";
 import { GUARD, KIND } from "./rights.ts";
 import type { Rights } from "./rights.ts";
 import { PAGE } from "./space.ts";
+import { followsForks, forkWatched } from "./userfault.ts";
 import { inWindow, WINDOW } from "./window.ts";
 
 const { open: O, signal: SIG } = SYSCALL_FLAGS;
@@ -100,19 +101,20 @@ const SHARED = 4;
 const GUARDS = HIDDEN | SHARED;
 const SHARED_GUARDS = GUARDS | RESERVED;
 const FLAGS = SHARED_GUARDS;
-/** A child's memory is watched by no userfaultfd, and so waits for none. */
+/** A child's memory is watched by no userfaultfd, and so waits for none, unless one follows it. */
 const INHERITED = GUARD.sealed | GUARD.poisoned;
+const WATCHED = GUARD.watched | GUARD.absent | GUARD.protected;
 /** And from this bit on the kind of its pages. */
 const KIND_SHIFT = 3;
 const MARKS = PAGE - 1;
 
 /** The pages of a table that have guards a child is to have too. */
-function guardsOf(rights: Rights, flags: number): readonly (readonly [number, number, number])[] {
+function guardsOf(rights: Rights, flags: number, inherited: number): readonly (readonly [number, number, number])[] {
   if (!rights.guarded) return [];
   return rights
     .guardRuns(1, rights.pages)
-    .filter(([, , guards]) => (guards & INHERITED) !== 0)
-    .map(([from, to, guards]) => [from * PAGE, to * PAGE, ((guards & INHERITED) << KIND_SHIFT) | flags]);
+    .filter(([, , guards]) => (guards & inherited) !== 0)
+    .map(([from, to, guards]) => [from * PAGE, to * PAGE, ((guards & inherited) << KIND_SHIFT) | flags]);
 }
 
 /**
@@ -129,6 +131,8 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
     sys.close(write);
     return -ERRNO.EMFILE;
   }
+  const follows = followsForks(host);
+  const inherited = INHERITED | (follows ? WATCHED : 0);
   const mask = sys.rt_sigprocmask(SIG.SIG_SETMASK, EVERY_SIGNAL);
   const hadPipeSignal = (sys.rt_sigpending() & (1n << BigInt(SIG.SIGPIPE - 1))) !== 0n;
   let pid: number;
@@ -147,8 +151,8 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
     ...ranges.map(([start, end, reserved, kind]) => [start, end, (kind << KIND_SHIFT) | (reserved ? RESERVED : 0)]),
     ...host.window.kinds.map(([start, end, kind]) => [start, end, (kind << KIND_SHIFT) | SHARED]),
     ...space.hiddenWithin(0, machine.limit).map(([start, end]) => [start, end, HIDDEN]),
-    ...guardsOf(machine.rights, GUARDS),
-    ...guardsOf(machine.windowRights, SHARED_GUARDS)
+    ...guardsOf(machine.rights, GUARDS, inherited),
+    ...guardsOf(machine.windowRights, SHARED_GUARDS, inherited)
   ] as const;
   const head = new Uint8Array(HEADER + records.length * 8);
   const fields = new DataView(head.buffer);
@@ -201,6 +205,7 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
     sys.close(write);
     sys.rt_sigprocmask(SIG.SIG_SETMASK, mask);
   }
+  if (follows) forkWatched(host);
   return pid;
 }
 
@@ -288,6 +293,7 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   // The child may do with the pages what its parent may, now that they are filled.
   for (const [start, end, kind] of kinds) space.assign(start, end, kind);
   for (const [at, length, guards] of guarded) (inWindow(at) ? host.window : space).guard(at, length, guards, true);
+  if (guarded.some(([, , guards]) => (guards & WATCHED) !== 0)) space.noteWatches();
   // And the table of the files mapped, which came with the memory.
   if (number(15) !== 0) space.adoptFileTable(number(15));
   if (number(16) !== 0) space.noteFilesLost();
