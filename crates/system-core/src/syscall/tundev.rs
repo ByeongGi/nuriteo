@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 use super::{CallResult, Cx, Stop, count};
 use crate::abi::{Errno, Fd, open};
 use crate::file::OpenFile;
+use crate::inet::packet;
 use crate::inet::tun::{Put, Tun, TunRef};
 use crate::socket::netif::{self, IFF_NO_PI, IFF_TAP, IFF_TUN, Link, Tap};
 use crate::socket::rtnl;
@@ -20,6 +21,9 @@ const IFF_TUN_EXCL: u16 = 0x8000;
 /// A header of checksum offloading before each packet, and several files for one interface.
 const IFF_VNET_HDR: u16 = 0x4000;
 const IFF_MULTI_QUEUE: u16 = 0x0100;
+
+/// The largest packet, with the header of Ethernet and what says its type before it.
+const WRITE_MAX: usize = packet::PACKET_MAX + packet::ETH + 4;
 
 const KINDS: u16 = IFF_TUN | IFF_TAP;
 /// Bytes of the name in a `struct ifreq`.
@@ -180,6 +184,11 @@ impl Cx<'_> {
             return Err(Errno::EBADF);
         }
         let (ns, index) = tun.borrow().device().ok_or(Errno::EBADFD)?;
+        // More than the largest packet with all that may be before it is none.
+        let length = bufs.iter().map(|buf| buf.len()).sum::<usize>();
+        if length > WRITE_MAX {
+            return Err(Errno::EMSGSIZE);
+        }
         let written = bufs.concat();
         let Put { bytes, link } = tun.borrow().carried(&written)?;
         if !ns.device(index).is_some_and(|device| device.up) {

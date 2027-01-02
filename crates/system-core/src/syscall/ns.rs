@@ -88,7 +88,7 @@ impl Cx<'_> {
             spaces.ipc = self.tasks.new_ipc(&cred)?;
         }
         if made(NsKind::Net) {
-            spaces.net = self.tasks.new_net(&cred)?;
+            spaces.net = self.tasks.new_net(&cred, &spaces.net)?;
         }
         if made(NsKind::Cgroup) {
             let root = self.proc().cgroup;

@@ -22,7 +22,7 @@ use crate::wait::FileId;
 /// The bit by which the number of a connection here is told from one of the host's relay.
 const HERE: u32 = 1 << 31;
 /// The connections there may be that no socket has yet, or has no more.
-const LOOSE_MAX: usize = 4096;
+const LOOSE_MAX: usize = 1024;
 /// Bytes of the headers of IPv4 and IPv6 with that of TCP.
 const HEADERS_V4: u32 = 40;
 const HEADERS_V6: u32 = 60;

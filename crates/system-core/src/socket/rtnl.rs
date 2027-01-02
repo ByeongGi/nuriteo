@@ -12,13 +12,13 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::rc::Rc;
 
 use super::netif::{
-    ARPHRD_NONE, Address, IFF_UP, Interface, Link, NetNs, Pair, SCOPE_UNIVERSE, Tap, Way,
-    link_local, set_mtu, valid_name,
+    ARPHRD_NONE, Address, ENTRY_BYTES, IFF_UP, Interface, Link, NAME_MAX, NetNs, Pair,
+    SCOPE_UNIVERSE, Tap, Way, link_local, set_mtu, valid_name,
 };
 use super::netlink::{
-    Asked, HEADER, NLM_F_ACK, NLM_F_APPEND, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL, NLM_F_MULTI,
-    NLM_F_REPLACE, NLM_F_REQUEST, NLMSG_DONE, NLMSG_ERROR, NLMSG_MIN_TYPE, attribute, attributes,
-    message, refusal, value_of, word,
+    Answers, Asked, HEADER, NLM_F_ACK, NLM_F_APPEND, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL,
+    NLM_F_MULTI, NLM_F_REPLACE, NLM_F_REQUEST, NLMSG_DONE, NLMSG_ERROR, NLMSG_MIN_TYPE, attribute,
+    attributes, message, refusal, value_of, word,
 };
 use crate::abi::{Errno, socket};
 use crate::inet::fib::{self, Flow, Hop, Prefix, Route, Rule, TABLE_LOCAL, TABLE_MAIN};
@@ -49,6 +49,9 @@ const GROUP_NEIGH: u32 = 3;
 const GROUP_ADDRESS: [u32; 2] = [5, 9];
 const GROUP_ROUTE: [u32; 2] = [7, 11];
 const GROUP_RULE: [u32; 2] = [8, 19];
+
+/// The addresses an interface may have; Linux has no limit but memory.
+const ADDRESSES_MAX: usize = 4096;
 
 const IFLA_ADDRESS: u16 = 1;
 const IFLA_BROADCAST: u16 = 2;
@@ -519,6 +522,9 @@ fn change_address(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<(), 
         None => u32::from(body[2]),
     };
     made.no_route = asked & IFA_F_NOPREFIXROUTE != 0;
+    if add && !ns.room_for(ENTRY_BYTES) {
+        return Err(Errno::ENOBUFS);
+    }
     let mut gone = Vec::new();
     ns.change(index, |device| {
         // The relay's addresses are the host's to say.
@@ -546,13 +552,16 @@ fn change_address(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<(), 
                             .map(|one| one.ip),
                     );
                 }
-                (device.addresses).retain(|known| {
+                (device.addresses_mut()).retain(|known| {
                     !same(known) && !(gone.contains(&known.ip) && known.beside(&first))
                 });
             }
             (true, Some(_)) if flags & NLM_F_REPLACE == 0 => return Err(Errno::EEXIST),
-            (true, Some(at)) => device.addresses[at] = made,
-            (true, None) => device.addresses.push(made),
+            (true, Some(at)) => device.addresses_mut()[at] = made,
+            (true, None) if device.addresses.len() >= ADDRESSES_MAX => {
+                return Err(Errno::ENOBUFS);
+            }
+            (true, None) => device.addresses_mut().push(made),
         }
         Ok(())
     })??;
@@ -934,10 +943,17 @@ fn rule_asked(body: &[u8]) -> Result<(Rule, Option<u32>), Errno> {
             .map(|value| word(value, 0))
             .transpose()
     };
+    // What no interface can be called is refused, as by the policy of Linux for a name.
     let name = |kind| {
-        let value = value_of(&found, kind)?;
-        let name = value.strip_suffix(&[0]).unwrap_or(value);
-        Some(String::from_utf8_lossy(name).into_owned())
+        let Some(value) = value_of(&found, kind) else {
+            return Ok(None);
+        };
+        let end = value.iter().position(|byte| *byte == 0);
+        let name = &value[..end.unwrap_or(value.len())];
+        if name.len() > NAME_MAX {
+            return Err(Errno::ERANGE);
+        }
+        Ok(Some(String::from_utf8_lossy(name).into_owned()))
     };
     let prefix = |kind, length: u8| {
         if length > if v4 { 32 } else { 128 } {
@@ -972,8 +988,8 @@ fn rule_asked(body: &[u8]) -> Result<(Rule, Option<u32>), Errno> {
     made.action = body[7];
     made.to = prefix(FRA_DST, body[1])?;
     made.from = prefix(FRA_SRC, body[2])?;
-    made.input = name(FRA_IIFNAME);
-    made.output = name(FRA_OIFNAME);
+    made.input = name(FRA_IIFNAME)?;
+    made.output = name(FRA_OIFNAME)?;
     made.mark = (mark.unwrap_or(0), mask);
     made.suppress = number(FRA_SUPPRESS_PREFIXLEN)?.filter(|length| *length != u32::MAX);
     made.invert = word(body, 8)? & FIB_RULE_INVERT != 0;
@@ -985,6 +1001,9 @@ fn rule_asked(body: &[u8]) -> Result<(Rule, Option<u32>), Errno> {
 
 fn change_rule(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<(), Errno> {
     let (rule, priority) = rule_asked(body)?;
+    if add && !ns.room_for(2 * ENTRY_BYTES) {
+        return Err(Errno::ENOMEM);
+    }
     let mut fib = ns.fib.borrow_mut();
     if add {
         let action = [
@@ -1045,6 +1064,9 @@ fn change_neighbour(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<()
     let (index, state) = (word(body, 4)?, u16::from_le_bytes([body[8], body[9]]));
     let device = ns.device(index).ok_or(Errno::ENODEV)?;
     let ip = address_of(v4, value_of(&found, NDA_DST).ok_or(Errno::EINVAL)?)?;
+    if add && !ns.room_for(ENTRY_BYTES) {
+        return Err(Errno::ENOBUFS);
+    }
     let mut all = ns.neighbours.borrow_mut();
     if !add {
         return all.remove(&(index, ip)).map(drop).ok_or(Errno::ENOENT);
@@ -1053,6 +1075,9 @@ fn change_neighbour(ns: &NetNs, add: bool, flags: u16, body: &[u8]) -> Result<()
         return Err(Errno::EINVAL);
     }
     let there = all.contains_key(&(index, ip));
+    if !there && all.len() >= crate::inet::NEIGHBOURS_MAX {
+        return Err(Errno::ENOBUFS);
+    }
     if there && flags & NLM_F_EXCL != 0 {
         return Err(Errno::EEXIST);
     }
@@ -1085,7 +1110,7 @@ pub(crate) fn picture(ns: &NetNs) -> Picture {
         let index = one.index.to_le_bytes().to_vec();
         let told = link(ns, &quiet, 0, asked);
         all.insert((0, index.clone()), (GROUP_LINK, told, RTM_DELLINK));
-        for own in &one.addresses {
+        for own in one.addresses.iter() {
             let mut told = address(&one, own, asked);
             // It is the only one.
             told[6..8].copy_from_slice(&[0, 0]);
@@ -1264,7 +1289,10 @@ pub(crate) fn route_by_request(ns: &Rc<NetNs>, add: bool, entry: &[u8]) -> Resul
     let asked = Asked { seq: 0, port: 0 };
     let request = message(kind, NLM_F_REQUEST | NLM_F_ACK | create, asked, &body);
     let answers = answer(ns, &request, 0, true, &|_| Err(Errno::EINVAL));
-    let result = answers.last().map_or(Ok(0), |said| word(said, HEADER))?;
+    let result = answers
+        .all
+        .last()
+        .map_or(Ok(0), |said| word(said, HEADER))?;
     match result.cast_signed() {
         0 => Ok(()),
         errno => Err(Errno::from_raw(-errno).unwrap_or(Errno::EINVAL)),
@@ -1280,9 +1308,9 @@ pub(crate) fn answer(
     port: u32,
     able: bool,
     find: Find<'_>,
-) -> Vec<Vec<u8>> {
-    let mut answers = Vec::new();
-    while sent.len() >= HEADER {
+) -> Answers {
+    let mut answers = Answers::default();
+    while sent.len() >= HEADER && answers.room() {
         let field = |at: usize| u32::from_le_bytes(sent[at..at + 4].try_into().expect("four"));
         let length = field(0) as usize;
         if length < HEADER || length > sent.len() {
@@ -1398,6 +1426,9 @@ pub(crate) fn answer(
                     let has = |flag| flags & flag != 0;
                     let (create, replace) = (has(NLM_F_CREATE), has(NLM_F_REPLACE));
                     let append = has(NLM_F_APPEND);
+                    if !ns.room_for(ENTRY_BYTES) {
+                        return Err(Errno::ENOMEM);
+                    }
                     (ns.fib.borrow_mut()).add(made, create, replace, append)
                 }),
             RTM_DELROUTE => RouteAsked::read(body).and_then(|asked| {
@@ -1426,6 +1457,8 @@ pub(crate) fn answer(
             Ok(()) => {}
         }
     }
+    // What was taken away makes room for others.
+    ns.room_for(0);
     answers
 }
 
@@ -1433,6 +1466,7 @@ pub(crate) fn answer(
 mod tests {
     use super::*;
     use crate::socket::netif::{RELAY_V4, Route, Wish};
+    use crate::socket::room::Rooms;
     use crate::task::userns::UserNsRef;
 
     const SCOPE_HOST: u8 = 254;
@@ -1461,7 +1495,7 @@ mod tests {
     }
 
     fn answer(sent: &[u8], port: u32) -> Vec<Vec<u8>> {
-        super::answer(&NetNs::boot(), sent, port, true, &|_| Err(Errno::ESRCH))
+        super::answer(&NetNs::boot(), sent, port, true, &|_| Err(Errno::ESRCH)).all
     }
 
     /// The attributes after the first `skip` bytes of a body.
@@ -1563,7 +1597,7 @@ mod tests {
 
     fn change(ns: &Rc<NetNs>, kind: u16, flags: u16, body: &[u8], to: &Rc<NetNs>) -> i32 {
         let sent = ask(kind, NLM_F_REQUEST | NLM_F_ACK | flags, 1, body);
-        let answers = super::answer(ns, &sent, 1, true, &|_| Ok(Rc::clone(to)));
+        let answers = super::answer(ns, &sent, 1, true, &|_| Ok(Rc::clone(to))).all;
         let (kind, _, _, _, body) = messages(&answers[0]).remove(0);
         assert_eq!(kind, NLMSG_ERROR);
         i32::from_le_bytes(body[..4].try_into().expect("four"))
@@ -1594,8 +1628,8 @@ mod tests {
     #[test]
     fn a_pair_joins_two_namespaces_once_both_ends_are_up() {
         let (one, two) = (
-            NetNs::made(100, UserNsRef::BOOT),
-            NetNs::made(101, UserNsRef::BOOT),
+            NetNs::made(100, UserNsRef::BOOT, Rooms::default()),
+            NetNs::made(101, UserNsRef::BOOT, Rooms::default()),
         );
         let far = IpAddr::from([10, 1, 0, 2]);
         assert!(matches!(
@@ -1672,9 +1706,9 @@ mod tests {
 
     #[test]
     fn who_may_not_change_an_interface_is_told_so() {
-        let ns = NetNs::made(100, UserNsRef::BOOT);
+        let ns = NetNs::made(100, UserNsRef::BOOT, Rooms::default());
         let sent = ask(RTM_NEWLINK, NLM_F_REQUEST, 1, &of_link(1, true, &[]));
-        let answers = super::answer(&ns, &sent, 1, false, &|_| Err(Errno::ESRCH));
+        let answers = super::answer(&ns, &sent, 1, false, &|_| Err(Errno::ESRCH)).all;
         let body = &messages(&answers[0])[0].4;
         assert_eq!(body[..4], (-Errno::EPERM.as_raw()).to_le_bytes());
     }

@@ -158,6 +158,9 @@ impl Cx<'_> {
         }
         let able = self.cred().can_in(&sock.borrow().ns.owner, cap::NET_ADMIN);
         let raw = self.cred().can_in(&sock.borrow().ns.owner, cap::NET_RAW);
+        // Past the limit for all only the administrator of the machine goes, and not one of a
+        // namespace: the memory is everyone's.
+        let forced = self.cred().can(cap::NET_ADMIN);
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
         if let Some(done) = of_messages(&mut s, level_raw, name, value) {
@@ -248,11 +251,11 @@ impl Cx<'_> {
                     }
                     // As the plain ones past the limit for all, but still a size: a negative
                     // one is none.
-                    so::SO_RCVBUFFORCE if able => {
+                    so::SO_RCVBUFFORCE if forced => {
                         let value = value.clamp(0, i32::MAX / 2).cast_unsigned();
                         opts.rcvbuf = (value * 2).max(MIN_RCVBUF);
                     }
-                    so::SO_SNDBUFFORCE if able => {
+                    so::SO_SNDBUFFORCE if forced => {
                         let value = value.clamp(0, i32::MAX / 2).cast_unsigned();
                         opts.sndbuf = (value * 2).max(MIN_SNDBUF);
                     }
