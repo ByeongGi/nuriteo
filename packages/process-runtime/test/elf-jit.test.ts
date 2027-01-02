@@ -863,6 +863,20 @@ compare("memory of their own, holding shared pages", SHARED_PROGRAMS, OWN, trans
   run(code + 2048);
   warm([10, 21, 30]);
 
+  // A unit that begins on a page that stays as it is, and goes on to one that changes.
+  const across = code + 6 * PAGE - 4;
+  machine.view.setUint32(across, (1 << 20) | 0x593, true);
+  write(across + 4, 40);
+  const warmAcross = (number: number): void => {
+    for (let turn = 0; turn < 300; turn += 1) assert.equal(run(across), number);
+  };
+  assert.equal(since(() => warmAcross(40)).units, 1);
+  const rest = since(() => {
+    write(across + 4, 41);
+    warmAcross(41);
+  });
+  assert.deepEqual(rest, { units: 1, dropped: 1, flushes: 0 }, "a unit whose second page changed is translated again");
+
   const patched = since(() => {
     for (let count = 0; count < 400; count += 1) {
       write(functions[2], count);

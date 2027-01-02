@@ -2264,6 +2264,8 @@ export class Jit {
     for (const start of this.#made.get(slot)?.starts ?? []) {
       if (this.#hits.get(start)?.slot !== slot) continue;
       this.#hits.delete(start);
+      // To be translated again, also where the page that changed is another of the unit's.
+      this.#tried.get(Math.floor(start / PAGE))?.delete(start);
       const entry = (this.#cache + ((start >>> 1) & (CACHE_SLOTS - 1)) * 16) / 4;
       if (words[entry] === start) words.fill(0, entry, entry + 4);
     }
