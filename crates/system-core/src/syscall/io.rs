@@ -658,6 +658,10 @@ impl Cx<'_> {
             | IoctlRequest::Tcsets(_)
             | IoctlRequest::Tcsetsw(_)
             | IoctlRequest::Tcsetsf(_)
+            | IoctlRequest::Tcgets2(_)
+            | IoctlRequest::Tcsets2(_)
+            | IoctlRequest::Tcsetsw2(_)
+            | IoctlRequest::Tcsetsf2(_)
             | IoctlRequest::Tiocgwinsz(_)
             | IoctlRequest::Tiocswinsz(_)
             | IoctlRequest::Tiocgpgrp(_)
@@ -669,6 +673,22 @@ impl Cx<'_> {
             | IoctlRequest::Tiocsctty(_)
             | IoctlRequest::Tiocnotty
             | IoctlRequest::Tiocgptpeer(_)
+            | IoctlRequest::Tcsbrkp(_)
+            | IoctlRequest::Tiocsbrk
+            | IoctlRequest::Tioccbrk
+            | IoctlRequest::Tiocexcl
+            | IoctlRequest::Tiocnxcl
+            | IoctlRequest::Tiocgexcl(_)
+            | IoctlRequest::Tiocsti(_)
+            | IoctlRequest::Tiocpkt(_)
+            | IoctlRequest::Tiocgpkt(_)
+            | IoctlRequest::Tiocgptlck(_)
+            | IoctlRequest::Tiocsig(_)
+            | IoctlRequest::Tiocgetd(_)
+            | IoctlRequest::Tiocsetd(_)
+            | IoctlRequest::Tiocgdev(_)
+            | IoctlRequest::Tiocvhangup
+            | IoctlRequest::Tioccons
             | IoctlRequest::UserfaultfdIocNew(_)
             | IoctlRequest::Tcflsh(_)
             | IoctlRequest::Tcsbrk(_)

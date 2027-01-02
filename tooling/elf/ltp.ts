@@ -1,13 +1,13 @@
 /**
- * The system call and container tests of the Linux Test Project, built for riscv64 Linux as static programs.
+ * The system call, container and terminal tests of the Linux Test Project, built for riscv64 Linux as static programs.
  * `pnpm build:ltp` fetches a pinned release and builds what is missing into
  * target/elf-fixtures/ltp: one program per test of `testcases/kernel/syscalls` and of
- * `testcases/kernel/containers`, next to the helper programs some of them execute. The
+ * `testcases/kernel/containers` and `testcases/kernel/pty`, next to the helper programs some of them execute. The
  * container tests that are shell scripts of LTP's own shell library are not.
  *
  * LTP's own make is not used. Its library (`lib/`, `libs/`) becomes one archive that every
  * program links against, and the `config.h` that `configure` would write is in this directory.
- * What to run comes from LTP itself: `runtest/syscalls`, `runtest/syscalls-ipc` and
+ * What to run comes from LTP itself: `runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/pty` and
  * `runtest/containers` name each test, its program and its arguments.
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -29,6 +29,7 @@ const SYSCALLS = path.join(SOURCE, "testcases/kernel/syscalls");
 const CONTAINERS = path.join(SOURCE, "testcases/kernel/containers");
 /** Of the tests of control groups, the directories of programs: the others are shell scripts for v1. */
 const CONTROLLERS = path.join(SOURCE, "testcases/kernel/controllers");
+const TERMINALS = path.join(SOURCE, "testcases/kernel/pty");
 const CONTROLLER_TESTS: ReadonlySet<string> = new Set(["cgroup", "memcg"]);
 const OUT = path.join(ROOT, "target/elf-fixtures/ltp");
 const CACHE = path.join(ROOT, "target/elf-toolchain/zig-cache");
@@ -124,14 +125,14 @@ function run(command: string, args: readonly string[], cwd?: string): void {
 function source(): void {
   const version = path.join(SOURCE, "lib/ltp-version.h");
   const wanted = `#define LTP_VERSION "${RELEASE}"\n`;
-  // A source that is there from before the tests of containers or control groups were built lacks them.
-  const complete = fs.existsSync(version) && fs.existsSync(CONTAINERS) && fs.existsSync(CONTROLLERS);
+  // A source that is there from before the tests of containers, control groups or terminals were built lacks them.
+  const complete = [version, CONTAINERS, CONTROLLERS, TERMINALS].every((at) => fs.existsSync(at));
   if (!complete || fs.readFileSync(version, "utf8") !== wanted) {
     fs.rmSync(SOURCE, { recursive: true, force: true });
     fs.mkdirSync(SOURCE, { recursive: true });
     const archive = path.join(SOURCE, `${ARCHIVE}.tar.xz`);
     fetchChecked(URL_, archive, SHA256);
-    const tests = ["syscalls", "containers", "controllers"].map((name) => `testcases/kernel/${name}`);
+    const tests = ["syscalls", "containers", "controllers", "pty"].map((name) => `testcases/kernel/${name}`);
     const members = ["include", "lib", "libs", "runtest", ...tests];
     run("tar", ["-xJf", archive, "-C", SOURCE, "--strip-components=1", ...members.map((name) => `${ARCHIVE}/${name}`)]);
     fs.rmSync(archive);
@@ -162,6 +163,8 @@ function programs(): Map<string, Program> {
       }
     }
   }
+  for (const file of fs.readdirSync(TERMINALS).filter((name) => name.endsWith(".c")))
+    add("pty", path.basename(file, ".c"), [path.join(TERMINALS, file)]);
   // Two directories whose programs are not one file each.
   const nftw = ["nftw", "tools", "test_func", "test", "lib"];
   add(
@@ -182,7 +185,7 @@ export function ltpTests(): LtpTest[] {
   source();
   const known = programs();
   const tests = new Map<string, LtpTest>();
-  for (const list of ["syscalls", "syscalls-ipc", "containers", "controllers"]) {
+  for (const list of ["syscalls", "syscalls-ipc", "containers", "controllers", "pty"]) {
     for (const line of fs.readFileSync(path.join(SOURCE, "runtest", list), "utf8").split("\n")) {
       const [tag, program, ...args] = line.trim().split(/\s+/u);
       if (tag === undefined || program === undefined || tag.startsWith("#")) continue;
