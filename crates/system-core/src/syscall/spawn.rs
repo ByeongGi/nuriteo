@@ -154,6 +154,17 @@ impl Cx<'_> {
         }
     }
 
+    /// The image of a program the kernel starts for itself, as the process that becomes it.
+    pub(super) fn kernel_image(
+        &mut self,
+        path: &[u8],
+        argv: Vec<Vec<u8>>,
+        envp: Vec<Vec<u8>>,
+    ) -> Result<ProcessImage, Errno> {
+        let loaded = self.load(DirFd::Cwd, path, argv, envp, Unknown::Refuse)?;
+        Ok(self.become_image(loaded))
+    }
+
     /// Runs the spawn steps as the child, whose pid `self.pid` holds.
     fn prepare_child(
         &mut self,
@@ -749,7 +760,7 @@ impl Cx<'_> {
     }
 
     /// Drops a child that failed to spawn: no `SIGCHLD`, no zombie.
-    fn discard_child(&mut self, task: TaskId, pid: Pid) {
+    pub(super) fn discard_child(&mut self, task: TaskId, pid: Pid) {
         let process = self.tasks.get_mut(pid).expect("the failed child exists");
         // Its parent has the table it was to share.
         drop(process.joins.take());

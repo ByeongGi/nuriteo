@@ -3361,6 +3361,75 @@ static void key_said(const char *what, long result, int plain) {
   }
 }
 
+/* `struct keyctl_dh_params` and `struct keyctl_kdf_params`, whose first member is `private` to some. */
+struct dh_keys {
+  int secret, prime, base;
+};
+struct dh_kdf {
+  const char *hash;
+  const char *other;
+  unsigned other_length;
+  unsigned spare[8];
+};
+
+static void dh_said(const char *what, const struct dh_keys *keys, size_t room, const struct dh_kdf *kdf) {
+  unsigned char made[1100] = {0};
+  long length = key_call(KEYCTL_DH_COMPUTE, (long)keys, room == 0 ? 0 : (long)made, (long)room, (long)kdf);
+  int failed = errno;
+  if (length < 0) {
+    printf("%s: errno %d\n", what, failed);
+    return;
+  }
+  printf("%s: %ld ", what, length);
+  for (int at = 0; at < 8; at++) printf("%02x", made[at]);
+  printf(" ");
+  for (long at = length - 8; at < length; at++) printf("%02x", made[at]);
+  printf("\n");
+}
+
+/** Shared secrets from keys that hold the numbers. */
+static void shared_secrets(long ring) {
+  unsigned char number[512];
+  memset(number, 0xff, sizeof number);
+  struct dh_keys keys = {.prime = (int)add_a_key("user", "prime", number, 256, ring)};
+  int short_prime = (int)add_a_key("user", "short prime", number, 128, ring);
+  int ring_prime = (int)add_a_key("keyring", "no prime", NULL, 0, ring);
+  for (int at = 0; at < 256; at++) number[at] = (unsigned char)(at * 7 + 1);
+  number[255] |= 1;
+  number[0] = 0xc3;
+  int other_prime = (int)add_a_key("user", "other prime", number, 256, ring);
+  int long_prime = (int)add_a_key("user", "long prime", number, 251, ring);
+  keys.base = (int)add_a_key("user", "base", "\2", 1, ring);
+  keys.secret = (int)add_a_key("user", "secret", "\10\1", 2, ring);
+  dh_said("2 to the 2049th modulo 2^2048-1", &keys, 256, NULL);
+  dh_said("its length", &keys, 0, NULL);
+  dh_said("no room", &keys, 255, NULL);
+  struct dh_kdf kdf = {.hash = "sha256", .other = "other", .other_length = 5};
+  dh_said("a key from it", &keys, 40, &kdf);
+  kdf.other = NULL;
+  kdf.other_length = 0;
+  dh_said("with nothing besides", &keys, 32, &kdf);
+  dh_said("too long a key", &keys, 1025, &kdf);
+  kdf.hash = "no hash";
+  dh_said("no such hash", &keys, 32, &kdf);
+  kdf.hash = "sha256";
+  kdf.spare[3] = 1;
+  dh_said("something spare", &keys, 32, &kdf);
+  for (int at = 0; at < 32; at++) number[at] = (unsigned char)(0x91 + at * 13);
+  keys.secret = (int)add_a_key("user", "secret", number, 32, ring);
+  keys.prime = other_prime;
+  dh_said("another", &keys, 256, NULL);
+  keys.prime = long_prime;
+  dh_said("a length of no whole words", &keys, 256, NULL);
+  keys.prime = short_prime;
+  dh_said("too short a prime", &keys, 256, NULL);
+  keys.prime = ring_prime;
+  dh_said("a keyring", &keys, 256, NULL);
+  keys.prime = 1 << 30;
+  dh_said("no key", &keys, 256, NULL);
+  key_said("no numbers", key_call(KEYCTL_DH_COMPUTE, 0, 0, 0, 0), 1);
+}
+
 /** What `/proc/key-users` says of the keys the user is charged for, and their bytes. */
 static void key_charge(long *keys, long *bytes) {
   char line[256];
@@ -3591,7 +3660,12 @@ static int keyrings(const char *given) {
   child = fork();
   if (child == 0) {
     long taken = key_call(KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0);
-    long result = key_call(KEYCTL_SESSION_TO_PARENT, 0, 0, 0, 0);
+    /* A thread the parent joined may be on its way out still, and then the parent has two. */
+    long result = -1;
+    for (int tries = 0; result < 0 && tries < 200; tries++) {
+      if (tries > 0) usleep(10000);
+      result = key_call(KEYCTL_SESSION_TO_PARENT, 0, 0, 0, 0);
+    }
     printf("given to the parent: %ld\n", result);
     add_a_key("user", "a present", "payload", 7, taken);
     _exit(0);
@@ -3602,8 +3676,8 @@ static int keyrings(const char *given) {
   key_said("another user's", key_call(KEYCTL_GET_PERSISTENT, 0, session, 0, 0), 0);
   unsigned char able[4] = {9, 9, 9, 9};
   long known = key_call(KEYCTL_CAPABILITIES, (long)able, sizeof able, 0, 0);
-  /* Less the operations on public keys and Diffie-Hellman, and notifications. */
-  printf("able to: %ld %02x %02x %02x\n", known, able[0] & 0xf3, able[1] & 3, able[2]);
+  /* Less the operations on public keys, and notifications. */
+  printf("able to: %ld %02x %02x %02x\n", known, able[0] & 0xf7, able[1] & 3, able[2]);
 
   /* What is not a key's to do. */
   key_said("instantiate without authority", key_call(KEYCTL_INSTANTIATE, kept, (long)"a", 1, 0), 1);
@@ -3612,6 +3686,9 @@ static int keyrings(const char *given) {
   key_said("assume authority", key_call(KEYCTL_ASSUME_AUTHORITY, kept, 0, 0, 0), 1);
   key_said("give up authority", key_call(KEYCTL_ASSUME_AUTHORITY, 0, 0, 0, 0), 1);
   key_said("no such operation", key_call(9999, 0, 0, 0, 0), 1);
+  struct iovec parts[2] = {{.iov_base = "a", .iov_len = 1}, {.iov_base = "b", .iov_len = 1}};
+  key_said("nor in parts", key_call(KEYCTL_INSTANTIATE_IOV, kept, (long)parts, 2, 0), 1);
+  shared_secrets(session);
 
   key_said("a session again", key_call(KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0), 0);
   kept = add_a_key("user", "kept", "payload", 7, session);

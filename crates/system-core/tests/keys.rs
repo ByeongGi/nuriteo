@@ -7,7 +7,8 @@ mod common;
 
 use common::{call, cstr, errno};
 use system_core::abi::{Errno, FrameBuilder, nr};
-use system_core::host::{TestClock, TestHost};
+use system_core::host::{TestClock, TestHost, TestRunners};
+use system_core::wait::{Slot, SysOutcome};
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 const SESSION: i64 = -3;
@@ -309,4 +310,297 @@ fn a_request_in_vain_is_remembered_where_it_may_be() {
         0
     );
     assert_eq!(request(&mut kernel, "b", Some("x")), errno(Errno::EACCES));
+}
+
+const INSTANTIATE: i64 = 12;
+const NEGATE: i64 = 13;
+const ASSUME: i64 = 16;
+const REJECT: i64 = 19;
+const AUTHORITY: i64 = -7;
+const REQUESTOR: i64 = -8;
+
+fn put(kernel: &mut Kernel, root: TaskId, path: &str, data: &[u8], mode: i64) {
+    // O_CREAT | O_WRONLY
+    let fd = call(kernel, root, &common::openat(path, 0o101, mode)).0;
+    assert!(fd >= 0, "{path} is made");
+    let mut frame = FrameBuilder::new(nr::WRITE, 1);
+    frame.arg(0, fd).input(1, data);
+    frame.arg(2, common::len(data.len()));
+    assert_eq!(call(kernel, root, &frame).0, common::len(data.len()));
+    assert_eq!(
+        call(kernel, root, FrameBuilder::new(nr::CLOSE, 1).arg(0, fd)).0,
+        0
+    );
+}
+
+fn request(name: &str, callout: &str, ring: i64) -> Vec<u8> {
+    let mut frame = FrameBuilder::new(nr::REQUEST_KEY, 1);
+    frame.input(0, &cstr("user")).input(1, &cstr(name));
+    frame.input(2, &cstr(callout)).arg(3, ring).build()
+}
+
+/// A machine with a helper, a session of the user's, and what started.
+fn boot_with_helper() -> (Kernel, TestClock, TestRunners, TaskId, i64) {
+    let host = TestHost::default();
+    let (clock, runners) = (host.clock(), host.runners());
+    let mut kernel = Kernel::new(host);
+    let user = common::first(&mut kernel);
+    let root = kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    let mut frame = FrameBuilder::new(nr::MKDIRAT, 1);
+    frame.arg(0, -100).input(1, &cstr("/sbin")).arg(2, 0o755);
+    call(&mut kernel, root, &frame);
+    put(
+        &mut kernel,
+        root,
+        "/sbin/request-key",
+        b"\x7fELF helper",
+        0o755,
+    );
+    let session = keyctl(&mut kernel, user, [JOIN, 0, 0, 0], b"");
+    (kernel, clock, runners, user, session)
+}
+
+/// The helper that was started last, and the number of the key it is to make.
+fn helper(host: &TestRunners) -> (TaskId, i64, Vec<String>) {
+    let (pid, image) = host.started().pop().expect("a helper was started");
+    assert_eq!(image.path, b"/sbin/request-key");
+    assert_eq!(
+        image.envp,
+        [&b"HOME=/"[..], b"PATH=/sbin:/bin:/usr/sbin:/usr/bin"]
+    );
+    let text = |arg: &Vec<u8>| String::from_utf8(arg.clone()).expect("text");
+    let argv: Vec<String> = image.argv.iter().map(text).collect();
+    (TaskId::main(pid), argv[2].parse().expect("a number"), argv)
+}
+
+fn exit(kernel: &mut Kernel, task: TaskId) {
+    let frame = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    assert_eq!(
+        kernel.submit(task, Slot::Sync, frame.build()),
+        SysOutcome::Exited
+    );
+}
+
+fn reply(kernel: &mut Kernel, task: TaskId) -> Option<i64> {
+    let mut replies = kernel.completions();
+    replies
+        .find(|reply| reply.task == task)
+        .map(|reply| reply.ret)
+}
+
+#[test]
+fn a_helper_makes_the_key_that_is_asked_for() {
+    let (mut kernel, _, host, user, session) = boot_with_helper();
+    let other = common::first(&mut kernel);
+    let theirs = add(&mut kernel, user, "user", "theirs", b"x", SESSION);
+    let asked = request("a", "how to", 0);
+    assert_eq!(kernel.submit(user, Slot::Sync, asked), SysOutcome::Blocked);
+    let (task, key, argv) = helper(&host);
+    assert_eq!(
+        argv,
+        [
+            "/sbin/request-key",
+            "create",
+            &key.to_string(),
+            "1000",
+            "1000",
+            "0",
+            "0",
+            &session.to_string()
+        ]
+    );
+    // It is root, and has the authority in its session.
+    assert_eq!(
+        call(&mut kernel, task, &FrameBuilder::new(nr::GETUID, 1)).0,
+        0
+    );
+    assert!(read_file(&mut kernel, task, "/proc/keys").contains(&format!("key:{key:x} pid:")));
+    assert!(read_file(&mut kernel, other, "/proc/keys").contains(&format!("{key:08x} ---QU--")));
+    // Which it has to assume before it does anything by it.
+    let make = [INSTANTIATE, key, 0, 0];
+    assert_eq!(
+        keyctl(&mut kernel, task, make, b"made"),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        get(&mut kernel, task, READ, AUTHORITY),
+        Err(errno(Errno::ENOKEY))
+    );
+    let taken = keyctl(&mut kernel, other, [ASSUME, key, 0, 0], b"");
+    assert_eq!(taken, errno(Errno::ENOKEY));
+    assert!(keyctl(&mut kernel, task, [ASSUME, key, 0, 0], b"") > 0);
+    assert_eq!(
+        get(&mut kernel, task, READ, AUTHORITY),
+        Ok(b"how to".to_vec())
+    );
+    assert!(
+        get(&mut kernel, task, DESCRIBE, key)
+            .expect("it may be seen")
+            .starts_with(b"user;1000;1000;")
+    );
+    assert_eq!(
+        keyctl(&mut kernel, task, [INSTANTIATE, key + 1, 0, 0], b"made"),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        keyctl(&mut kernel, task, [INSTANTIATE, key, 0, 0], b""),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        keyctl(&mut kernel, task, [INSTANTIATE, key, 0, AUTHORITY], b"made"),
+        errno(Errno::EINVAL)
+    );
+    // What the asker has is found as by the asker.
+    let found = kernel.submit(task, Slot::Sync, request("theirs", "x", 0));
+    assert!(matches!(found, SysOutcome::Done(reply) if reply.ret == theirs));
+    assert_eq!(
+        keyctl(&mut kernel, task, [INSTANTIATE, key, 0, REQUESTOR], b"made"),
+        0
+    );
+    assert_eq!(
+        keyctl(&mut kernel, task, make, b"again"),
+        errno(Errno::EPERM),
+        "it is used up"
+    );
+    assert_eq!(reply(&mut kernel, user), None, "the helper still runs");
+    exit(&mut kernel, task);
+    assert_eq!(reply(&mut kernel, user), Some(key));
+    assert_eq!(get(&mut kernel, user, READ, key), Ok(b"made".to_vec()));
+    // It is there now: no helper is started for it again.
+    let started = host.started().len();
+    let again = kernel.submit(user, Slot::Sync, request("a", "how to", 0));
+    assert!(matches!(again, SysOutcome::Done(reply) if reply.ret == key));
+    assert_eq!(host.started().len(), started);
+}
+
+#[test]
+fn a_key_that_is_not_made_is_refused_as_the_helper_says() {
+    let (mut kernel, clock, host, user, _) = boot_with_helper();
+    let expired = i64::from(Errno::EKEYEXPIRED.as_raw());
+    for (name, how) in [("a", 0), ("b", 1), ("c", 2)] {
+        let asked = request(name, "x", SESSION);
+        assert_eq!(kernel.submit(user, Slot::Sync, asked), SysOutcome::Blocked);
+        let (task, key, _) = helper(&host);
+        // The one that ends and does nothing leaves it to the kernel.
+        let expected = match how {
+            0 => Errno::ENOKEY,
+            1 => {
+                assert!(keyctl(&mut kernel, task, [ASSUME, key, 0, 0], b"") > 0);
+                assert_eq!(keyctl(&mut kernel, task, [NEGATE, key, 30, 0], b""), 0);
+                Errno::ENOKEY
+            }
+            _ => {
+                assert!(keyctl(&mut kernel, task, [ASSUME, key, 0, 0], b"") > 0);
+                let refuse = [REJECT, key, 30, expired];
+                assert_eq!(
+                    keyctl(&mut kernel, task, [REJECT, key, 30, 512], b""),
+                    errno(Errno::EINVAL)
+                );
+                assert_eq!(keyctl(&mut kernel, task, refuse, &0_i32.to_le_bytes()), 0);
+                Errno::EKEYEXPIRED
+            }
+        };
+        exit(&mut kernel, task);
+        assert_eq!(reply(&mut kernel, user), Some(errno(expected)), "{name}");
+        // And whoever asks again is told the same, until it is forgotten.
+        let again = kernel.submit(user, Slot::Sync, request(name, "x", SESSION));
+        assert!(matches!(again, SysOutcome::Done(reply) if reply.ret == errno(expected)));
+        clock.advance(61 * SECOND);
+        let later = kernel.submit(user, Slot::Sync, request(name, "x", SESSION));
+        assert_eq!(later, SysOutcome::Blocked);
+        let (task, ..) = helper(&host);
+        exit(&mut kernel, task);
+        assert_eq!(reply(&mut kernel, user), Some(errno(Errno::ENOKEY)));
+    }
+}
+
+#[test]
+fn others_wait_for_a_key_that_is_being_made() {
+    let (mut kernel, _, host, user, _) = boot_with_helper();
+    let other = common::first(&mut kernel);
+    // Both are in one session.
+    let session = keyctl(&mut kernel, user, [JOIN, 1, 0, 0], b"s");
+    let open = [SETPERM, session, 0x3f1f_0000, 0];
+    assert_eq!(keyctl(&mut kernel, user, open, b""), 0);
+    assert_eq!(keyctl(&mut kernel, other, [JOIN, 1, 0, 0], b"s"), session);
+    assert_eq!(
+        kernel.submit(user, Slot::Sync, request("a", "x", 0)),
+        SysOutcome::Blocked
+    );
+    let (task, key, _) = helper(&host);
+    let mut read = FrameBuilder::new(nr::NURITEO_KEYCTL_GET, 1);
+    read.arg(0, READ).arg(1, key).output(2, 64).arg(3, 64);
+    assert_eq!(
+        kernel.submit(other, Slot::Sync, read.build()),
+        SysOutcome::Blocked
+    );
+    assert!(keyctl(&mut kernel, task, [ASSUME, key, 0, 0], b"") > 0);
+    assert_eq!(
+        keyctl(&mut kernel, task, [INSTANTIATE, key, 0, 0], b"made"),
+        0
+    );
+    assert_eq!(reply(&mut kernel, other), Some(4));
+    // The one who asked ends before the helper does: nothing of it is left behind.
+    common::tgkill(&mut kernel, other, user.as_u32(), user, 9);
+    exit(&mut kernel, task);
+    let keys = read_file(&mut kernel, other, "/proc/keys");
+    assert!(
+        !keys.contains("_req") && !keys.contains(".request"),
+        "{keys}"
+    );
+}
+
+#[test]
+fn a_shared_secret_is_computed_from_three_keys() {
+    let (mut kernel, _, user, _) = boot();
+    // Modulo 2^2048 - 1, 2^2049 is 2.
+    let prime = add(&mut kernel, user, "user", "p", &[0xff; 256], SESSION);
+    let base = add(&mut kernel, user, "user", "g", &[2], SESSION);
+    let private = add(
+        &mut kernel,
+        user,
+        "user",
+        "x",
+        &2049_u32.to_be_bytes(),
+        SESSION,
+    );
+    let logon = add(&mut kernel, user, "logon", "a:b", &[0xff; 256], SESSION);
+    let mut compute = |keys: [i64; 3], room: u32, more: &[u8]| {
+        let mut data: Vec<u8> = keys
+            .iter()
+            .flat_map(|key| i32::try_from(*key).expect("a number").to_le_bytes())
+            .collect();
+        data.extend(room.to_le_bytes());
+        data.extend(more);
+        let length = keyctl(&mut kernel, user, [23, 0, 0, 0], &data);
+        if length > 0 && room > 0 {
+            get(&mut kernel, user, 23, 0)
+        } else {
+            Err(length)
+        }
+    };
+    let keys = [private, prime, base];
+    assert_eq!(compute(keys, 0, b""), Err(256));
+    let secret = [&[0; 255][..], &[2]].concat();
+    assert_eq!(compute(keys, 256, b""), Ok(secret));
+    assert_eq!(compute(keys, 255, b""), Err(errno(Errno::EOVERFLOW)));
+    assert_eq!(
+        compute([private, logon, base], 256, b""),
+        Err(errno(Errno::EACCES))
+    );
+    assert_eq!(
+        compute([private, base, base], 256, b""),
+        Err(errno(Errno::EINVAL))
+    );
+    assert_eq!(
+        compute(keys, 32, b"sha256\0other").map(|key| key.len()),
+        Ok(32)
+    );
+    assert_eq!(compute(keys, 32, b"md5\0"), Err(errno(Errno::ENOENT)));
+    assert_eq!(
+        compute(keys, 1025, b"sha256\0"),
+        Err(errno(Errno::EMSGSIZE))
+    );
 }

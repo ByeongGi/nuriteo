@@ -14,6 +14,7 @@ use super::settings::{Setting, Settings};
 use super::userns::{IdKind, OVERFLOW, UserNs, UserNsRef};
 use super::{Cred, TaskId};
 use crate::abi::Errno;
+use crate::wait::WaitKey;
 
 /// What a caller needs of a key, by the bits Linux has for each kind of holder.
 pub(crate) mod need {
@@ -44,6 +45,9 @@ const IN_A_FILE: usize = 784;
 /// `1 MiB - 1`: the longest payload `add_key` takes.
 pub(crate) const MAX_PAYLOAD: usize = (1 << 20) - 1;
 
+/// The seconds a request that came to nothing is remembered.
+pub(crate) const NEGATIVE_SECONDS: i64 = 60;
+
 /// The types of keys there are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyKind {
@@ -52,6 +56,8 @@ pub(crate) enum KeyKind {
     Logon,
     Keyring,
     BigKey,
+    /// The authority to make a key that was asked for, which only the kernel gives.
+    Authority,
 }
 
 impl KeyKind {
@@ -67,6 +73,7 @@ impl KeyKind {
             Self::Logon => "logon",
             Self::Keyring => "keyring",
             Self::BigKey => "big_key",
+            Self::Authority => ".request_key_auth",
         }
     }
 
@@ -75,7 +82,7 @@ impl KeyKind {
     }
 
     pub(crate) const fn has_update(self) -> bool {
-        !matches!(self, Self::Keyring)
+        !matches!(self, Self::Keyring | Self::Authority)
     }
 
     /// The permissions of a new key that names none: all there is to do with it for who
@@ -102,6 +109,7 @@ impl KeyKind {
         match self {
             Self::User | Self::Logon => (1..=32_767).contains(&length),
             Self::Keyring => length == 0,
+            Self::Authority => true,
             Self::BigKey => (1..=MAX_PAYLOAD).contains(&length),
         }
     }
@@ -136,6 +144,28 @@ pub(crate) enum Quota {
     Outside,
 }
 
+/// What a key has become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+    /// A helper is to make it: who wants it waits.
+    Pending,
+    Made,
+    /// It stands for a request that came to nothing, and is found as this error.
+    Refused(Errno),
+}
+
+/// What the authority to make a key is over, and for whom.
+#[derive(Debug)]
+pub(crate) struct Authority {
+    pub(crate) target: Rc<Key>,
+    /// The keyring the key was asked into.
+    pub(crate) dest: Rc<Key>,
+    /// Who asked, as whom the helper may look for other keys, and its thread's number.
+    pub(crate) cred: Cred,
+    pub(crate) rings: Rings,
+    pub(crate) pid: u32,
+}
+
 /// One key, or keyring.
 #[derive(Debug)]
 pub(crate) struct Key {
@@ -153,8 +183,11 @@ pub(crate) struct Key {
     pub(crate) expiry: Cell<Option<i64>>,
     pub(crate) revoked: Cell<bool>,
     pub(crate) invalidated: Cell<bool>,
-    /// It stands for a request nobody could answer, and is found as `ENOKEY`.
-    pub(crate) negative: Cell<bool>,
+    pub(crate) state: Cell<State>,
+    /// The helper started to make it runs.
+    pub(crate) helper: Cell<bool>,
+    /// What a key of [`KeyKind::Authority`] is over, until that is done.
+    pub(crate) authority: RefCell<Option<Rc<Authority>>>,
     /// A keyring that takes no more links.
     pub(crate) restricted: Cell<bool>,
     payload: RefCell<Vec<u8>>,
@@ -187,6 +220,13 @@ impl Drop for Key {
             }
         }
     }
+}
+
+/// What the helper started to make a key has.
+#[derive(Debug, Clone)]
+pub(crate) struct Helps {
+    pub(crate) authority: Rc<Key>,
+    pub(crate) target: Rc<Key>,
 }
 
 /// What to look for.
@@ -285,8 +325,14 @@ impl Key {
         let new = self.kind.charge(payload.len());
         self.recharge(old, new, limits)?;
         *self.payload.borrow_mut() = payload;
-        self.negative.set(false);
+        self.state.set(State::Made);
         Ok(())
+    }
+
+    /// Makes it stand for a request that came to nothing, until `ends`.
+    pub(crate) fn refuse(&self, errno: Errno, ends: i64) {
+        self.state.set(State::Refused(errno));
+        self.expiry.set(Some(ends));
     }
 
     /// Puts an end to it: who has it from now on is told so, and what it held is gone.
@@ -298,6 +344,7 @@ impl Key {
         match self.kind {
             KeyKind::Keyring => self.clear(limits),
             KeyKind::BigKey => {}
+            KeyKind::Authority => drop(self.authority.take()),
             KeyKind::User | KeyKind::Logon => {
                 self.set_payload(Vec::new(), limits)
                     .expect("less is within every limit");
@@ -514,15 +561,17 @@ impl Search<'_> {
             return None;
         }
         let allowed = key.allows(self.cred, self.possessed, need::SEARCH);
-        let usable = match self.wanted {
-            Wanted::This(_) => true,
-            Wanted::Named { .. } => !key.negative.get(),
+        let refused = match (self.wanted, key.state.get()) {
+            (Wanted::Named { .. }, State::Refused(errno)) => Some(errno),
+            _ => None,
         };
         match state {
             Err(errno) => *why = errno,
             Ok(()) if !allowed => *why = Errno::EACCES,
-            Ok(()) if !usable => *why = Errno::ENOKEY,
-            Ok(()) => return Some(Rc::clone(key)),
+            Ok(()) => match refused {
+                Some(errno) => *why = errno,
+                None => return Some(Rc::clone(key)),
+            },
         }
         None
     }
@@ -642,7 +691,9 @@ impl Keys {
             expiry: Cell::new(None),
             revoked: Cell::new(false),
             invalidated: Cell::new(false),
-            negative: Cell::new(false),
+            state: Cell::new(State::Made),
+            helper: Cell::new(false),
+            authority: RefCell::default(),
             restricted: Cell::new(false),
             payload: RefCell::default(),
             links: RefCell::default(),
@@ -824,11 +875,13 @@ impl Keys {
             },
         };
         let mut line = format!(
-            "{:08x} I{}-{}-{}{} {held:5} {left:>4} {:08x} {:5} {:5} {:<9.9} ",
+            "{:08x} {}{}-{}{}{}{} {held:5} {left:>4} {:08x} {:5} {:5} {:<9.9} ",
             key.serial,
+            flag(key.state.get() != State::Pending, 'I'),
             flag(key.revoked.get(), 'R'),
             flag(key.charged.get().is_some(), 'Q'),
-            flag(key.negative.get(), 'N'),
+            flag(key.state.get() == State::Pending, 'U'),
+            flag(matches!(key.state.get(), State::Refused(_)), 'N'),
             flag(key.invalidated.get(), 'i'),
             key.perm.get(),
             ns.uid(key.uid.get()),
@@ -836,10 +889,18 @@ impl Keys {
             key.kind.name(),
         )
         .into_bytes();
+        if key.kind == KeyKind::Authority {
+            line.extend_from_slice(b"key:");
+        }
         line.extend_from_slice(&key.description);
         let length = key.payload.borrow().len();
         let content = match key.kind {
-            _ if key.negative.get() => String::new(),
+            _ if key.state.get() != State::Made => String::new(),
+            KeyKind::Authority => key
+                .authority
+                .borrow()
+                .as_ref()
+                .map_or_else(String::new, |over| format!(" pid:{} ci:{length}", over.pid)),
             KeyKind::Keyring => match key.links.borrow().len() {
                 0 => ": empty".to_owned(),
                 links => format!(": {links}"),
@@ -874,6 +935,22 @@ impl NewKey {
 }
 
 impl Sys<'_> {
+    /// The helper that was to make a key ended: a key it did not make is refused for a while,
+    /// and its authority is over.
+    pub(crate) fn key_helped(&mut self, helps: &Helps) {
+        let Helps { authority, target } = helps;
+        let now = self.host.monotonic().tv_sec;
+        authority.revoke(now, &Limits::of(&self.tasks.settings));
+        self.tasks.keys.ends(now, &self.tasks.settings);
+        target.helper.set(false);
+        if target.state.get() == State::Pending {
+            let ends = now + NEGATIVE_SECONDS;
+            target.refuse(Errno::ENOKEY, ends);
+            self.tasks.keys.ends(ends, &self.tasks.settings);
+        }
+        self.waits.fire(WaitKey::Key(target.serial));
+    }
+
     /// The keyrings of a thread that `maker` starts: one of its own when its maker has one,
     /// and the others with it.
     pub(crate) fn thread_rings(&mut self, maker: TaskId) -> Rings {
@@ -906,6 +983,8 @@ pub(crate) struct Rings {
     pub(crate) session: Option<Rc<Key>>,
     /// Where `request_key` puts what it makes, as `KEYCTL_SET_REQKEY_KEYRING` names it.
     pub(crate) default: i32,
+    /// The authority to make a key it goes by, as `KEYCTL_ASSUME_AUTHORITY` chose it.
+    pub(crate) assumed: Option<Rc<Key>>,
     /// The beginning of a payload the next call brings the rest of.
     pub(crate) staged: Vec<u8>,
 }
@@ -916,6 +995,7 @@ impl Rings {
         Self {
             session: self.session.clone(),
             default: self.default,
+            assumed: self.assumed.clone(),
             ..Self::default()
         }
     }

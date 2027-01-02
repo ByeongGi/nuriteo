@@ -345,6 +345,15 @@ const ROOT_PACKAGES = {
     file: "squashfs-tools-4.6.1-r1.apk",
     sha256: "00dd1432a651d89f5729f5de21d948bba02fdd943a3bb7ed43f84e0648b38f5c"
   },
+  /** The programs for keys: `keyctl`, and `request-key`, which the kernel starts. */
+  keyutils: {
+    file: "keyutils-1.6.3-r3.apk",
+    sha256: "43f7d3ec07390a320b99e537a79cf240c2ea1ef1d13a0fe9a3deeaa4ac1f1cb3"
+  },
+  "keyutils-libs": {
+    file: "keyutils-libs-1.6.3-r3.apk",
+    sha256: "793488addf99c7f5186e34c56b825bb0e7937d2c09c1dd5cd33103e177b7f45b"
+  },
   /** What counts and samples with `perf_event_open`, and what it loads. */
   perf: {
     file: "perf-6.6.31-r0.apk",
@@ -899,6 +908,9 @@ export const GNU_PACKAGES: readonly RootPackage[] = [
 
 /** crun, which runs a container as an OCI bundle describes it. It also needs `libcap2` of `OPENRC_PACKAGES`. */
 export const CONTAINER_PACKAGES: readonly RootPackage[] = ["libseccomp", "yajl", "crun"];
+
+/** `keyctl`, and `request-key`, which makes the keys programs ask for. */
+export const KEY_PACKAGES: readonly RootPackage[] = ["keyutils-libs", "keyutils"];
 
 /** A root with crun and runc, and `setfattr`, which an overlay of image layers needs. */
 export const RUNTIMES_ROOT: readonly RootPackage[] = [

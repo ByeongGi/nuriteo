@@ -7692,7 +7692,7 @@
       "name": "request_key",
       "nr": 218,
       "status": "implemented",
-      "doc": "finds a key in the keyrings of the caller. There is no helper to make one that is not there: with callout information the request is remembered as a negative key for 60 seconds and is ENOENT, and ENOKEY from then on",
+      "doc": "finds a key in the keyrings of the caller. One that is not there is made by /sbin/request-key when there is callout information: the kernel starts it as root, as Linux does, and the call waits for its end. Where there is none the request is remembered as a negative key for 60 seconds and is ENOENT, and ENOKEY from then on",
       "args": [
         {
           "name": "type",
@@ -7724,7 +7724,7 @@
       "name": "keyctl",
       "nr": 219,
       "status": "implemented",
-      "doc": "what Linux has pointers for comes in data: the payload, the name of a session (arg2 is 1 when there is one), the type and the description of a search apart by a NUL, the type and the rule of KEYCTL_RESTRICT_KEYRING (arg3 has bit 0 and bit 1 when there is the one and the other), and the flags of KEYCTL_MOVE. An option that fills a buffer returns the length of what nuriteo_keyctl_get gives. No key is ever to be instantiated (EPERM); Diffie-Hellman, operations on public keys and KEYCTL_WATCH_KEY are EOPNOTSUPP",
+      "doc": "what Linux has pointers for comes in data: the payload, the name of a session (arg2 is 1 when there is one), the type and the description of a search apart by a NUL, the type and the rule of KEYCTL_RESTRICT_KEYRING (arg3 has bit 0 and bit 1 when there is the one and the other), the flags of KEYCTL_MOVE, the keyring of KEYCTL_REJECT, and for KEYCTL_DH_COMPUTE the numbers of the three keys, the room, and the name of a hash and what goes into it besides, apart by a NUL. An option that fills a buffer returns the length of what nuriteo_keyctl_get gives. KEYCTL_INSTANTIATE has its keyring in arg4. Diffie-Hellman takes primes of 1536 to 4096 bits and sha256. Operations on public keys and KEYCTL_WATCH_KEY are EOPNOTSUPP",
       "args": [
         {
           "name": "option",

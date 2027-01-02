@@ -1185,13 +1185,28 @@ given to the parent: 0
 the parent has it: a key
 a ring that outlives sessions: a key
 another user's: errno 1
-able to: 2 f3 03 00
+able to: 2 f7 03 00
 instantiate without authority: errno 1
 negate without authority: errno 1
 reject with no error: errno 22
 assume authority: errno 126
 give up authority: 0
 no such operation: errno 95
+nor in parts: errno 1
+2 to the 2049th modulo 2^2048-1: 256 0000000000000000 0000000000000002
+its length: 256 0000000000000000 0000000000000000
+no room: errno 75
+a key from it: 40 1c645c8ed0a6c6fb d96f04baeeb5b344
+with nothing besides: 32 de3d01176ce1328a fcc8c65baedd9094
+too long a key: errno 90
+no such hash: errno 2
+something spare: errno 22
+another: 256 76b921a2765853c2 adb5fa53e6419f32
+a length of no whole words: 256 0000000000488da2 bb8b5447bfb1a673
+too short a prime: errno 22
+a keyring: errno 95
+no key: errno 126
+no numbers: errno 22
 a session again: a key
 after exec, in the session: 1
 after exec, the process: errno 126
