@@ -170,3 +170,39 @@ fn an_interrupted_poll_returns_eintr() {
     let replies: Vec<i64> = rig.kernel.completions().map(|reply| reply.ret).collect();
     assert_eq!(replies, [errno(Errno::EINTR)]);
 }
+
+#[test]
+fn one_of_the_instances_that_watch_a_file_is_woken_when_they_ask_for_that() {
+    let mut rig = Rig::new();
+    let (r, w) = rig.pipe();
+    let exclusive = epoll::EPOLLIN | epoll::EPOLLEXCLUSIVE;
+    let mut wait = |rig: &mut Rig, events: u32| {
+        let ep = rig.epoll();
+        assert_eq!(rig.add(rig.main, ep, r, events, 1), 0);
+        let waiter = rig.kernel.create_thread(rig.main).expect("room");
+        let frame = epoll_wait(ep, -1).build();
+        let outcome = rig.kernel.submit(waiter, Slot::Sync, frame);
+        assert_eq!(outcome, SysOutcome::Blocked);
+        waiter
+    };
+    let first = wait(&mut rig, exclusive);
+    let second = wait(&mut rig, exclusive | epoll::EPOLLET);
+    let every = wait(&mut rig, epoll::EPOLLIN);
+    let third = wait(&mut rig, exclusive);
+    let write = |rig: &mut Rig| {
+        let mut frame = FrameBuilder::new(nr::WRITE, 1);
+        frame.arg(0, w).input(1, b"x").arg(2, 1);
+        assert_eq!(rig.ret(&frame), 1);
+        let mut woken: Vec<TaskId> = rig.kernel.completions().map(|reply| reply.task).collect();
+        woken.sort_unstable();
+        woken
+    };
+    assert_eq!(write(&mut rig), [first, every]);
+    assert_eq!(write(&mut rig), [second]);
+    assert_eq!(write(&mut rig), [third]);
+    assert!(write(&mut rig).is_empty(), "nobody waits");
+    // What is there already is found by whoever comes later.
+    let ep = rig.epoll();
+    assert_eq!(rig.add(rig.main, ep, r, exclusive, 9), 0);
+    assert_eq!(rig.ret(&epoll_wait(ep, 0)), 1);
+}

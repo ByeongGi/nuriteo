@@ -133,8 +133,6 @@ pub(crate) struct About {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Classic {
     insns: Vec<Insn>,
-    /// The program as it was given.
-    raw: Vec<u8>,
 }
 
 impl Classic {
@@ -170,14 +168,7 @@ impl Classic {
         if insns.iter().any(headers) {
             return Err(Errno::EOPNOTSUPP);
         }
-        Ok(Self {
-            insns,
-            raw: bytes.to_vec(),
-        })
-    }
-
-    pub(crate) fn raw(&self) -> &[u8] {
-        &self.raw
+        Ok(Self { insns })
     }
 
     /// How many bytes of `packet` are let through: 0 drops it.

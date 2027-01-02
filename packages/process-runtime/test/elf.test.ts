@@ -914,6 +914,13 @@ taken away: ok, and again: ENOENT
 frozen: ok, then a change: EPERM
 no map: EINVAL EBADF
 an array begins with ok 0, past its end: ENOENT E2BIG, without one: EINVAL
+prefixes: ok, without BPF_F_NO_PREALLOC EINVAL
+the longest is 2, of another 1, of none ENOENT, too long EINVAL, no room ENOSPC
+a map of maps: ok, of none EINVAL
+nothing in it: ENOENT, one of another length: EINVAL, one like it: ok, there is its id: yes, past its end: E2BIG
+one that may not be there: EACCES, and it is said why
+one that is looked for: ok, and it is said why
+one that forgets: ok, 1000 taken, the first ENOENT
 no result: EACCES, and it is said why
 no end: EINVAL, and it is said why
 a loop: EINVAL, and it is said why
@@ -968,6 +975,8 @@ for two samples: ok
 told of 1 and then of the end 1, where it stopped: yes
 another period: ok, and none: EINVAL
 records to where its own go: EINVAL
+chains of calls: yes, each from where the program was: yes
+longer than any: EOVERFLOW
 `;
 
 /** `threads perf`: the software counters `perf_event_open` gives a thread. */
@@ -989,6 +998,46 @@ a flag nobody knows: EINVAL
 of a thread that is not there: ESRCH
 of every thread and no processor: EINVAL
 a read format nobody knows: EINVAL
+`;
+
+/** `threads filters`: what sockets get through a filter in the classic language. */
+const FILTERS = `nothing is kept: ok, sent 8, received EAGAIN
+three bytes are: ok, sent 8, received 3
+more than there are: ok, sent 8, received 8
+a byte: ok, sent 8, received 4
+the order of the network: ok, sent 8, received 5
+past the end: ok, sent 8, received EAGAIN
+the length less two: ok, sent 8, received 6
+the length of a header: ok, sent 8, received 4
+a slot: ok, sent 8, received 7
+a division by an X of nothing: ok, sent 8, received EAGAIN
+to whom it is: ok, sent 8, received 4
+the processor: ok, sent 8, received 4
+no return: EINVAL
+a jump out: EINVAL
+a branch out: EINVAL
+a division by nothing: EINVAL
+a long shift: EINVAL
+a slot nothing wrote: EINVAL
+a slot there is not: EINVAL
+an instruction there is not: EINVAL
+what is not known: EINVAL
+no instructions: EINVAL, none there: EFAULT, a short struct: EINVAL
+taken away: ok, and again: ENOENT
+one on a socket that is locked: EPERM
+of records: ok, sent 8, received 3
+to this port: ok, sent 8, received 4
+to another: ok, sent 8, received EAGAIN
+its length is in it: ok, sent 8, received 7
+what it is of: ok, sent 8, received 2
+`;
+
+/** `threads exclusive`: which instances that watch a file are woken, and no descriptor at all. */
+const EXCLUSIVE = `after event 1: 1 woken
+after event 2: 2 woken
+after event 3: 3 woken
+after event 4: 4 woken
+no descriptor may be open: open EMFILE, dup EMFILE, F_DUPFD EINVAL, pipe EMFILE
 `;
 
 /** `threads unsupported`: what `/proc/unsupported` says the program asked for in vain. */
@@ -1839,6 +1888,14 @@ async function linuxOnly(): Promise<void> {
     if (native !== "no perf\n") assert.equal(native, PERF_EVENTS, "perfevents on the host");
   }
   console.log("  ok its events are read in groups, go on in threads, and put samples and records in memory");
+  assert.equal(await run("filters", []), FILTERS);
+  assert.equal(await run("exclusive", []), EXCLUSIVE);
+  if (process.platform === "linux") {
+    const native = (mode: string): string => spawnSync(fixtures.threadsNative, [mode], { encoding: "utf8" }).stdout;
+    assert.equal(native("filters"), FILTERS, "filters on the host");
+    assert.equal(native("exclusive"), EXCLUSIVE, "exclusive on the host");
+  }
+  console.log("  ok classic filters say what a socket gets, and EPOLLEXCLUSIVE wakes one that waits");
   assert.equal(await run("bpf", []), "no bpf\n");
   assert.equal(await run("bpf", [], await asRoot(machine)), BPF);
   if (process.platform === "linux") {

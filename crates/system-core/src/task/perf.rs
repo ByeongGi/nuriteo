@@ -46,7 +46,10 @@ impl Events {
             .iter()
             .map(|event| event.borrow())
             .filter(|event| event.is_active() && event.takes_samples() && event.counts(task))
-            .fold(Plan::default(), |plan, event| plan.with(event.spacing()))
+            .fold(Plan::default(), |plan, event| Plan {
+                depth: plan.depth.max(event.depth()),
+                ..plan.with(event.spacing())
+            })
     }
 
     /// The buffers process `pid` mapped, by address.
@@ -593,9 +596,9 @@ impl Sys<'_> {
         }
     }
 
-    /// The runner of `task` says that its program is at `place`: a sample for each event that
-    /// has one due.
-    pub(crate) fn perf_sample(&mut self, task: TaskId, place: u64) {
+    /// The runner of `task` says that its program is at `place`, and where `calls` return to,
+    /// the last first: a sample for each event that has one due.
+    pub(crate) fn perf_sample(&mut self, task: TaskId, place: u64, calls: &[u8]) {
         let taking = self
             .tasks
             .perf
@@ -612,7 +615,7 @@ impl Sys<'_> {
             if event.borrow().attr.has(bit::EXCLUDE_USER) {
                 continue;
             }
-            let bytes = self.sampled(&event, task, place, period);
+            let bytes = self.sampled(&event, task, (place, calls), period);
             self.perf_put(&event, bytes);
             let last = {
                 let mut event = event.borrow_mut();
@@ -629,7 +632,13 @@ impl Sys<'_> {
         }
     }
 
-    fn sampled(&self, event: &EventRef, task: TaskId, place: u64, period: u64) -> Vec<u8> {
+    fn sampled(
+        &self,
+        event: &EventRef,
+        task: TaskId,
+        (place, calls): (u64, &[u8]),
+        period: u64,
+    ) -> Vec<u8> {
         let (attr, id) = (event.borrow().attr, event.borrow().id);
         let names = self.names(event, task);
         let asked = |what: u64| attr.sample & what != 0;
@@ -664,6 +673,20 @@ impl Sys<'_> {
         if asked(sample::READ) {
             for word in self.perf_words(event) {
                 taken.long(word);
+            }
+        }
+        if asked(sample::CALLCHAIN) {
+            // The place is the first of the chain, and counts.
+            let depth = usize::try_from(event.borrow().depth()).unwrap_or(0);
+            let calls = calls.chunks_exact(8).take(depth.saturating_sub(1));
+            if depth == 0 {
+                taken.long(0);
+            } else {
+                taken.long(calls.len() as u64 + 2);
+                taken.long(sample::CONTEXT_USER).long(place);
+            }
+            for call in calls.filter(|_| depth != 0) {
+                taken.long(u64::from_le_bytes(call.try_into().expect("eight bytes")));
             }
         }
         taken.finish()

@@ -570,9 +570,6 @@ impl FdTable {
 
     /// Places `entry` at the lowest free descriptor not below `min` and below `limit`.
     pub(crate) fn insert_lowest(&self, entry: FdEntry, min: u32, limit: u64) -> Result<Fd, Errno> {
-        if u64::from(min) >= limit {
-            return Err(Errno::EINVAL);
-        }
         let start = usize::try_from(min).expect("u32 fits in usize");
         let free = {
             let slots = self.slots.borrow();

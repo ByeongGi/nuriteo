@@ -724,6 +724,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "overflowgid",
             "overflowuid",
             "perf_event_max_sample_rate",
+            "perf_event_max_stack",
             "perf_event_mlock_kb",
             "perf_event_paranoid",
             "pid_max",

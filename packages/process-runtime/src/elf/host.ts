@@ -3508,6 +3508,27 @@ function seccomp(host: ElfHost, operation: number, flags: number, addr: number):
   return result;
 }
 
+const SOL_SOCKET = 1;
+/** The numbers of `SO_ATTACH_FILTER` and of `struct sock_fprog`, as `SECCOMP_MAX_PROGRAM`. */
+const SO_ATTACH_FILTER = 26;
+const SOCK_FPROG = 16;
+
+/**
+ * `setsockopt(fd, level, name, value, len)`. The kernel takes the instructions of a filter, which
+ * the program's struct points to; for a struct that is no filter it gets none.
+ */
+function setsockopt(host: ElfHost): number {
+  const [fd, level, name, addr, length] = [host.int(0), host.int(1), host.int(2), host.ptr(3), host.uint(4)];
+  let value: Uint8Array = new Uint8Array(0);
+  if (level !== SOL_SOCKET || name !== SO_ATTACH_FILTER) value = host.span(addr, length);
+  else if (length === SOCK_FPROG) {
+    const program = host.fields(addr, SOCK_FPROG);
+    const [count, insns] = [program.getUint16(0, true), program.getBigUint64(8, true)];
+    if (count <= SECCOMP_MAX_PROGRAM && insns !== 0n) value = host.span(host.address(insns), count * 8);
+  }
+  return host.invoke(NR.setsockopt, [fd, level, name, input(value), value.length]);
+}
+
 /** `PERF_ATTR_SIZE_VER0`, the shortest `struct perf_event_attr`, and the longest taken. */
 const PERF_ATTR = { shortest: 64, longest: 4096, size: 4 } as const;
 
@@ -5591,7 +5612,7 @@ export const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       };
     })
   ],
-  [NR.setsockopt, pass(NR.setsockopt, "i", "i", "i", data(4), "u")],
+  [NR.setsockopt, setsockopt],
   [NR.getsockopt, sized(NR.getsockopt, 3, (host) => ({ args: [host.int(0), host.int(1), host.int(2)], outs: [] }))],
   [NR.shutdown, pass(NR.shutdown, "i", "i")],
   [NR.sendmsg, socketFirst(sendmsg)],

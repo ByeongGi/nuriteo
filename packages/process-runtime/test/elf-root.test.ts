@@ -948,8 +948,24 @@ gdb -nx -q -batch -p $! -ex 'print spins > 0' -ex 'set var argc=1' -ex detach 2>
       Number(new RegExp(`^ +([\\d.]+)% +sampled +sampled +\\[\\.\\] ${name}`, "mu").exec(reported)?.[1]);
     assert.ok(shareOf("hot") > 1.5 * shareOf("warm") && shareOf("warm") > 5, reported);
   }
+  // With its frame pointers a program says who called what: `hot` and `warm` are below `main`.
+  const chains = await run(
+    machine,
+    [
+      "sh",
+      "-c",
+      "cd /tmp && gcc -O1 -fno-omit-frame-pointer -fno-optimize-sibling-calls -o sampled sampled.c && perf record -q -g -F 1000 -e cpu-clock -o samples ./sampled 2> /dev/null && perf script -i samples -F ip,sym 2> /dev/null; rm samples"
+    ],
+    "/bin/sh"
+  );
+  const stacks = chains
+    .split("\n\n")
+    .map((stack) => [...stack.matchAll(/^\s*[\da-f]+ (\S+)/gmu)].map(([, name]) => name ?? ""))
+    .filter(([first]) => first === "hot" || first === "warm");
+  const called = stacks.filter(([, caller]) => caller === "main");
+  assert.ok(stacks.length > 50 && called.length > 0.9 * stacks.length, chains.slice(0, 2000));
   console.log(
-    `  ok perf stat counts instructions, and perf record finds the function a program is in most (${Math.round(performance.now() - started)} ms)`
+    `  ok perf stat counts instructions, and perf record finds the function a program is in most, and who called it (${Math.round(performance.now() - started)} ms)`
   );
 
   // bpftool: a program that counts, refuses and changes where a control group connects to.
