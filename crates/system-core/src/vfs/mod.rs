@@ -1242,7 +1242,11 @@ impl Vfs {
 
     /// Notes the entry an inode that is still held just lost as its last.
     fn remember_last_link(&mut self, id: InodeId, entry: (InodeId, &[u8])) {
-        if self.exists(id) && self.links(id).is_empty() {
+        // One with more names has one still, and there may be many of them to list.
+        if !self.exists(id) || self.inode_attr(id).nlink > 1 {
+            return;
+        }
+        if self.links(id).is_empty() {
             let (id, dir) = (self.canon(id), self.canon(entry.0));
             self.last_link.insert(id, (dir, entry.1.to_vec()));
         }
