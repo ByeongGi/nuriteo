@@ -34,7 +34,7 @@ pub(crate) const THROW: u8 = 9;
 pub(crate) const TO_TABLE: u8 = 1;
 
 /// The routes and rules a namespace may have; Linux has no limit, but each costs memory.
-const ROUTES_MAX: usize = 65_536;
+const ROUTES_MAX: usize = 16_384;
 const RULES_MAX: usize = 4096;
 
 /// A network: an address and how much of it counts.

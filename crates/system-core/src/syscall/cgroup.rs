@@ -147,7 +147,7 @@ impl Cx<'_> {
         if !walker.permits(list, MAY_WRITE) {
             return Err(Errno::EACCES);
         }
-        let root = who.cgroup_ns.root;
+        let root = who.spaces.cgroup.root;
         if groups.ns_delegate && !(groups.is_within(from, root) && groups.is_within(to, root)) {
             return Err(Errno::ENOENT);
         }
@@ -174,7 +174,7 @@ impl Cx<'_> {
         if self.tasks.cgroups.get(group).is_none() {
             return Err(Errno::ENODEV);
         }
-        let bound = &opener.cgroup_ns;
+        let bound = &opener.spaces.cgroup;
         let made = bound.root != ROOT || bound.owner != UserNsRef::BOOT;
         if self.tasks.cgroups.ns_delegate && made && bound.root == group && !file.is_delegated() {
             return Err(Errno::EPERM);

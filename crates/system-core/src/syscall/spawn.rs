@@ -453,7 +453,8 @@ impl Cx<'_> {
             }
             let me = crate::file::Opener {
                 cred: self.fs_cred(),
-                cgroup_ns: std::rc::Rc::clone(&self.me().ns.cgroup),
+                spaces: self.me().ns.clone(),
+                pid_ns: std::rc::Rc::clone(&self.proc().pid_ns),
             };
             self.may_attach(mount, (self.proc().cgroup, group), &me)?;
             if let Some(full) = self.tasks.full_group(group) {

@@ -309,6 +309,9 @@ try {
     background = (await childrenOf(sys, () => procPids(machine), shellPid))[0];
     if (background === undefined) await sleep(50);
   }
+  // The job is there before the shell has read the next prompt. Until then it still runs a command,
+  // and a hangup leaves the job alone: bash 5.2 does too, for 40 of 100 terminals closed at once.
+  await expectOutput(/\[\d+\] \d+/);
   await sys.close(master);
   assert.deepEqual(
     await wait(terminal, shellPid),

@@ -6,6 +6,7 @@ use super::{Cx, SysResult, count};
 use crate::abi::clock;
 use crate::abi::signal as sig;
 use crate::abi::{ClockId, Errno, Gid, Sysinfo, Timespec, Timeval, Timezone, Tms, Utsname};
+use crate::file::Opener;
 use crate::file::bell::BellKey;
 use crate::identity;
 use crate::socket::netif::Conf;
@@ -79,7 +80,14 @@ impl Cx<'_> {
     }
 
     /// A write to a file under `/proc` that has settings: all of its values are changed, or none.
-    pub(super) fn change_setting(&mut self, change: Change, data: &[u8]) -> Result<(), Errno> {
+    /// Who opened the file was asked whether they may, so that what is changed is of the
+    /// namespaces they were in, whoever writes.
+    pub(super) fn change_setting(
+        &mut self,
+        change: Change,
+        opener: &Opener,
+        data: &[u8],
+    ) -> Result<(), Errno> {
         match change {
             Change::Settings(settings) => {
                 // The one setting that is below nothing, where it lets everyone do all.
@@ -102,7 +110,7 @@ impl Cx<'_> {
                 }
                 for (setting, value) in accepted {
                     if setting.of_ipc() {
-                        self.me().ns.ipc.settings.set(setting, value);
+                        opener.spaces.ipc.settings.set(setting, value);
                     } else {
                         self.tasks.settings.set(setting, value);
                     }
@@ -110,14 +118,14 @@ impl Cx<'_> {
             }
             Change::UserLimit(setting) => {
                 let value = setting.accept(numbers(data, 1)?[0])?;
-                let ns = self.cred().user_ns;
+                let ns = &opener.cred.user_ns;
                 ns.set_limit(setting, &self.tasks.settings, value);
             }
             Change::UtsName(which) => {
                 let name = data.split(|byte| matches!(byte, b'\n' | 0)).next();
                 let name = name.unwrap_or_default();
                 let name = &name[..name.len().min(NAME_MAX)];
-                self.me().ns.uts.names.borrow_mut()[which] = name.to_vec();
+                opener.spaces.uts.names.borrow_mut()[which] = name.to_vec();
                 self.vfs.watches.ring(BellKey::Name(which));
             }
             Change::CoreFilter(pid) => {
@@ -135,12 +143,12 @@ impl Cx<'_> {
                 }
             }
             Change::PingGroups => {
-                let user_ns = self.cred().user_ns;
+                let user_ns = &opener.cred.user_ns;
                 let known = |gid: &u64| {
                     let gid = u32::try_from(*gid).ok()?;
                     user_ns.known(IdKind::Group, gid)
                 };
-                let groups = &self.me().ns.net.ping_groups;
+                let groups = &opener.spaces.net.ping_groups;
                 let range = match numbers(data, 2)?.as_slice() {
                     [first, last] => known(first).zip(known(last)),
                     [first, ..] => known(first).map(|first| (first, groups.get().1)),
@@ -157,7 +165,7 @@ impl Cx<'_> {
                 let change = |conf: &mut Conf| {
                     conf.set(v4, file, value).expect("it was accepted");
                 };
-                (self.me().ns.net).configure(of, change, everyone)?;
+                (opener.spaces.net).configure(of, change, everyone)?;
             }
             Change::LastPid => {
                 let last = numbers(data, 1)?[0];
@@ -165,13 +173,14 @@ impl Cx<'_> {
                 if u64::from(last) >= self.setting(Setting::PidMax) {
                     return Err(Errno::EINVAL);
                 }
-                let viewer = std::rc::Rc::clone(&self.proc().pid_ns);
-                self.tasks.set_last_id(&viewer, last);
+                self.tasks.set_last_id(&opener.pid_ns, last);
             }
             Change::IdMap(pid, kind) => {
                 let ns = self.user_ns_of(pid)?;
                 let cred = self.cred();
-                if !cred.can_in(&ns, cap::SYS_ADMIN) {
+                // A program with more rights than who opened it may have been given it to
+                // write to, as its standard output.
+                if !cred.can_in(&ns, cap::SYS_ADMIN) || !opener.cred.can_in(&ns, cap::SYS_ADMIN) {
                     return Err(Errno::EPERM);
                 }
                 let set_id = match kind {
@@ -179,18 +188,18 @@ impl Cx<'_> {
                     IdKind::Group => cap::SETGID,
                 };
                 let parent = ns.parent().ok_or(Errno::EPERM)?;
-                let able = cred.can_in(parent, set_id);
+                let able = cred.can_in(parent, set_id) && opener.cred.can_in(parent, set_id);
                 let writer = (cred.uid, cred.gid);
                 ns.write_map(kind, data, writer, &cred.user_ns, able)?;
             }
             Change::Setgroups(pid) => {
                 let ns = self.user_ns_of(pid)?;
-                if !self.cred().can_in(&ns, cap::SYS_ADMIN) {
+                if !opener.cred.can_in(&ns, cap::SYS_ADMIN) {
                     return Err(Errno::EPERM);
                 }
                 ns.set_setgroups(data)?;
             }
-            Change::Clocks(pid) => self.set_clocks(pid, data)?,
+            Change::Clocks(pid) => self.set_clocks(pid, opener, data)?,
             // As Linux `comm_write`: of the writer's own process, and what is too long is cut.
             Change::Comm(pid, task) => {
                 let entry = self.tasks.task_mut(task).ok_or(Errno::ESRCH)?;
@@ -211,7 +220,7 @@ impl Cx<'_> {
 
     /// A write to `/proc/<pid>/timens_offsets`: lines of a clock, by name or number, and the
     /// seconds and nanoseconds it is ahead. Once a process is in the namespace the clocks stay.
-    fn set_clocks(&self, pid: Pid, data: &[u8]) -> Result<(), Errno> {
+    fn set_clocks(&self, pid: Pid, opener: &Opener, data: &[u8]) -> Result<(), Errno> {
         self.tasks.live(pid).ok_or(Errno::ESRCH)?;
         let ns = Rc::clone(&self.tasks.spaces_of(pid).time_children);
         let text = crate::task::userns::written(data)?;
@@ -235,7 +244,7 @@ impl Cx<'_> {
             }
             asked.push((clock, by));
         }
-        if !self.cred().can_in(&ns.owner, cap::SYS_TIME) {
+        if !opener.cred.can_in(&ns.owner, cap::SYS_TIME) {
             return Err(Errno::EPERM);
         }
         // Neither clock may be before zero, or so far ahead that it ends.

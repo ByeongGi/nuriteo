@@ -20,6 +20,9 @@ pub(crate) struct Came {
     pub(crate) tos: u8,
 }
 
+/// What a message is counted as besides its bytes.
+pub(crate) const RECORD: usize = 128;
+
 /// What one send delivered.
 #[derive(Debug)]
 pub(crate) struct Record {
@@ -39,6 +42,9 @@ pub(crate) struct Record {
     pub(crate) at: Option<Timespec>,
     /// What its sender's buffer holds of it until it is read.
     pub(crate) charge: Option<Charge>,
+    /// Of an answer of the kernel for which the socket has no room: what it takes of what
+    /// there is for such.
+    pub(crate) share: Option<super::room::Share>,
 }
 
 /// Bytes of a sender's buffer that a message takes, which are free again when it is gone.
@@ -98,6 +104,7 @@ impl Record {
             came: None,
             at: None,
             charge: None,
+            share: None,
         }
     }
 
@@ -153,6 +160,12 @@ impl RecvQueue {
     /// Unread bytes over every record.
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// What the messages take, with what there is of each besides its bytes: one of none takes
+    /// room too.
+    pub(crate) fn room(&self) -> usize {
+        self.bytes + self.records.len() * RECORD
     }
 
     /// Bytes that take room: the unread, and those held back.

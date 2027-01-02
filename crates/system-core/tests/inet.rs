@@ -4,6 +4,14 @@
 #![cfg(feature = "kernel")]
 
 mod common;
+#[path = "inet/fuzz.rs"]
+mod fuzz;
+#[path = "inet/held.rs"]
+mod held;
+#[path = "inet/limits.rs"]
+mod limits;
+#[path = "inet/nft.rs"]
+mod nft;
 
 use common::{Session, call, errno, len};
 use system_core::abi::{Errno, FrameBuilder, nr, open, socket as so};

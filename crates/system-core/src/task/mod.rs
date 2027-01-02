@@ -1438,10 +1438,10 @@ impl Tasks {
         Ok(made)
     }
 
-    /// A new network namespace, with a loopback that is down.
-    pub(crate) fn new_net(&mut self, cred: &Cred) -> Result<Rc<NetNs>, Errno> {
+    /// A new network namespace, with a loopback that is down. `near` is any other.
+    pub(crate) fn new_net(&mut self, cred: &Cred, near: &NetNs) -> Result<Rc<NetNs>, Errno> {
         let ino = self.number_ns(NsKind::Net, cred)?;
-        let made = NetNs::made(ino, cred.user_ns.clone());
+        let made = NetNs::made(ino, cred.user_ns.clone(), near.rooms.clone());
         self.count_ns(NsKind::Net, cred, &made);
         Ok(made)
     }

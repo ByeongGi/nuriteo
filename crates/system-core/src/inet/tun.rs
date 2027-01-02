@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 use super::packet::{ETH, ETH_IPV4, ETH_IPV6, ethernet};
 use crate::abi::{Errno, epoll};
 use crate::socket::netif::{Link, NetNs};
+use crate::socket::room::Share;
 use crate::wait::{FileId, Queues, WaitKey};
 
 /// Set in what is before a packet that was cut short.
@@ -20,6 +21,7 @@ pub(crate) const DEVICE: (u32, u32) = (10, 200);
 
 /// What may wait to be read: what comes then is lost, as with a full queue of Linux's.
 const QUEUE_MAX: usize = 500;
+const QUEUE_BYTES_MAX: usize = 8 << 20;
 /// Bytes of `struct tun_pi`, before each packet unless `IFF_NO_PI` is set.
 const INFO: usize = 4;
 
@@ -40,7 +42,9 @@ pub(crate) struct Tun {
     /// Whether each packet has its type before it.
     pub(crate) info: bool,
     pub(crate) ethernet: bool,
-    pub(crate) packets: VecDeque<Vec<u8>>,
+    packets: VecDeque<(Vec<u8>, Share)>,
+    /// The bytes of them all.
+    bytes: usize,
 }
 
 impl Tun {
@@ -52,6 +56,7 @@ impl Tun {
             info: true,
             ethernet: false,
             packets: VecDeque::new(),
+            bytes: 0,
         }
     }
 
@@ -64,9 +69,12 @@ impl Tun {
 
     /// Puts a packet or a frame where the program reads it. Says whether there was room.
     pub(crate) fn put(&mut self, bytes: &[u8], woken: &mut Vec<WaitKey>) -> bool {
-        if self.packets.len() >= QUEUE_MAX {
+        if self.packets.len() >= QUEUE_MAX || self.bytes + bytes.len() > QUEUE_BYTES_MAX {
             return false;
         }
+        let Some(share) = self.ns.rooms.packets.take(INFO + bytes.len()) else {
+            return false;
+        };
         let mut whole = Vec::with_capacity(INFO + bytes.len());
         if self.info {
             let kind = if self.ethernet {
@@ -80,7 +88,8 @@ impl Tun {
             whole.extend_from_slice(&kind.to_be_bytes());
         }
         whole.extend_from_slice(bytes);
-        self.packets.push_back(whole);
+        self.bytes += whole.len();
+        self.packets.push_back((whole, share));
         self.queues.wake_readers(woken);
         true
     }
@@ -90,9 +99,10 @@ impl Tun {
     /// # Errors
     /// `EINVAL` without room for what is before the packet, which is lost.
     pub(crate) fn take(&mut self, room: usize) -> Result<Option<Vec<u8>>, Errno> {
-        let Some(mut packet) = self.packets.pop_front() else {
+        let Some((mut packet, _)) = self.packets.pop_front() else {
             return Ok(None);
         };
+        self.bytes -= packet.len();
         if self.info && room < INFO {
             return Err(Errno::EINVAL);
         }
