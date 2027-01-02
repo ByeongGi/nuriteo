@@ -141,7 +141,9 @@ try {
   assert.equal(await run(PREPARE), "");
   const started = performance.now();
   assert.equal(await run(BOOT), OUTPUT);
-  console.log(`  ok systemd boots to multi-user.target, runs units and ends (${Math.round(performance.now() - started)} ms)`);
+  console.log(
+    `  ok systemd boots to multi-user.target, runs units and ends (${Math.round(performance.now() - started)} ms)`
+  );
 } catch (failure) {
   throw await explain(machine, failure);
 } finally {

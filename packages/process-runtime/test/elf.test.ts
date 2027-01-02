@@ -1921,7 +1921,9 @@ async function linuxOnly(): Promise<void> {
     const host = spawnSync(fixtures.threadsNative, ["twice"], { encoding: "utf8" }).stdout;
     assert.equal(host, TWICE, "twice on the host");
   }
-  console.log("  ok a file mapped twice, longer the second time, is one memory, and who only reads it sees what is stored");
+  console.log(
+    "  ok a file mapped twice, longer the second time, is one memory, and who only reads it sees what is stored"
+  );
   assert.equal(await run("tunnel", []), TUNNEL);
   if (process.platform === "linux") {
     // So does one that gives its users no network of their own, or no tunnel.
