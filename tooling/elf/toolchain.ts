@@ -418,11 +418,6 @@ const ROOT_PACKAGES = {
     sha256: "e8c8444f14c7b205a5bfd9b85a6976394f853dc6a2aa0cd43b082620687fc5f5",
     community: true
   },
-  passt: {
-    file: "passt-2024.11.21-r0.apk",
-    sha256: "59ef05c9bb30fbb503bd1c7ae92140336e29af05c19a53079e530a16c8795473",
-    community: true
-  },
   "util-linux-misc": {
     file: "util-linux-misc-2.40.1-r1.apk",
     sha256: "5fee069ee8f7c4235a5984a1590b5a333fe97a2701b8527a287c5721c5d0dee8"
@@ -962,19 +957,21 @@ export const NAMESPACE_PACKAGES: readonly RootPackage[] = [
   "bubblewrap"
 ];
 
-/**
- * What works with packets: `nft`, which makes the rules of a firewall, `ping` of iputils, and
- * slirp4netns and passt, which give a user's network namespace a way out through a tunnel. They
- * also need `libmnl` of `NAMESPACE_PACKAGES`, readline, gmp and jansson, and slirp4netns glib.
- */
-export const NETWORK_PACKAGES: readonly RootPackage[] = [
+/** `nft`, which makes the rules of a firewall, and `ip`, with what they load. */
+export const NFT_PACKAGES: readonly RootPackage[] = [
+  "libcap2",
+  "libmnl",
+  "libelf",
+  "musl-fts",
+  "iproute2-minimal",
+  "gmp",
+  "jansson",
   "libnftnl",
-  "nftables",
-  "iputils-ping",
-  "libslirp",
-  "slirp4netns",
-  "passt"
+  "nftables"
 ];
+
+/** slirp4netns, which gives a user's network namespace a way out through a tunnel. It also needs glib. */
+export const TUNNEL_PACKAGES: readonly RootPackage[] = ["libslirp", "slirp4netns"];
 
 /**
  * gdb with what it loads, Python's library among it: gdb runs its own scripts at its start. The

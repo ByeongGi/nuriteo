@@ -1342,8 +1342,7 @@ fn set(ns: &NetNs, interface: &Interface, request: u32, value: u32) -> Result<()
         SIOCSIFFLAGS => ns.bring(index, value & IFF_UP != 0),
         SIOCSIFMTU => set_mtu(ns, index, value),
         SIOCSIFTXQLEN => ns.change(index, |device| device.queue = value),
-        // An address set this way takes the place of the first, with the prefix of its class,
-        // and brings the interface up.
+        // An address set this way takes the place of the first, with the prefix of its class.
         SIOCSIFADDR => {
             let prefix = match ip.octets()[0] {
                 0..=127 => 8,
@@ -1357,7 +1356,6 @@ fn set(ns: &NetNs, interface: &Interface, request: u32, value: u32) -> Result<()
                     device
                         .addresses
                         .insert(0, Address::new(IpAddr::V4(ip), prefix));
-                    device.set_up(true);
                 }
             })?;
             ns.follow(index);

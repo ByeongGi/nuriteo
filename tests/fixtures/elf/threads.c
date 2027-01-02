@@ -88,8 +88,11 @@
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <net/route.h>
 #include <linux/audit.h>
+#include <linux/errqueue.h>
 #include <linux/filter.h>
+#include <linux/if_tun.h>
 #include <linux/landlock.h>
 #include <linux/perf_event.h>
 #include <linux/seccomp.h>
@@ -4058,6 +4061,250 @@ static void ns_link(const char *what, const char *path, const char *kind, char *
  * Namespaces: a process shows the ones it is in, a user makes and joins none, and root makes a
  * UTS namespace, whose names are its own, and goes into another's.
  */
+/** An error by its number, which the C libraries word each in their own way. */
+static const char *numbered(int result) {
+  static char text[24];
+  snprintf(text, sizeof text, "error %d", errno);
+  return result >= 0 ? "ok" : text;
+}
+
+static int put_text(const char *path, const char *text) {
+  int fd = open(path, O_WRONLY);
+  if (fd < 0) return -1;
+  ssize_t wrote = write(fd, text, strlen(text));
+  close(fd);
+  return wrote < 0 ? -1 : 0;
+}
+
+/** The sum of the Internet protocols over `length` bytes, which begins with `sum`. */
+static uint16_t inet_sum(const uint8_t *bytes, size_t length, uint32_t sum) {
+  for (size_t at = 0; at < length; at += 1) sum += at % 2 == 0 ? bytes[at] << 8 : bytes[at];
+  while (sum >> 16 != 0) sum = (sum & 0xffff) + (sum >> 16);
+  return htons((uint16_t)~sum);
+}
+
+/** The next IPv4 packet of a tunnel within a second; 0 with none. */
+static size_t next_packet(int tun, uint8_t *packet, size_t room) {
+  for (;;) {
+    struct pollfd slot = {.fd = tun, .events = POLLIN};
+    if (poll(&slot, 1, 1000) != 1) return 0;
+    ssize_t length = read(tun, packet, room);
+    if (length >= 20 && packet[0] == 0x45) return (size_t)length;
+  }
+}
+
+/** Sends `length` bytes of a protocol into a tunnel, from who was sent `to` and back. */
+static ssize_t answer_packet(int tun, const uint8_t *to, uint8_t protocol, const uint8_t *body, size_t length) {
+  uint8_t packet[256] = {0x45, 0, 0, (uint8_t)(20 + length), 0, 0, 0, 0, 64, protocol};
+  memcpy(packet + 12, to + 16, 4);
+  memcpy(packet + 16, to + 12, 4);
+  uint16_t sum = inet_sum(packet, 20, 0);
+  memcpy(packet + 10, &sum, 2);
+  memcpy(packet + 20, body, length);
+  return write(tun, packet, 20 + length);
+}
+
+static struct sockaddr_in inet_at(const char *ip, int port) {
+  struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+  inet_pton(AF_INET, ip, &at.sin_addr);
+  return at;
+}
+
+static int tun_ask(int tun, const char *name, int flags, struct ifreq *asked) {
+  memset(asked, 0, sizeof *asked);
+  strcpy(asked->ifr_name, name);
+  asked->ifr_flags = (short)flags;
+  return ioctl(tun, TUNSETIFF, asked);
+}
+
+/** What a packet is, without what differs from run to run. */
+static void show_packet(const char *what, const uint8_t *packet, size_t length) {
+  char from[16] = "", to[16] = "";
+  if (length != 0) inet_ntop(AF_INET, packet + 12, from, sizeof from);
+  if (length != 0) inet_ntop(AF_INET, packet + 16, to, sizeof to);
+  printf("%s: %zu bytes of protocol %d from %s to %s, ttl %d\n", what, length, packet[9], from, to, packet[8]);
+}
+
+/** Tells the sender of `packet` that it did not arrive, by `type` and `code`. */
+static void refuse_packet(int tun, const uint8_t *packet, uint8_t type, uint8_t code) {
+  uint8_t said[36] = {type, code};
+  memcpy(said + 8, packet, 28);
+  uint16_t sum = inet_sum(said, sizeof said, 0);
+  memcpy(said + 2, &sum, 2);
+  answer_packet(tun, packet, IPPROTO_ICMP, said, sizeof said);
+}
+
+/** `threads tunnel`: an interface whose packets this program reads and answers, in a network of its own. */
+static int tunnel(void) {
+  char map[2][32];
+  snprintf(map[0], sizeof map[0], "0 %d 1", geteuid());
+  snprintf(map[1], sizeof map[1], "0 %d 1", getegid());
+  int tun = open("/dev/net/tun", O_RDWR);
+  if (tun >= 0) close(tun);
+  if (tun < 0 || unshare(CLONE_NEWUSER | CLONE_NEWNET) != 0 || put_text("/proc/self/setgroups", "deny") != 0 ||
+      put_text("/proc/self/uid_map", map[0]) != 0 || put_text("/proc/self/gid_map", map[1]) != 0) {
+    // A machine that keeps networks and tunnels from its users has nothing to compare with.
+    printf("tunnel: none here\n");
+    return 0;
+  }
+  put_text("/proc/sys/net/ipv6/conf/all/disable_ipv6", "1");
+  put_text("/proc/sys/net/ipv6/conf/default/disable_ipv6", "1");
+  put_text("/proc/sys/net/ipv4/ping_group_range", "0 0");
+
+  tun = open("/dev/net/tun", O_RDWR | O_NONBLOCK);
+  uint8_t packet[2048] = {0};
+  unsigned features = 0;
+  ioctl(tun, TUNGETFEATURES, &features);
+  printf("features: %x\n", features & (IFF_TUN | IFF_TAP | IFF_NO_PI));
+  struct pollfd slot = {.fd = tun, .events = POLLIN | POLLOUT};
+  poll(&slot, 1, 0);
+  printf("with no interface: %x\n", slot.revents);
+  int result = (int)read(tun, packet, sizeof packet);
+  printf("read: %s\n", numbered(result));
+  struct ifreq asked;
+  result = ioctl(tun, TUNGETIFF, &asked);
+  printf("asked of it: %s\n", numbered(result));
+  result = tun_ask(tun, "wire%d", IFF_TUN | IFF_NO_PI, &asked);
+  printf("made: %s, %s\n", numbered(result), asked.ifr_name);
+  result = tun_ask(tun, "wire%d", IFF_TUN | IFF_NO_PI, &asked);
+  printf("again: %s\n", numbered(result));
+  ioctl(tun, TUNGETIFF, &asked);
+  printf("it is: %s %x\n", asked.ifr_name, asked.ifr_flags & 0xffff);
+  result = (int)read(tun, packet, sizeof packet);
+  printf("read: %s\n", numbered(result));
+  result = (int)write(tun, packet, 40);
+  printf("no packet: %s\n", numbered(result));
+  packet[0] = 0x45;
+  result = (int)write(tun, packet, 40);
+  printf("while it is down: %s\n", numbered(result));
+
+  int sock = socket(AF_INET, SOCK_DGRAM, 0);
+  struct sockaddr_in at = inet_at("10.7.0.1", 0);
+  memcpy(&asked.ifr_addr, &at, sizeof at);
+  result = ioctl(sock, SIOCSIFADDR, &asked);
+  at = inet_at("255.255.255.0", 0);
+  memcpy(&asked.ifr_netmask, &at, sizeof at);
+  result |= ioctl(sock, SIOCSIFNETMASK, &asked);
+  printf("its address: %s\n", numbered(result));
+  ioctl(sock, SIOCGIFFLAGS, &asked);
+  printf("up by that: %s\n", (asked.ifr_flags & IFF_UP) != 0 ? "yes" : "no");
+  asked.ifr_flags |= IFF_UP;
+  ioctl(sock, SIOCSIFFLAGS, &asked);
+
+  // An echo, which the program at the other end sends back.
+  int ping = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
+  printf("a socket for echoes: %s\n", ping < 0 ? "no" : "yes");
+  uint8_t echo[16] = {8, 0, 0, 0, 0, 0, 0, 7, 'h', 'e', 'l', 'l', 'o'};
+  at = inet_at("10.7.0.2", 0);
+  result = (int)sendto(ping, echo, sizeof echo, 0, (struct sockaddr *)&at, sizeof at);
+  printf("sent: %d\n", result);
+  size_t length = next_packet(tun, packet, sizeof packet);
+  show_packet("an echo", packet, length);
+  if (length < 28) return 1;
+  printf("type %d, number %d, sum %s\n", packet[20], packet[27], inet_sum(packet + 20, length - 20, 0) == 0 ? "right" : "wrong");
+  uint8_t reply[16];
+  memcpy(reply, packet + 20, sizeof reply);
+  reply[0] = reply[2] = reply[3] = 0;
+  uint16_t sum = inet_sum(reply, sizeof reply, 0);
+  memcpy(reply + 2, &sum, 2);
+  answer_packet(tun, packet, IPPROTO_ICMP, reply, sizeof reply);
+  uint8_t heard[64] = {0};
+  result = (int)recv(ping, heard, sizeof heard, MSG_DONTWAIT);
+  printf("came back: %d, type %d, \"%s\"\n", result, heard[0], (char *)heard + 8);
+
+  // A datagram nobody takes: who is connected is told, and who asks is told by whom.
+  at = inet_at("10.7.0.2", 9);
+  connect(sock, (struct sockaddr *)&at, sizeof at);
+  int on = 1;
+  setsockopt(sock, IPPROTO_IP, IP_RECVERR, &on, sizeof on);
+  send(sock, "anyone?", 7, 0);
+  length = next_packet(tun, packet, sizeof packet);
+  show_packet("a datagram", packet, length);
+  refuse_packet(tun, packet, 3, 3);
+  result = (int)recv(sock, heard, sizeof heard, MSG_DONTWAIT);
+  printf("nobody: %s\n", numbered(result));
+  char control[256];
+  struct iovec part = {.iov_base = heard, .iov_len = sizeof heard};
+  struct msghdr told = {.msg_iov = &part, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
+  result = (int)recvmsg(sock, &told, MSG_ERRQUEUE | MSG_DONTWAIT);
+  struct cmsghdr *first = CMSG_FIRSTHDR(&told);
+  struct sock_extended_err why = {0};
+  if (result >= 0 && first != NULL) memcpy(&why, CMSG_DATA(first), sizeof why);
+  printf("told: %d, error %d, origin %d, type %d, code %d\n", result, why.ee_errno, why.ee_origin, why.ee_type, why.ee_code);
+
+  // A connection that is refused.
+  int stream = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+  result = connect(stream, (struct sockaddr *)&at, sizeof at);
+  printf("connecting: %s\n", numbered(result));
+  length = next_packet(tun, packet, sizeof packet);
+  const uint8_t *syn = packet + 20;
+  printf("the first segment: to port %d, flags %x\n", syn[2] << 8 | syn[3], syn[13]);
+  uint8_t reset[20] = {syn[2], syn[3], syn[0], syn[1], 0, 0, 0, 0, syn[4], syn[5], syn[6], syn[7], 0x50, 0x14};
+  for (int byte = 11; byte >= 8 && ++reset[byte] == 0; byte -= 1) continue;
+  uint32_t pseudo = IPPROTO_TCP + sizeof reset;
+  for (int byte = 12; byte < 20; byte += 2) pseudo += packet[byte] << 8 | packet[byte + 1];
+  sum = inet_sum(reset, sizeof reset, pseudo);
+  memcpy(reset + 16, &sum, 2);
+  answer_packet(tun, packet, IPPROTO_TCP, reset, sizeof reset);
+  socklen_t size = sizeof result;
+  getsockopt(stream, SOL_SOCKET, SO_ERROR, &result, &size);
+  printf("refused: error %d\n", result);
+
+  // A way to another network through who is at the other end.
+  int far = socket(AF_INET, SOCK_DGRAM, 0);
+  at = inet_at("10.8.1.1", 53);
+  result = (int)sendto(far, "x", 1, 0, (struct sockaddr *)&at, sizeof at);
+  printf("no way: %s\n", numbered(result));
+  struct rtentry way = {.rt_flags = RTF_UP | RTF_GATEWAY};
+  struct sockaddr_in parts[3] = {inet_at("10.8.0.0", 0), inet_at("10.7.0.3", 0), inet_at("255.255.0.0", 0)};
+  memcpy(&way.rt_dst, &parts[0], sizeof parts[0]);
+  memcpy(&way.rt_gateway, &parts[1], sizeof parts[1]);
+  memcpy(&way.rt_genmask, &parts[2], sizeof parts[2]);
+  way.rt_dev = asked.ifr_name;
+  result = ioctl(far, SIOCADDRT, &way);
+  printf("a route: %s\n", numbered(result));
+  result = ioctl(far, SIOCADDRT, &way);
+  printf("again: %s\n", numbered(result));
+  sendto(far, "x", 1, 0, (struct sockaddr *)&at, sizeof at);
+  length = next_packet(tun, packet, sizeof packet);
+  show_packet("by it", packet, length);
+  result = ioctl(far, SIOCDELRT, &way);
+  printf("deleted: %s\n", numbered(result));
+  result = ioctl(far, SIOCDELRT, &way);
+  printf("again: %s\n", numbered(result));
+
+  // The interface goes with the file, unless it is told to stay.
+  result = ioctl(tun, TUNSETPERSIST, 1);
+  printf("to stay: %s\n", numbered(result));
+  close(tun);
+  tun = open("/dev/net/tun", O_RDWR | O_NONBLOCK);
+  result = tun_ask(tun, "wire0", IFF_TAP | IFF_NO_PI, &asked);
+  printf("as another kind: %s\n", numbered(result));
+  int other = open("/dev/net/tun", O_RDWR | O_NONBLOCK);
+  result = tun_ask(tun, "wire0", IFF_TUN | IFF_NO_PI, &asked);
+  printf("found again: %s\n", numbered(result));
+  result = tun_ask(other, "wire0", IFF_TUN | IFF_NO_PI, &asked);
+  printf("for two: %s\n", numbered(result));
+  result = tun_ask(other, "lo", IFF_TUN | IFF_NO_PI, &asked);
+  printf("that is no tunnel: %s\n", numbered(result));
+  ioctl(tun, TUNSETPERSIST, 0);
+  close(tun);
+  strcpy(asked.ifr_name, "wire0");
+  result = ioctl(far, SIOCGIFINDEX, &asked);
+  printf("closed: %s\n", numbered(result));
+  result = tun_ask(other, "tap%d", IFF_TAP, &asked);
+  printf("one of frames: %s, %s\n", numbered(result), asked.ifr_name);
+  ioctl(far, SIOCGIFHWADDR, &asked);
+  printf("its kind: %d\n", asked.ifr_hwaddr.sa_family);
+  const uint8_t chosen[6] = {2, 0, 0, 0, 0, 9};
+  memcpy(asked.ifr_hwaddr.sa_data, chosen, sizeof chosen);
+  result = ioctl(far, SIOCSIFHWADDR, &asked);
+  memset(&asked.ifr_hwaddr, 0, sizeof asked.ifr_hwaddr);
+  ioctl(far, SIOCGIFHWADDR, &asked);
+  printf("its address is chosen: %s, %s\n", numbered(result), memcmp(asked.ifr_hwaddr.sa_data, chosen, 6) == 0 ? "yes" : "no");
+  return 0;
+}
+
 /** What `poll` says of `fd` within a second, asked for all a reader may be told. */
 static const char *news_of(int fd, int timeout) {
   struct pollfd slot = {.fd = fd, .events = POLLIN | POLLPRI};
@@ -5600,6 +5847,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "nothing-to-do") == 0) return 0;
   if (strcmp(mode, "keys") == 0) return keyrings(argc > 2 ? argv[2] : NULL);
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
+  if (strcmp(mode, "tunnel") == 0) return tunnel();
   if (strcmp(mode, "news") == 0) return kernel_news();
   if (strcmp(mode, "uts") == 0) return uts_namespace(geteuid() == 0);
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);

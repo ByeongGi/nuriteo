@@ -36,6 +36,7 @@ const IPV6_RECVTCLASS: u32 = 66;
 const SOL_RAW: i32 = 255;
 const SOL_ICMPV6: i32 = 58;
 const ICMP_FILTER: u32 = 1;
+const IPV6_CHECKSUM: u32 = 7;
 const SOL_NETLINK: i32 = 270;
 const NETLINK_ADD_MEMBERSHIP: u32 = 1;
 const NETLINK_DROP_MEMBERSHIP: u32 = 2;
@@ -403,6 +404,12 @@ fn of_messages(
     name: u32,
     value: &[u8],
 ) -> Option<Result<(), Errno>> {
+    // Where the sum of a message is: the kernel puts it there without being told.
+    if (level, s.domain, s.kind, s.protocol) == (SOL_RAW, Domain::Inet6, Kind::Raw, 58)
+        && name == IPV6_CHECKSUM
+    {
+        return Some(int(value).map(|_| ()));
+    }
     let words = match (level, s.domain, s.protocol) {
         (SOL_RAW, Domain::Inet, 1) => 1,
         (SOL_ICMPV6, Domain::Inet6, 58) => 8,
