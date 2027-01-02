@@ -10,12 +10,14 @@ use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, Timespec, open,
 use crate::bpf::{hook, sock, sock_addr};
 use crate::file::{FileKind, OpenFile};
 use crate::host::PortEvent;
+use crate::inet::packet::TCP;
+use crate::inet::{Sent, Stack, portless};
 use crate::socket::addr::{
     SockAddr, UnixAddr, UnixTarget, canonical, family_of, parse_unix, parse_v4, parse_v6,
 };
 use crate::socket::conn::{self, proto, v6};
-use crate::socket::net::{BindRequest, Proto};
-use crate::socket::netif::{self, RELAY_V4, RELAY_V6, Route};
+use crate::socket::net::{BindRequest, ConnId, Proto};
+use crate::socket::netif::{self, NetNs, RELAY_V4, RELAY_V6, Route, Wish};
 use crate::socket::{
     Domain, Kind, Link, Listener, Pending, Phase, SEND_SHUTDOWN, SHUTDOWN_MASK, Socket, SocketRef,
     Ucred,
@@ -30,14 +32,26 @@ const TYPE_MASK: i32 = 0xf;
 /// Bytes of `struct sockaddr_nl`.
 const SOCKADDR_NL: usize = 12;
 
-/// `IPPROTO_TCP` or `IPPROTO_UDP`, which an internet socket of this kind is.
-fn transport(kind: Kind) -> u32 {
-    if kind == Kind::Stream { 6 } else { 17 }
-}
 const IPPROTO_ICMP: i32 = 1;
 const IPPROTO_ICMPV6: i32 = 58;
+const IPPROTO_RAW: u32 = 255;
+/// The protocols of netlink there are.
+pub(super) const NETLINK_ROUTE: u32 = 0;
+pub(super) const NETLINK_NETFILTER: u32 = 12;
 
 impl Cx<'_> {
+    /// What carries packets, for this call.
+    pub(super) fn stack(&mut self) -> Stack<'_> {
+        Stack {
+            now: self.host.monotonic(),
+            net: self.net,
+            vfs: self.vfs,
+            host: self.host,
+            next_id: self.next_id,
+            woken: self.woken,
+        }
+    }
+
     /// The socket behind `fd`; other files fail with `ENOTSOCK`.
     pub(super) fn socket_of(&self, fd: Fd) -> Result<(Rc<OpenFile>, SocketRef), Errno> {
         let file = self.file(fd)?;
@@ -125,10 +139,11 @@ impl Cx<'_> {
         let base = base.cast_unsigned();
         let protocol = protocol.cast_unsigned();
         if domain == Domain::Netlink {
-            // Of the protocols of netlink only the first, `NETLINK_ROUTE`, is here.
             return match base {
-                so::SOCK_RAW | so::SOCK_DGRAM if protocol == 0 => {
-                    Ok((domain, Kind::Dgram, 0, flags))
+                so::SOCK_RAW | so::SOCK_DGRAM
+                    if [NETLINK_ROUTE, NETLINK_NETFILTER].contains(&protocol) =>
+                {
+                    Ok((domain, Kind::Dgram, protocol, flags))
                 }
                 so::SOCK_RAW | so::SOCK_DGRAM => Err(Errno::EPROTONOSUPPORT),
                 _ => Err(Errno::ESOCKTNOSUPPORT),
@@ -146,11 +161,18 @@ impl Cx<'_> {
             };
             return Ok((domain, kind, 0, flags));
         }
+        let icmp = match domain {
+            Domain::Inet => IPPROTO_ICMP,
+            _ => IPPROTO_ICMPV6,
+        };
         let (kind, own) = match base {
             so::SOCK_STREAM => (Kind::Stream, so::IPPROTO_TCP),
+            so::SOCK_DGRAM if protocol == icmp.cast_unsigned() => (Kind::Dgram, protocol),
             so::SOCK_DGRAM => (Kind::Dgram, so::IPPROTO_UDP),
-            so::SOCK_RAW if protocol == 0 => return Err(Errno::EPROTONOSUPPORT),
-            so::SOCK_RAW => return Err(Errno::EPERM),
+            so::SOCK_RAW if protocol == 0 || protocol > 255 => {
+                return Err(Errno::EPROTONOSUPPORT);
+            }
+            so::SOCK_RAW => (Kind::Raw, protocol),
             _ => return Err(Errno::ESOCKTNOSUPPORT),
         };
         if protocol != 0 && protocol != own {
@@ -160,7 +182,6 @@ impl Cx<'_> {
     }
 
     pub(super) fn socket(&mut self, domain: i32, ty: i32, protocol: i32) -> SysResult {
-        // There are no sockets of ICMP messages, which a caller learns that could have one.
         let icmp = match domain.cast_unsigned() {
             so::AF_INET => IPPROTO_ICMP,
             so::AF_INET6 => IPPROTO_ICMPV6,
@@ -177,12 +198,18 @@ impl Cx<'_> {
             }
         }
         let (domain, kind, protocol, flags) = Self::socket_args(domain, ty, protocol)?;
+        if kind == Kind::Raw {
+            let ns = Rc::clone(&self.me().ns.net);
+            if !self.cred().can_in(&ns.owner, cap::NET_RAW) {
+                return Err(Errno::EPERM);
+            }
+        }
         if matches!(domain, Domain::Inet | Domain::Inet6) {
             let mut context = [0; sock::SIZE];
             let fields = [
                 (sock::FAMILY, domain.raw()),
                 (sock::TYPE, kind.raw()),
-                (sock::PROTOCOL, transport(kind)),
+                (sock::PROTOCOL, protocol),
             ];
             for (at, value) in fields {
                 context[at..][..4].copy_from_slice(&value.to_le_bytes());
@@ -192,8 +219,12 @@ impl Cx<'_> {
         let sock = self.new_socket(domain, kind, protocol);
         if domain == Domain::Netlink {
             // Its port is the process, as Linux names the first such socket of one.
-            let port = self.pid.as_u32();
+            let port = self.net.add_netlink(&sock, self.pid.as_u32());
             sock.borrow_mut().local = Some(SockAddr::Netlink { port, groups: 0 });
+        } else if domain != Domain::Unix && portless(&sock.borrow()) {
+            // A raw one with the last protocol is for sending whole packets.
+            sock.borrow_mut().opts.whole = kind == Kind::Raw && protocol == IPPROTO_RAW;
+            self.net.add_portless(&sock);
         }
         self.install_socket(sock, flags)
     }
@@ -236,12 +267,16 @@ impl Cx<'_> {
         match domain {
             Domain::Unix => self.bind_unix(&sock, addr),
             Domain::Netlink => {
-                // A port of its own choosing, or the one it has; the groups have no news.
+                // A port of its own choosing, or the one it has.
                 let SockAddr::Netlink { port, groups } = netlink_addr(addr)? else {
                     unreachable!("netlink_addr returns a netlink address");
                 };
                 let mut s = sock.borrow_mut();
-                let port = if port == 0 { self.pid.as_u32() } else { port };
+                let own = match s.local {
+                    Some(SockAddr::Netlink { port, .. }) => port,
+                    _ => self.pid.as_u32(),
+                };
+                let port = if port == 0 { own } else { port };
                 s.local = Some(SockAddr::Netlink { port, groups });
                 Ok(0)
             }
@@ -256,6 +291,9 @@ impl Cx<'_> {
                 let any = addr.ip().is_unspecified() || mapped_any(addr.ip());
                 if !any && !sock.borrow().ns.has(canonical(addr).ip()) {
                     return Err(Errno::EADDRNOTAVAIL);
+                }
+                if portless(&sock.borrow()) {
+                    return self.bind_portless(&sock, addr).map(|()| 0);
                 }
                 self.bind_inet(&sock, addr)?;
                 sock.borrow_mut().port_locked = true;
@@ -296,7 +334,7 @@ impl Cx<'_> {
                 (sock_addr::PORT, u32::from(asked.port().to_be())),
                 (sock_addr::FAMILY, s.domain.raw()),
                 (sock_addr::TYPE, s.kind.raw()),
-                (sock_addr::PROTOCOL, transport(s.kind)),
+                (sock_addr::PROTOCOL, s.protocol),
             ];
             for (at, value) in fields {
                 context[at..][..4].copy_from_slice(&value.to_le_bytes());
@@ -426,7 +464,7 @@ impl Cx<'_> {
                 s.bound || s.local.is_some() && s.domain == Domain::Unix,
             )
         };
-        if kind == Kind::Dgram {
+        if matches!(kind, Kind::Dgram | Kind::Raw) {
             return Err(Errno::EOPNOTSUPP);
         }
         if domain == Domain::Unix && !bound {
@@ -514,6 +552,7 @@ impl Cx<'_> {
         let result = match (domain, kind) {
             (Domain::Unix, Kind::Dgram) => self.connect_unix_dgram(&sock, addr).map_err(Stop::Fail),
             (Domain::Unix, _) => self.connect_unix_stream(&sock, addr, nonblock),
+            _ if portless(&sock.borrow()) => self.connect_portless(&sock, addr).map_err(Stop::Fail),
             (_, Kind::Dgram) => self.connect_udp(&sock, addr).map_err(Stop::Fail),
             (_, _) => self.connect_tcp(&sock, addr, nonblock),
         };
@@ -581,8 +620,7 @@ impl Cx<'_> {
                 }
             }
             Link::Remote(id) | Link::Pending(Pending::Relay(id)) => {
-                self.net.relays.remove(&id);
-                self.host.net_reset(id);
+                self.net.reset(self.host, id);
             }
             Link::Pending(Pending::Listener(_)) | Link::Closed | Link::Listen(_) => {}
         }
@@ -626,15 +664,35 @@ impl Cx<'_> {
         let dest = self.ask_connect(sock, dest)?;
         let dest = loopback_default(dest);
         let from = Rc::clone(&sock.borrow().ns);
-        let (ns, source) = match from.route(canonical(dest).ip())? {
-            Route::Outside => return self.connect_relay(sock, dest, nonblock),
-            Route::Here(source) => (from, source),
-            Route::There(ns, source) => (ns, source),
+        let to = canonical(dest);
+        let route = from.route(to.ip(), wish(&sock.borrow(), dest))?;
+        let (source, here) = match route {
+            Route::Outside => (relay_ip(dest), false),
+            Route::Here(source) => (source, true),
+            Route::There(source) => (source, false),
         };
+        // What the rules let go as it is needs no packets.
+        let plain = !matches!(route, Route::There(_)) && {
+            let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
+            let local = local.map(canonical);
+            let port = local.map_or(0, |local| local.port());
+            let ip = local
+                .map(|local| local.ip())
+                .filter(|ip| !ip.is_unspecified());
+            let name = SocketAddr::new(ip.unwrap_or(source), port);
+            let sent = Sent::of(&sock.borrow(), Some(name.ip()), to.ip(), TCP);
+            self.stack().plain(&from, &sent, (name, to), here)
+        };
+        if !plain {
+            return self.connect_wire(sock, &from, dest, source, nonblock);
+        }
+        if !here {
+            return self.connect_relay(sock, dest, nonblock);
+        }
         self.source_bind(sock, source)?;
         let listener = self
             .net
-            .find(ns.ino, Proto::Tcp, dest, |other| other.listening());
+            .find(from.ino, Proto::Tcp, dest, |other| other.listening());
         {
             let mut s = sock.borrow_mut();
             s.remote = Some(SockAddr::Inet(dest));
@@ -764,8 +822,44 @@ impl Cx<'_> {
         if !sock.borrow().bound {
             self.bind_inet(sock, SocketAddr::new(source, 0))?;
         }
+        self.connecting(sock, conn, dest, nonblock)
+    }
+
+    /// Asks for a connection with packets, to another namespace or past the rules.
+    fn connect_wire(
+        &mut self,
+        sock: &SocketRef,
+        ns: &Rc<NetNs>,
+        dest: SocketAddr,
+        source: IpAddr,
+        nonblock: bool,
+    ) -> CallResult {
+        self.source_bind(sock, source)?;
+        let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
+        let local = canonical(local.expect("it was bound"));
+        let conn = match self.stack().connect(ns, sock, local, canonical(dest)) {
+            Ok(conn) => conn,
+            Err(errno) => {
+                self.release_port(sock);
+                self.reset_source(sock);
+                return Err(errno.into());
+            }
+        };
+        self.connecting(sock, conn, dest, nonblock)
+    }
+
+    /// The connection is asked for, and this waits for it unless it is not to.
+    fn connecting(
+        &mut self,
+        sock: &SocketRef,
+        conn: ConnId,
+        dest: SocketAddr,
+        nonblock: bool,
+    ) -> CallResult {
         let mut s = sock.borrow_mut();
         s.link = Link::Pending(Pending::Relay(conn));
+        s.error = None;
+        s.shutdown = 0;
         s.remote = Some(SockAddr::Inet(dest));
         s.phase = Phase::Connecting;
         if nonblock {
@@ -780,8 +874,9 @@ impl Cx<'_> {
         let dest = connect_addr(domain, addr, sock.borrow().opts.v6only)?;
         let dest = loopback_default(self.ask_connect(sock, dest)?);
         let ns = Rc::clone(&sock.borrow().ns);
-        let source = match ns.route(canonical(dest).ip())? {
-            Route::Here(source) | Route::There(_, source) => source,
+        let route = ns.route(canonical(dest).ip(), wish(&sock.borrow(), dest))?;
+        let source = match route {
+            Route::Here(source) | Route::There(source) => source,
             Route::Outside => {
                 self.outside(sock, dest)?;
                 relay_ip(dest)
@@ -801,6 +896,56 @@ impl Cx<'_> {
         s.remote = Some(SockAddr::Inet(dest));
         s.error = None;
         Ok(0)
+    }
+
+    /// Binds a socket without ports: one of ICMP messages has a number in place of one.
+    fn bind_portless(&mut self, sock: &SocketRef, addr: SocketAddr) -> Result<(), Errno> {
+        let (ns, protocol, kind) = {
+            let s = sock.borrow();
+            (s.ns.ino, s.protocol, s.kind)
+        };
+        let number = if kind == Kind::Raw {
+            0
+        } else {
+            if sock.borrow().bound {
+                return Err(Errno::EINVAL);
+            }
+            self.net.number(ns, protocol, addr.port())?
+        };
+        let mut s = sock.borrow_mut();
+        s.local = Some(SockAddr::Inet(SocketAddr::new(addr.ip(), number)));
+        s.bound = true;
+        Ok(())
+    }
+
+    fn connect_portless(&mut self, sock: &SocketRef, addr: &[u8]) -> SysResult {
+        let domain = sock.borrow().domain;
+        let dest = loopback_default(connect_addr(domain, addr, true)?);
+        let ns = Rc::clone(&sock.borrow().ns);
+        let route = ns.route(dest.ip(), wish(&sock.borrow(), dest))?;
+        let source = match route {
+            Route::Here(source) | Route::There(source) => source,
+            Route::Outside => relay_ip(dest),
+        };
+        if !sock.borrow().bound {
+            self.bind_portless(sock, SocketAddr::new(source, 0))?;
+        }
+        let mut s = sock.borrow_mut();
+        s.remote = Some(SockAddr::Inet(dest));
+        s.error = None;
+        Ok(0)
+    }
+
+    /// The number of a socket of ICMP messages, which has one from when it first sends.
+    pub(super) fn message_number(&mut self, sock: &SocketRef) -> Result<u16, Errno> {
+        if !sock.borrow().bound {
+            let SockAddr::Inet(any) = unbound(sock.borrow().domain) else {
+                unreachable!("it is of IP")
+            };
+            self.bind_portless(sock, any)?;
+        }
+        let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
+        Ok(local.map_or(0, |local| local.port()))
     }
 
     /// Whether a UDP socket can send to `dest`, outside the kernel: the host has a way there, and
@@ -900,7 +1045,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL.into());
         }
         let (file, sock) = self.socket_of(fd)?;
-        if sock.borrow().kind == Kind::Dgram {
+        if matches!(sock.borrow().kind, Kind::Dgram | Kind::Raw) {
             return Err(Errno::EOPNOTSUPP.into());
         }
         let child = {
@@ -999,8 +1144,7 @@ impl Cx<'_> {
             }
             Link::Pending(pending) => {
                 if let Pending::Relay(conn) = pending {
-                    self.net.relays.remove(&conn);
-                    self.host.net_reset(conn);
+                    self.net.reset(self.host, conn);
                 }
                 let mut s = sock.borrow_mut();
                 s.phase = Phase::Unconnected;
@@ -1028,10 +1172,10 @@ impl Cx<'_> {
                 s.link = Link::Remote(conn);
                 s.queues.wake_all(self.woken);
                 if how & SEND_SHUTDOWN != 0
-                    && let Some(relay) = self.net.relays.get_mut(&conn)
+                    && let Some((_, fin)) = self.net.outgoing(conn)
                 {
-                    relay.fin = true;
-                    self.host.net_send_ready(conn);
+                    *fin = true;
+                    self.net.send_ready(self.host, conn);
                 }
                 Ok(0)
             }
@@ -1106,7 +1250,9 @@ impl Cx<'_> {
         })?;
         let ns = Rc::clone(&sock.borrow().ns);
         let able = self.cred().can_in(&ns.owner, cap::NET_ADMIN);
+        let before = self.picture();
         let answer = netif::request(&ns, request, name, index, able)?;
+        self.tell_news(before);
         let whole = out.len().min(answer.len()) / netif::IFREQ * netif::IFREQ;
         out[..whole].copy_from_slice(&answer[..whole]);
         Ok(count(whole))
@@ -1137,6 +1283,21 @@ impl Cx<'_> {
             .ok_or(Errno::ENOTCONN)?;
         out.put(&name.encode(v6(&s)));
         Ok(0)
+    }
+}
+
+/// What a socket asks of the way to `dest`: an address on a link says which.
+pub(super) fn wish(sock: &Socket, dest: SocketAddr) -> Wish {
+    let local = sock.local.as_ref().and_then(SockAddr::inet).map(canonical);
+    let from = local.map(|local| local.ip());
+    let scope = match dest {
+        SocketAddr::V6(dest) if dest.scope_id() != 0 => Some(dest.scope_id()),
+        _ => None,
+    };
+    Wish {
+        from: from.filter(|ip| !ip.is_unspecified() && sock.port_locked),
+        mark: sock.opts.mark,
+        device: sock.opts.device.or(scope),
     }
 }
 

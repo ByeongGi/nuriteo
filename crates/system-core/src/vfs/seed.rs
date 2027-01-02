@@ -78,6 +78,8 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/loop-control", 10, 237),
     Seed::Device("/dev/userfaultfd", 10, 126),
     Seed::Device("/dev/fuse", 10, 229),
+    Seed::Dir("/dev/net", 0o755, Cred::ROOT),
+    Seed::Device("/dev/net/tun", 10, 200),
     Seed::Block("/dev/loop0", 7, 0),
     Seed::Block("/dev/loop1", 7, 1),
     Seed::Block("/dev/loop2", 7, 2),
@@ -186,6 +188,8 @@ fn place(
             let perm = match minor {
                 126 => 0o600,
                 229 => 0o666,
+                // As udev has it: what anyone may do with it, the interface it is given says.
+                200 => 0o666,
                 _ => 0o660,
             };
             vfs.create(dir, name, kind, perm, &Cred::ROOT, now)?;

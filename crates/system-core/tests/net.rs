@@ -695,7 +695,8 @@ fn a_routing_socket_answers_the_dumps_getifaddrs_makes() {
     );
 
     // What the kernel does not answer is an error message, not a failed call.
-    let routes = netlink_request(26, DUMP, 3, &[0; 12]);
+    const RTM_GETQDISC: u16 = 38;
+    let routes = netlink_request(RTM_GETQDISC, DUMP, 3, &[0; 12]);
     assert_eq!(send(&mut rig, &routes), 28);
     let (length, datagram) = recv(&mut rig);
     let length = usize::try_from(length).expect("a length");

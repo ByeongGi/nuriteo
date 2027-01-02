@@ -20,7 +20,7 @@ import { zipSync } from "fflate";
 
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
-import { alpineRoot, NETWORK_ROOT } from "../../../tooling/elf/toolchain.ts";
+import { alpineRoot, NETWORK_ROOT, NFT_PACKAGES } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import { formatIp } from "../../browser-host/src/net/ip.ts";
 import { NodeGateway } from "../../browser-host/src/net/node-gateway.ts";
@@ -129,10 +129,10 @@ const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, [], { rv64 }, undefined, { network: { gateway: port2 as never } });
 
-async function run(script: string, ms = 120_000): Promise<string> {
-  const child = await spawn(machine, ["sh", "-c", script], { path: "/bin/sh", env: ENV });
-  const output = await withTimeout(drain(machine, child.stdoutFd), ms, script);
-  assert.deepEqual(await wait(machine, child.pid), { kind: "exited", code: 0 }, `${script}\n${output}`);
+async function run(script: string, ms = 120_000, as = machine): Promise<string> {
+  const child = await spawn(as, ["sh", "-c", script], { path: "/bin/sh", env: ENV });
+  const output = await withTimeout(drain(as, child.stdoutFd), ms, script);
+  assert.deepEqual(await wait(as, child.pid), { kind: "exited", code: 0 }, `${script}\n${output}`);
   return output;
 }
 const said = (what: string, started: number): void =>
@@ -142,7 +142,7 @@ try {
   const root = await asRoot(machine);
   await installRoot(
     root.shell,
-    alpineRoot(NETWORK_ROOT).filter((entry) => !LEFT_OUT.test(entry.path))
+    alpineRoot([...NETWORK_ROOT, ...NFT_PACKAGES]).filter((entry) => !LEFT_OUT.test(entry.path))
   );
   const busybox = await spawn(root, ["/bin/busybox", "--install", "-s"], { path: "/bin/busybox" });
   await drain(root, busybox.stdoutFd);
@@ -250,9 +250,31 @@ git -c user.name=Guest -c user.email=guest@example.test commit -q --allow-empty 
   );
   said("pip: a package from an index, and the program it installs", started);
 
+  started = performance.now();
+  const before = refusals(`${SERVER}:82`);
+  // A container as podman makes one: its network leads out by a bridge and the address of the host.
+  assert.equal(
+    await run(
+      `exec 2>&1; mkdir -p /var/run; ip netns add box; ip link add br0 type bridge; ip addr add 10.88.0.1/16 dev br0; ip link set br0 up
+ip link add port type veth peer name eth0 netns box; ip link set port master br0 up
+ip -n box addr add 10.88.0.2/16 dev eth0; ip -n box link set eth0 up; ip -n box route add default via 10.88.0.1
+echo 1 > /proc/sys/net/ipv4/ip_forward; I="ip netns exec box"
+$I curl -s -m 2 -o /dev/null http://${SERVER}/hello; echo "its own address: $?"
+nft "add table ip nat; add chain ip nat post { type nat hook postrouting priority srcnat; }; add rule ip nat post ip saddr 10.88.0.0/16 oifname eth0 masquerade"
+$I curl -sS ${https}/hello; $I curl -sS ${https}/big | sha256sum
+$I curl -s -m 10 -o /dev/null http://${NAME}:82/; echo $?; $I curl -s -m 10 -o /dev/null http://10.0.0.1/; echo $?
+printf hi | $I nc -u -w 2 ${NAME} 9; echo; nft delete table ip nat; ip netns del box; ip link del br0`,
+      120_000,
+      root
+    ),
+    `its own address: 28\nhello from outside\n${sum(big)}  -\n7\n7\nudp hi\n`
+  );
+  assert.equal(refusals(`${SERVER}:82`), before + 1, "the policy is the same for a container");
+  said("a container's network leads through the gateway once it is masqueraded, by the same policy", started);
+
   for (let tries = 0; gateway.open > 0 && tries < 100; tries += 1)
     await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(gateway.open <= 1, `only the datagram peer may still be open, got ${gateway.open}`);
+  assert.ok(gateway.open <= 2, `only the two datagram peers may still be open, got ${gateway.open}`);
   assert.ok(
     events.every((event) => !JSON.stringify(event).includes("hello")),
     "the log has where to and how much, not what"

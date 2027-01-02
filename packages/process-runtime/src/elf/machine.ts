@@ -54,6 +54,7 @@ type Exports = {
   readonly rv_far_can: WebAssembly.ExportValue;
   readonly rv_far_load: WebAssembly.ExportValue;
   readonly rv_far_store: WebAssembly.ExportValue;
+  readonly rv_fused: WebAssembly.ExportValue;
   readonly rv_run: (cpu: number, budget: number) => number;
   readonly rv_run_watched: (
     cpu: number,
@@ -81,6 +82,7 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     typeof exports["rv_far_can"] !== "function" ||
     typeof exports["rv_far_load"] !== "function" ||
     typeof exports["rv_far_store"] !== "function" ||
+    typeof exports["rv_fused"] !== "function" ||
     !(stack instanceof WebAssembly.Global)
   ) {
     throw new TypeError("the module is not the rv64 emulator");
@@ -91,6 +93,7 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     rv_far_can: exports["rv_far_can"],
     rv_far_load: exports["rv_far_load"],
     rv_far_store: exports["rv_far_store"],
+    rv_fused: exports["rv_fused"],
     rv_run: run as Exports["rv_run"],
     rv_run_watched: runWatched as Exports["rv_run_watched"],
     rv_expand: expand as Exports["rv_expand"],
@@ -274,6 +277,11 @@ export class Machine {
   } {
     const { rv_far_can: can, rv_far_load: load, rv_far_store: store } = this.#exports;
     return { can, load, store };
+  }
+
+  /** `x * y + z` of doubles with one rounding, which translated code calls. */
+  get fused(): WebAssembly.ExportValue {
+    return this.#exports.rv_fused;
   }
 
   /**

@@ -23,6 +23,7 @@ mod bits;
 mod compressed;
 mod extra;
 mod float;
+mod fused;
 mod memory;
 mod soft;
 #[cfg(target_arch = "wasm32")]
@@ -522,7 +523,7 @@ impl Cpu {
                             double(x)
                         };
                         let z = if negate_addend { -double(z) } else { double(z) };
-                        bits_double(x.mul_add(double(y), z))
+                        bits_double(fused::fused(x, double(y), z))
                     }
                     _ => return Ok(Step::Leave(Exit::Illegal)),
                 };
