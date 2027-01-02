@@ -7798,6 +7798,7 @@
       "name": "setsockopt",
       "nr": 208,
       "status": "implemented",
+      "doc": "for SO_ATTACH_FILTER optval is the instructions of the filter, which the struct sock_fprog of the program points to",
       "args": [
         {
           "name": "fd",

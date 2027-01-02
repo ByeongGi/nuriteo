@@ -3538,24 +3538,26 @@ function seccomp(host: ElfHost, operation: number, flags: number, addr: number):
   return result;
 }
 
-const SOL_SOCKET = 1;
 /** The numbers of `SO_ATTACH_FILTER` and of `struct sock_fprog`, as `SECCOMP_MAX_PROGRAM`. */
 const SO_ATTACH_FILTER = 26;
 const SOCK_FPROG = 16;
 
 /**
- * `setsockopt(fd, level, name, value, len)`. The kernel takes the instructions of a filter, which
- * the program's struct points to; for a struct that is no filter it gets none.
+ * The value of an option a program sets, as the kernel takes it: of a filter the instructions,
+ * which the program's struct points to, and none for a struct that is no filter.
  */
+export function optionValue(host: ElfHost, level: number, name: number, addr: number, length: number): Uint8Array {
+  if (level !== SOL_SOCKET || name !== SO_ATTACH_FILTER) return host.span(addr, length);
+  const none = new Uint8Array(0);
+  if (length !== SOCK_FPROG) return none;
+  const program = host.fields(addr, SOCK_FPROG);
+  const [count, insns] = [program.getUint16(0, true), program.getBigUint64(8, true)];
+  return count <= SECCOMP_MAX_PROGRAM && insns !== 0n ? host.span(host.address(insns), count * 8) : none;
+}
+
 function setsockopt(host: ElfHost): number {
-  const [fd, level, name, addr, length] = [host.int(0), host.int(1), host.int(2), host.ptr(3), host.uint(4)];
-  let value: Uint8Array = new Uint8Array(0);
-  if (level !== SOL_SOCKET || name !== SO_ATTACH_FILTER) value = host.span(addr, length);
-  else if (length === SOCK_FPROG) {
-    const program = host.fields(addr, SOCK_FPROG);
-    const [count, insns] = [program.getUint16(0, true), program.getBigUint64(8, true)];
-    if (count <= SECCOMP_MAX_PROGRAM && insns !== 0n) value = host.span(host.address(insns), count * 8);
-  }
+  const [fd, level, name] = [host.int(0), host.int(1), host.int(2)];
+  const value = optionValue(host, level, name, host.ptr(3), host.uint(4));
   return host.invoke(NR.setsockopt, [fd, level, name, input(value), value.length]);
 }
 

@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1439 |
 | 빌드한 것 | 1436 |
-| 통과 | 1182 |
+| 통과 | 1183 |
 | 해당 없음 | 173 |
-| 실패 | 59 |
+| 실패 | 58 |
 | 견주지 않음 | 22 |
 
-해당 없는 것을 빼면 1263개 가운데 1182개(94%)가 통과한다.
+해당 없는 것을 빼면 1263개 가운데 1183개(94%)가 통과한다.
 
 ### 3.1 실패
 
@@ -51,7 +51,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 2 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)와 `FS_IOC_FIEMAP`(파일의 내용이 장치의 어디에 있는지 알리는 것)이 없다 |
 | 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
 | 1 | `copy-range` | 실행기의 `copy_file_range`가 덧붙이기로 연 파일, 바꿀 수 없는 파일, 겹치는 범위를 거절하지 않는다 |
-| 1 | `epoll` | `EPOLLEXCLUSIVE`가 하나씩 깨우지 않는다 |
 | 1 | `modules` | 커널 모듈을 올린다 |
 | 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
 | 1 | `file-pages` | 파일을 매핑한 것은 한 번에 매핑한 만큼이다. 옮겨도 된다고 하지 않으면 `mremap`이 늘리지 못한다 |

@@ -24,6 +24,7 @@ import {
   IOVEC_SIZE,
   keepMask,
   MSGHDR_SIZE,
+  optionValue,
   received,
   receiving,
   receivingFrame,
@@ -1063,8 +1064,11 @@ function socketCommand(host: ElfHost, sqe: Sqe, call: Calling): Entry {
       const outs: Out[] = [{ addr: Number(addr3), length, written: "all", unit: 1 }];
       return { ...framed(host, WORK.CALL, { nr: NR.getsockopt, args, outs }), how: HOW.VALUE };
     }
-    case SETSOCKOPT:
-      return call(NR.setsockopt, [fd, level, option, addr3, index]);
+    case SETSOCKOPT: {
+      const value = errnoOr(() => optionValue(host, level, option, host.address(addr3), index));
+      if (typeof value === "number") return done(value);
+      return framed(host, WORK.CALL, { nr: NR.setsockopt, args: [fd, level, option, input(value), value.length], outs: [] });
+    }
     default:
       return done(-ERRNO.EOPNOTSUPP);
   }
