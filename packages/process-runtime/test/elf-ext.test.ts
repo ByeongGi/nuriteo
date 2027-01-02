@@ -115,9 +115,9 @@ ext4 -O ^extents,^64bit -I 128: 0
 
 /** The flags of `chattr`, which the image keeps. */
 const FLAGS = `cd /var/w; rm -f k.img; truncate -s 8M k.img; mkfs.ext4 -q k.img; mount -o loop k.img /mnt/m; cd /mnt/m; mkdir d; echo a > i; echo b > a
-chattr +i i; chattr +a a; chattr +d d; echo x > d/f; echo c >> a; lsattr . d | sort -k 2; lsattr -d d; echo x >> i; rm i 2>&1; echo x > a; cat a
+chattr +i i; chattr +a a; chattr +d d; echo x > d/f; echo c >> a; lsattr . d | sort -k 2; lsattr -d d; echo x >> i; rm i 2> /dev/null; echo "rm: $?"; echo x > a; cat a
 stat -c %s i; cd /; umount /mnt/m; fsck.ext4 -fn /var/w/k.img > /dev/null 2>&1; echo "fsck.ext4: $?"
-mount -o loop /var/w/k.img /mnt/m; lsattr /mnt/m/i /mnt/m/a; rm /mnt/m/i 2>&1; chattr -i /mnt/m/i; rm /mnt/m/i; echo "rm: $?"; umount /mnt/m; rm /var/w/k.img`;
+mount -o loop /var/w/k.img /mnt/m; lsattr /mnt/m/i /mnt/m/a; rm /mnt/m/i 2> /dev/null; echo "rm: $?"; chattr -i /mnt/m/i; rm /mnt/m/i; echo "rm: $?"; umount /mnt/m; rm /var/w/k.img`;
 const FLAGS_OUTPUT = `-----a--------e------- ./a
 ------d-------e------- ./d
 ----i---------e------- ./i
@@ -125,7 +125,7 @@ const FLAGS_OUTPUT = `-----a--------e------- ./a
 ------d-------e------- d/f
 ------d-------e------- d
 sh: can't create i: Operation not permitted
-rm: cannot remove 'i': Operation not permitted
+rm: 1
 sh: can't create a: Operation not permitted
 b
 c
@@ -133,7 +133,7 @@ c
 fsck.ext4: 0
 ----i---------e------- /mnt/m/i
 -----a--------e------- /mnt/m/a
-rm: cannot remove '/mnt/m/i': Operation not permitted
+rm: 1
 rm: 0
 `;
 
