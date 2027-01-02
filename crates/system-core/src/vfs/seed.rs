@@ -77,6 +77,8 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/ptmx", 5, 2),
     Seed::Device("/dev/loop-control", 10, 237),
     Seed::Device("/dev/userfaultfd", 10, 126),
+    Seed::Dir("/dev/net", 0o755, Cred::ROOT),
+    Seed::Device("/dev/net/tun", 10, 200),
     Seed::Block("/dev/loop0", 7, 0),
     Seed::Block("/dev/loop1", 7, 1),
     Seed::Block("/dev/loop2", 7, 2),
@@ -182,7 +184,12 @@ fn place(
         // what gives a userfaultfd for system calls too.
         (Seed::Device(_, major @ 10, minor), None) => {
             let kind = Kind::CharDev(DevNumber { major, minor });
-            let perm = if minor == 126 { 0o600 } else { 0o660 };
+            let perm = match minor {
+                126 => 0o600,
+                // As udev has it: what anyone may do with it, the interface it is given says.
+                200 => 0o666,
+                _ => 0o660,
+            };
             vfs.create(dir, name, kind, perm, &Cred::ROOT, now)?;
         }
         (Seed::Device(_, major, minor), None) => {

@@ -11,6 +11,7 @@ use super::{
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::file::bell::BellKey;
 use crate::identity;
+use crate::socket::netif::{Conf, ConfOf};
 use crate::task::cpu::CpuTime;
 use crate::task::ns::PidNs;
 use crate::task::settings::Setting;
@@ -38,11 +39,17 @@ pub(crate) enum ProcNode {
     /// The directory of a network interface of the reader's namespace under
     /// `/sys/class/net`, by its index, for 0; and the files in it from 1.
     Interface(u32, u8),
+    /// The directory of what is set for a network interface, or for all, of the reader's
+    /// namespace under `/proc/sys/net/ipv4/conf`, or with `false` that of IPv6, for 0; and
+    /// the files in it from 1.
+    Conf(bool, ConfOf, u8),
     /// The directory of the POSIX message queues of an IPC namespace, as `mount -t mqueue`
     /// shows it, which is no part of `/proc`.
     Queues(u64),
     /// A message queue in it, by the number of the kernel's object.
     Queue(u64, u64),
+    /// The file of a namespace that is mounted, by its inode number: no part of `/proc`.
+    Ns(super::NsKind, u64),
 }
 
 /// What a file that is always there says.
@@ -73,6 +80,8 @@ enum FixedFile {
     NsLastPid,
     /// The groups that may have a socket of ICMP messages.
     PingGroups,
+    /// Whether what came for others is sent on.
+    IpForward,
     /// What is written asks to forget what can be read again.
     DropCaches,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
@@ -106,6 +115,8 @@ pub(crate) enum Change {
     /// How soon the process ends when memory runs out.
     OomAdj(Pid),
     PingGroups,
+    /// What is set for an interface: the protocol, whose, and which file.
+    Conf(bool, ConfOf, u8),
     LastPid,
     DropCaches,
     /// A map of the user namespace of a process, and whether `setgroups` is allowed there.
@@ -328,6 +339,8 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::Somaxconn])),
     ),
     ("/proc/sys/net/ipv4", None),
+    (CONF_V4_AT, None),
+    ("/proc/sys/net/ipv4/ip_forward", Some(FixedFile::IpForward)),
     (
         "/proc/sys/net/ipv4/ip_local_port_range",
         Some(FixedFile::Settings(&[
@@ -339,6 +352,8 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         "/proc/sys/net/ipv4/ping_group_range",
         Some(FixedFile::PingGroups),
     ),
+    ("/proc/sys/net/ipv6", None),
+    (CONF_V6_AT, None),
     ("/proc/sys/user", None),
     (
         "/proc/sys/user/max_fanotify_groups",
@@ -431,9 +446,14 @@ pub(crate) const ENTROPY_BITS: i32 = 256;
 /// The directory the tree of control groups is mounted on, which is empty but for that.
 const CGROUP_AT: &str = "/sys/fs/cgroup";
 
+/// The directories of what is set for the network interfaces.
+const CONF_V4_AT: &str = "/proc/sys/net/ipv4/conf";
+const CONF_V6_AT: &str = "/proc/sys/net/ipv6/conf";
+
 /// The directory of the network interfaces, and what there is to read of each.
 const NET_AT: &str = "/sys/class/net";
-const INTERFACE_FILES: [&str; 11] = [
+/// The last three are there for a `tun` or `tap` interface.
+const INTERFACE_FILES: [&str; 14] = [
     "address",
     "broadcast",
     "carrier",
@@ -445,6 +465,9 @@ const INTERFACE_FILES: [&str; 11] = [
     "tx_queue_len",
     "type",
     "uevent",
+    "tun_flags",
+    "owner",
+    "group",
 ];
 
 const PROC: &str = "/proc";
@@ -841,7 +864,13 @@ impl ProcNode {
             Self::Cgroup(group, _) => Self::Cgroup(group, CgFile::Dir),
             Self::Interface(_, 0) => Self::Fixed(Fixed::at(NET_AT).expect("it is listed")),
             Self::Interface(index, _) => Self::Interface(index, 0),
+            Self::Conf(v4, _, 0) => {
+                let at = if v4 { CONF_V4_AT } else { CONF_V6_AT };
+                Self::Fixed(Fixed::at(at).expect("it is listed"))
+            }
+            Self::Conf(v4, of, _) => Self::Conf(v4, of, 0),
             Self::Queues(ns) | Self::Queue(ns, _) => Self::Queues(ns),
+            Self::Ns(..) => self,
         }
     }
 
@@ -876,7 +905,11 @@ impl ProcNode {
     /// Whether this is under `/proc/sys`. The mode bits hold for root too there: what has no
     /// bit to write nobody writes, and the others only root does, whatever it is capable of.
     pub(crate) fn is_setting(self) -> bool {
-        matches!(self, Self::Fixed(fixed) if fixed.path().starts_with("/proc/sys/"))
+        match self {
+            Self::Fixed(fixed) => fixed.path().starts_with("/proc/sys/"),
+            Self::Conf(..) => true,
+            _ => false,
+        }
     }
 
     /// The root of `/sys`.
@@ -912,6 +945,7 @@ impl ProcNode {
             Self::Pid(pid, PidNode::GidMap) => return Some(Change::IdMap(pid, IdKind::Group)),
             Self::Pid(pid, PidNode::Setgroups) => return Some(Change::Setgroups(pid)),
             Self::Pid(pid, PidNode::TimensOffsets) => return Some(Change::Clocks(pid)),
+            Self::Conf(v4, of, file) if file > 0 => return Some(Change::Conf(v4, of, file)),
             _ => return None,
         };
         match fixed.file()? {
@@ -921,6 +955,7 @@ impl ProcNode {
             FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
             FixedFile::PingGroups => Some(Change::PingGroups),
+            FixedFile::IpForward => Some(Change::Conf(true, ConfOf::All, Conf::FORWARDING_V4)),
             FixedFile::DropCaches => Some(Change::DropCaches),
             _ => None,
         }
@@ -941,7 +976,14 @@ impl ProcNode {
             Self::Cgroup(_, file) => file.name().as_bytes().to_vec(),
             // The name of its directory is known to its namespace; see [`Walker::proc_name`].
             // A queue's name is known to the table of them; see [`Walker::proc_name`].
-            Self::Interface(_, 0) | Self::Queues(_) | Self::Queue(..) => Vec::new(),
+            Self::Interface(_, 0)
+            | Self::Conf(_, ConfOf::Device(_), 0)
+            | Self::Queues(_)
+            | Self::Queue(..)
+            | Self::Ns(..) => Vec::new(),
+            Self::Conf(_, ConfOf::All, 0) => b"all".to_vec(),
+            Self::Conf(_, ConfOf::Default, 0) => b"default".to_vec(),
+            Self::Conf(v4, _, file) => Conf::file(v4, file).as_bytes().to_vec(),
             Self::Interface(_, file) => INTERFACE_FILES[usize::from(file) - 1].as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd) | PidNode::FdInfo(fd)) => fd.to_string().into_bytes(),
@@ -977,8 +1019,10 @@ impl ProcNode {
             Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
             Self::Fixed(_) => FileType::Regular,
             Self::Cgroup(_, file) => file.kind(),
-            Self::Interface(_, 0) | Self::Queues(_) => FileType::Directory,
-            Self::Interface(..) | Self::Queue(..) => FileType::Regular,
+            Self::Interface(_, 0) | Self::Conf(_, _, 0) | Self::Queues(_) => FileType::Directory,
+            Self::Interface(..) | Self::Conf(..) | Self::Queue(..) | Self::Ns(..) => {
+                FileType::Regular
+            }
             Self::SelfLink
             | Self::ThreadSelfLink
             | Self::MountsLink
@@ -1041,6 +1085,15 @@ impl ProcNode {
             Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
             Self::Queues(_) => 0x1800_0000,
             Self::Queue(_, id) => 0x1800_0001 + id,
+            Self::Ns(_, ino) => ino,
+            Self::Conf(v4, of, file) => {
+                let of = match of {
+                    ConfOf::All => 0,
+                    ConfOf::Default => 1,
+                    ConfOf::Device(index) => 2 + u64::from(index),
+                };
+                0x1400_0000 + (of << 8) + (u64::from(!v4) << 7) + u64::from(file)
+            }
             Self::Interface(index, file) => 0x1000_0000 + (u64::from(index) << 8) + u64::from(file),
             Self::Cgroup(group, file) => 0x2000_0000 + (u64::from(group) << 8) + file.ordinal(),
             Self::Pid(pid, node) => {
@@ -1124,7 +1177,7 @@ impl Walker<'_> {
     pub(super) fn proc_name(&self, mount: MountId, node: ProcNode) -> Vec<u8> {
         match node {
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_name(group),
-            ProcNode::Interface(index, 0) => self
+            ProcNode::Interface(index, 0) | ProcNode::Conf(_, ConfOf::Device(index), 0) => self
                 .own_net()
                 .interfaces()
                 .iter()
@@ -1204,10 +1257,31 @@ impl Walker<'_> {
         }
     }
 
-    /// The network namespace of the reader, whose interfaces `/proc/net` and `/sys/class/net`
-    /// show.
+    /// The files of an interface, by the numbers they have in its directory.
+    fn interface_files(&self, index: u32) -> Vec<(u8, &'static str)> {
+        let Some(device) = self.own_net().device(index) else {
+            return Vec::new();
+        };
+        let files = (1..).zip(INTERFACE_FILES);
+        files
+            .filter(|(_, name)| device.attribute(name).is_some())
+            .collect()
+    }
+
+    /// The network namespace of the thread that reads, whose interfaces `/sys/class/net` and
+    /// `/proc/sys/net` show.
     fn own_net(&self) -> Rc<crate::socket::netif::NetNs> {
-        Rc::clone(&self.tasks.spaces_of(self.pid).net)
+        let task = self.tasks.task(self.task);
+        let spaces = task.map_or_else(|| self.tasks.spaces_of(self.pid), |task| &task.ns);
+        Rc::clone(&spaces.net)
+    }
+
+    /// What is set for an interface of the reader's namespace, or for all of them.
+    fn conf(&self, v4: bool, of: ConfOf, file: u8) -> Vec<u8> {
+        let conf = self.own_net().conf_of(of);
+        conf.map_or_else(Vec::new, |conf| {
+            format!("{}\n", conf.get(v4, file)).into_bytes()
+        })
     }
 
     /// Whether the reader is in a namespace that the value under `/proc/sys` is of, or above
@@ -1222,7 +1296,7 @@ impl Walker<'_> {
                 self.tasks.spaces_of(self.pid).ipc.owner.clone()
             }
             Some(Change::LastPid) => self.reader().owner.clone(),
-            Some(Change::PingGroups) => self.own_net().owner.clone(),
+            Some(Change::PingGroups | Change::Conf(..)) => self.own_net().owner.clone(),
             _ => crate::task::userns::UserNsRef::BOOT,
         };
         self.cred.user_ns.holds(&of)
@@ -1246,6 +1320,17 @@ impl Walker<'_> {
         self.tasks.get(pid)
     }
 
+    /// The root of the user namespace the network namespace of the reader belongs to.
+    fn net_owner(&self) -> Cred {
+        let ns = self.own_net();
+        let root = |kind| ns.owner.known(kind, 0).unwrap_or(0);
+        Cred {
+            uid: root(IdKind::User),
+            gid: root(IdKind::Group),
+            ..Cred::ROOT
+        }
+    }
+
     pub(super) fn proc_attr(&self, mount: MountId, node: ProcNode) -> Attr {
         let owner = match node {
             ProcNode::Pid(pid, _) => self
@@ -1267,6 +1352,14 @@ impl Walker<'_> {
                     ..Cred::ROOT
                 }
             }
+            // What is set of the network is root's of the user namespace that made the
+            // network namespace.
+            ProcNode::Conf(..) => self.net_owner(),
+            ProcNode::Fixed(_)
+                if matches!(node.changes(), Some(Change::PingGroups | Change::Conf(..))) =>
+            {
+                self.net_owner()
+            }
             ProcNode::Root
             | ProcNode::SelfLink
             | ProcNode::ThreadSelfLink
@@ -1274,6 +1367,7 @@ impl Walker<'_> {
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
             | ProcNode::Interface(..)
+            | ProcNode::Ns(..)
             | ProcNode::Queues(_) => Cred::ROOT,
         };
         let kind = node.kind();
@@ -1288,9 +1382,11 @@ impl Walker<'_> {
             ProcNode::Fixed(_) => 0o444,
             ProcNode::Cgroup(group, file) => self.cg_owner(group, file).perm,
             ProcNode::Interface(_, 0) => 0o755,
+            ProcNode::Conf(_, _, 0) => 0o555,
+            ProcNode::Conf(..) => 0o644,
             ProcNode::Queues(_) => 0o1777,
             ProcNode::Queue(_, id) => self.queue(id).map_or(0, |(_, queue)| queue.borrow().mode),
-            ProcNode::Interface(..) => 0o444,
+            ProcNode::Interface(..) | ProcNode::Ns(..) => 0o444,
             ProcNode::Pid(
                 _,
                 PidNode::UidMap
@@ -1469,14 +1565,23 @@ impl Walker<'_> {
                         .find(|interface| interface.name.as_bytes() == name)?;
                     return Some(ProcNode::Interface(found.index, 0));
                 }
+                if let CONF_V4_AT | CONF_V6_AT = fixed.path() {
+                    let of = match name {
+                        b"all" => ConfOf::All,
+                        b"default" => ConfOf::Default,
+                        name => {
+                            let name = std::str::from_utf8(name).ok()?;
+                            ConfOf::Device(self.own_net().device_named(name)?.index)
+                        }
+                    };
+                    return Some(ProcNode::Conf(fixed.path() == CONF_V4_AT, of, 0));
+                }
                 Fixed::child(fixed.path(), name).map(ProcNode::Fixed)
             }
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_entry(group, name),
             ProcNode::Interface(index, 0) => {
-                let files = (1..).zip(INTERFACE_FILES);
-                let (file, _) = files
-                    .into_iter()
-                    .find(|(_, known)| known.as_bytes() == name)?;
+                let mut files = self.interface_files(index).into_iter();
+                let (file, _) = files.find(|(_, known)| known.as_bytes() == name)?;
                 Some(ProcNode::Interface(index, file))
             }
             ProcNode::Queues(ns) => {
@@ -1484,7 +1589,17 @@ impl Walker<'_> {
                 let queue = self.vfs.mqueues.get(&named)?;
                 Some(ProcNode::Queue(ns, queue.borrow().queues.id.0))
             }
-            ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(..) => None,
+            ProcNode::Conf(v4, of, 0) => {
+                let mut files = conf_files(v4);
+                files
+                    .find(|file| Conf::file(v4, *file).as_bytes() == name)
+                    .map(|file| ProcNode::Conf(v4, of, file))
+            }
+            ProcNode::Cgroup(..)
+            | ProcNode::Interface(..)
+            | ProcNode::Conf(..)
+            | ProcNode::Queue(..)
+            | ProcNode::Ns(..) => None,
             ProcNode::SelfLink
             | ProcNode::ThreadSelfLink
             | ProcNode::MountsLink
@@ -1569,28 +1684,41 @@ impl Walker<'_> {
                 .map(|(_, file)| entry(ProcNode::Pid(pid, PidNode::Task(id, *file))))
                 .collect(),
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
-                let interfaces = if fixed.path() == NET_AT {
+                let conf = match fixed.path() {
+                    CONF_V4_AT => Some(true),
+                    CONF_V6_AT => Some(false),
+                    _ => None,
+                };
+                let interfaces = if fixed.path() == NET_AT || conf.is_some() {
                     self.own_net().interfaces()
                 } else {
                     Vec::new()
                 };
-                let interfaces: Vec<DirEntry> = interfaces
-                    .iter()
-                    .map(|interface| DirEntry {
-                        name: interface.name.clone().into_bytes(),
-                        ..entry(ProcNode::Interface(interface.index, 0))
-                    })
-                    .collect();
+                let mut all = Vec::new();
+                if let Some(v4) = conf {
+                    all.push(entry(ProcNode::Conf(v4, ConfOf::All, 0)));
+                    all.push(entry(ProcNode::Conf(v4, ConfOf::Default, 0)));
+                }
+                all.extend(interfaces.iter().map(|interface| DirEntry {
+                    name: interface.name.clone().into_bytes(),
+                    ..entry(conf.map_or(ProcNode::Interface(interface.index, 0), |v4| {
+                        ProcNode::Conf(v4, ConfOf::Device(interface.index), 0)
+                    }))
+                }));
                 Fixed::children(fixed.path())
                     .map(ProcNode::Fixed)
                     .map(entry)
-                    .chain(interfaces)
+                    .chain(all)
                     .collect()
             }
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_list(group),
-            ProcNode::Interface(index, 0) => (1..)
-                .zip(INTERFACE_FILES)
+            ProcNode::Interface(index, 0) => self
+                .interface_files(index)
+                .into_iter()
                 .map(|(file, _)| entry(ProcNode::Interface(index, file)))
+                .collect(),
+            ProcNode::Conf(v4, of, 0) => conf_files(v4)
+                .map(|file| entry(ProcNode::Conf(v4, of, file)))
                 .collect(),
             ProcNode::Queues(ns) => {
                 let queues = self.vfs.mqueues.iter().filter(|((of, _), _)| *of == ns);
@@ -1601,7 +1729,11 @@ impl Walker<'_> {
                     })
                     .collect()
             }
-            ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(..) => Vec::new(),
+            ProcNode::Cgroup(..)
+            | ProcNode::Interface(..)
+            | ProcNode::Conf(..)
+            | ProcNode::Queue(..)
+            | ProcNode::Ns(..) => Vec::new(),
             ProcNode::SelfLink
             | ProcNode::ThreadSelfLink
             | ProcNode::MountsLink
@@ -1639,8 +1771,10 @@ impl Walker<'_> {
                 | ProcNode::Pid(_, _)
                 | ProcNode::Fixed(_)
                 | ProcNode::Interface(..)
+                | ProcNode::Conf(..)
                 | ProcNode::Queues(_)
                 | ProcNode::Queue(..)
+                | ProcNode::Ns(..)
                 | ProcNode::Cgroup(..) => None,
             };
         };
@@ -1894,6 +2028,7 @@ impl Walker<'_> {
                     .and_then(|(found, name)| found.attribute(name))
                     .map_or_else(Vec::new, |text| (text + "\n").into_bytes())
             }
+            ProcNode::Conf(v4, of, file) if file > 0 => self.conf(v4, of, file),
             ProcNode::Queue(_, id) => self
                 .queue(id)
                 .map_or_else(Vec::new, |(_, queue)| queue.borrow().status(&self.reader())),
@@ -1901,7 +2036,10 @@ impl Walker<'_> {
             | ProcNode::Root
             | ProcNode::SelfLink
             | ProcNode::ThreadSelfLink
-            | ProcNode::MountsLink => Vec::new(),
+            | ProcNode::MountsLink
+            | ProcNode::Conf(..)
+            // Opening it gives the namespace.
+            | ProcNode::Ns(..) => Vec::new(),
         }
     }
 
@@ -1939,7 +2077,7 @@ impl Walker<'_> {
                 .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
                 .flat_map(String::into_bytes)
                 .collect(),
-            Some(FixedFile::NetDev) => net_dev(&self.own_net()),
+            Some(FixedFile::NetDev) => net_dev(&self.tasks.spaces_of(self.pid).net),
             Some(FixedFile::Settings(settings)) => {
                 let values: Vec<String> = settings
                     .iter()
@@ -1966,6 +2104,7 @@ impl Walker<'_> {
                 let most = self.tasks.settings.get(Setting::FileMax);
                 line(&format!("{}	0	{most}", self.vfs.open_files()))
             }
+            Some(FixedFile::IpForward) => self.conf(true, ConfOf::All, Conf::FORWARDING_V4),
             Some(FixedFile::PingGroups) => {
                 let (first, last) = self.own_net().ping_groups.get();
                 let shown = |gid| self.cred.user_ns.gid(gid);
@@ -2512,6 +2651,10 @@ impl Walker<'_> {
             Vnode::Proc(_, ProcNode::Cgroup(group, CgFile::Dir)) => {
                 return self.tasks.cgroups.path(group, self.cg_root());
             }
+            // Linux names it without a slash.
+            Vnode::Proc(_, ProcNode::Ns(kind, ino)) => {
+                return super::AnonNode::Ns(kind, ino).name();
+            }
             Vnode::Proc(id, root) => {
                 let mut at = root;
                 while self.proc_parent(at) != at {
@@ -2699,6 +2842,16 @@ fn meminfo(info: &SystemInfo) -> Vec<u8> {
 }
 
 /// `/proc/net/dev`: the interfaces and their counters, which the kernel does not keep.
+/// The numbers of the files there are about an interface.
+fn conf_files(v4: bool) -> impl Iterator<Item = u8> {
+    let files = if v4 {
+        Conf::FILES_V4.len()
+    } else {
+        Conf::FILES_V6.len()
+    };
+    1..=u8::try_from(files).expect("a few")
+}
+
 fn net_dev(ns: &crate::socket::netif::NetNs) -> Vec<u8> {
     let mut out = String::from(
         "Inter-|   Receive                                                |  Transmit\n \
@@ -2706,10 +2859,14 @@ fn net_dev(ns: &crate::socket::netif::NetNs) -> Vec<u8> {
          drop fifo colls carrier compressed\n",
     );
     for interface in ns.interfaces() {
+        let stats = &interface.stats;
+        let ((came, came_bytes), (went, went_bytes)) = (stats.rx.get(), stats.tx.get());
+        let (lost_in, lost_out) = stats.dropped.get();
         writeln!(
             out,
-            "{:>6}: {:7} {:7} {:4} {:4} {:4} {:5} {:10} {:9} {:8} {:7} {:4} {:4} {:4} {:5} {:7} {:10}",
-            interface.name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            "{:>6}: {came_bytes:7} {came:7} {:4} {lost_in:4} {:4} {:5} {:10} {:9} \
+             {went_bytes:8} {went:7} {:4} {lost_out:4} {:4} {:5} {:7} {:10}",
+            interface.name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         )
         .expect("write to string");
     }

@@ -444,6 +444,28 @@ const ROOT_PACKAGES = {
     file: "iproute2-minimal-6.9.0-r0.apk",
     sha256: "911fc0346a46b4db3093cbd2586ae68ebdd73dcce2a6e6dca0b019cdaa16d626"
   },
+  libnftnl: {
+    file: "libnftnl-1.2.6-r0.apk",
+    sha256: "cb3e99bbfedde434ae938db63cd848e177d41906c99cc4809532e52db6435fcc"
+  },
+  nftables: {
+    file: "nftables-1.0.9-r2.apk",
+    sha256: "601daad6b080b8c36c82bfe2f2c387aeee023b6da46fa4e76b033846cb4360aa"
+  },
+  "iputils-ping": {
+    file: "iputils-ping-20240117-r0.apk",
+    sha256: "278fa15b1191314925fcde81589cec413317e392c9fe6f928cc7994c4b266d23"
+  },
+  libslirp: {
+    file: "libslirp-4.8.0-r0.apk",
+    sha256: "1cd7b67932c93d5e1a1dc6b4314dee4a97259d884f5cddcc923eea8370f115b9",
+    community: true
+  },
+  slirp4netns: {
+    file: "slirp4netns-1.2.3-r0.apk",
+    sha256: "e8c8444f14c7b205a5bfd9b85a6976394f853dc6a2aa0cd43b082620687fc5f5",
+    community: true
+  },
   "util-linux-misc": {
     file: "util-linux-misc-2.40.1-r1.apk",
     sha256: "5fee069ee8f7c4235a5984a1590b5a333fe97a2701b8527a287c5721c5d0dee8"
@@ -1027,6 +1049,24 @@ export const NAMESPACE_PACKAGES: readonly RootPackage[] = [
   "findmnt",
   "bubblewrap"
 ];
+
+/** `nft`, which makes the rules of a firewall, and `ip`, with what they load. */
+export const NFT_PACKAGES: readonly RootPackage[] = [
+  "libcap2",
+  "libmnl",
+  "libelf",
+  "musl-fts",
+  "iproute2-minimal",
+  "gmp",
+  "jansson",
+  "libncursesw",
+  "readline",
+  "libnftnl",
+  "nftables"
+];
+
+/** slirp4netns, which gives a user's network namespace a way out through a tunnel, and glib, which it loads with libseccomp and pcre2. */
+export const TUNNEL_PACKAGES: readonly RootPackage[] = ["libintl", "glib", "libslirp", "slirp4netns"];
 
 /**
  * gdb with what it loads, Python's library among it: gdb runs its own scripts at its start. The

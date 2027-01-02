@@ -12,8 +12,8 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 ```
 
 - **빌드.** 고정한 릴리스(20260930)를 받아 sha256을 확인하고 zig의 C 컴파일러로 riscv64 musl 정적 프로그램을 만든다. LTP의 make는 쓰지 않는다. `configure`가 만드는 `config.h`는 한 번 만들어 `tooling/elf/ltp-config.h`로 두었고, 만든 방법이 그 파일의 머리에 있다.
-- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`, `runtest/controllers`, `runtest/pty`)에서 `testcases/kernel/syscalls`, `testcases/kernel/containers`, `testcases/kernel/pty` 아래의 것, 그리고 `testcases/kernel/controllers`의 `cgroup`과 `memcg`에 있는 C 프로그램을 모두 고른다. 나머지 제어 그룹 테스트는 cgroup v1의 셸 스크립트다. 컨테이너 테스트 가운데 네트워크 네임스페이스의 셸 스크립트(`netns_breakns`, `netns_comm`, `netns_sysfs`)는 LTP의 셸 라이브러리와 `ping`이 있어야 해서 뺐다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
-- **환경.** 테스트마다 기계를 새로 부팅한다. 앞 테스트가 남긴 것이 뒤 테스트에 닿지 않는다. LTP가 요구하는 대로 모두 root로 돌리고, 사용자 권한이 필요한 테스트는 스스로 `nobody`가 된다. 루트에는 Alpine의 busybox, `/etc/passwd`와 `/etc/group`, 커널에 있는 기능을 적은 `ltp-kconfig`가 있다. 장치에 파일 시스템을 만들어 붙이는 테스트에는 LTP의 설정(`LTP_DEV_FS_TYPE`)으로 `mkfs`가 필요 없는 tmpfs를 준다. 장치에 쓸 수 있는 파일 시스템이 없기 때문이다.
+- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`, `runtest/containers`, `runtest/controllers`, `runtest/pty`)에서 `testcases/kernel/syscalls`, `testcases/kernel/containers`, `testcases/kernel/pty` 아래의 것, 그리고 `testcases/kernel/controllers`의 `cgroup`과 `memcg`에 있는 C 프로그램을 모두 고른다. 나머지 제어 그룹 테스트는 cgroup v1의 셸 스크립트다. 컨테이너 테스트 가운데 네트워크 네임스페이스의 셸 스크립트(`netns_breakns`, `netns_comm`, `netns_sysfs`)는 LTP의 셸 라이브러리가 있어야 해서 뺐다. 그 안에서 하는 일(네임스페이스 사이의 `ping`, `setns`)은 `test:elf-root`가 `ip`와 `ping`으로 본다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
+- **환경.** 테스트마다 기계를 새로 부팅한다. 앞 테스트가 남긴 것이 뒤 테스트에 닿지 않는다. LTP가 요구하는 대로 모두 root로 돌리고, 사용자 권한이 필요한 테스트는 스스로 `nobody`가 된다. 루트에는 Alpine의 busybox, `/etc/passwd`와 `/etc/group`, 커널에 있는 기능을 적은 `ltp-kconfig`가 있다. 네트워크 네임스페이스의 테스트에는 iproute2의 `ip`도 준다. 장치에 파일 시스템을 만들어 붙이는 테스트에는 LTP의 설정(`LTP_DEV_FS_TYPE`)으로 `mkfs`가 필요 없는 tmpfs를 준다. 장치에 쓸 수 있는 파일 시스템이 없기 때문이다.
 - **결과.** LTP의 종료 코드로 정한다. 0은 통과, 32(`TCONF`)만 있으면 해당 없음, 나머지는 실패다. 테스트마다 출력과 끝난 방식은 `target/ltp-results.json`에 남는다.
 - **골라 돌리기.** `LTP=<정규식>`은 이름이 맞는 것만 돌리고 출력을 보이며 목록과 견주지 않는다. `LTP_SHARD=1/4`는 네 개마다 하나를 돌리고 견준다. `LTP_MACHINES`는 한꺼번에 돌리는 기계 수다.
 
@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1439 |
 | 빌드한 것 | 1436 |
-| 통과 | 1162 |
-| 해당 없음 | 195 |
-| 실패 | 61 |
+| 통과 | 1165 |
+| 해당 없음 | 193 |
+| 실패 | 60 |
 | 견주지 않음 | 18 |
 
-해당 없는 것을 빼면 1241개 가운데 1162개(94%)가 통과한다.
+해당 없는 것을 빼면 1243개 가운데 1165개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -58,7 +58,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
 | 1 | `modules` | 커널 모듈을 올린다 |
 | 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
-| 1 | `raw-sockets` | raw 소켓은 root도 열지 못한다 |
 | 1 | `page-cache` | 제어 그룹의 메모리는 프로그램이 쓴 페이지만 센다. 읽고 쓴 파일의 내용은 어느 그룹의 것도 아니다 |
 | 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
 
@@ -68,9 +67,9 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --: | --- | --- |
 | 1 | `na-calls` | 없는 시스템 콜이다 |
 | 35 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
-| 34 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
+| 33 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
-| 45 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
+| 44 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
 | 27 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
 | 7 | `na-swap` | 스왑이 없다 |
 | 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |
@@ -95,6 +94,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **소켓.** `SO_RCVTIMEO`와 `SO_SNDTIMEO`가 기다리는 호출을 끝낸다. LTP는 이것을 보지 않아 커널의 시험과 `threads waits`가 본다. 시그널로 끊긴 `connect`를 다시 부르면 하던 연결을 이어 기다린다. 받는 쪽의 큐가 차서 기다리던 유닉스 데이터그램은 받는 소켓이 닫히면 `ECONNREFUSED`다. 전에는 끝없이 잤다(`sendmsg02`). `MSG_MORE`, `TCP_CORK`, 멀티캐스트 그룹, `IPV6_ADDRFORM`, `AF_UNSPEC`으로 끊기가 있다.
 - **futex.** 자는 스레드를 커널이 안다. 깨운 수와 옮긴 수가 맞고 `FUTEX_WAIT_BITSET`의 비트를 따른다.
 - **네임스페이스.** 사용자, 네트워크, cgroup, 시간 네임스페이스와 `clone`, `clone3`의 `CLONE_NEW*`, 종료 신호, `CLONE_PARENT`가 생겼다. 붙인 `mqueue`는 붙인 쪽의 IPC 네임스페이스를 보이고, 사용자 네임스페이스는 Linux와 같은 깊이까지 들어간다.
+- **네트워크.** raw 소켓과 tun 장치, 링크가 바뀐 소식이 생겨 `sendmsg03`, `netns_netlink`, `ioctl03`이 통과한다.
 - **마운트.** 디스크립터로 다루는 마운트 호출과 `statmount`, `listmount`가 있고, 마운트가 전파되고(shared, slave, unbindable), `nosymfollow`와 접근 시각의 플래그가 듣고, `pivot_root`가 인자를 Linux처럼 살핀다. overlayfs가 있다([가상 커널](virtual-kernel.md)).
 - **설정.** `/proc/sys`의 한도를 root가 바꾸면 그때부터 듣는다.
 - **새로 있는 것.** `kcmp`, `cachestat`, `fchmodat2`, `file_getattr`과 `file_setattr`, `vhangup`, 파일의 속성 플래그, 임대, `SCHED_DEADLINE`, `F_SETSIG`와 `F_SETOWN_EX`, `mlock`의 셈(`VmLck`, `RLIMIT_MEMLOCK`)과 `/proc/self/smaps`, `ru_maxrss`, 대기 중에 쌓이는 타이머의 넘침이다.

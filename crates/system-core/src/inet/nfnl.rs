@@ -1,0 +1,1131 @@
+//! The messages of `NETLINK_NETFILTER` by which `nft`, and container tools with it, read and
+//! change the tables of nftables. A change is a batch of messages, of which all are done or
+//! none: each is done to a copy of the tables, which takes their place at the end.
+//!
+//! Of the families there are `ip`, `ip6` and `inet`; the others may have tables, but no chain
+//! at a hook. Sets whose elements expire, named objects, flow tables and the modules of
+//! iptables are refused as by a kernel without them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use super::nft::{
+    self, BRIDGE, Base, CATCH_ALL, Chain, Data, Element, Hook, INET, INTERVAL_END, IPV4, IPV6,
+    Kind, Rule, Ruleset, SET_ANONYMOUS, SET_INTERVAL, SET_MAP, Set, Table, number, text,
+};
+use crate::abi::Errno;
+use crate::socket::netif::NetNs;
+use crate::socket::netlink::{
+    Asked, HEADER, NLM_F_ACK, NLM_F_APPEND, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL, NLM_F_MULTI,
+    NLM_F_REPLACE, NLM_F_REQUEST, NLMSG_DONE, NLMSG_ERROR, NLMSG_MIN_TYPE, attribute, attributes,
+    message, refusal, value_of,
+};
+
+/// A change asks to be told of what was made.
+const NLM_F_ECHO: u16 = 0x8;
+/// The messages around the changes of a batch.
+const BATCH_BEGIN: u16 = 0x10;
+const BATCH_END: u16 = 0x11;
+/// In the first of them: the generation of the tables it was made for.
+const BATCH_GENID: u16 = 1;
+/// `NFNL_SUBSYS_NFTABLES`, the upper half of the type of a message.
+const NFTABLES: u16 = 10 << 8;
+/// Bytes of `struct nfgenmsg`.
+const NFGENMSG: usize = 4;
+/// `NFT_DATA_VERDICT`: the type of the data of a map to verdicts.
+const DATA_VERDICT: u32 = 0xffff_ff00;
+/// The tables, and the chains, rules, sets and elements of each there may be. Linux has no
+/// limit but memory.
+const TABLES_MAX: usize = 1024;
+const THINGS_MAX: usize = 65_536;
+
+const NEWTABLE: u16 = 0;
+const GETTABLE: u16 = 1;
+const DELTABLE: u16 = 2;
+const NEWCHAIN: u16 = 3;
+const GETCHAIN: u16 = 4;
+const DELCHAIN: u16 = 5;
+const NEWRULE: u16 = 6;
+const GETRULE: u16 = 7;
+const DELRULE: u16 = 8;
+const NEWSET: u16 = 9;
+const GETSET: u16 = 10;
+const DELSET: u16 = 11;
+const NEWSETELEM: u16 = 12;
+const GETSETELEM: u16 = 13;
+const DELSETELEM: u16 = 14;
+const NEWGEN: u16 = 15;
+const GETGEN: u16 = 16;
+const GETOBJ: u16 = 19;
+const GETFLOWTABLE: u16 = 23;
+const DESTROYTABLE: u16 = 26;
+const DESTROYCHAIN: u16 = 27;
+const DESTROYRULE: u16 = 28;
+const DESTROYSET: u16 = 29;
+const DESTROYSETELEM: u16 = 30;
+
+type Found<'a> = Vec<(u16, &'a [u8])>;
+
+fn string(out: &mut Vec<u8>, kind: u16, value: &str) {
+    attribute(out, kind, &[value.as_bytes(), &[0]].concat());
+}
+
+fn word(out: &mut Vec<u8>, kind: u16, value: u32) {
+    attribute(out, kind, &value.to_be_bytes());
+}
+
+fn wide(out: &mut Vec<u8>, kind: u16, value: u64) {
+    attribute(out, kind, &value.to_be_bytes());
+}
+
+fn wide_of(value: &[u8]) -> Result<u64, Errno> {
+    let bytes = value.get(..8).ok_or(Errno::EINVAL)?;
+    Ok(u64::from_be_bytes(bytes.try_into().expect("eight")))
+}
+
+// ---- What is told --------------------------------------------------------------------------
+
+/// What every answer begins with.
+struct Teller {
+    generation: u32,
+    flags: u16,
+    asked: Asked,
+}
+
+impl Teller {
+    fn tell(&self, kind: u16, family: u8, body: &[u8]) -> Vec<u8> {
+        let [.., a, b] = self.generation.to_be_bytes();
+        let whole = [&[family, 0, a, b][..], body].concat();
+        message(NFTABLES | kind, self.flags, self.asked, &whole)
+    }
+
+    fn table(&self, table: &Table) -> Vec<u8> {
+        let mut body = Vec::new();
+        string(&mut body, 1, &table.name);
+        word(&mut body, 2, table.flags);
+        let used = table.chains.len() + table.sets.len();
+        word(&mut body, 3, u32::try_from(used).unwrap_or(u32::MAX));
+        wide(&mut body, 4, table.handle);
+        if let Some(data) = &table.userdata {
+            attribute(&mut body, 6, data);
+        }
+        self.tell(NEWTABLE, table.family, &body)
+    }
+
+    fn chain(&self, table: &Table, chain: &Chain) -> Vec<u8> {
+        let mut body = Vec::new();
+        string(&mut body, 1, &table.name);
+        wide(&mut body, 2, chain.handle);
+        string(&mut body, 3, &chain.name);
+        if let Some(base) = &chain.base {
+            let mut hook = Vec::new();
+            word(&mut hook, 1, base.hook.raw());
+            word(&mut hook, 2, base.priority.cast_unsigned());
+            attribute(&mut body, 4, &hook);
+            word(&mut body, 5, u32::from(base.accepts));
+            string(&mut body, 7, base.kind.name());
+        }
+        if chain.flags != 0 {
+            word(&mut body, 10, chain.flags);
+        }
+        word(
+            &mut body,
+            6,
+            u32::try_from(chain.rules.len()).unwrap_or(u32::MAX),
+        );
+        if let Some(data) = &chain.userdata {
+            attribute(&mut body, 12, data);
+        }
+        self.tell(NEWCHAIN, table.family, &body)
+    }
+
+    fn rule(&self, table: &Table, chain: &Chain, at: usize) -> Vec<u8> {
+        let rule = &chain.rules[at];
+        let mut body = Vec::new();
+        string(&mut body, 1, &table.name);
+        string(&mut body, 2, &chain.name);
+        wide(&mut body, 3, rule.handle);
+        if let Some(before) = at.checked_sub(1) {
+            wide(&mut body, 6, chain.rules[before].handle);
+        }
+        let mut all = Vec::new();
+        for expression in &rule.expressions {
+            let mut one = Vec::new();
+            string(&mut one, 1, &expression.name);
+            match expression.counted() {
+                Some((packets, bytes)) => {
+                    let mut counted = Vec::new();
+                    wide(&mut counted, 1, bytes);
+                    wide(&mut counted, 2, packets);
+                    attribute(&mut one, 2, &counted);
+                }
+                None => attribute(&mut one, 2, &expression.raw),
+            }
+            attribute(&mut all, 1, &one);
+        }
+        attribute(&mut body, 4, &all);
+        if let Some(data) = &rule.userdata {
+            attribute(&mut body, 7, data);
+        }
+        self.tell(NEWRULE, table.family, &body)
+    }
+
+    fn set(&self, table: &Table, set: &Set) -> Vec<u8> {
+        let mut body = Vec::new();
+        string(&mut body, 1, &table.name);
+        string(&mut body, 2, &set.name);
+        wide(&mut body, 16, set.handle);
+        for (kind, value) in &set.raw {
+            attribute(&mut body, *kind, value);
+        }
+        self.tell(NEWSET, table.family, &body)
+    }
+
+    /// The elements of a set, as many in a message as one can have.
+    fn elements(&self, table: &Table, set: &Set) -> Vec<Vec<u8>> {
+        let mut all = Vec::new();
+        for some in set.elements.chunks(64) {
+            let mut list = Vec::new();
+            for element in some {
+                let mut one = Vec::new();
+                if element.flags & CATCH_ALL == 0 {
+                    attribute(&mut one, 1, &nft::told(&Data::Value(element.key.clone())));
+                }
+                if let Some(end) = &element.end {
+                    attribute(&mut one, 10, &nft::told(&Data::Value(end.clone())));
+                }
+                if let Some(data) = &element.data {
+                    attribute(&mut one, 2, &nft::told(data));
+                }
+                if element.flags != 0 {
+                    word(&mut one, 3, element.flags);
+                }
+                if let Some(data) = &element.userdata {
+                    attribute(&mut one, 6, data);
+                }
+                attribute(&mut list, 1, &one);
+            }
+            let mut body = Vec::new();
+            string(&mut body, 1, &table.name);
+            string(&mut body, 2, &set.name);
+            attribute(&mut body, 3, &list);
+            all.push(self.tell(NEWSETELEM, table.family, &body));
+        }
+        all
+    }
+}
+
+/// What a request to read asks for: all of a kind, or the one it names.
+fn read(
+    rules: &Ruleset,
+    kind: u16,
+    family: u8,
+    found: &Found<'_>,
+    teller: &Teller,
+    dump: bool,
+) -> Result<Vec<Vec<u8>>, Errno> {
+    if matches!(kind, GETGEN) {
+        let mut body = Vec::new();
+        word(&mut body, 1, rules.generation);
+        word(&mut body, 2, 0);
+        string(&mut body, 3, "nft");
+        return Ok(vec![teller.tell(NEWGEN, 0, &body)]);
+    }
+    let name = |at| value_of(found, at).map(text).transpose();
+    let table_name = name(1)?;
+    let tables = rules.tables.iter().filter(|table| {
+        (family == 0 || table.family == family)
+            && table_name.as_ref().is_none_or(|name| *name == table.name)
+    });
+    let tables: Vec<&Table> = tables.collect();
+    if !dump && tables.is_empty() {
+        return Err(Errno::ENOENT);
+    }
+    let mut all = Vec::new();
+    for table in tables {
+        match kind {
+            GETTABLE => all.push(teller.table(table)),
+            GETCHAIN => {
+                let wanted = name(3)?;
+                let chains = table.chains.iter();
+                let chains = chains.filter(|one| wanted.as_ref().is_none_or(|w| *w == one.name));
+                all.extend(chains.map(|chain| teller.chain(table, chain)));
+            }
+            GETRULE => {
+                let wanted = name(2)?;
+                let handle = value_of(found, 3).map(wide_of).transpose()?;
+                let chains = table.chains.iter();
+                let chains = chains.filter(|one| wanted.as_ref().is_none_or(|w| *w == one.name));
+                for chain in chains {
+                    let rules = chain.rules.iter().enumerate();
+                    let rules =
+                        rules.filter(|(_, rule)| handle.is_none_or(|one| one == rule.handle));
+                    all.extend(rules.map(|(at, _)| teller.rule(table, chain, at)));
+                }
+            }
+            GETSET => {
+                let wanted = name(2)?;
+                let sets = table.sets.iter();
+                let sets = sets.filter(|one| wanted.as_ref().is_none_or(|w| *w == one.name));
+                all.extend(sets.map(|set| teller.set(table, set)));
+            }
+            GETSETELEM => {
+                let set = table.set(&name(2)?.ok_or(Errno::EINVAL)?);
+                let set = set.ok_or(Errno::ENOENT)?;
+                all.extend(teller.elements(table, set));
+            }
+            GETOBJ | GETFLOWTABLE => {}
+            _ => return Err(Errno::EINVAL),
+        }
+    }
+    if all.is_empty() && !dump {
+        return Err(Errno::ENOENT);
+    }
+    Ok(all)
+}
+
+// ---- What is changed -----------------------------------------------------------------------
+
+/// What a batch does: the tables as they are to be, and the numbers it gives to what it makes.
+struct Batch {
+    rules: Ruleset,
+    sets: BTreeMap<u32, String>,
+    chains: BTreeMap<u32, String>,
+}
+
+/// The first name of this pattern that is free: `__set%d` names one that has none.
+fn free_name(pattern: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !pattern.contains("%d") {
+        return pattern.to_owned();
+    }
+    (0..)
+        .map(|number: u32| pattern.replacen("%d", &number.to_string(), 1))
+        .find(|name| !taken(name))
+        .expect("a free number")
+}
+
+impl Batch {
+    fn table(&mut self, family: u8, found: &Found<'_>) -> Result<&mut Table, Errno> {
+        let name = text(value_of(found, 1).ok_or(Errno::EINVAL)?)?;
+        let mut tables = self.rules.tables.iter_mut();
+        tables
+            .find(|table| table.family == family && table.name == name)
+            .ok_or(Errno::ENOENT)
+    }
+
+    /// Does one change. What was made, where it is asked to be told, is told by `teller`.
+    fn change(
+        &mut self,
+        kind: u16,
+        flags: u16,
+        family: u8,
+        found: &Found<'_>,
+        teller: &Teller,
+    ) -> Result<Vec<Vec<u8>>, Errno> {
+        let gone = |result: Result<(), Errno>| match result {
+            // To destroy what is not there is well.
+            Err(Errno::ENOENT) => Ok(Vec::new()),
+            result => result.map(|()| Vec::new()),
+        };
+        match kind {
+            NEWTABLE => self.new_table(flags, family, found, teller),
+            NEWCHAIN => self.new_chain(flags, family, found, teller),
+            NEWRULE => self.new_rule(flags, family, found, teller),
+            NEWSET => self.new_set(flags, family, found, teller),
+            NEWSETELEM => self.new_elements(flags, family, found).map(|()| Vec::new()),
+            DELTABLE => self.del_table(family, found).map(|()| Vec::new()),
+            DELCHAIN => self.del_chain(family, found).map(|()| Vec::new()),
+            DELRULE => self.del_rule(family, found).map(|()| Vec::new()),
+            DELSET => self.del_set(family, found).map(|()| Vec::new()),
+            DELSETELEM => self.del_elements(family, found).map(|()| Vec::new()),
+            DESTROYTABLE => gone(self.del_table(family, found)),
+            DESTROYCHAIN => gone(self.del_chain(family, found)),
+            DESTROYRULE => gone(self.del_rule(family, found)),
+            DESTROYSET => gone(self.del_set(family, found)),
+            DESTROYSETELEM => gone(self.del_elements(family, found)),
+            _ => Err(Errno::EOPNOTSUPP),
+        }
+    }
+
+    fn new_table(
+        &mut self,
+        flags: u16,
+        family: u8,
+        found: &Found<'_>,
+        teller: &Teller,
+    ) -> Result<Vec<Vec<u8>>, Errno> {
+        if ![INET, IPV4, IPV6, nft::ARP, nft::NETDEV, BRIDGE].contains(&family) {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let wanted = value_of(found, 2).map(number).transpose()?;
+        // Dormant is all a table may be; one that goes with its owner is not here.
+        if wanted.unwrap_or(0) & !1 != 0 {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        match self.table(family, found) {
+            Ok(_) if flags & NLM_F_EXCL != 0 => return Err(Errno::EEXIST),
+            Ok(_) if flags & NLM_F_REPLACE != 0 => return Err(Errno::EOPNOTSUPP),
+            Ok(table) => {
+                table.flags = wanted.unwrap_or(table.flags);
+                return Ok(vec![teller.table(table)]);
+            }
+            Err(Errno::ENOENT) => {}
+            Err(errno) => return Err(errno),
+        }
+        if self.rules.tables.len() >= TABLES_MAX {
+            return Err(Errno::ENOSPC);
+        }
+        self.rules.last += 1;
+        let made = Table {
+            family,
+            name: text(value_of(found, 1).ok_or(Errno::EINVAL)?)?,
+            handle: self.rules.last,
+            flags: wanted.unwrap_or(0),
+            userdata: value_of(found, 6).map(<[u8]>::to_vec),
+            last: 0,
+            chains: Vec::new(),
+            sets: Vec::new(),
+        };
+        let told = teller.table(&made);
+        self.rules.tables.push(made);
+        Ok(vec![told])
+    }
+
+    fn del_table(&mut self, family: u8, found: &Found<'_>) -> Result<(), Errno> {
+        let handle = value_of(found, 4).map(wide_of).transpose()?;
+        let name = value_of(found, 1).map(text).transpose()?;
+        if name.is_none() && handle.is_none() {
+            // All of them, or those of a family.
+            let all = |table: &Table| family == 0 || table.family == family;
+            self.rules.tables.retain(|table| !all(table));
+            return Ok(());
+        }
+        let at = self.rules.tables.iter().position(|table| {
+            table.family == family
+                && match handle {
+                    Some(handle) => table.handle == handle,
+                    None => Some(&table.name) == name.as_ref(),
+                }
+        });
+        self.rules.tables.remove(at.ok_or(Errno::ENOENT)?);
+        Ok(())
+    }
+
+    fn base(family: u8, hook: &[u8], found: &Found<'_>) -> Result<Base, Errno> {
+        let hook = attributes(hook);
+        let raw = number(value_of(&hook, 1).ok_or(Errno::ENOENT)?)?;
+        let priority = number(value_of(&hook, 2).ok_or(Errno::ENOENT)?)?.cast_signed();
+        if ![INET, IPV4, IPV6].contains(&family) {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let hook = Hook::of(raw).ok_or(Errno::EOPNOTSUPP)?;
+        let kind = match value_of(found, 7).map(text).transpose()? {
+            None => Kind::Filter,
+            Some(name) => Kind::of(&name).ok_or(Errno::ENOENT)?,
+        };
+        let accepts = policy(found)?.unwrap_or(true);
+        let fits = match kind {
+            Kind::Filter => true,
+            // Connections are followed from -200 on.
+            Kind::Nat => hook.side().is_some() && priority > -200 && accepts,
+            Kind::Route => hook == Hook::Output,
+        };
+        if !fits {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        Ok(Base {
+            kind,
+            hook,
+            priority,
+            accepts,
+        })
+    }
+
+    fn new_chain(
+        &mut self,
+        flags: u16,
+        family: u8,
+        found: &Found<'_>,
+        teller: &Teller,
+    ) -> Result<Vec<Vec<u8>>, Errno> {
+        let handle = value_of(found, 2).map(wide_of).transpose()?;
+        let name = value_of(found, 3).map(text).transpose()?;
+        let id = value_of(found, 11).map(number).transpose()?;
+        let wanted = value_of(found, 10).map(number).transpose()?.unwrap_or(0);
+        // To be run by hardware is not to be had.
+        if wanted & 2 != 0 {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let base = value_of(found, 4).map(|hook| Self::base(family, hook, found));
+        let base = base.transpose()?;
+        let accepts = policy(found)?;
+        let table = self.table(family, found)?;
+        let at = table.chains.iter().position(|chain| match (handle, &name) {
+            (Some(handle), _) => chain.handle == handle,
+            (None, Some(name)) => chain.name == *name,
+            (None, None) => false,
+        });
+        if let Some(at) = at {
+            if flags & NLM_F_EXCL != 0 {
+                return Err(Errno::EEXIST);
+            }
+            if flags & NLM_F_REPLACE != 0 {
+                return Err(Errno::EOPNOTSUPP);
+            }
+            if let (Some(_), Some(name)) = (handle, &name) {
+                // It is given another name.
+                let taken = table.chains.iter().any(|chain| chain.name == *name);
+                if taken && table.chains[at].name != *name {
+                    return Err(Errno::EEXIST);
+                }
+                let was = std::mem::replace(&mut table.chains[at].name, name.clone());
+                if was != *name && table.chains[at].base.is_none() {
+                    let called = table.chains.iter().flat_map(|chain| &chain.rules);
+                    let mut called = called.flat_map(|rule| &rule.expressions);
+                    if called.any(|one| one.chain() == Some(was.as_str())) {
+                        return Err(Errno::EBUSY);
+                    }
+                }
+            }
+            let chain = &mut table.chains[at];
+            match (&mut chain.base, base) {
+                (Some(known), asked) => {
+                    if let Some(asked) = asked {
+                        let same = (asked.kind, asked.hook, asked.priority)
+                            == (known.kind, known.hook, known.priority);
+                        if !same {
+                            return Err(Errno::EEXIST);
+                        }
+                    }
+                    known.accepts = accepts.unwrap_or(known.accepts);
+                }
+                (None, Some(_)) => return Err(Errno::EEXIST),
+                (None, None) if accepts.is_some() => return Err(Errno::EOPNOTSUPP),
+                (None, None) => {}
+            }
+            let chain = &table.chains[at];
+            return Ok(vec![teller.chain(table, chain)]);
+        }
+        if handle.is_some() {
+            return Err(Errno::ENOENT);
+        }
+        if base.is_none() && accepts.is_some() {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        if table.chains.len() >= THINGS_MAX {
+            return Err(Errno::EMFILE);
+        }
+        let name = match name {
+            Some(name) => name,
+            // The one a rule has for itself.
+            None if id.is_some() => free_name("__chain%d", |name| table.chain(name).is_some()),
+            None => return Err(Errno::EINVAL),
+        };
+        let handle = table.number();
+        table.chains.push(Chain {
+            name: name.clone(),
+            handle,
+            base,
+            flags: wanted,
+            userdata: value_of(found, 12).map(<[u8]>::to_vec),
+            rules: Vec::new(),
+        });
+        let told = teller.chain(table, table.chains.last().expect("just made"));
+        if let Some(id) = id {
+            self.chains.insert(id, name);
+        }
+        Ok(vec![told])
+    }
+
+    /// The place of a chain in its table: by its number, its name or that in the batch.
+    fn chain_at(
+        &self,
+        family: u8,
+        found: &Found<'_>,
+        (by_name, by_id): (u16, u16),
+    ) -> Result<(usize, usize), Errno> {
+        let table = text(value_of(found, 1).ok_or(Errno::EINVAL)?)?;
+        let tables = &self.rules.tables;
+        let at = tables
+            .iter()
+            .position(|known| known.family == family && known.name == table);
+        let at = at.ok_or(Errno::ENOENT)?;
+        let name = match (value_of(found, by_name), value_of(found, by_id)) {
+            (Some(name), _) => text(name)?,
+            (None, Some(id)) => self.chains.get(&number(id)?).ok_or(Errno::ENOENT)?.clone(),
+            (None, None) => return Err(Errno::EINVAL),
+        };
+        let mut chains = tables[at].chains.iter();
+        let chain = chains.position(|chain| chain.name == name);
+        Ok((at, chain.ok_or(Errno::ENOENT)?))
+    }
+
+    fn del_chain(&mut self, family: u8, found: &Found<'_>) -> Result<(), Errno> {
+        let handle = value_of(found, 2).map(wide_of).transpose()?;
+        let (table, chain) = if let Some(handle) = handle {
+            let table = text(value_of(found, 1).ok_or(Errno::EINVAL)?)?;
+            let mut tables = self.rules.tables.iter();
+            let at = tables.position(|known| known.family == family && known.name == table);
+            let at = at.ok_or(Errno::ENOENT)?;
+            let mut chains = self.rules.tables[at].chains.iter();
+            let chain = chains.position(|chain| chain.handle == handle);
+            (at, chain.ok_or(Errno::ENOENT)?)
+        } else {
+            self.chain_at(family, found, (3, 11))?
+        };
+        let table = &mut self.rules.tables[table];
+        let name = table.chains[chain].name.clone();
+        let others = table
+            .chains
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| *at != chain);
+        let rules = others.flat_map(|(_, chain)| &chain.rules);
+        let called = rules
+            .flat_map(|rule| &rule.expressions)
+            .any(|one| one.chain() == Some(name.as_str()));
+        let elements = table.sets.iter().flat_map(|set| &set.elements);
+        let named = elements
+            .filter_map(|element| element.data.as_ref())
+            .any(|data| matches!(data, Data::Verdict(one) if one.chain() == Some(name.as_str())));
+        if called || named {
+            return Err(Errno::EBUSY);
+        }
+        table.chains.remove(chain);
+        Ok(())
+    }
+
+    fn new_rule(
+        &mut self,
+        flags: u16,
+        family: u8,
+        found: &Found<'_>,
+        teller: &Teller,
+    ) -> Result<Vec<Vec<u8>>, Errno> {
+        let (at, chain) = self.chain_at(family, found, (2, 11))?;
+        // The chains a rule jumps to, and the sets it looks in, may be made by this batch.
+        let chains = |id: u32| self.chains.get(&id).cloned();
+        let sets = |id: u32| self.sets.get(&id).cloned();
+        let raw = attributes(value_of(found, 4).unwrap_or(&[]));
+        let mut expressions = Vec::new();
+        for (_, one) in raw {
+            let one = nft::expression(one, &chains, &sets)?;
+            let table = &self.rules.tables[at];
+            if let Some(name) = one.set() {
+                table.set(name).ok_or(Errno::ENOENT)?;
+            }
+            if let Some(name) = one.chain() {
+                let to = table.chain(name).ok_or(Errno::ENOENT)?;
+                if to.base.is_some() {
+                    return Err(Errno::EOPNOTSUPP);
+                }
+            }
+            expressions.push(one);
+        }
+        // What came as a module of iptables has more in it than is read here.
+        if value_of(found, 5).is_some() {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        let handle = value_of(found, 3).map(wide_of).transpose()?;
+        let near = value_of(found, 6).map(wide_of).transpose()?;
+        let table = &mut self.rules.tables[at];
+        let fresh = table.number();
+        let rules = &mut table.chains[chain].rules;
+        let place = |handle: u64| {
+            let at = rules.iter().position(|rule| rule.handle == handle);
+            at.ok_or(Errno::ENOENT)
+        };
+        let appends = flags & NLM_F_APPEND != 0;
+        let (to, replaces) = match (handle, near) {
+            (Some(handle), _) => {
+                let to = place(handle)?;
+                if flags & NLM_F_EXCL != 0 {
+                    return Err(Errno::EEXIST);
+                }
+                if flags & NLM_F_REPLACE == 0 {
+                    return Err(Errno::EOPNOTSUPP);
+                }
+                (to, true)
+            }
+            (None, _) if flags & NLM_F_CREATE == 0 => return Err(Errno::EINVAL),
+            (None, Some(near)) => (place(near)? + usize::from(appends), false),
+            (None, None) if appends => (rules.len(), false),
+            (None, None) => (0, false),
+        };
+        if rules.len() >= THINGS_MAX {
+            return Err(Errno::ENFILE);
+        }
+        let made = Rule {
+            handle: fresh,
+            expressions,
+            userdata: value_of(found, 7).map(<[u8]>::to_vec),
+        };
+        if replaces {
+            rules[to] = made;
+        } else {
+            rules.insert(to, made);
+        }
+        let table = &self.rules.tables[at];
+        Ok(vec![teller.rule(table, &table.chains[chain], to)])
+    }
+
+    fn del_rule(&mut self, family: u8, found: &Found<'_>) -> Result<(), Errno> {
+        if value_of(found, 2).is_none() && value_of(found, 11).is_none() {
+            // Those of every chain.
+            for chain in &mut self.table(family, found)?.chains {
+                chain.rules.clear();
+            }
+            return Ok(());
+        }
+        let (table, chain) = self.chain_at(family, found, (2, 11))?;
+        let rules = &mut self.rules.tables[table].chains[chain].rules;
+        let Some(handle) = value_of(found, 3).map(wide_of).transpose()? else {
+            rules.clear();
+            return Ok(());
+        };
+        let at = rules.iter().position(|rule| rule.handle == handle);
+        rules.remove(at.ok_or(Errno::ENOENT)?);
+        Ok(())
+    }
+
+    fn new_set(
+        &mut self,
+        flags: u16,
+        family: u8,
+        found: &Found<'_>,
+        teller: &Teller,
+    ) -> Result<Vec<Vec<u8>>, Errno> {
+        let given = |kind| value_of(found, kind).ok_or(Errno::EINVAL);
+        let name = text(given(2)?)?;
+        let wanted = value_of(found, 3).map(number).transpose()?.unwrap_or(0);
+        let key_len = number(given(5)?)? as usize;
+        let id = value_of(found, 10).map(number).transpose()?;
+        // Constant and made of parts are of no consequence here; to expire, to be added to by
+        // rules and to name objects are.
+        if wanted & !(SET_ANONYMOUS | 2 | SET_INTERVAL | SET_MAP | 0x80) != 0 {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        if [11, 12, 15, 17, 18]
+            .iter()
+            .any(|kind| value_of(found, *kind).is_some())
+        {
+            return Err(Errno::EOPNOTSUPP);
+        }
+        if key_len == 0 || key_len > 64 {
+            return Err(Errno::EINVAL);
+        }
+        if wanted & SET_MAP != 0 {
+            let kind = number(given(6)?)?;
+            if kind != DATA_VERDICT && !(1..=64).contains(&number(given(7)?)?) {
+                return Err(Errno::EINVAL);
+            }
+        }
+        let parts = value_of(found, 9).map(attributes).unwrap_or_default();
+        let parts = value_of(&parts, 2).map(attributes).unwrap_or_default();
+        let mut fields = Vec::new();
+        for (_, part) in parts {
+            let length = attributes(part);
+            let length = number(value_of(&length, 1).ok_or(Errno::EINVAL)?)? as usize;
+            fields.push(length);
+        }
+        let whole: usize = fields.iter().map(|size| size.next_multiple_of(4)).sum();
+        if !fields.is_empty() && whole != key_len {
+            return Err(Errno::EINVAL);
+        }
+        let table = self.table(family, found)?;
+        if let Some(there) = table.set(&name) {
+            if flags & NLM_F_EXCL != 0 || there.key_len != key_len || there.flags != wanted {
+                return Err(Errno::EEXIST);
+            }
+            return Ok(vec![teller.set(table, there)]);
+        }
+        if flags & NLM_F_CREATE == 0 {
+            return Err(Errno::ENOENT);
+        }
+        if table.sets.len() >= THINGS_MAX {
+            return Err(Errno::ENFILE);
+        }
+        let name = free_name(&name, |name| table.set(name).is_some());
+        let told = |(kind, _): &&(u16, &[u8])| ![1, 2, 10, 14, 16].contains(kind);
+        let made = Set {
+            name: name.clone(),
+            handle: table.number(),
+            flags: wanted,
+            key_len,
+            raw: (found.iter().filter(told))
+                .map(|(kind, value)| (*kind, value.to_vec()))
+                .collect(),
+            fields,
+            elements: Vec::new(),
+        };
+        let told = teller.set(table, &made);
+        table.sets.push(made);
+        if let Some(id) = id {
+            self.sets.insert(id, name);
+        }
+        Ok(vec![told])
+    }
+
+    /// The set a message names, by its name or the number the batch gave it.
+    fn set(&mut self, family: u8, found: &Found<'_>, by_id: u16) -> Result<&mut Set, Errno> {
+        let by_number = match value_of(found, by_id) {
+            Some(id) => self.sets.get(&number(id)?).cloned(),
+            None => None,
+        };
+        let name = value_of(found, 2).map(text).transpose()?;
+        let table = self.table(family, found)?;
+        let known = |name: &Option<String>| {
+            (name.as_ref()).and_then(|name| table.sets.iter().position(|set| set.name == *name))
+        };
+        let at = known(&name).or_else(|| known(&by_number));
+        Ok(&mut table.sets[at.ok_or(Errno::ENOENT)?])
+    }
+
+    fn del_set(&mut self, family: u8, found: &Found<'_>) -> Result<(), Errno> {
+        let handle = value_of(found, 16).map(wide_of).transpose()?;
+        let name = match handle {
+            Some(handle) => {
+                let table = self.table(family, found)?;
+                let set = table.sets.iter().find(|set| set.handle == handle);
+                set.ok_or(Errno::ENOENT)?.name.clone()
+            }
+            None => self.set(family, found, 10)?.name.clone(),
+        };
+        let table = self.table(family, found)?;
+        let rules = table.chains.iter().flat_map(|chain| &chain.rules);
+        let mut used = rules.flat_map(|rule| &rule.expressions);
+        if used.any(|one| one.set() == Some(name.as_str())) {
+            return Err(Errno::EBUSY);
+        }
+        table.sets.retain(|set| set.name != name);
+        Ok(())
+    }
+
+    /// The elements a message has, as the set it names keeps them.
+    fn elements(&mut self, family: u8, found: &Found<'_>) -> Result<Vec<Element>, Errno> {
+        let ids = self.chains.clone();
+        let chains = |id: u32| ids.get(&id).cloned();
+        let set = self.set(family, found, 4)?;
+        let (key_len, map) = (set.key_len, set.flags & SET_MAP != 0);
+        let mut all = Vec::new();
+        for (_, raw) in attributes(value_of(found, 3).ok_or(Errno::EINVAL)?) {
+            let one = attributes(raw);
+            let flags = value_of(&one, 3).map(number).transpose()?.unwrap_or(0);
+            // An element with a time, an expression or an object is of a set that is not here.
+            if flags & !(INTERVAL_END | CATCH_ALL) != 0
+                || [4, 7, 9, 11]
+                    .iter()
+                    .any(|kind| value_of(&one, *kind).is_some())
+            {
+                return Err(Errno::EOPNOTSUPP);
+            }
+            let value = |kind| -> Result<Option<Vec<u8>>, Errno> {
+                let Some(raw) = value_of(&one, kind) else {
+                    return Ok(None);
+                };
+                match nft::data(raw, &chains)? {
+                    Data::Value(value) if value.len() == key_len => Ok(Some(value)),
+                    _ => Err(Errno::EINVAL),
+                }
+            };
+            let key = match value(1)? {
+                Some(key) => key,
+                None if flags & CATCH_ALL != 0 => Vec::new(),
+                None => return Err(Errno::EINVAL),
+            };
+            let data = value_of(&one, 2)
+                .map(|raw| nft::data(raw, &chains))
+                .transpose()?;
+            if data.is_some() && !map {
+                return Err(Errno::EINVAL);
+            }
+            all.push(Element {
+                key,
+                end: value(10)?,
+                flags,
+                data,
+                userdata: value_of(&one, 6).map(<[u8]>::to_vec),
+            });
+        }
+        Ok(all)
+    }
+
+    fn new_elements(&mut self, flags: u16, family: u8, found: &Found<'_>) -> Result<(), Errno> {
+        let made = self.elements(family, found)?;
+        let table = self.table(family, found)?;
+        for one in &made {
+            if let Some(Data::Verdict(verdict)) = &one.data
+                && let Some(name) = verdict.chain()
+            {
+                let to = table.chain(name).ok_or(Errno::ENOENT)?;
+                if to.base.is_some() {
+                    return Err(Errno::EOPNOTSUPP);
+                }
+            }
+        }
+        let set = self.set(family, found, 4)?;
+        for one in made {
+            let needs_data = set.flags & SET_MAP != 0 && one.flags & INTERVAL_END == 0;
+            if needs_data && one.data.is_none() {
+                return Err(Errno::EINVAL);
+            }
+            let same = |known: &&Element| {
+                (&known.key, &known.end, known.flags) == (&one.key, &one.end, one.flags)
+            };
+            if let Some(there) = set.elements.iter().find(same) {
+                if flags & NLM_F_EXCL != 0 || there.data != one.data {
+                    return Err(Errno::EEXIST);
+                }
+                continue;
+            }
+            if set.elements.len() >= THINGS_MAX {
+                return Err(Errno::ENFILE);
+            }
+            set.elements.push(one);
+        }
+        Ok(())
+    }
+
+    fn del_elements(&mut self, family: u8, found: &Found<'_>) -> Result<(), Errno> {
+        if value_of(found, 3).is_none() {
+            self.set(family, found, 4)?.elements.clear();
+            return Ok(());
+        }
+        let gone = self.elements(family, found)?;
+        let set = self.set(family, found, 4)?;
+        for one in gone {
+            let at = set.elements.iter().position(|known| {
+                (&known.key, &known.end, known.flags) == (&one.key, &one.end, one.flags)
+            });
+            set.elements.remove(at.ok_or(Errno::ENOENT)?);
+        }
+        Ok(())
+    }
+
+    /// Ends the batch: what a rule that is gone had for itself goes too, and no chain may
+    /// lead back to itself.
+    fn end(mut self) -> Result<Ruleset, Errno> {
+        for table in &mut self.rules.tables {
+            loop {
+                let rules = table.chains.iter().flat_map(|chain| &chain.rules);
+                let used: BTreeSet<String> = rules
+                    .flat_map(|rule| &rule.expressions)
+                    .filter_map(|one| one.set().or(one.chain()).map(str::to_owned))
+                    .collect();
+                let before = (table.sets.len(), table.chains.len());
+                (table.sets)
+                    .retain(|set| set.flags & SET_ANONYMOUS == 0 || used.contains(&set.name));
+                // `NFT_CHAIN_BINDING`.
+                (table.chains).retain(|chain| chain.flags & 4 == 0 || used.contains(&chain.name));
+                if before == (table.sets.len(), table.chains.len()) {
+                    break;
+                }
+            }
+            let bases = table.chains.iter().filter(|chain| chain.base.is_some());
+            for chain in bases {
+                walk(table, chain, chain.base.as_ref().expect("it has one"), 0)?;
+            }
+            for chain in &table.chains {
+                let mut way = Vec::new();
+                no_loop(table, &chain.name, &mut way, &mut BTreeSet::new())?;
+            }
+        }
+        self.rules.generation = self.rules.generation.wrapping_add(1).max(1);
+        Ok(self.rules)
+    }
+}
+
+/// The chains a chain goes on to, by its rules and the maps they look in.
+fn leads(table: &Table, chain: &Chain) -> Vec<String> {
+    let expressions = chain.rules.iter().flat_map(|rule| &rule.expressions);
+    let mut all = Vec::new();
+    for one in expressions {
+        all.extend(one.chain().map(str::to_owned));
+        let set = one.set().and_then(|name| table.set(name));
+        let elements = set.into_iter().flat_map(|set| &set.elements);
+        all.extend(elements.filter_map(|element| match &element.data {
+            Some(Data::Verdict(verdict)) => verdict.chain().map(str::to_owned),
+            _ => None,
+        }));
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+fn no_loop(
+    table: &Table,
+    name: &str,
+    way: &mut Vec<String>,
+    done: &mut BTreeSet<String>,
+) -> Result<(), Errno> {
+    if way.iter().any(|one| one == name) {
+        return Err(Errno::ELOOP);
+    }
+    if !done.insert(name.to_owned()) {
+        return Ok(());
+    }
+    if way.len() > nft::DEPTH {
+        return Err(Errno::EMLINK);
+    }
+    way.push(name.to_owned());
+    if let Some(chain) = table.chain(name) {
+        for next in leads(table, chain) {
+            no_loop(table, &next, way, done)?;
+        }
+    }
+    way.pop();
+    Ok(())
+}
+
+/// Whether what a chain at a hook does, and those it goes on to, can be done there: addresses
+/// are changed by chains of NAT alone, and refusals are not theirs.
+fn walk(table: &Table, chain: &Chain, base: &Base, depth: usize) -> Result<(), Errno> {
+    if depth > nft::DEPTH {
+        return Err(Errno::EMLINK);
+    }
+    let mut expressions = chain.rules.iter().flat_map(|rule| &rule.expressions);
+    if expressions.any(|one| !one.fits(base)) {
+        return Err(Errno::EOPNOTSUPP);
+    }
+    for next in leads(table, chain) {
+        if let Some(next) = table.chain(&next) {
+            walk(table, next, base, depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
+fn policy(found: &Found<'_>) -> Result<Option<bool>, Errno> {
+    match value_of(found, 5).map(number).transpose()? {
+        None => Ok(None),
+        Some(0) => Ok(Some(false)),
+        Some(1) => Ok(Some(true)),
+        Some(_) => Err(Errno::EINVAL),
+    }
+}
+
+/// What the kernel answers to one datagram of a `NETLINK_NETFILTER` socket of `ns`, as the
+/// datagrams the socket then reads. `able` is whether the sender may have anything to do with
+/// it, `port` the socket's own address.
+pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Vec<Vec<u8>> {
+    let mut answers = Vec::new();
+    let mut batch: Option<Batch> = None;
+    let mut failed = false;
+    while sent.len() >= HEADER {
+        let field = |at: usize| u32::from_le_bytes(sent[at..at + 4].try_into().expect("four"));
+        let length = field(0) as usize;
+        if length < HEADER || length > sent.len() {
+            break;
+        }
+        let half = |at: usize| u16::from_le_bytes([sent[at], sent[at + 1]]);
+        let (kind, flags) = (half(4), half(6));
+        let asked = Asked {
+            seq: field(8),
+            port,
+        };
+        let request = &sent[..length];
+        sent = &sent[length.next_multiple_of(4).min(sent.len())..];
+        if flags & NLM_F_REQUEST == 0 || kind < NLMSG_MIN_TYPE {
+            continue;
+        }
+        if !able {
+            // All of it is refused at once.
+            answers.push(refusal(Errno::EPERM, request, asked));
+            break;
+        }
+        let body = &request[HEADER..];
+        let result = match body.get(..NFGENMSG) {
+            None => Err(Errno::EINVAL),
+            Some(header) => {
+                let family = header[0];
+                let found = attributes(&body[NFGENMSG..]);
+                let current = Rc::clone(&ns.rules.borrow());
+                let dump = flags & NLM_F_DUMP != 0 && is_read(kind);
+                let teller = |flags| Teller {
+                    generation: current.generation,
+                    flags,
+                    asked,
+                };
+                match kind {
+                    BATCH_BEGIN => {
+                        let made_for = value_of(&found, BATCH_GENID).map(number).transpose();
+                        batch = Some(Batch {
+                            rules: Ruleset::clone(&current),
+                            sets: BTreeMap::new(),
+                            chains: BTreeMap::new(),
+                        });
+                        match made_for {
+                            Ok(Some(generation))
+                                if generation != 0 && generation != current.generation =>
+                            {
+                                failed = true;
+                                Err(Errno::ERESTART)
+                            }
+                            other => other.map(drop),
+                        }
+                    }
+                    BATCH_END => match batch.take() {
+                        Some(done) if !failed => done.end().map(|rules| {
+                            *ns.rules.borrow_mut() = Rc::new(rules);
+                        }),
+                        _ => Ok(()),
+                    },
+                    _ if kind & 0xff00 != NFTABLES => Err(Errno::EINVAL),
+                    _ if is_read(kind) => {
+                        let multi = if dump { NLM_F_MULTI } else { 0 };
+                        let all = read(&current, kind & 0xff, family, &found, &teller(multi), dump);
+                        match all {
+                            Ok(all) => {
+                                answers.extend(all);
+                                if dump {
+                                    let none = 0_i32.to_le_bytes();
+                                    answers.push(message(NLMSG_DONE, NLM_F_MULTI, asked, &none));
+                                    continue;
+                                }
+                                Ok(())
+                            }
+                            Err(errno) => Err(errno),
+                        }
+                    }
+                    _ => match &mut batch {
+                        // A change is part of a batch.
+                        None => Err(Errno::EINVAL),
+                        Some(batch) => {
+                            let done = batch.change(kind & 0xff, flags, family, &found, &teller(0));
+                            failed |= done.is_err();
+                            done.map(|told| {
+                                if flags & NLM_F_ECHO != 0 {
+                                    answers.extend(told);
+                                }
+                            })
+                        }
+                    },
+                }
+            }
+        };
+        match result {
+            Err(errno) => answers.push(refusal(errno, request, asked)),
+            Ok(()) if flags & NLM_F_ACK != 0 => {
+                let body = [&0_i32.to_le_bytes()[..], &request[..HEADER]].concat();
+                answers.push(message(NLMSG_ERROR, 0, asked, &body));
+            }
+            Ok(()) => {}
+        }
+    }
+    answers
+}
+
+fn is_read(kind: u16) -> bool {
+    let reads = [
+        GETTABLE,
+        GETCHAIN,
+        GETRULE,
+        GETSET,
+        GETSETELEM,
+        GETGEN,
+        GETOBJ,
+        GETFLOWTABLE,
+    ];
+    kind & 0xff00 == NFTABLES && reads.contains(&(kind & 0xff))
+}

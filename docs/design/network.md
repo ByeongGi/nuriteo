@@ -60,6 +60,8 @@
 
 바깥에서 게스트로 들어오는 연결은 없다.
 
+**다른 네트워크 네임스페이스.** 컨테이너의 네임스페이스에는 `eth0`이 없다. 그 패킷은 부팅 때의 네임스페이스가 전달하고(`ip_forward`) `eth0`의 주소로 바꿔 줄 때만(`masquerade`) 나가며, 다른 주소에서 온 것은 버린다. 둘 다 부팅 때의 네임스페이스에서 `CAP_NET_ADMIN`을 가진 이만 켠다. 나가는 TCP 연결과 데이터그램은 커널이 대신 끝내고, 프로세스의 소켓과 같은 호출로 게이트웨이에 부탁한다. 정책은 목적지의 주소로 게이트웨이가 검사하므로 어느 네임스페이스에서 왔는지와 상관이 없고, 새 네임스페이스를 만들어도 더 닿는 곳이 없다. 정책이 거절한 연결은 컨테이너에는 `ECONNREFUSED`로 보인다. ICMP는 나가지 않는다.
+
 ## 4. 이름
 
 게이트웨이가 켜진 커널은 부팅할 때 `/etc/resolv.conf`에 `nameserver 10.0.2.3`을 쓴다. 꺼진 채 다시 부팅하면 되돌린다. 사용자가 고친 파일은 건드리지 않는다. 그 주소의 53번 포트(UDP와 TCP)에는 커널 워커의 작은 이름 서버가 답한다. musl의 해석기가 고치지 않은 채로 동작한다.
@@ -208,7 +210,7 @@ Compose에서는 `compose.network-gateway.yaml`을 덧붙인다. `compose.yaml`�
 | 같은 `run.sh`(`network_gateway_sessions_end_with_access_and_are_recorded`) | 로그아웃, 읽지 않는 페이지의 권한 회수, 유휴 시간을 늘리지 않음, 중간 기록, 감사 로그나 세션 표를 쓸 수 없을 때 |
 | `cargo test -p nuriteo-server --lib config` | Compose 파일이 게이트웨이의 변수를 모두 넘김, 잘못된 규칙의 설명 |
 | `packages/browser-host/test/net/gateway.test.ts` | TypeScript의 같은 정책과 프레임, DNS 메시지, Node 게이트웨이 |
-| `pnpm test:elf-network` | Alpine의 `curl`, `wget`, `nc`, `git`, `pip`. HTTPS와 시험용 인증 기관, TCP로 다시 묻는 DNS, 8 MB 전송, 닫힌 주소 |
+| `pnpm test:elf-network` | Alpine의 `curl`, `wget`, `nc`, `git`, `pip`. HTTPS와 시험용 인증 기관, TCP로 다시 묻는 DNS, 8 MB 전송, 닫힌 주소, 주소를 바꿔 나가는 네임스페이스도 같은 정책을 지남 |
 | `pnpm test:elf-apk` | Alpine의 `apk`. 서명 확인을 켠 채로 `update`, `add`, `del`. 모르는 열쇠의 색인과 바뀐 패키지를 거절하고, 설치한 패키지가 다시 부팅한 뒤에도 남는다 |
 | `pnpm --filter @nuriteo/web test:kernel-network-browser` | Chrome의 Studio에서 터미널부터 WebSocket까지 |
 
@@ -216,7 +218,7 @@ Compose에서는 `compose.network-gateway.yaml`을 덧붙인다. `compose.yaml`�
 
 ## 11. 없는 것
 
-- 바깥에서 게스트로 들어오는 연결, ICMP(`ping`), 원시 소켓, 멀티캐스트, UDP 브로드캐스트.
+- 바깥에서 게스트로 들어오는 연결, 바깥으로 나가는 ICMP(`ping`)와 원시 소켓의 패킷, 멀티캐스트, UDP 브로드캐스트.
 - 이름 서버의 `MX`, `TXT`, `SRV` 같은 다른 종류.
 - Studio 터미널에서 치는 `apk add`. 터미널은 uid 1000이고 root가 될 길이 없으며, `apk`와 그 기본 파일이 Studio에 들어 있지 않다.
 - 여러 Core 프로세스 사이에서 나누는 상한.

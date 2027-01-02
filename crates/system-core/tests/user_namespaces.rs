@@ -827,15 +827,14 @@ fn the_groups_that_may_ping_are_those_of_the_network_namespace() {
     assert_eq!(read(kernel, me, FILE), "1\t0\n");
     assert_eq!(ping(kernel, me), errno(Errno::EACCES));
     assert_eq!(write(kernel, me, FILE, "0 0"), errno(Errno::EACCES));
-    // The sockets are not there, which one who may have them learns.
     assert!(write(kernel, root, FILE, &format!("{gid} {gid}")) > 0);
-    assert_eq!(ping(kernel, me), errno(Errno::EPROTONOSUPPORT));
+    assert!(ping(kernel, me) >= 0);
     assert_eq!(ping(kernel, root), errno(Errno::EACCES));
     // Another network has its own, which the root of its user namespace sets by its own ids.
     rootless(kernel, me, CLONE_NEWNET);
     assert_eq!(read(kernel, me, FILE), "65534\t65534\n");
     assert!(write(kernel, me, FILE, "0 0") > 0);
     assert_eq!(read(kernel, me, FILE), "0\t0\n");
-    assert_eq!(ping(kernel, me), errno(Errno::EPROTONOSUPPORT));
+    assert!(ping(kernel, me) >= 0);
     assert_eq!(read(kernel, root, FILE), format!("{gid}\t{gid}\n"));
 }
