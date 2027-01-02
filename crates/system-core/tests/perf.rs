@@ -418,7 +418,8 @@ fn samples_and_records_wait_for_the_memory_of_the_program() {
     assert_eq!(rig.poll(fd), 1);
     let pid = u64::from(rig.main.as_u32());
     let id = pid << 32 | pid;
-    assert_eq!(rig.take(ADDR, 0), [(9, vec![0x1234, id, 2_000_000])]);
+    // One period, though the thread was not seen for two and a half.
+    assert_eq!(rig.take(ADDR, 0), [(9, vec![0x1234, id, 1_000_000])]);
     assert!(rig.take(ADDR, 32).is_empty());
     assert_eq!(rig.poll(fd), 0, "all of it was read");
 

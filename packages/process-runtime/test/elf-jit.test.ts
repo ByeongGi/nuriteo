@@ -4,9 +4,9 @@
  * and stop for the same reason.
  *
  * A program is a loop around random instructions, so that it gets hot and is translated while
- * it runs: integer and M arithmetic on edge values, the instructions of Zba, Zbb and the others, loads and stores, double-precision
- * arithmetic, forward branches, a call through a register, instructions only the interpreter
- * has, and in a late round now and then an access at the edges of the address space, which
+ * it runs: integer and M arithmetic on edge values, the instructions of Zba, Zbb and the others,
+ * loads and stores, floating point in both precisions with its exception flags and the register
+ * that has them, forward branches, a call through a register, instructions only the interpreter has, and in a late round now and then an access at the edges of the address space, which
  * faults or just does not. Every program is written over the last one,
  * which the translator must be told about.
  *
@@ -59,7 +59,7 @@ function random(seed: number): () => number {
   };
 }
 
-const next = random(0x5eed);
+const next = random(Number(process.env["SEED"] ?? 0x5eed));
 const below = (limit: number): number => Math.floor(next() * limit);
 const pick = <T>(values: readonly T[]): T => values[below(values.length)] as T;
 
@@ -194,8 +194,40 @@ function extended(): number[] {
   ];
 }
 
+/**
+ * Floating point in single and double precision, mostly in registers that other instructions of
+ * the kind use too, so that a result is the next one's operand.
+ */
+function floating(): number[] {
+  const [x, y, z, to] = [0, 0, 0, 0].map(() => (below(4) === 0 ? reg() : below(6))) as [number, number, number, number];
+  const wide = below(2);
+  // Now and then another mode, and seldom a reserved one.
+  const mode = below(6) > 0 ? pick([0, 7]) : 1 + below(below(20) === 0 ? 6 : 4);
+  const kind = below(24);
+  if (kind < 7) return [r((below(4) << 2) | wide, y, x, mode, to, 0x53)];
+  if (kind < 9) return [r((z << 2) | wide, y, x, mode, to, pick([0x43, 0x47, 0x4b, 0x4f]))];
+  if (kind < 10) return [r(0x2c | wide, 0, x, mode, to, 0x53)];
+  if (kind < 12) return [r(0x10 | wide, pick([x, y]), x, below(3), to, 0x53)];
+  if (kind < 13) return [r(0x14 | wide, y, x, below(4), to, 0x53)];
+  if (kind < 14) return [r(0x50 | wide, y, x, pick([0, 1, 2, 4, 5]), target(), 0x53)];
+  if (kind < 15) return [r(0x20 | wide, 1 - wide, x, mode, to, 0x53)];
+  if (kind < 16) return [r(0x20 | wide, pick([4, 5]), x, mode, to, 0x53)];
+  if (kind < 17) return [r(0x60 | wide, below(4), x, mode, target(), 0x53)];
+  if (kind < 18) return [r(0x68 | wide, below(4), reg(), mode, to, 0x53)];
+  if (kind < 19) return [r(0x70 | wide, 0, x, below(2), target(), 0x53)];
+  if (kind < 20) return [r(0x78 | wide, 0, reg(), 0, to, 0x53)];
+  if (kind < 21) return [i(offset(8), DATA_REG, 2 | wide, to, 0x07)];
+  if (kind < 22) return [s(offset(8), x, DATA_REG, 2 | wide, 0x27)];
+  // The flags read, cleared and set; the rounding mode set to what it is, or seldom to another.
+  const csr = pick([1, 1, 3, 2]);
+  const change = pick([1, 2, 3, 5, 6, 7]);
+  const operand = csr === 2 ? 0 : change < 4 ? pick([0, reg()]) : pick([0, 1, 16, 31]);
+  return [i(csr, operand, change, target(), 0x73)];
+}
+
 /** One or more instructions; `room` is how many may follow them in the program. */
 function instructions(room: number): number[] {
+  if (below(4) === 0) return floating();
   if (room >= 2 && below(5) === 0) return extended();
   const kind = below(100);
   if (kind < 22) {
@@ -263,7 +295,7 @@ function instructions(room: number): number[] {
         r(0x78, 0, reg(), 0, reg(), 0x53),
         // A read of the flags, the rounding mode or both.
         i(pick([1, 2, 3]), 0, pick([2, 3, 6, 7]), target(), 0x73),
-        // Only the interpreter has these: single precision, a dynamic rounding mode, a class, a fused multiply of singles.
+        // The emulator computes some of these for the translator: another rounding mode, a class.
         r(0x00, reg(), reg(), 0, reg(), 0x53),
         r(0x61, below(4), reg(), pick([0, 2, 7]), target(), 0x53),
         r(0x71, 0, reg(), 1, target(), 0x53),
@@ -319,11 +351,21 @@ const DOUBLES = [
   Number.NEGATIVE_INFINITY,
   1e300,
   -1e300,
+  3,
+  0.1,
+  2 ** -540,
+  2 ** -1022,
+  1 - 2 ** -53,
   5e-324,
   2 ** 63,
   -(2 ** 63),
   4294967296.5,
   -1.5
+];
+
+const SINGLES = [
+  ...[0, -0, 1, -1.5, 3, 0.1, 1e10, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY],
+  ...[2 ** 31, 2 ** 64, 3e38, -3e38, 2 ** -126, 2 ** -149, 2 ** -70, 1 - 2 ** -24]
 ];
 
 function bits(): bigint {
@@ -445,17 +487,23 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
     for (let index = 1; index < 32; index += 1)
       fields.setBigUint64(CPU_STATE.x + index * 8, BigInt.asUintN(64, bits()), true);
     for (let index = 0; index < 32; index += 1) {
-      if (below(4) === 0) fields.setBigUint64(CPU_STATE.f + index * 8, BigInt.asUintN(64, bits()), true);
-      else fields.setFloat64(CPU_STATE.f + index * 8, pick(DOUBLES) * (below(2) === 0 ? 1 : next()), true);
+      const at = CPU_STATE.f + index * 8;
+      if (below(4) === 0) fields.setBigUint64(at, BigInt.asUintN(64, bits()), true);
+      else if (below(2) === 0) {
+        // A single, sometimes any bits for one, and sometimes not boxed.
+        if (below(4) === 0) fields.setUint32(at, below(2 ** 32), true);
+        else fields.setFloat32(at, pick(SINGLES) * (below(2) === 0 ? 1 : next()), true);
+        fields.setUint32(at + 4, below(8) === 0 ? 0 : 0xffff_ffff, true);
+      } else fields.setFloat64(CPU_STATE.f + index * 8, pick(DOUBLES) * (below(2) === 0 ? 1 : next()), true);
     }
     fields.setBigUint64(CPU_STATE.x + DATA_REG * 8, BigInt(place.data), true);
     fields.setBigUint64(CPU_STATE.x + END_REG * 8, BigInt(place.end), true);
     fields.setBigUint64(CPU_STATE.pc, BigInt(code), true);
     // Most harts start as a program does, rounding to nearest even with no interest in the
-    // flags, and run translated code. One in eight starts in another rounding mode and one in
-    // eight marked as a hart that looks at its flags: the translator gives those to the interpreter.
+    // flags. One in eight starts in another rounding mode, which the translator gives to the
+    // interpreter, and one in three marked as a hart that looks at its flags.
     const mode = below(8) === 0 ? 1 + below(4) : 0;
-    const precise = below(8) === 0 ? 1n << 32n : 0n;
+    const precise = below(3) === 0 ? 1n << 32n : 0n;
     fields.setBigUint64(CPU_STATE.fcsr, BigInt(below(32) | (mode << 5)) | precise, true);
     const memory = Uint8Array.from({ length: REACHED_BYTES }, () => below(256));
 
@@ -550,6 +598,130 @@ compare("memory of their own, holding shared pages", SHARED_PROGRAMS, OWN, trans
   assert.ok(plain.stats.units > 0 && merging.stats.units > 0, "the fused operations were not translated");
   assert.ok(differs > FUSED_OPERANDS / 4, `only ${differs} results show that there is one rounding`);
   console.log(`the fused operations round once (${FUSED_OPERANDS} operands, ${differs} of which two roundings change)`);
+}
+
+// Every floating-point operation of two operands on all pairs of edge values, each with its own
+// flags, for a hart that looks at them and for one that does not.
+{
+  const { plain, merging } = translators();
+  const wides = [0, 1] as const;
+  /** Operations that leave a float, and those that leave an integer. */
+  const floats = wides.flatMap((wide) => [
+    ...[0x00, 0x04, 0x08, 0x0c].map((f7) => [f7 | wide, 2, 7] as const),
+    [0x2c | wide, 0, 7] as const,
+    ...[0, 1, 2, 3].map((f3) => [0x14 | wide, 2, f3] as const),
+    ...[0, 1, 2].map((f3) => [0x10 | wide, 2, f3] as const),
+    [0x20 | wide, 1 - wide, 7] as const,
+    ...[0, 1, 2, 3].map((mode) => [0x20 | wide, 4, mode] as const)
+  ]);
+  const integers = wides.flatMap((wide) => [
+    ...[0, 1, 2, 4, 5].map((f3) => [0x50 | wide, 2, f3] as const),
+    ...[0, 1, 2, 3].flatMap((to) => [0, 1, 2, 3, 4].map((mode) => [0x60 | wide, to, mode] as const))
+  ]);
+  const clear = i(1, 0, 5, 0, 0x73);
+  const flagsTo = (x: number): number => i(1, 0, 2, x, 0x73);
+  const fused = [0x43, 0x47, 0x4b, 0x4f].flatMap((op) => wides.map((wide) => r((2 << 2) | wide, 1, 1, 7, 3, op)));
+  const words = (looks: boolean): number[] => {
+    const all: number[] = [];
+    let at = 0;
+    const keep = (word: number, integer: boolean): void => {
+      all.push(...(looks ? [clear] : []), word, ...(looks ? [flagsTo(11)] : []));
+      all.push(s(at, integer ? 10 : 3, DATA_REG, 3, integer ? 0x23 : 0x27));
+      if (looks) all.push(s(at + 8, 11, DATA_REG, 3, 0x23));
+      at += 16;
+    };
+    for (const [f7, second, f3] of floats) keep(r(f7, second, 1, f3, 3, 0x53), false);
+    for (const word of fused) keep(word, false);
+    // Of the operand's own bits as an integer, too.
+    for (const wide of wides) for (const from of [0, 1, 2, 3]) keep(r(0x68 | wide, from, 12, 7, 3, 0x53), false);
+    for (const [f7, second, f3] of integers) keep(r(f7, second, 1, f3, 10, 0x53), true);
+    assert.ok(at <= 2048);
+    return [...all, 0x73];
+  };
+  const view = new DataView(new ArrayBuffer(8));
+  const double = (value: number): bigint => (view.setFloat64(0, value), view.getBigUint64(0));
+  const single = (value: number): bigint => (
+    view.setFloat32(0, value),
+    0xffff_ffff_0000_0000n | BigInt(view.getUint32(0))
+  );
+  const around = [
+    0,
+    1,
+    0.5,
+    1.5,
+    2.5,
+    3,
+    0.1,
+    2 ** 24 + 1,
+    2 ** 31,
+    2 ** 32,
+    2 ** 53 + 2,
+    2 ** 63,
+    2 ** 64,
+    2 ** 52 - 0.5
+  ]
+    .concat([
+      2 ** 31 - 1,
+      2 ** 31 - 0.5,
+      2 ** 32 - 1,
+      2 ** 32 - 0.5,
+      2 ** 63 - 1024,
+      2 ** 64 - 2048,
+      2 ** -1022,
+      2 ** -1074
+    ])
+    .concat([
+      2 ** -540,
+      2 ** -126,
+      2 ** -149,
+      2 ** -75,
+      2 ** 1023,
+      1.7976931348623157e308,
+      2 ** 127,
+      3.4028234663852886e38
+    ])
+    .concat([Number.POSITIVE_INFINITY, 1 - 2 ** -53, 1 + 2 ** -52, 1 - 2 ** -24, 1 + 2 ** -23]);
+  const values = [...around, ...around.map((value) => -value)].flatMap((value) => [double(value), single(value)]);
+  // Quiet and signaling NaNs, and what is no single.
+  values.push(0x7ff8_0000_0000_0000n, 0x7ff0_0000_0000_0001n, 0xfff8_0000_0000_1234n);
+  values.push(0xffff_ffff_7fc0_0000n, 0xffff_ffff_7f80_0001n, 0xffff_ffff_ffc0_1234n, 0x0000_0000_3f80_0000n);
+  let compared = 0;
+  for (const looks of [true, false]) {
+    const program = words(looks);
+    program.forEach((word, index) => machine.view.setUint32(code + index * 4, word, true));
+    space.invalidateCode();
+    const start = new DataView(new ArrayBuffer(CPU_STATE.size));
+    start.setBigUint64(CPU_STATE.x + DATA_REG * 8, BigInt(pages), true);
+    start.setBigUint64(CPU_STATE.fcsr, looks ? 1n << 32n : 0n, true);
+    const run = (step: () => number): Uint8Array => {
+      machine.state.set(new Uint8Array(start.buffer));
+      machine.pc = code;
+      let exit: number = EXIT.budget;
+      while (exit === EXIT.budget) exit = step();
+      assert.equal(exit, EXIT.ecall);
+      return machine.bytes.slice(pages, pages + 2048);
+    };
+    space.protect(pages, PAGE, BOTH);
+    for (const x of values)
+      for (const y of values) {
+        start.setBigUint64(CPU_STATE.f + 8, x, true);
+        start.setBigUint64(CPU_STATE.f + 16, y, true);
+        start.setBigUint64(CPU_STATE.x + 12 * 8, x ^ (y >> 7n), true);
+        const expected = run(() => machine.run(1 << 16));
+        for (const jit of [plain, merging]) {
+          const actual = run(() => jit.run(1 << 16));
+          if (Buffer.compare(actual, expected) === 0) continue;
+          const at = actual.findIndex((byte, index) => byte !== expected[index]) >> 3;
+          const [is, wanted] = [actual, expected].map((bytes) => new DataView(bytes.buffer).getBigUint64(at * 8, true));
+          assert.fail(
+            `word ${at} of ${x.toString(16)} and ${y.toString(16)}: ${is?.toString(16)}, not ${wanted?.toString(16)}`
+          );
+        }
+        compared += 1;
+      }
+  }
+  assert.ok(plain.stats.units > 1 && merging.stats.units > 1, "the operations were not translated");
+  console.log(`floating point and its flags agree on ${compared} pairs of edge values`);
 }
 
 // A page that may no longer be run: the code translated from it is not run either, and it and

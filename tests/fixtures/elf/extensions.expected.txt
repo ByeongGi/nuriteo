@@ -498,6 +498,226 @@ fcvt.lu.d rtz a8c455bece0df069
 fcvt.lu.d rdn a8c455bece0df069
 fcvt.lu.d rup a8c455bece0df069
 fcvt.lu.d rmm a8c455bece0df069
+fsub.s rne 6aa2ba3e4a8109c9
+fsub.s rtz 8cac91e7020602c1
+fsub.s rdn 5ef00ee6df597042
+fsub.s rup 89ec2f637a7cdf37
+fsub.s rmm da2562bd583f0021
+fmsub.s rne 2ce10e1e72869535
+fmsub.s rtz 6c38418bc7a1493f
+fmsub.s rdn 068914bc87924d82
+fmsub.s rup bde63324047f8b2e
+fmsub.s rmm cbe5bd7aa262eda1
+fnmadd.s rne d3389d9011eb87b8
+fnmadd.s rtz ff7f3a956899499f
+fnmadd.s rdn 0a017e5ee942b6f1
+fnmadd.s rup 2a90d906bb2948ed
+fnmadd.s rmm 53cf633ee0697820
+fmsub.d rne 907b6a73dae08833
+fmsub.d rtz edf4c68604d2220f
+fmsub.d rdn 94d4923607608473
+fmsub.d rup 7e1cdc05f7edb758
+fmsub.d rmm c6964e80a833f2d5
+fnmsub.d rne 448e470ebe4b7662
+fnmsub.d rtz d0a3a5d5b40d7db5
+fnmsub.d rdn bad0dc0479b8a556
+fnmsub.d rup 901efc2a14caa2ec
+fnmsub.d rmm 7fc1865b89dd5dc6
+fnmadd.d rne f5ffa761331a04d3
+fnmadd.d rtz ff123a8152efea76
+fnmadd.d rdn 18058eb55c76ff12
+fnmadd.d rup c679db22ecdc0913
+fnmadd.d rmm 12a6b65375788002
+fsgnj.s rne bd82ca61e7ecf31e
+fsgnj.s rtz bd82ca61e7ecf31e
+fsgnj.s rdn bd82ca61e7ecf31e
+fsgnj.s rup bd82ca61e7ecf31e
+fsgnj.s rmm bd82ca61e7ecf31e
+fsgnjn.s rne aa21f05e9713990f
+fsgnjn.s rtz aa21f05e9713990f
+fsgnjn.s rdn aa21f05e9713990f
+fsgnjn.s rup aa21f05e9713990f
+fsgnjn.s rmm aa21f05e9713990f
+fsgnjx.s rne 4d4229e5330fce4d
+fsgnjx.s rtz 4d4229e5330fce4d
+fsgnjx.s rdn 4d4229e5330fce4d
+fsgnjx.s rup 4d4229e5330fce4d
+fsgnjx.s rmm 4d4229e5330fce4d
+fneg.s rne 3620a0fedb761448
+fneg.s rtz 3620a0fedb761448
+fneg.s rdn 3620a0fedb761448
+fneg.s rup 3620a0fedb761448
+fneg.s rmm 3620a0fedb761448
+fabs.s rne 8405d5af4b5e49a7
+fabs.s rtz 8405d5af4b5e49a7
+fabs.s rdn 8405d5af4b5e49a7
+fabs.s rup 8405d5af4b5e49a7
+fabs.s rmm 8405d5af4b5e49a7
+fmv.s rne 263b55172353e680
+fmv.s rtz 263b55172353e680
+fmv.s rdn 263b55172353e680
+fmv.s rup 263b55172353e680
+fmv.s rmm 263b55172353e680
+fsgnj.d rne d8d39ae71e675f38
+fsgnj.d rtz d8d39ae71e675f38
+fsgnj.d rdn d8d39ae71e675f38
+fsgnj.d rup d8d39ae71e675f38
+fsgnj.d rmm d8d39ae71e675f38
+fsgnjn.d rne 0b8307bcbe5961f5
+fsgnjn.d rtz 0b8307bcbe5961f5
+fsgnjn.d rdn 0b8307bcbe5961f5
+fsgnjn.d rup 0b8307bcbe5961f5
+fsgnjn.d rmm 0b8307bcbe5961f5
+fsgnjx.d rne b3046fbbfacc8a25
+fsgnjx.d rtz b3046fbbfacc8a25
+fsgnjx.d rdn b3046fbbfacc8a25
+fsgnjx.d rup b3046fbbfacc8a25
+fsgnjx.d rmm b3046fbbfacc8a25
+fneg.d rne 39fa9601f6455e08
+fneg.d rtz 39fa9601f6455e08
+fneg.d rdn 39fa9601f6455e08
+fneg.d rup 39fa9601f6455e08
+fneg.d rmm 39fa9601f6455e08
+fabs.d rne bb0c8a9d4715dbc5
+fabs.d rtz bb0c8a9d4715dbc5
+fabs.d rdn bb0c8a9d4715dbc5
+fabs.d rup bb0c8a9d4715dbc5
+fabs.d rmm bb0c8a9d4715dbc5
+feq.s rne 0baf973480a104bc
+feq.s rtz 0baf973480a104bc
+feq.s rdn 0baf973480a104bc
+feq.s rup 0baf973480a104bc
+feq.s rmm 0baf973480a104bc
+flt.s rne 516a5c6afcf883af
+flt.s rtz 516a5c6afcf883af
+flt.s rdn 516a5c6afcf883af
+flt.s rup 516a5c6afcf883af
+flt.s rmm 516a5c6afcf883af
+fle.s rne 637109d63070933b
+fle.s rtz 637109d63070933b
+fle.s rdn 637109d63070933b
+fle.s rup 637109d63070933b
+fle.s rmm 637109d63070933b
+fmv.x.w rne 5e172d9c05d52523
+fmv.x.w rtz 5e172d9c05d52523
+fmv.x.w rdn 5e172d9c05d52523
+fmv.x.w rup 5e172d9c05d52523
+fmv.x.w rmm 5e172d9c05d52523
+fcvt.w.s rne 219e94d41e594d08
+fcvt.w.s rtz 45a317e2ce34ced4
+fcvt.w.s rdn a098e6358ffc6b13
+fcvt.w.s rup 7b71a8aeaf50105b
+fcvt.w.s rmm 8a33fd4781068d62
+fcvt.wu.s rne 73be7d16aa844d81
+fcvt.wu.s rtz 81eede0187d2068e
+fcvt.wu.s rdn ea92bf5f77c51f0a
+fcvt.wu.s rup 9949449038536f92
+fcvt.wu.s rmm 4fae43a2ac5ee23f
+fcvt.l.s rne c33da6b5594e50af
+fcvt.l.s rtz c93011407f0ec3fd
+fcvt.l.s rdn 399238d32a87a3cf
+fcvt.l.s rup a2d63838e086bb82
+fcvt.l.s rmm 054cf31ba289c04d
+fcvt.lu.s rne 8ac336422ffa1f1e
+fcvt.lu.s rtz 0c5b67ec0fcdc9ad
+fcvt.lu.s rdn 8e993d3df0b5e6a6
+fcvt.lu.s rup 6c3723119eb1dffe
+fcvt.lu.s rmm 8b1ad00175eec452
+fcvt.w.s rne 45a317e2ce34ced4
+fcvt.w.s rtz 45a317e2ce34ced4
+fcvt.w.s rdn 45a317e2ce34ced4
+fcvt.w.s rup 45a317e2ce34ced4
+fcvt.w.s rmm 45a317e2ce34ced4
+fcvt.wu.s rne 81eede0187d2068e
+fcvt.wu.s rtz 81eede0187d2068e
+fcvt.wu.s rdn 81eede0187d2068e
+fcvt.wu.s rup 81eede0187d2068e
+fcvt.wu.s rmm 81eede0187d2068e
+fcvt.l.s rne c93011407f0ec3fd
+fcvt.l.s rtz c93011407f0ec3fd
+fcvt.l.s rdn c93011407f0ec3fd
+fcvt.l.s rup c93011407f0ec3fd
+fcvt.l.s rmm c93011407f0ec3fd
+fcvt.lu.s rne 0c5b67ec0fcdc9ad
+fcvt.lu.s rtz 0c5b67ec0fcdc9ad
+fcvt.lu.s rdn 0c5b67ec0fcdc9ad
+fcvt.lu.s rup 0c5b67ec0fcdc9ad
+fcvt.lu.s rmm 0c5b67ec0fcdc9ad
+fcvt.w.d rne e15903d8e39a57fc
+fcvt.w.d rtz d43bdc0fe7cb8ea1
+fcvt.w.d rdn f68d8d719d139d64
+fcvt.w.d rup b06398c867939fb9
+fcvt.w.d rmm 61b85afd87650e3e
+fcvt.wu.d rne 231c35615c0f4b94
+fcvt.wu.d rtz ae5b735303e77735
+fcvt.wu.d rdn 4f301808b3d89720
+fcvt.wu.d rup 63e742dbe006826f
+fcvt.wu.d rmm bc675793acf6ac11
+fcvt.l.d rne aea1e0821ecbd6ad
+fcvt.l.d rtz f2d61f55a4ad4c4f
+fcvt.l.d rdn 80f02b2d308ce13e
+fcvt.l.d rup 95817756c4f5fbb6
+fcvt.l.d rmm 1e427406ba51611e
+fcvt.lu.d rne 048a1a10680eb950
+fcvt.lu.d rtz a8c455bece0df069
+fcvt.lu.d rdn 32fab0e89a05ce8c
+fcvt.lu.d rup 1fd201d8f16a7ac6
+fcvt.lu.d rmm 4bbc46889824c792
+fcvt.wu.d rne ae5b735303e77735
+fcvt.wu.d rtz ae5b735303e77735
+fcvt.wu.d rdn ae5b735303e77735
+fcvt.wu.d rup ae5b735303e77735
+fcvt.wu.d rmm ae5b735303e77735
+fcvt.l.d rne f2d61f55a4ad4c4f
+fcvt.l.d rtz f2d61f55a4ad4c4f
+fcvt.l.d rdn f2d61f55a4ad4c4f
+fcvt.l.d rup f2d61f55a4ad4c4f
+fcvt.l.d rmm f2d61f55a4ad4c4f
+fcvt.s.w rne a5ee4f0d91462934
+fcvt.s.w rtz b783ff6b171a0a6e
+fcvt.s.w rdn eaee4d0c458833e5
+fcvt.s.w rup 2a8193b50a862965
+fcvt.s.w rmm 538de845003c4ad9
+fcvt.s.wu rne ca036a585a891559
+fcvt.s.wu rtz 30ba2d0dfaf748a2
+fcvt.s.wu rdn 30ba2d0dfaf748a2
+fcvt.s.wu rup 2d7f1f47ca6a8a3d
+fcvt.s.wu rmm dd15dfc173207b1a
+fcvt.s.l rne 24df898e9a7d60a5
+fcvt.s.l rtz c96b3f10ff666772
+fcvt.s.l rdn f42241969c2084e0
+fcvt.s.l rup f8094813c92fce49
+fcvt.s.l rmm e8ef450292e9cd71
+fcvt.s.lu rne 79eff2d7fe253a52
+fcvt.s.lu rtz 0a995b28ad25ad6b
+fcvt.s.lu rdn 0a995b28ad25ad6b
+fcvt.s.lu rup 47068c8920f9a9f4
+fcvt.s.lu rmm 63c1b8dc0ef5c0ef
+fmv.w.x rne e5506438f2e23104
+fmv.w.x rtz e5506438f2e23104
+fmv.w.x rdn e5506438f2e23104
+fmv.w.x rup e5506438f2e23104
+fmv.w.x rmm e5506438f2e23104
+fcvt.d.w rne 98a8020ae658eee3
+fcvt.d.w rtz 98a8020ae658eee3
+fcvt.d.w rdn 98a8020ae658eee3
+fcvt.d.w rup 98a8020ae658eee3
+fcvt.d.w rmm 98a8020ae658eee3
+fcvt.d.wu rne d9f7d82ec78708c5
+fcvt.d.wu rtz d9f7d82ec78708c5
+fcvt.d.wu rdn d9f7d82ec78708c5
+fcvt.d.wu rup d9f7d82ec78708c5
+fcvt.d.wu rmm d9f7d82ec78708c5
+fcvt.d.l rne 3e244d2ced5579c8
+fcvt.d.l rtz 06a3a0003aac8713
+fcvt.d.l rdn 14eafbb19f5c1a73
+fcvt.d.l rup f235a67550e9515c
+fcvt.d.l rmm 1097cd75cbdc54e7
+fcvt.d.lu rne 01a813d46d3629d5
+fcvt.d.lu rtz 8e5726742b01a821
+fcvt.d.lu rdn 8e5726742b01a821
+fcvt.d.lu rup 207d09d07345c039
+fcvt.d.lu rmm 2063a93d2929f674
 == quiet
 fli.s 3899df102c19bb66
 fminm.s c9ac2e9d64e78519
@@ -582,6 +802,50 @@ fle.d c57a51e1ce0be867
 fclass.d bbf9f33b1e1e19dd
 fcvt.w.d f168d359675ae0dd
 fcvt.lu.d 65978f06e004b225
+fsub.s 10669aa1fb9dfb96
+fmsub.s ad6134802e5b3508
+fnmadd.s ac0ae3e27c60f06f
+fmsub.d b0c1296b5ae0c4aa
+fnmsub.d 3ffe9d2a4e193bd0
+fnmadd.d 5c673469736b64e9
+fsgnj.s bd82ca61e7ecf31e
+fsgnjn.s aa21f05e9713990f
+fsgnjx.s 4d4229e5330fce4d
+fneg.s 3620a0fedb761448
+fabs.s 8405d5af4b5e49a7
+fmv.s 263b55172353e680
+fsgnj.d d8d39ae71e675f38
+fsgnjn.d 0b8307bcbe5961f5
+fsgnjx.d b3046fbbfacc8a25
+fneg.d 39fa9601f6455e08
+fabs.d bb0c8a9d4715dbc5
+feq.s b85d27bd512e09e4
+flt.s 305c436ca147a3f8
+fle.s 8af563864ddfc30c
+fmv.x.w 5e172d9c05d52523
+fcvt.w.s d0964ee47aa5ec61
+fcvt.wu.s 98dc0e4c2fd17f1b
+fcvt.l.s 99cb63703741c079
+fcvt.lu.s 0cb10912e0521f26
+fcvt.w.s f63a01d09bbea370
+fcvt.wu.s 27f9f8132e1e5907
+fcvt.l.s 39bac016d3cf80df
+fcvt.lu.s d4f033d094f307db
+fcvt.w.d b81cd791d63ce6ce
+fcvt.wu.d 1c15f84232f88010
+fcvt.l.d 18dfdbe3a116b4f7
+fcvt.lu.d 6ea01c862a28683c
+fcvt.wu.d 5031608060f5697e
+fcvt.l.d fba131b2a2a6b685
+fcvt.s.w 2e30efd9b72a401d
+fcvt.s.wu 10e0e9b62510c5d6
+fcvt.s.l 2e2f83569150c76d
+fcvt.s.lu 40c35f29a94d3595
+fmv.w.x e5506438f2e23104
+fcvt.d.w 98a8020ae658eee3
+fcvt.d.wu d9f7d82ec78708c5
+fcvt.d.l 0f2151bb9b30085c
+fcvt.d.lu 08c14d909df731ba
 == memory
 c.lbu c.lhu c.lh 46bdf29a34b7e185
 c.sb c.sh 117a5439fb80db67
