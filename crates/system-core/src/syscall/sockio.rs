@@ -513,8 +513,11 @@ impl Cx<'_> {
     }
 
     /// What the kernel itself says on a netlink socket.
-    pub(super) fn netlink_tell(&mut self, sock: &SocketRef, data: Vec<u8>) {
+    pub(super) fn netlink_tell(&mut self, sock: &SocketRef, mut data: Vec<u8>) {
         let mut s = sock.borrow_mut();
+        if !s.wants(&mut data) {
+            return;
+        }
         let kernel = SockAddr::Netlink { port: 0, groups: 0 };
         s.rx.push(Record::new(data, Some(kernel), Vec::new()));
         s.queues.wake_readers(self.woken);
@@ -599,12 +602,9 @@ impl Cx<'_> {
             self.tell_news(before);
             answers
         };
-        let kernel = SockAddr::Netlink { port: 0, groups: 0 };
-        let mut s = sock.borrow_mut();
         for answer in answers {
-            s.rx.push(Record::new(answer, Some(kernel.clone()), Vec::new()));
+            self.netlink_tell(sock, answer);
         }
-        s.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
 

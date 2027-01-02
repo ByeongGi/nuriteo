@@ -3898,6 +3898,20 @@ function seccomp(host: ElfHost, operation: number, flags: number, addr: number):
   return result;
 }
 
+/** `setsockopt`: of `SO_ATTACH_FILTER` the kernel takes the instructions of the `struct sock_fprog`. */
+const SO_ATTACH_FILTER = 26;
+const SOCK_FPROG = 16;
+const passOption = pass(NR.setsockopt, "i", "i", "i", data(4), "u");
+function setsockopt(host: ElfHost): ReturnType<Call> {
+  if (host.int(1) !== SOL_SOCKET || host.int(2) !== SO_ATTACH_FILTER) return passOption(host);
+  if (host.uint(4) !== SOCK_FPROG) return -ERRNO.EINVAL;
+  const program = host.fields(host.ptr(3), SOCK_FPROG);
+  const length = program.getUint16(0, true);
+  if (length === 0 || length > SECCOMP_MAX_PROGRAM) return -ERRNO.EINVAL;
+  const filter = host.span(host.address(program.getBigUint64(8, true)), length * 8);
+  return host.invoke(NR.setsockopt, [host.int(0), SOL_SOCKET, SO_ATTACH_FILTER, input(filter), filter.length]);
+}
+
 /** `PERF_ATTR_SIZE_VER0`, the shortest `struct perf_event_attr`, and the longest taken. */
 const PERF_ATTR = { shortest: 64, longest: 4096, size: 4 } as const;
 
@@ -5776,7 +5790,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       };
     })
   ],
-  [NR.setsockopt, pass(NR.setsockopt, "i", "i", "i", data(4), "u")],
+  [NR.setsockopt, setsockopt],
   [NR.getsockopt, sized(NR.getsockopt, 3, (host) => ({ args: [host.int(0), host.int(1), host.int(2)], outs: [] }))],
   [NR.shutdown, pass(NR.shutdown, "i", "i")],
   [NR.sendmsg, socketFirst(sendmsg)],

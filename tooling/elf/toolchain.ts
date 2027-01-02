@@ -970,8 +970,8 @@ export const NFT_PACKAGES: readonly RootPackage[] = [
   "nftables"
 ];
 
-/** slirp4netns, which gives a user's network namespace a way out through a tunnel. It also needs glib. */
-export const TUNNEL_PACKAGES: readonly RootPackage[] = ["libslirp", "slirp4netns"];
+/** slirp4netns, which gives a user's network namespace a way out through a tunnel, and glib, which it loads with libseccomp and pcre2. */
+export const TUNNEL_PACKAGES: readonly RootPackage[] = ["libintl", "glib", "libslirp", "slirp4netns"];
 
 /**
  * gdb with what it loads, Python's library among it: gdb runs its own scripts at its start. The

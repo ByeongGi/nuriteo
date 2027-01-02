@@ -7,6 +7,7 @@ use std::rc::Rc;
 use super::{Cx, SysResult};
 use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
 use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
+use crate::socket::filter::Filter;
 use crate::socket::netif::{NetNs, RELAY_INDEX};
 use crate::socket::{
     Domain, IP_PKTINFO, IP_RECVERR, IPV6_RECVERR, IPV6_TCLASS, Kind, Link, MAX_BUF, Phase, SO_TIMESTAMP, Socket,
@@ -23,6 +24,8 @@ const MSS_LOOPBACK: i32 = 65_483;
 const NO_ID: u32 = u32::MAX;
 
 const SO_BINDTODEVICE: u32 = 25;
+const SO_ATTACH_FILTER: u32 = 26;
+const SO_DETACH_FILTER: u32 = 27;
 const SO_MARK: u32 = 36;
 const IP_HDRINCL: u32 = 3;
 const IP_RETOPTS: u32 = 7;
@@ -110,6 +113,20 @@ impl Cx<'_> {
             return netlink_option(&mut s, name, value, able).map(|()| 0);
         }
         match level(level_raw) {
+            // The program itself is what a program has the address of. What comes for the other
+            // kinds of sockets is not looked at as packets.
+            Level::Socket
+                if [SO_ATTACH_FILTER, SO_DETACH_FILTER].contains(&name)
+                    && (s.domain == Domain::Netlink
+                        || s.domain != Domain::Unix && crate::inet::portless(&s)) =>
+            {
+                s.program = match name {
+                    SO_ATTACH_FILTER => Some(Rc::new(Filter::new(value)?)),
+                    _ if s.program.is_none() => return Err(Errno::ENOENT),
+                    _ => None,
+                };
+                Ok(0)
+            }
             Level::Socket => {
                 let unix = s.domain == Domain::Unix;
                 let ns = Rc::clone(&s.ns);

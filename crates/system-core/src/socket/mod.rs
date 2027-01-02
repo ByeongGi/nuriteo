@@ -9,6 +9,7 @@
 
 pub(crate) mod addr;
 pub(crate) mod conn;
+pub(crate) mod filter;
 pub(crate) mod net;
 pub(crate) mod netif;
 pub(crate) mod netlink;
@@ -279,6 +280,8 @@ pub(crate) struct Socket {
     pub(crate) failures: queue::RecvQueue,
     /// The types of ICMP messages a raw socket does not want, a bit for each.
     pub(crate) filter: [u32; 8],
+    /// What reads all that comes for it first.
+    pub(crate) program: Option<std::rc::Rc<filter::Filter>>,
 }
 
 impl Socket {
@@ -317,6 +320,7 @@ impl Socket {
             begun: None,
             failures: queue::RecvQueue::default(),
             filter: [0; 8],
+            program: None,
         }
     }
 
@@ -383,11 +387,19 @@ impl Socket {
     }
 
     /// Takes a message if there is room for it; with none it is lost.
-    pub(crate) fn take_record(&mut self, record: queue::Record, woken: &mut Vec<crate::wait::WaitKey>) {
+    pub(crate) fn take_record(&mut self, mut record: queue::Record, woken: &mut Vec<crate::wait::WaitKey>) {
+        if !self.wants(&mut record.data) {
+            return;
+        }
         if self.rx.bytes() + record.data.len() <= self.opts.rcvbuf as usize {
             self.rx.push(record);
             self.queues.wake_readers(woken);
         }
+    }
+
+    /// Has the filter of the socket cut what came for it. Says whether anything is left.
+    pub(crate) fn wants(&self, data: &mut Vec<u8>) -> bool {
+        self.program.as_ref().is_none_or(|filter| filter.pass(data))
     }
 
     /// Takes `sk_err`, as `sock_error` and `SO_ERROR` do.
