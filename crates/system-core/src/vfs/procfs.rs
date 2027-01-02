@@ -2737,9 +2737,9 @@ pub(crate) fn cpuinfo_riscv64(info: &SystemInfo) -> Vec<u8> {
     for cpu in 0..info.cpus {
         writeln!(
             out,
-            "processor\t: {cpu}\nhart\t\t: {cpu}\nisa\t\t: {}\nmmu\t\t: sv39\n\
-             mvendorid\t: 0x0\nmarchid\t\t: 0x0\nmimpid\t\t: 0x0\n",
-            identity::RISCV64_ISA
+            "processor\t: {cpu}\nhart\t\t: {cpu}\nisa\t\t: {isa}\nmmu\t\t: sv39\n\
+             mvendorid\t: 0x0\nmarchid\t\t: 0x0\nmimpid\t\t: 0x0\nhart isa\t: {isa}\n",
+            isa = identity::RISCV64_ISA
         )
         .expect("write to string");
     }
