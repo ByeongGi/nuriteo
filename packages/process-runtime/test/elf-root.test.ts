@@ -294,10 +294,11 @@ read-only
 
 /**
  * Connects with nc as soon as the other side, which was just started, listens. A busy machine
- * takes longer than any fixed sleep, and a server nobody came to would wait for ever.
+ * takes longer than any fixed sleep, and a server nobody came to would wait for ever. `inside`
+ * is the command that enters the namespace to connect from.
  */
-const connect = (to: string): string =>
-  `n=0; until nc ${to} < /dev/null 2> /dev/null; do n=$((n + 1)); [ $n -lt 200 ] || break; sleep 0.1; done`;
+const connect = (to: string, inside = ""): string =>
+  `n=0; until ${inside} nc ${to} < /dev/null 2> /dev/null; do n=$((n + 1)); [ $n -lt 200 ] || break; sleep 0.1; done`;
 
 /** A network namespace: its loopback is down at first, and its servers are its own. */
 const OWN_NETWORK = `exec 2>&1
@@ -350,7 +351,7 @@ for at in 2:left 3:right; do n=\${at%:*}; ns=\${at#*:}
 echo "-- the bridge"
 ping() { from=$1; shift; $N $from ping -c 1 -W 1 "$@" > /tmp/said; grep -o "1 received" /tmp/said || echo "no answer"; }
 ping left 10.5.0.3; ping right fd05::2; ping left 10.5.0.9; ip -n left neigh show 10.5.0.3 | cut -d ' ' -f 1-4
-($N right sh -c 'echo over TCP | nc -l -p 80') & sleep 0.3; $N left nc -w 2 10.5.0.3 80 < /dev/null; wait
+($N right sh -c 'echo over TCP | nc -l -p 80') & ${connect("10.5.0.3 80", "$N left")}; wait
 echo "-- another network"
 ip netns add out; ip link add v0 type veth peer name eth0 netns out; ip addr add 192.168.7.1/24 dev v0; ip link set v0 up; ip -n out addr add 192.168.7.2/24 dev eth0; ip -n out link set eth0 up
 ip -n left route get 192.168.7.2 | head -1 | cut -d ' ' -f 1-5; ping left 192.168.7.2; echo 1 > /proc/sys/net/ipv4/ip_forward
@@ -367,8 +368,8 @@ table inet fw {
 }
 R
 echo "-- rules"; ping left 192.168.7.2
-($N right sh -c 'echo by the published port | nc -l -p 80') & sleep 0.3; $N out nc -w 2 192.168.7.1 8080 < /dev/null; wait
-($N right sh -c 'echo from the host too | nc -l -p 80') & sleep 0.3; nc -w 2 192.168.7.1 8080 < /dev/null; wait
+($N right sh -c 'echo by the published port | nc -l -p 80') & ${connect("192.168.7.1 8080", "$N out")}; wait
+($N right sh -c 'echo from the host too | nc -l -p 80') & ${connect("192.168.7.1 8080")}; wait
 $N left nc -w 2 192.168.7.2 95 < /dev/null 2> /dev/null || echo refused
 nft list chain inet fw forward | grep counter | sed 's/^\\s*//; s/bytes [0-9]*/bytes N/'; nft list set inet fw shut | grep elements | xargs
 nft add rule inet fw forward jump nowhere 2>&1 | head -1
