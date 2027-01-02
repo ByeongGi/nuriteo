@@ -22,7 +22,9 @@ use crate::abi::{Access, Cloexec, Errno, Fd, OpenFlags, epoll as bits, open};
 use crate::bpf::Object;
 use crate::socket::SocketRef;
 use crate::vfs::fanwatch::Scope;
-use crate::vfs::{AnonClass, AnonNode, DevNumber, InodeId, MountId, ProcNode, Vfs, Vnode, watch};
+use crate::vfs::{
+    AnonClass, AnonNode, DevNumber, InodeId, MountId, ProcNode, Vfs, Vnode, fuse, watch,
+};
 use crate::wait::{Queues, WaitKey};
 use epoll::Epoll;
 use eventfd::EventFd;
@@ -116,6 +118,8 @@ pub(crate) enum FileKind {
     /// A namespace, opened through `/proc/<pid>/ns`.
     Ns(crate::task::ns::NsFile),
     Socket(SocketRef),
+    /// `/dev/fuse`: the end of a filesystem's server.
+    Fuse(InodeId, Rc<fuse::Device>),
     /// A pty master, opened through the `/dev/ptmx` inode.
     PtyMaster(Rc<RefCell<Pty>>, InodeId),
     /// A pty slave, opened through `/dev/pts/N` or `/dev/tty`.
@@ -128,6 +132,7 @@ impl FileKind {
         match self {
             Self::Regular(id)
             | Self::Device(id, _)
+            | Self::Fuse(id, _)
             | Self::PtyMaster(_, id)
             | Self::PtySlave(_, id, _) => Vnode::Inode(*id),
             Self::Directory(node) | Self::Path(node) => *node,
@@ -184,6 +189,7 @@ impl FileKind {
             Self::Ring(ring) => ring.borrow().poll(),
             Self::Perf(event) => event.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
+            Self::Fuse(_, device) => device.conn().borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _, opened) => pty.borrow().slave_poll(*opened),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
@@ -257,6 +263,7 @@ impl FileKind {
             Self::Ring(ring) => Some(ring.borrow().queues),
             Self::Perf(event) => Some(event.borrow().queues),
             Self::Socket(sock) => Some(sock.borrow().queues),
+            Self::Fuse(_, device) => Some(device.conn().borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
             Self::PtySlave(pty, ..) => Some(pty.borrow().slave_queues),
@@ -296,6 +303,7 @@ impl FileKind {
                 | Self::Perf(_)
                 | Self::Ring(_)
                 | Self::Socket(_)
+                | Self::Fuse(..)
                 | Self::PtyMaster(..)
                 | Self::PtySlave(..)
         )
@@ -326,6 +334,8 @@ pub(crate) struct OpenFile {
     pub(crate) opener: Option<Box<Opener>>,
     /// It was given to a fanotify group with an event: what is done to it is no event.
     pub(crate) quiet: bool,
+    /// For a file of a filesystem a program serves, what its server calls the open file.
+    pub(crate) fuse: Option<Rc<fuse::Handle>>,
     pub(crate) kind: FileKind,
 }
 
@@ -344,6 +354,11 @@ impl OpenFile {
             let nonblocking = self.flags.get().has(open::O_NONBLOCK);
             file.borrow().nonblocking.set(nonblocking);
         }
+    }
+
+    /// Whether it has a position; see [`FileKind::seekable`].
+    pub(crate) fn seekable(&self) -> bool {
+        self.kind.seekable() && self.fuse.as_ref().is_none_or(|handle| handle.seekable())
     }
 
     /// How the description may be accessed; an `O_PATH` descriptor allows neither.
@@ -444,6 +459,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         FileKind::UserFault(file) => closed = Closed::UserFault(Rc::clone(file)),
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         FileKind::Perf(event) => closed = Closed::Perf(Rc::clone(event)),
+        FileKind::Fuse(_, device) => device.conn().borrow_mut().device_closed(),
         // What it still runs is given up, once the call that closed it returned.
         FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),
         FileKind::FsContext(context) => match context.borrow().phase {

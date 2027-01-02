@@ -101,6 +101,7 @@ impl Cx<'_> {
                 return Ok(count(message.len().min(room)));
             }
             FileKind::Perf(event) => return Ok(self.perf_read(event, bufs)?),
+            FileKind::Fuse(_, device) => return self.serve_read(fd, &file, device, bufs),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
             FileKind::Socket(_) => {
@@ -163,6 +164,7 @@ impl Cx<'_> {
             FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => pipe,
             FileKind::EventFd(eventfd) => return self.eventfd_write(fd, &file, eventfd, bufs),
             FileKind::Fanotify(group) => return Ok(self.fanotify_write(group, bufs)?),
+            FileKind::Fuse(_, device) => return Ok(Self::serve_write(&file, device, bufs)?),
             FileKind::TimerFd(_)
             | FileKind::UserFault(_)
             | FileKind::SignalFd(_)

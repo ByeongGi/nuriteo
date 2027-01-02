@@ -115,6 +115,11 @@ impl Watches {
         self.instances.push((uid, Rc::downgrade(inotify)));
     }
 
+    /// Whether `node` itself is watched, by whichever way.
+    pub(super) fn is_marked(&self, node: Vnode) -> bool {
+        self.marks.contains_key(&node) || self.fan.has_node(node)
+    }
+
     /// Whether the instances of a user have `most` watches or more.
     pub(crate) fn has_marks(&mut self, uid: u32, most: usize) -> bool {
         // An instance watches a node once: counting is for where that is not enough to know.

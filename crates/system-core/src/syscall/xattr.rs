@@ -104,6 +104,43 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether the caller may change the attribute `name` of a file a program serves, which
+    /// has whatever attributes its server has.
+    fn may_change_served_xattr(&self, node: Vnode, name: &[u8]) -> Result<(), Errno> {
+        if name.is_empty() || name.len() > NAME_MAX {
+            return Err(Errno::ERANGE);
+        }
+        self.require_admitted(node)?;
+        self.vfs.require_writable_mount(node)?;
+        match space(name) {
+            Ok(Space::Trusted) if !self.cred().can(cap::SYS_ADMIN) => Err(Errno::EPERM),
+            Ok(Space::User) => {
+                let attr = self.walker().attr(node);
+                if !matches!(attr.kind, FileType::Regular | FileType::Directory) {
+                    return Err(Errno::EPERM);
+                }
+                if self.walker().permits(node, MAY_WRITE) {
+                    Ok(())
+                } else {
+                    Err(Errno::EACCES)
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn may_read_served_xattr(&self, node: Vnode, name: &[u8]) -> Result<(), Errno> {
+        if name.is_empty() || name.len() > NAME_MAX {
+            return Err(Errno::ERANGE);
+        }
+        self.require_admitted(node)?;
+        match space(name) {
+            Ok(Space::Trusted) if !self.cred().can(cap::SYS_ADMIN) => Err(Errno::ENODATA),
+            Ok(Space::User) if !self.walker().permits(node, MAY_READ) => Err(Errno::EACCES),
+            _ => Ok(()),
+        }
+    }
+
     fn xattr_changed(&mut self, id: InodeId) {
         let now = self.now();
         self.vfs.set_attr(id, SetAttr::default(), now);
@@ -113,6 +150,15 @@ impl Cx<'_> {
     fn set_xattr(&mut self, node: Vnode, name: &[u8], value: &[u8], flags: i32) -> SysResult {
         if flags & !(XATTR_CREATE | XATTR_REPLACE) != 0 {
             return Err(Errno::EINVAL);
+        }
+        if let Some((fuse, id)) = self.served_by(node) {
+            self.may_change_served_xattr(node, name)?;
+            if value.len() > SIZE_MAX {
+                return Err(Errno::E2BIG);
+            }
+            fuse.set_xattr(id.ino, name, value, flags.cast_unsigned())?;
+            self.vfs.notify_path(node, inotify::IN_ATTRIB);
+            return Ok(0);
         }
         space(name)?;
         if value.len() > SIZE_MAX {
@@ -138,6 +184,10 @@ impl Cx<'_> {
     }
 
     fn get_xattr(&mut self, node: Vnode, name: &[u8], out: &mut [u8]) -> SysResult {
+        if let Some((fuse, id)) = self.served_by(node) {
+            self.may_read_served_xattr(node, name)?;
+            return report(&fuse.xattr(id.ino, Some(name))?, out);
+        }
         let kind = space(name)?;
         let id = self.vfs.canon(Self::xattr_inode(node)?);
         let attr = self.vfs.inode_attr(id);
@@ -186,6 +236,10 @@ impl Cx<'_> {
     fn list_xattr(&mut self, node: Vnode, out: &mut [u8]) -> SysResult {
         let root = self.cred().can(cap::SYS_ADMIN);
         let mut names = Vec::new();
+        if let Some((fuse, id)) = self.served_by(node) {
+            self.require_admitted(node)?;
+            return report(&fuse.xattr(id.ino, None)?, out);
+        }
         if let Vnode::Inode(id) = node {
             for name in self.vfs.xattrs_of(id).into_keys() {
                 if root || !name.starts_with(b"trusted.") {
@@ -198,6 +252,12 @@ impl Cx<'_> {
     }
 
     fn remove_xattr(&mut self, node: Vnode, name: &[u8]) -> SysResult {
+        if let Some((fuse, id)) = self.served_by(node) {
+            self.may_change_served_xattr(node, name)?;
+            fuse.remove_xattr(id.ino, name)?;
+            self.vfs.notify_path(node, inotify::IN_ATTRIB);
+            return Ok(0);
+        }
         space(name)?;
         let id = self.vfs.canon(Self::xattr_inode(node)?);
         self.may_set_xattr(id, name)?;

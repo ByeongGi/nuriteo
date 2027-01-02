@@ -1870,9 +1870,13 @@ impl Walker<'_> {
                 .into_iter()
                 .chain([Fs::Cgroup2, Fs::Devtmpfs, Fs::Sockfs])
                 .chain([Fs::Bpf, Fs::Pipefs, Fs::Mqueue, Fs::Overlay])
+                .chain([Fs::Fuse { blk: false }])
                 .map(|fs| format!("nodev\t{}\n", fs.name()))
                 // The types that are on a block device.
-                .chain(["ext3", "ext2", "ext4", "squashfs"].map(|name| format!("\t{name}\n")))
+                .chain(
+                    ["ext3", "ext2", "ext4", "squashfs", "fuseblk"]
+                        .map(|name| format!("\t{name}\n")),
+                )
                 .flat_map(String::into_bytes)
                 .collect(),
             Some(FixedFile::NetDev) => net_dev(&self.own_net()),
@@ -2407,7 +2411,7 @@ impl Walker<'_> {
                     target: escaped(&target),
                     options,
                     spreads,
-                    fstype: mount.fs.name(),
+                    fstype: self.vfs.fstype_of(id),
                     source: escaped(&mount.source),
                     of_all: sealed.to_owned() + &self.proc_options(id) + &self.tmpfs_options(id),
                 })
@@ -2483,6 +2487,9 @@ impl Walker<'_> {
         }
         if let Some(overlay) = self.vfs.overlay(id) {
             out.push_str(&overlay.shown);
+        }
+        if let Some(fuse) = self.vfs.fuse_of(id) {
+            out.push_str(&fuse.conn.borrow().shown(&self.cred.user_ns));
         }
         if self.vfs.mount_ref(id).fs == super::Fs::Cgroup2 && self.tasks.cgroups.ns_delegate {
             out.push_str(",nsdelegate");
@@ -2575,7 +2582,7 @@ struct MountLine {
     options: String,
     /// The optional fields, each after a space.
     spreads: String,
-    fstype: &'static str,
+    fstype: String,
     source: String,
     /// The options of the filesystem, which every mount of it has.
     of_all: String,

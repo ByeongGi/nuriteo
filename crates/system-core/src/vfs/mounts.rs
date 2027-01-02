@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use system_storage::{FileStore, Held, Ino, Limits, MemStore, SetAttr};
 
+use super::fuse::Fuse;
 use super::{
     Backing, CgFile, DevNumber, Fs, InodeId, MountId, ProcNode, Store, Vfs, Vnode, index, procfs,
     stored_time,
@@ -23,6 +24,7 @@ use super::{
 use crate::abi::{Errno, Timespec, statfs};
 use crate::task::ns::PidNs;
 use crate::task::userns::UserNsRef;
+use crate::wait::WaitKey;
 
 /// What one `/proc` shows, as the options it was mounted with say.
 #[derive(Debug, Clone, Default)]
@@ -84,6 +86,8 @@ pub(crate) struct Mount {
     view: ProcView,
     /// Of the owner of an overlay, in place of a store: the layers it shows.
     pub(super) overlay: Option<Rc<super::overlay::Overlay>>,
+    /// Of the owner of the files a program has: that program.
+    fuse: Option<Fuse>,
 }
 
 /// A tree of mounts: that of a mount namespace, or one on its own.
@@ -168,6 +172,7 @@ impl Vfs {
             made: None,
             view: ProcView::default(),
             overlay: None,
+            fuse: None,
         });
         // Every mount holds its root; a pseudo filesystem has none to hold.
         if !matches!(root, Vnode::Anon(_)) {
@@ -195,6 +200,55 @@ impl Vfs {
             })
         };
         self.push_mount(fs, root, Some(Store(store)), None)
+    }
+
+    /// A mount of the files of the server `fuse`, in no place yet.
+    pub(crate) fn fuse_fs(&mut self, blk: bool, fuse: Fuse) -> MountId {
+        let mount = self.stored_fs(Fs::Fuse { blk }, Box::new(fuse.clone()));
+        self.mount_mut(mount).fuse = Some(fuse);
+        mount
+    }
+
+    /// The server whose files the mount `id` shows, if it does.
+    pub(crate) fn fuse_of(&self, id: MountId) -> Option<&Fuse> {
+        let mount = self.mount_ref(id);
+        match mount.fs {
+            Fs::Fuse { .. } => self.mount_ref(self.owner(id)).fuse.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The type of the filesystem of the mount `id`, as the mount table names it.
+    pub(crate) fn fstype_of(&self, id: MountId) -> String {
+        self.fuse_of(id).map_or_else(
+            || self.mount_ref(id).fs.name().to_owned(),
+            |fuse| fuse.conn.borrow().fstype(),
+        )
+    }
+
+    /// Does what the calls since the last time left to do with the servers: see
+    /// [`super::fuse::Hub`]. Returns what may have been waited for.
+    pub(crate) fn tend_servers(&mut self) -> Vec<WaitKey> {
+        if self.fuse.idle() {
+            return Vec::new();
+        }
+        let hub = Rc::clone(&self.fuse);
+        hub.catch_up();
+        let mounts: Vec<(u64, MountId)> = self
+            .mounts()
+            .filter_map(|(id, mount)| Some((mount.fuse.as_ref()?.conn.borrow().number(), id)))
+            .collect();
+        hub.each(|conn, server| {
+            let mount = mounts.iter().find(|(of, _)| *of == conn);
+            // What is watched is known for as long as it is there.
+            server.tidy(|ino| mount.is_some_and(|(_, mount)| self.is_watched(*mount, ino)));
+        });
+        for (conn, ino) in hub.evicted() {
+            if let Some((_, mount)) = mounts.iter().find(|(of, _)| *of == conn) {
+                self.reap(*mount, vec![ino]);
+            }
+        }
+        hub.wakes()
     }
 
     /// A mount of a new filesystem in memory, in no place yet: its root has mode `perm` and
@@ -312,6 +366,7 @@ impl Vfs {
             Fs::Ext(_)
             | Fs::Squashfs
             | Fs::Overlay
+            | Fs::Fuse { .. }
             | Fs::Mqueue
             | Fs::Pipefs
             | Fs::AnonInodefs
@@ -1177,6 +1232,9 @@ impl Vfs {
             let empty = MemStore::with_root(0o755, stored_time(self.boot));
             let mount = self.mount_mut(owner);
             (mount.store, mount.image) = (Some(Store(Box::new(empty))), None);
+            if let Some(fuse) = mount.fuse.take() {
+                fuse.end();
+            }
             // What the kernel keeps beside the files went with them.
             self.xattrs.retain(|id, _| id.mount != owner);
             self.flags.retain(|id, _| id.mount != owner);

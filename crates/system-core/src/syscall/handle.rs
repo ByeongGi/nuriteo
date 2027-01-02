@@ -54,7 +54,9 @@ impl Cx<'_> {
         let (mount, ino) = match node {
             // The number of a file of an overlay is only one while it is known.
             Vnode::Inode(id)
-                if flags & AT_HANDLE_FID == 0 && self.vfs.overlay(id.mount).is_some() =>
+                if flags & AT_HANDLE_FID == 0
+                    && (self.vfs.overlay(id.mount).is_some()
+                        || self.vfs.fuse_of(id.mount).is_some()) =>
             {
                 return Err(Errno::EOPNOTSUPP);
             }

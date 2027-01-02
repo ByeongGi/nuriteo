@@ -2167,6 +2167,8 @@ pub mod ioctl {
     pub const NS_GET_MNTNS_ID: u32 = 2148054789;
     /// `USERFAULTFD_IOC_NEW`.
     pub const USERFAULTFD_IOC_NEW: u32 = 43520;
+    /// `FUSE_DEV_IOC_CLONE`.
+    pub const FUSE_DEV_IOC_CLONE: u32 = 2147804416;
 }
 
 /// `magic` constants.
@@ -8249,6 +8251,8 @@ pub enum IoctlRequest<'f> {
     NsGetMntnsId(&'f mut [u8]),
     /// `USERFAULTFD_IOC_NEW` with its argument passed by value.
     UserfaultfdIocNew(i64),
+    /// `FUSE_DEV_IOC_CLONE` with its input bytes.
+    FuseDevIocClone(&'f [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -9366,6 +9370,7 @@ pub(super) fn decode_args<'f>(
                 ioctl::NS_GET_OWNER_UID => IoctlRequest::NsGetOwnerUid(r.output(a[2], 4)?),
                 ioctl::NS_GET_MNTNS_ID => IoctlRequest::NsGetMntnsId(r.output(a[2], 8)?),
                 ioctl::USERFAULTFD_IOC_NEW => IoctlRequest::UserfaultfdIocNew(a[2]),
+                ioctl::FUSE_DEV_IOC_CLONE => IoctlRequest::FuseDevIocClone(r.input(a[2], 4)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),

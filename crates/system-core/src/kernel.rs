@@ -843,6 +843,14 @@ impl Kernel {
             state.parked = true;
             result = self.attempt(task, &mut frame, &mut state).0;
         }
+        // A server is told of the signal, and may answer so much sooner.
+        if matches!(result, Err(Stop::Block(_)))
+            && state.awaits_server()
+            && self.sys().catchable(task).is_some()
+            && let Some(log) = &state.fuse
+        {
+            self.vfs.fuse.interrupt(log);
+        }
         if self.tasks.task(task).is_none() || matches!(result, Err(Stop::Replaced)) {
             self.release_pins(state.pins);
             return Ran::Gone;
@@ -1014,6 +1022,9 @@ impl Kernel {
     /// Returns the time at which it was done.
     fn settle(&mut self) -> Timespec {
         loop {
+            for key in self.vfs.tend_servers() {
+                self.sys().wake(key);
+            }
             for key in std::mem::take(&mut self.vfs.watches.wakes) {
                 self.sys().wake(key);
             }

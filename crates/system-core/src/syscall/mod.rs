@@ -12,6 +12,7 @@ mod fanotify;
 mod fd;
 mod fileattr;
 mod fsmount;
+mod fuse;
 pub(crate) mod futex;
 mod handle;
 mod inotify;
@@ -64,6 +65,7 @@ use crate::socket::net::Net;
 use crate::task::control::Sys;
 use crate::task::settings::Setting;
 use crate::task::{Cred, Pid, Process, Task, TaskId, Tasks};
+use crate::vfs::fuse::Handle;
 use crate::vfs::{Backing, Follow, Fs, Parent, SystemInfo, Vfs, Vnode, Walker};
 use crate::wait::{CallState, WaitKey, WaitQueues};
 
@@ -130,6 +132,7 @@ pub(crate) fn dispatch(
         opening: false,
         scope: crate::vfs::Scope::default(),
         opens: Opens::Plainly,
+        served: None,
     };
     // The objects of an IPC namespace that ended since the last call go with it.
     for ended in cx.tasks.ended_ipc() {
@@ -140,6 +143,16 @@ pub(crate) fn dispatch(
         cx.vfs.end_namespace(ended);
     }
     cx.note_pending();
+    if cx.vfs.fuse.idle() {
+        return route(&mut cx, call);
+    }
+    cx.enter_servers();
+    let result = route(&mut cx, call);
+    cx.leave_servers(result)
+}
+
+/// Runs `call` by its handler.
+fn route(cx: &mut Cx<'_>, call: Syscall<'_>) -> CallResult {
     if (cx.vfs.watches.fan.asks() || cx.state.awaits_permit())
         && let Some(fd) = reads(&call)
     {
@@ -308,7 +321,7 @@ impl Cx<'_> {
                 a.setup,
             ),
             Syscall::SyncFileRange(a) => cx.sync_file_range(a.fd, a.offset, a.nbytes, a.flags),
-            Syscall::Fdatasync(a) => cx.fsync(a.fd),
+            Syscall::Fdatasync(a) => cx.fdatasync(a.fd),
             Syscall::Sync => cx.sync(),
             Syscall::Syncfs(a) => cx.syncfs(a.fd),
             Syscall::Fstat(a) => cx.fstat(a.fd, a.statbuf),
@@ -730,6 +743,8 @@ struct Cx<'k> {
     scope: crate::vfs::Scope,
     /// What the files that are opened now are for.
     opens: Opens,
+    /// What the server calls the file that is opened now.
+    served: Option<Rc<Handle>>,
 }
 
 /// Why a file is opened, where it is not for the caller to have.
@@ -902,6 +917,7 @@ impl Cx<'_> {
         if matches!(file.kind, FileKind::Path(_)) {
             return Err(Errno::EBADF);
         }
+        self.vfs.fuse.about(file.fuse.as_ref());
         Ok(file)
     }
 
@@ -1025,6 +1041,7 @@ impl Cx<'_> {
     }
 
     fn install(&mut self, kind: FileKind, flags: OpenFlags, cloexec: Cloexec) -> SysResult {
+        self.vfs.fuse.settled()?;
         let node = kind.vnode();
         // Root goes past the limit, so that it can still raise it.
         if self.vfs.open_files() >= self.setting(Setting::FileMax)
@@ -1048,6 +1065,7 @@ impl Cx<'_> {
                 })
             }),
             quiet: self.opens == Opens::ForEvent,
+            fuse: self.served.take(),
             kind,
         });
         let limit = self.fd_limit();

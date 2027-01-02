@@ -55,7 +55,8 @@
     "syscall.statmount": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
     "syscall.listmount": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
     "syscall.open_tree_attr": "newer than the libc crate; the number is the one of include/uapi/asm-generic/unistd.h",
-    "ioctl.USERFAULTFD_IOC_NEW": "libc does not define it; the value is linux/userfaultfd.h's"
+    "ioctl.USERFAULTFD_IOC_NEW": "libc does not define it; the value is linux/userfaultfd.h's",
+    "ioctl.FUSE_DEV_IOC_CLONE": "libc does not define it; the value is linux/fuse.h's"
   },
   "frame": {
     "magic": "CCON",
@@ -450,7 +451,8 @@
       "NS_GET_NSTYPE": 46851,
       "NS_GET_OWNER_UID": 46852,
       "NS_GET_MNTNS_ID": 2148054789,
-      "USERFAULTFD_IOC_NEW": 43520
+      "USERFAULTFD_IOC_NEW": 43520,
+      "FUSE_DEV_IOC_CLONE": 2147804416
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3259,6 +3261,12 @@
             },
             "USERFAULTFD_IOC_NEW": {
               "dir": "value"
+            },
+            "FUSE_DEV_IOC_CLONE": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
             }
           }
         },

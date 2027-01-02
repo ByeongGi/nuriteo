@@ -52,7 +52,7 @@ impl Cx<'_> {
             .map(|offset| u64::try_from(offset).map_err(|_| Errno::EINVAL))
             .transpose()?;
         let file = self.file(fd)?;
-        if offset.is_some() && !file.kind.seekable() {
+        if offset.is_some() && !file.seekable() {
             return Err(Errno::ESPIPE);
         }
         if !file.access().readable() {
@@ -63,6 +63,11 @@ impl Cx<'_> {
         }
         let start = offset.unwrap_or_else(|| file.offset.get());
         require_range(start, bufs.iter().map(|buf| buf.len()).sum())?;
+        if file.fuse.is_some()
+            && let FileKind::Regular(id) = file.kind
+        {
+            return self.read_served(&file, id, bufs, offset);
+        }
         let mut total = 0;
         for buf in bufs.iter_mut() {
             let n = match self.read_at(&file, buf, start + total as u64) {
@@ -144,6 +149,7 @@ impl Cx<'_> {
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)
+            | FileKind::Fuse(..)
             | FileKind::Socket(_) => {
                 // What can be read of these went through `read_blocking`; of the others, an
                 // io_uring for one, nothing can.
@@ -167,7 +173,7 @@ impl Cx<'_> {
             .map(|offset| u64::try_from(offset).map_err(|_| Errno::EINVAL))
             .transpose()?;
         let file = self.file(fd)?;
-        if offset.is_some() && !file.kind.seekable() {
+        if offset.is_some() && !file.seekable() {
             return Err(Errno::ESPIPE);
         }
         if !file.access().writable() {
@@ -178,6 +184,11 @@ impl Cx<'_> {
         }
         let mut position = offset.unwrap_or_else(|| file.offset.get());
         require_range(position, bufs.iter().map(|buf| buf.len()).sum())?;
+        if file.fuse.is_some()
+            && let FileKind::Regular(id) = file.kind
+        {
+            return self.write_served(&file, id, bufs, offset);
+        }
         let mut total = 0;
         for buf in bufs {
             let written;
@@ -256,6 +267,7 @@ impl Cx<'_> {
             | FileKind::Perf(_)
             | FileKind::Ring(_)
             | FileKind::Socket(_)
+            | FileKind::Fuse(..)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => {
                 // What can be written to of these went another way.
@@ -312,7 +324,7 @@ impl Cx<'_> {
         ) {
             return Ok(current);
         }
-        if !file.kind.seekable() {
+        if !file.seekable() {
             return Err(Errno::ESPIPE);
         }
         let target = match (&file.kind, whence) {
@@ -331,6 +343,9 @@ impl Cx<'_> {
             }
             (FileKind::Directory(_) | FileKind::Proc(..), _) => return Err(Errno::EINVAL),
             (FileKind::Regular(id), whence) => {
+                if whence == Whence::End {
+                    self.look_again(Vnode::Inode(*id))?;
+                }
                 let size = i64::try_from(self.vfs.inode_attr(*id).size).expect("sizes fit in i64");
                 match whence {
                     Whence::End => size.checked_add(offset),
@@ -366,6 +381,7 @@ impl Cx<'_> {
                 | FileKind::Perf(_)
                 | FileKind::Ring(_)
                 | FileKind::Socket(_)
+                | FileKind::Fuse(..)
                 | FileKind::PtyMaster(..)
                 | FileKind::PtySlave(..),
                 _,
@@ -469,6 +485,13 @@ impl Cx<'_> {
                 if matches!(file.kind, FileKind::Device(_, Device::Userfaultfd)) =>
             {
                 return self.new_userfault(i32::try_from(flags).map_err(|_| Errno::EINVAL)?);
+            }
+            IoctlRequest::FuseDevIocClone(other) if let FileKind::Fuse(_, device) = &file.kind => {
+                let other = Fd::new(u32::try_from(int(other)).map_err(|_| Errno::EBADF)?);
+                let FileKind::Fuse(_, other) = &self.file(other)?.kind else {
+                    return Err(Errno::EINVAL);
+                };
+                device.join(other)?;
             }
             IoctlRequest::LoopCtlGetFree
                 if matches!(file.kind, FileKind::Device(_, Device::LoopControl)) =>
@@ -614,6 +637,7 @@ impl Cx<'_> {
             | IoctlRequest::Tiocnotty
             | IoctlRequest::Tiocgptpeer(_)
             | IoctlRequest::UserfaultfdIocNew(_)
+            | IoctlRequest::FuseDevIocClone(_)
             | IoctlRequest::Tcflsh(_)
             | IoctlRequest::Tcsbrk(_)
             | IoctlRequest::Tcxonc(_) => {
@@ -696,8 +720,18 @@ impl Cx<'_> {
         }
     }
 
+    pub(super) fn fdatasync(&mut self, fd: Fd) -> SysResult {
+        match &self.file(fd)?.fuse {
+            Some(handle) => self.sync_served(handle, true),
+            None => self.fsync(fd),
+        }
+    }
+
     pub(super) fn fsync(&mut self, fd: Fd) -> SysResult {
         let file = self.file(fd)?;
+        if let Some(handle) = &file.fuse {
+            return self.sync_served(handle, false);
+        }
         let node = match file.kind {
             FileKind::Regular(id) => Vnode::Inode(id),
             FileKind::Directory(node @ Vnode::Inode(_)) => node,
@@ -724,6 +758,7 @@ impl Cx<'_> {
             | FileKind::Perf(_)
             | FileKind::Ring(_)
             | FileKind::Socket(_)
+            | FileKind::Fuse(..)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => return Err(Errno::EINVAL),
         };

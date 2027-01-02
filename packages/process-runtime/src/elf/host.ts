@@ -330,6 +330,7 @@ const IOCTL_SHAPES = [
   ["TIOCSCTTY", "value", 0],
   ["TIOCNOTTY", "none", 0],
   ["USERFAULTFD_IOC_NEW", "value", 0],
+  ["FUSE_DEV_IOC_CLONE", "in", 4],
   ["TIOCGPTPEER", "value", 0],
   ["TCFLSH", "value", 0],
   ["TCSBRK", "value", 0],

@@ -47,7 +47,11 @@ fn word(bytes: &[u8], at: usize) -> u32 {
 impl Cx<'_> {
     /// The inode whose flags those of `node` are; only files of a filesystem have any.
     fn flagged(&self, node: Vnode) -> Result<InodeId, Errno> {
-        self.vfs.canon_node(node).inode().ok_or(Errno::ENOTTY)
+        // What a server keeps with its files is asked for by what it takes an `ioctl` with,
+        // which no request is sent for.
+        let own = self.vfs.canon_node(node).inode();
+        own.filter(|id| self.vfs.fuse_of(id.mount).is_none())
+            .ok_or(Errno::ENOTTY)
     }
 
     pub(super) fn inode_flags(&self, node: Vnode) -> Result<u32, Errno> {

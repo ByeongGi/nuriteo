@@ -747,7 +747,8 @@ export const SYSCALL_FLAGS = Object.freeze({
     "NS_GET_NSTYPE": 46851,
     "NS_GET_OWNER_UID": 46852,
     "NS_GET_MNTNS_ID": 2148054789,
-    "USERFAULTFD_IOC_NEW": 43520
+    "USERFAULTFD_IOC_NEW": 43520,
+    "FUSE_DEV_IOC_CLONE": 2147804416
   }),
   "magic": Object.freeze({
     "TMPFS_MAGIC": 16914836,
