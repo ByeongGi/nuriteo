@@ -1,7 +1,7 @@
 //! Loop devices: a regular file shown as the block device `/dev/loopN`, which is what a
 //! filesystem in a file is mounted from.
 
-use super::{DevNumber, InodeId, MountId, Vfs, Vnode, index};
+use super::{DevNumber, InodeId, MountId, Vfs, Vnode};
 use crate::abi::Errno;
 
 /// How many loop devices there are: `/dev/loop0` to `/dev/loop7`.
@@ -192,15 +192,15 @@ impl Vfs {
 
     /// Whether a filesystem of the loop device `number` is mounted or in use.
     fn loop_mounted(&self, number: u32) -> bool {
-        self.mounts.iter().enumerate().any(|(at, mount)| {
-            let owner = self.owner(MountId(u32::try_from(at).expect("few mounts")));
-            mount.held > 0 && self.mounts[index(owner)].device == Some(number)
+        self.mounts().any(|(id, mount)| {
+            let owner = self.owner(id);
+            mount.held > 0 && self.mounts[owner].device == Some(number)
         })
     }
 
     /// The filesystem of `owner` is unmounted: its device has one use less.
     pub(super) fn loop_unmounted(&mut self, owner: MountId) {
-        if let Some(number) = self.mounts[index(owner)].device.take() {
+        if let Some(number) = self.mounts[owner].device.take() {
             self.loop_unused(number);
         }
     }
@@ -208,7 +208,7 @@ impl Vfs {
     /// Says which loop device the filesystem of the mount `mount`, made just now, is in. Its
     /// files are on the device of that number.
     pub(crate) fn set_loop(&mut self, mount: MountId, device: Option<u32>) {
-        let made = &mut self.mounts[index(mount)];
+        let made = &mut self.mounts[mount];
         made.device = device;
         if let Some(minor) = device {
             made.dev = DevNumber {

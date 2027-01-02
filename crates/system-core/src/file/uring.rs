@@ -20,6 +20,95 @@ use crate::wait::{FileId, Queues, Slot, WaitKey};
 /// Most entries a submission ring has: `IORING_MAX_ENTRIES`.
 pub(crate) const MAX_ENTRIES: u32 = 32768;
 
+/// Most entries and completions the kernel keeps for a ring: as many as the largest completion
+/// ring has room for.
+const RING_COUNT: usize = 1 << 16;
+/// Most bytes it keeps for one.
+const RING_BYTES: usize = 128 << 20;
+/// The same for all rings together.
+const ALL_COUNT: usize = 1 << 19;
+const ALL_BYTES: usize = 512 << 20;
+/// What an entry costs besides its record: the call that is parked for it, in every index.
+const ENTRY_COST: usize = 1024;
+/// What a completion costs besides its note and its output, and what a group of buffers does.
+const DONE_COST: usize = 128;
+
+/// What the kernel keeps for a ring, or for all of them. A program can submit without end what
+/// never completes, and never collect what does.
+#[derive(Debug)]
+pub(crate) struct Tally {
+    count: Cell<usize>,
+    bytes: Cell<usize>,
+    most: (usize, usize),
+    all: Option<Rc<Tally>>,
+}
+
+impl Tally {
+    /// That of all rings.
+    pub(crate) fn of_all() -> Rc<Self> {
+        Rc::new(Self {
+            count: Cell::new(0),
+            bytes: Cell::new(0),
+            most: (ALL_COUNT, ALL_BYTES),
+            all: None,
+        })
+    }
+
+    fn of_ring(all: &Rc<Self>) -> Rc<Self> {
+        Rc::new(Self {
+            count: Cell::new(0),
+            bytes: Cell::new(0),
+            most: (RING_COUNT, RING_BYTES),
+            all: Some(Rc::clone(all)),
+        })
+    }
+
+    /// Whether there is room for `count` more, of `bytes` in all.
+    pub(crate) fn fits(&self, count: usize, bytes: usize) -> bool {
+        let within = self.count.get().saturating_add(count) <= self.most.0
+            && self.bytes.get().saturating_add(bytes) <= self.most.1;
+        within && self.all.as_ref().is_none_or(|all| all.fits(count, bytes))
+    }
+
+    fn change(&self, count: impl Fn(usize) -> usize, bytes: impl Fn(usize) -> usize) {
+        for tally in std::iter::once(self).chain(self.all.as_deref()) {
+            tally.count.set(count(tally.count.get()));
+            tally.bytes.set(bytes(tally.bytes.get()));
+        }
+    }
+}
+
+/// Counts one thing of a ring in its [`Tally`] as long as it is there.
+#[derive(Debug)]
+pub(crate) struct Charge {
+    tally: Rc<Tally>,
+    bytes: usize,
+}
+
+impl Charge {
+    fn on(tally: &Rc<Tally>, bytes: usize) -> Self {
+        tally.change(|count| count + 1, |all| all.saturating_add(bytes));
+        Self {
+            tally: Rc::clone(tally),
+            bytes,
+        }
+    }
+
+    fn resize(&mut self, bytes: usize) {
+        let was = std::mem::replace(&mut self.bytes, bytes);
+        let change = |all: usize| all.saturating_sub(was).saturating_add(bytes);
+        self.tally.change(|count| count, change);
+    }
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.resize(0);
+        self.tally
+            .change(|count| count.saturating_sub(1), |all| all);
+    }
+}
+
 /// What a submitted entry asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Work {
@@ -125,6 +214,11 @@ pub(crate) struct Entry {
     /// Its place in the chain.
     pub(crate) place: u32,
     pub(crate) patches: Vec<Patch>,
+    /// The places of the entries whose patches take from this one.
+    pub(crate) feeds: Vec<u32>,
+    /// What it costs, and what counts that once the ring took it.
+    pub(crate) cost: usize,
+    pub(crate) charge: Option<Charge>,
     /// The host's own record of where the outputs go, which it gets back with the completion.
     pub(crate) note: Vec<u8>,
     pub(crate) frame: Vec<u8>,
@@ -152,6 +246,9 @@ impl Entry {
             flags: 0,
             place: 0,
             patches: Vec::new(),
+            feeds: Vec::new(),
+            cost: ENTRY_COST,
+            charge: None,
             note: Vec::new(),
             frame: frame.build(),
         }
@@ -161,9 +258,15 @@ impl Entry {
     pub(crate) fn patch(&mut self, place: u32, output: &[u8]) {
         for patch in self.patches.iter().filter(|patch| patch.from == place) {
             let (out_at, in_at) = (patch.out_at as usize, patch.in_at as usize);
-            let end = output.len().min(out_at + patch.length as usize);
-            if let Some(bytes) = output.get(out_at..end)
-                && let Some(into) = self.frame.get_mut(in_at..in_at + bytes.len())
+            let end = output
+                .len()
+                .min(out_at.saturating_add(patch.length as usize));
+            // The header is not what the program reads into.
+            if in_at >= crate::abi::FRAME_HEADER_LENGTH
+                && let Some(bytes) = output.get(out_at..end)
+                && let Some(into) = in_at
+                    .checked_add(bytes.len())
+                    .and_then(|end| self.frame.get_mut(in_at..end))
             {
                 into.copy_from_slice(bytes);
             }
@@ -191,6 +294,8 @@ pub(crate) struct Done {
     pub(crate) note: Vec<u8>,
     /// The output region of the finished frame.
     pub(crate) out: Vec<u8>,
+    /// What counts it: that of its entry, or one of its own from when it is posted.
+    pub(crate) charge: Option<Charge>,
 }
 
 /// A buffer a program gave a ring to put what arrives in.
@@ -210,9 +315,19 @@ pub(crate) struct Group {
     pub(crate) ring: Option<(u64, u32)>,
     /// Buffers taken from it so far.
     pub(crate) taken: u32,
+    charge: Option<Charge>,
 }
 
 impl Group {
+    /// Has what counts the group count the buffers it has now.
+    fn weigh(&mut self, tally: &Rc<Tally>) {
+        let bytes = DONE_COST + self.buffers.len() * size_of::<Buffer>();
+        match &mut self.charge {
+            Some(charge) => charge.resize(bytes),
+            None => self.charge = Some(Charge::on(tally, bytes)),
+        }
+    }
+
     /// The tail of a ring of buffers up to which its buffers are here.
     pub(crate) fn tail(&self) -> u16 {
         (self
@@ -265,6 +380,8 @@ pub(crate) struct Fixed {
 #[derive(Debug)]
 pub(crate) struct Ring {
     pub(crate) queues: Queues,
+    /// What the kernel keeps for it.
+    pub(crate) tally: Rc<Tally>,
     /// Where the host mapped the rings and the submission entries in the program's memory.
     pub(crate) ring_addr: u64,
     pub(crate) sqes_addr: u64,
@@ -277,7 +394,7 @@ pub(crate) struct Ring {
     pub(crate) restrictions: Option<Restrictions>,
     pub(crate) done: VecDeque<Done>,
     /// Completions posted so far that were not of timeouts, which timeouts count.
-    pub(crate) posted: u32,
+    pub(crate) posted: u64,
     /// A timeout posted since a wait last returned, and the next ends for it however many
     /// completions it is for.
     pub(crate) rung: bool,
@@ -314,9 +431,10 @@ pub(crate) struct Ring {
 impl Ring {
     /// An empty ring that waiters find under `id`, with no room said and no memory of the
     /// program's.
-    pub(crate) fn new(id: FileId) -> Self {
+    pub(crate) fn new(id: FileId, all: &Rc<Tally>) -> Self {
         Self {
             queues: Queues::new(id),
+            tally: Tally::of_ring(all),
             ring_addr: 0,
             sqes_addr: 0,
             sq_entries: 1,
@@ -362,15 +480,69 @@ impl Ring {
     }
 
     /// Queues a completion and counts it on the eventfd.
-    pub(crate) fn post(&mut self, done: Done, counted: bool, woken: &mut Vec<WaitKey>) {
+    pub(crate) fn post(&mut self, mut done: Done, counted: bool, woken: &mut Vec<WaitKey>) {
+        let cost = DONE_COST + done.note.len() + done.out.len();
+        match &mut done.charge {
+            Some(charge) => charge.resize(cost),
+            None => done.charge = Some(Charge::on(&self.tally, cost)),
+        }
         self.done.push_back(done);
-        self.posted = self.posted.wrapping_add(u32::from(counted));
+        self.posted += u64::from(counted);
         self.rung |= !counted;
         self.queues.wake_readers(woken);
         if let Some(eventfd) = self.eventfd.as_ref().filter(|_| !self.muted) {
             let mut eventfd = eventfd.borrow_mut();
             eventfd.count = eventfd.count.saturating_add(1);
             eventfd.queues.wake_readers(woken);
+        }
+    }
+
+    /// Whether one more completion may be posted that no entry was counted for.
+    pub(crate) fn has_room(&self) -> bool {
+        self.tally.fits(1, DONE_COST)
+    }
+
+    /// How many of `entries` there is room for, in whole chains.
+    pub(crate) fn room_for(&self, entries: &VecDeque<Entry>) -> usize {
+        let (mut fitting, mut bytes) = (0, 0_usize);
+        for (at, entry) in (1..).zip(entries) {
+            bytes = bytes.saturating_add(entry.cost);
+            if !self.tally.fits(at, bytes) {
+                break;
+            }
+            if !entry.how.linked() || at == entries.len() {
+                fitting = at;
+            }
+        }
+        fitting
+    }
+
+    /// Counts `entry` among what the ring keeps.
+    pub(crate) fn charge(&self, entry: &mut Entry) {
+        entry.charge = Some(Charge::on(&self.tally, entry.cost));
+    }
+
+    /// Adds `buffers` to the group `id`, where there is room for them.
+    pub(crate) fn provide(
+        &mut self,
+        id: u32,
+        buffers: impl ExactSizeIterator<Item = Buffer>,
+    ) -> Result<(), Errno> {
+        let more = buffers.len() * size_of::<Buffer>();
+        if !self.tally.fits(1, more) {
+            return Err(Errno::ENOMEM);
+        }
+        let group = self.groups.entry(id).or_default();
+        group.buffers.extend(buffers);
+        group.weigh(&self.tally);
+        Ok(())
+    }
+
+    /// The `count` buffers of the group `id` that are next are gone.
+    pub(crate) fn consume(&mut self, id: u32, count: usize) {
+        if let Some(group) = self.groups.get_mut(&id) {
+            group.buffers.drain(..count.min(group.buffers.len()));
+            group.weigh(&self.tally);
         }
     }
 
@@ -429,6 +601,8 @@ impl Ring {
 #[derive(Debug)]
 pub(crate) struct Op {
     pub(crate) ring: Rc<RefCell<Ring>>,
+    /// What the ring's waiters find it under, and its operations too.
+    pub(crate) ring_id: FileId,
     pub(crate) entry: Entry,
     /// The entries linked after it.
     pub(crate) next: VecDeque<Entry>,
@@ -443,7 +617,7 @@ pub(crate) struct Op {
     /// It waits for its host to say what buffers the program added.
     pub(crate) starved: bool,
     /// For a timeout that counts: what [`Ring::posted`] is when it is over.
-    pub(crate) until: Option<u32>,
+    pub(crate) until: Option<u64>,
     /// The timeout linked to it, or the operation this is the timeout of.
     pub(crate) partner: Option<(TaskId, Slot)>,
     /// What counts it among those that run, until the entries linked after it do.
@@ -472,6 +646,7 @@ impl Op {
     pub(crate) fn new(ring: &Rc<RefCell<Ring>>, mut entry: Entry, next: VecDeque<Entry>) -> Self {
         Self {
             running: Running::on(ring),
+            ring_id: ring.borrow().queues.id,
             ring: Rc::clone(ring),
             pristine: std::mem::take(&mut entry.frame),
             entry,
@@ -494,6 +669,8 @@ impl Op {
             note: std::mem::take(&mut entry.note),
             frame: Vec::new(),
             patches: Vec::new(),
+            feeds: std::mem::take(&mut entry.feeds),
+            charge: entry.charge.take(),
             ..*entry
         }
     }
@@ -593,7 +770,7 @@ pub(crate) fn u64_at(bytes: &[u8], at: usize) -> u64 {
 
 /// Reads the entries of what the host gave.
 pub(crate) fn entries(mut bytes: &[u8]) -> Result<VecDeque<Entry>, Errno> {
-    let mut found = VecDeque::new();
+    let mut found: VecDeque<Entry> = VecDeque::new();
     let mut place = 0;
     while !bytes.is_empty() {
         if bytes.len() < ENTRY_HEADER {
@@ -628,6 +805,19 @@ pub(crate) fn entries(mut bytes: &[u8]) -> Result<VecDeque<Entry>, Errno> {
             _ => return Err(Errno::EINVAL),
         };
         let how = How(u32_at(bytes, 24));
+        // What runs later is taken for a frame by all that looks at it until then.
+        let frame = &bytes[noted + note..length];
+        let output = match work {
+            Work::Call | Work::Timeout { .. } | Work::Poll | Work::LinkTimeout => {
+                crate::abi::kept_frame(frame)?
+            }
+            _ => 0,
+        };
+        let length_at = u32_at(bytes, 48);
+        // A poll has one `pollfd`.
+        if work == Work::Poll && output < 8 || !crate::abi::may_patch(length_at as usize) {
+            return Err(Errno::EINVAL);
+        }
         let patch = |at: usize| Patch {
             from: u32_at(bytes, at),
             out_at: u32_at(bytes, at + 4),
@@ -635,6 +825,14 @@ pub(crate) fn entries(mut bytes: &[u8]) -> Result<VecDeque<Entry>, Errno> {
             length: u32_at(bytes, at + 12),
         };
         let some = |value: u32| value.checked_sub(1);
+        let patches: Vec<Patch> = (ENTRY_HEADER..noted).step_by(PATCH).map(patch).collect();
+        let first_of_chain = found.len() - place as usize;
+        for patch in patches.iter().filter(|patch| patch.from < place) {
+            let feeds = &mut found[first_of_chain + patch.from as usize].feeds;
+            if feeds.last() != Some(&place) {
+                feeds.push(place);
+            }
+        }
         found.push_back(Entry {
             user_data: u64_at(bytes, 4),
             work,
@@ -642,15 +840,19 @@ pub(crate) fn entries(mut bytes: &[u8]) -> Result<VecDeque<Entry>, Errno> {
             file: some(u32_at(bytes, 36)),
             slot: some(u32_at(bytes, 40)),
             group: u32_at(bytes, 44),
-            length_at: u32_at(bytes, 48),
+            length_at,
             opcode: bytes[52],
             flags: bytes[53],
             argument: bytes[54],
             overhead: u32_at(bytes, 56),
             place,
-            patches: (ENTRY_HEADER..noted).step_by(PATCH).map(patch).collect(),
+            patches,
+            feeds: Vec::new(),
+            // A call that runs has its frame twice.
+            cost: length.saturating_mul(2).saturating_add(ENTRY_COST),
+            charge: None,
             note: bytes[noted..noted + note].to_vec(),
-            frame: bytes[noted + note..length].to_vec(),
+            frame: frame.to_vec(),
         });
         place = if how.linked() { place + 1 } else { 0 };
         bytes = &bytes[length..];

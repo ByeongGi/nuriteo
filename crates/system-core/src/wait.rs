@@ -7,6 +7,7 @@ use std::rc::{Rc, Weak};
 use crate::abi::{Fd, Timespec, frame_output};
 use crate::file::OpenFile;
 use crate::file::epoll::Epoll;
+use crate::file::uring::{Op, Work};
 use crate::task::{Pid, TaskId};
 use crate::vfs::InodeId;
 
@@ -194,7 +195,7 @@ pub(crate) struct CallState {
     /// The futex queue entry of a waiting `futex` call.
     pub(crate) futex: Option<u64>,
     /// The io_uring operation the call is, in a [`Slot::Op`].
-    pub(crate) op: Option<Box<crate::file::uring::Op>>,
+    pub(crate) op: Option<Box<Op>>,
     /// What fanotify groups were asked for the call. It is made when one is asked: this state is
     /// part of every call, and hardly any has it.
     pub(crate) permits: Option<Box<crate::vfs::fanwatch::Permits>>,
@@ -253,6 +254,58 @@ pub(crate) struct Parked {
 /// Orders wakeups: earlier parks run first.
 type Ticket = (u64, TaskId, Slot);
 
+/// The kinds of operations a call names by their `user_data`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OpClass {
+    Call,
+    Poll,
+    Timeout,
+    LinkTimeout,
+}
+
+impl OpClass {
+    fn of(op: &Op) -> Self {
+        match op.entry.work {
+            Work::Poll => Self::Poll,
+            Work::Timeout { .. } => Self::Timeout,
+            Work::LinkTimeout => Self::LinkTimeout,
+            _ => Self::Call,
+        }
+    }
+}
+
+/// The waiting operations of one io_uring by the numbers of their slots, which are in the order
+/// they started. There may be as many as the ring takes, and as many calls that look for one.
+#[derive(Debug, Default)]
+struct RingOps {
+    all: BTreeMap<u64, TaskId>,
+    named: BTreeSet<(u64, OpClass, u64)>,
+    /// Those that are over when the ring has posted so much.
+    until: BTreeSet<(u64, u64)>,
+    /// Those that wait for buffers.
+    starved: BTreeSet<u64>,
+}
+
+impl RingOps {
+    fn insert(&mut self, number: u64, task: TaskId, op: &Op) {
+        self.all.insert(number, task);
+        self.named
+            .insert((op.entry.user_data, OpClass::of(op), number));
+        self.until.extend(op.until.map(|until| (until, number)));
+        self.starved.extend(op.starved.then_some(number));
+    }
+
+    fn remove(&mut self, number: u64, op: &Op) {
+        self.all.remove(&number);
+        let class = OpClass::of(op);
+        self.named.remove(&(op.entry.user_data, class, number));
+        if let Some(until) = op.until {
+            self.until.remove(&(until, number));
+        }
+        self.starved.remove(&number);
+    }
+}
+
 /// Parked calls indexed by slot, by wait key, and by deadline, plus finished replies.
 #[derive(Debug, Default)]
 pub(crate) struct WaitQueues {
@@ -267,6 +320,7 @@ pub(crate) struct WaitQueues {
     pub(crate) armed: Option<Timespec>,
     /// Every live epoll instance, told of each wakeup so its ready list keeps wakeup order.
     epolls: Vec<Weak<RefCell<Epoll>>>,
+    ops: BTreeMap<FileId, RingOps>,
 }
 
 impl WaitQueues {
@@ -294,6 +348,10 @@ impl WaitQueues {
         }
         if let Some(deadline) = state.deadline {
             self.timers.insert((deadline, ticket));
+        }
+        if let (Slot::Op(number), Some(op)) = (slot, &state.op) {
+            let ops = self.ops.entry(op.ring_id).or_default();
+            ops.insert(number, task, op);
         }
         let previous = self.parked.insert(
             (task, slot),
@@ -333,6 +391,14 @@ impl WaitQueues {
             self.timers.remove(&(deadline, ticket));
         }
         self.runnable.remove(&ticket);
+        if let (Slot::Op(number), Some(op)) = (slot, &parked.state.op)
+            && let Some(ops) = self.ops.get_mut(&op.ring_id)
+        {
+            ops.remove(number, op);
+            if ops.all.is_empty() {
+                self.ops.remove(&op.ring_id);
+            }
+        }
         Some(parked)
     }
 
@@ -366,38 +432,74 @@ impl WaitQueues {
         }
     }
 
-    /// The waiting operations of `ring` that `wanted` picks, in the order they were started.
-    pub(crate) fn ops_of(
-        &self,
-        ring: &Rc<RefCell<crate::file::uring::Ring>>,
-        wanted: impl Fn(&crate::file::uring::Op) -> bool,
-    ) -> Vec<(TaskId, Slot)> {
-        let mut found: Vec<(u64, TaskId, Slot)> = self
-            .parked
-            .iter()
-            .filter(|(_, parked)| {
-                let op = parked.state.op.as_ref();
-                op.is_some_and(|op| Rc::ptr_eq(&op.ring, ring) && wanted(op))
-            })
-            .map(|((task, slot), _)| match slot {
-                // A slot is numbered as it starts; a wait that went on has another number.
-                Slot::Op(number) => (*number, *task, *slot),
-                Slot::Sync | Slot::Park => (0, *task, *slot),
-            })
-            .collect();
-        found.sort_unstable();
-        found
-            .into_iter()
-            .map(|(_, task, slot)| (task, slot))
+    fn slots_of(ops: &RingOps, numbers: impl IntoIterator<Item = u64>) -> Vec<(TaskId, Slot)> {
+        let numbers = numbers.into_iter();
+        numbers
+            .filter_map(|number| Some((*ops.all.get(&number)?, Slot::Op(number))))
             .collect()
     }
 
+    /// How many operations of the ring `ring` wait.
+    pub(crate) fn count_ops(&self, ring: FileId) -> usize {
+        self.ops.get(&ring).map_or(0, |ops| ops.all.len())
+    }
+
+    /// The waiting operations of `ring` that `wanted` picks, in the order they were started.
+    /// This looks at each.
+    pub(crate) fn ops_of(&self, ring: FileId, wanted: impl Fn(&Op) -> bool) -> Vec<(TaskId, Slot)> {
+        let all = self.ops.get(&ring).into_iter().flat_map(|ops| &ops.all);
+        all.map(|(number, task)| (*task, Slot::Op(*number)))
+            .filter(|at| {
+                let parked = self.parked.get(at);
+                let op = parked.and_then(|parked| parked.state.op.as_deref());
+                op.is_some_and(&wanted)
+            })
+            .collect()
+    }
+
+    /// Those of `classes` with this `user_data`, or the first of them.
+    pub(crate) fn ops_named(
+        &self,
+        ring: FileId,
+        user_data: u64,
+        classes: &[OpClass],
+        many: bool,
+    ) -> Vec<(TaskId, Slot)> {
+        let Some(ops) = self.ops.get(&ring) else {
+            return Vec::new();
+        };
+        let mut numbers: Vec<u64> = Vec::new();
+        for class in classes {
+            let range = (user_data, *class, 0)..=(user_data, *class, u64::MAX);
+            let named = ops.named.range(range).map(|(_, _, number)| *number);
+            numbers.extend(named.take(if many { usize::MAX } else { 1 }));
+        }
+        numbers.sort_unstable();
+        numbers.truncate(if many { usize::MAX } else { 1 });
+        Self::slots_of(ops, numbers)
+    }
+
+    /// The timeouts that are over now that the ring has posted `posted`.
+    pub(crate) fn ops_counted(&self, ring: FileId, posted: u64) -> Vec<(TaskId, Slot)> {
+        let Some(ops) = self.ops.get(&ring) else {
+            return Vec::new();
+        };
+        let over = ops.until.range(..=(posted, u64::MAX));
+        let mut numbers: Vec<u64> = over.map(|(_, number)| *number).collect();
+        numbers.sort_unstable();
+        Self::slots_of(ops, numbers)
+    }
+
+    /// Those that wait for buffers.
+    pub(crate) fn ops_starved(&self, ring: FileId) -> Vec<(TaskId, Slot)> {
+        let ops = self.ops.get(&ring);
+        ops.map_or_else(Vec::new, |ops| {
+            Self::slots_of(ops, ops.starved.iter().copied())
+        })
+    }
+
     /// The operation parked in `slot` of `task`.
-    pub(crate) fn op_mut(
-        &mut self,
-        task: TaskId,
-        slot: Slot,
-    ) -> Option<&mut crate::file::uring::Op> {
+    pub(crate) fn op_mut(&mut self, task: TaskId, slot: Slot) -> Option<&mut Op> {
         self.parked.get_mut(&(task, slot))?.state.op.as_deref_mut()
     }
 

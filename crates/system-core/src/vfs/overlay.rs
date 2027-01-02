@@ -18,9 +18,10 @@ use std::rc::Rc;
 use system_storage::{Ino, Seek, SetAttr};
 
 use super::{
-    Attr, DevNumber, DirEntry, FileType, Fs, InodeId, Kind, MAY_EXEC, MAY_WRITE, MountId, Vfs,
-    Vnode, flag, index, stored_time,
+    Attr, Climb, DevNumber, DirEntry, FileType, Fs, InodeId, Kind, MAY_EXEC, MAY_WRITE, MountId,
+    Vfs, Vnode, flag, stored_time,
 };
+use crate::abi::mode::S_ISVTX;
 use crate::abi::{Errno, Timespec, inotify};
 use crate::task::Cred;
 use crate::task::userns::IdKind;
@@ -131,6 +132,19 @@ impl Nodes {
         }
     }
 
+    /// Whether the directory `above` is `dir`, or one `dir` is in.
+    fn is_above(&self, above: Ino, dir: Ino) -> bool {
+        let mut climb = Climb::from(dir);
+        let mut at = dir;
+        while at != above {
+            match self.all.get(&at) {
+                Some(node) if at != Ino::ROOT && climb.goes(node.parent) => at = node.parent,
+                _ => return false,
+            }
+        }
+        true
+    }
+
     /// Forgets the node `ino`, which has no name and is not in use.
     fn forget(&mut self, ino: Ino) {
         let Some(node) = self.all.remove(&ino) else {
@@ -217,7 +231,7 @@ impl Overlay {
 impl Vfs {
     /// The overlay the mount `id` shows.
     pub(crate) fn overlay(&self, id: MountId) -> Option<Rc<Overlay>> {
-        self.mounts[index(self.owner(id))].overlay.clone()
+        self.mounts[self.owner(id)].overlay.clone()
     }
 
     /// A mount of a new overlay, in no place yet.
@@ -227,6 +241,9 @@ impl Vfs {
     /// what making the work directory failed with.
     pub(crate) fn mount_overlay(&mut self, plan: Plan, now: Timespec) -> Result<MountId, Errno> {
         let depth = self.check_layers(&plan)?;
+        // The layers, and the overlay itself.
+        self.may_add_mounts(plan.lowers.len() + 2)?;
+        let seen = plan.upper.map(|(_, base)| base.mount);
         if let Some((_, base)) = plan.upper {
             self.may_work(base)?;
         }
@@ -248,13 +265,18 @@ impl Vfs {
         let lowers: Vec<InodeId> = plan.lowers.iter().map(|at| layer(self, *at)).collect();
         let no_xattr = !plan.user_xattr && !plan.cred.can(crate::task::caps::cap::SYS_ADMIN);
         let work = match upper {
-            Some((_, base)) => match self.work_directory(base, plan.volatile, &plan.cred, now) {
-                Ok(work) => Some(work),
-                Err(errno) => {
-                    self.drop_layers(upper.map(|(upper, _)| upper), &lowers);
-                    return Err(errno);
+            Some((_, base)) => {
+                let cleared = self.clear_work(base, seen.unwrap_or(base.mount), &plan.cred, now);
+                let made = cleared
+                    .and_then(|()| self.work_directory(base, plan.volatile, &plan.cred, now));
+                match made {
+                    Ok(work) => Some(work),
+                    Err(errno) => {
+                        self.drop_layers(upper.map(|(upper, _)| upper), &lowers);
+                        return Err(errno);
+                    }
                 }
-            },
+            }
             None => None,
         };
         if let Some(work) = work {
@@ -355,9 +377,12 @@ impl Vfs {
             let under = self.overlay(lower.mount).map_or(0, |under| under.depth);
             depth = depth.max(under);
         }
+        // What the layers have above them in common is gone through once, and so is what goes in
+        // a circle.
+        let mut passed = BTreeSet::new();
         for lower in &plan.lowers {
             let mut at = *lower;
-            loop {
+            while passed.insert(real(at)) {
                 let above = self.mem_parent(at);
                 if above == at {
                     break;
@@ -386,7 +411,43 @@ impl Vfs {
         Err(Errno::EINVAL)
     }
 
-    /// Makes the directory `work` in `base`, empty.
+    /// Removes the directory `work` of `base`, which an overlay that was there before left. This
+    /// is done as who mounts the overlay, `cred`, could do it: a directory of another user is
+    /// not theirs to delete for having been named here.
+    ///
+    /// What overlays leave is files, whiteouts and empty directories, and `incompat` with those
+    /// in it. Linux looks as deep as that and no deeper (`ovl_workdir_cleanup`), and so does
+    /// this: with more in it the directory was not one an overlay worked in.
+    ///
+    /// # Errors
+    /// What `unlinkat` says. Linux mounts the overlay read-only then; here who asked for an
+    /// upper layer is told that there is none.
+    fn clear_work(
+        &mut self,
+        base: InodeId,
+        seen: MountId,
+        cred: &Cred,
+        now: Timespec,
+    ) -> Result<(), Errno> {
+        let Some(work) = self.entry(base, b"work") else {
+            return Ok(());
+        };
+        if self.is_directory(work) {
+            // None of it goes where the whole of it cannot.
+            self.may_change(base, cred)?;
+            for (name, found) in self.children(work) {
+                if self.is_directory(found) {
+                    for (inner, _) in self.children(found) {
+                        self.remove_as(found, &inner, seen, cred, now)?;
+                    }
+                }
+                self.remove_as(work, &name, seen, cred, now)?;
+            }
+        }
+        self.remove_as(base, b"work", seen, cred, now)
+    }
+
+    /// Makes the directory `work` in `base`.
     fn work_directory(
         &mut self,
         base: InodeId,
@@ -394,28 +455,13 @@ impl Vfs {
         cred: &Cred,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
-        if self.entry(base, b"work").is_some() {
-            self.remove_all(base, b"work", now)?;
-        }
+        self.may_change(base, cred)?;
         let work = self.create(base, b"work".to_vec(), Kind::Dir, 0, cred, now)?;
         if volatile {
             let inside = self.create(work, b"incompat".to_vec(), Kind::Dir, 0, cred, now)?;
             self.create(inside, b"volatile".to_vec(), Kind::Dir, 0, cred, now)?;
         }
         Ok(work)
-    }
-
-    /// Removes the entry `name` of `dir` and everything in it.
-    fn remove_all(&mut self, dir: InodeId, name: &[u8], now: Timespec) -> Result<(), Errno> {
-        let Some(found) = self.entry(dir, name) else {
-            return Ok(());
-        };
-        if self.is_dir(found) {
-            for (name, _) in self.children(found) {
-                self.remove_all(found, &name, now)?;
-            }
-        }
-        self.remove_entry(dir, name, now)
     }
 
     fn drop_layers(&mut self, upper: Option<InodeId>, lowers: &[InodeId]) {
@@ -444,6 +490,49 @@ impl Vfs {
     pub(crate) fn is_lower_only(&self, id: MountId) -> bool {
         self.overlay(id)
             .is_some_and(|overlay| overlay.upper.is_none())
+    }
+
+    /// Whether `cred` may add an entry to the directory `dir` of a layer.
+    fn may_change(&self, dir: InodeId, cred: &Cred) -> Result<(), Errno> {
+        let attr = self.attr_of(dir).ok_or(Errno::ESTALE)?;
+        if attr.nlink == 0 {
+            return Err(Errno::ENOENT);
+        }
+        self.require_writable_mount(Vnode::Inode(dir))?;
+        self.require_unflagged(Vnode::Inode(dir), flag::IMMUTABLE)?;
+        if attr.permits(cred, MAY_WRITE | MAY_EXEC) {
+            Ok(())
+        } else {
+            Err(Errno::EACCES)
+        }
+    }
+
+    /// Removes the entry `name` of the directory `dir` of a layer, as `cred` would with
+    /// `unlinkat` in the mount `seen`, which the layer was named in.
+    fn remove_as(
+        &mut self,
+        dir: InodeId,
+        name: &[u8],
+        seen: MountId,
+        cred: &Cred,
+        now: Timespec,
+    ) -> Result<(), Errno> {
+        let found = self.entry(dir, name).ok_or(Errno::ENOENT)?;
+        self.may_change(dir, cred)?;
+        self.require_unflagged(Vnode::Inode(dir), flag::APPEND)?;
+        self.require_unflagged(Vnode::Inode(found), flag::IMMUTABLE | flag::APPEND)?;
+        let (above, victim) = (self.attr_of(dir), self.attr_of(found));
+        let (above, victim) = (above.ok_or(Errno::ESTALE)?, victim.ok_or(Errno::ESTALE)?);
+        if above.perm & S_ISVTX != 0 && !cred.owns(above.uid) && !cred.owns(victim.uid) {
+            return Err(Errno::EPERM);
+        }
+        if self.is_mountpoint(Vnode::Inode(found).in_mount(seen)) {
+            return Err(Errno::EBUSY);
+        }
+        if victim.is_dir() && !self.dir_is_empty(found) {
+            return Err(Errno::ENOTEMPTY);
+        }
+        self.remove_entry(dir, name, now)
     }
 
     /// The entries of a directory of a layer, which may be an overlay itself.
@@ -519,7 +608,7 @@ impl Vfs {
         let (device, ino) = (word(5), Ino(word(21)));
         let layer = overlay.lowers.iter().find(|layer| {
             let owner = self.owner(layer.mount);
-            self.mounts[index(owner)].dev.encode() == device
+            self.mounts[owner].dev.encode() == device
         })?;
         let mount = layer.mount;
         let origin = InodeId { mount, ino };
@@ -530,7 +619,7 @@ impl Vfs {
 
     fn mark_origin(&mut self, overlay: &Overlay, real: InodeId, origin: InodeId) {
         let owner = self.owner(origin.mount);
-        let device = self.mounts[index(owner)].dev.encode();
+        let device = self.mounts[owner].dev.encode();
         let mut mark = vec![ORIGIN[0], ORIGIN[1], 29, 0, 0x81];
         mark.extend_from_slice(&device.to_le_bytes());
         mark.extend_from_slice(&[0; 8]);
@@ -643,12 +732,15 @@ impl Vfs {
             return None;
         }
         let mount = dir.mount;
-        let ino = self.overlay_node(overlay, found);
+        let ino = self.overlay_node(overlay, found)?;
         Some(InodeId { mount, ino })
     }
 
-    /// The node there is of the file `found` describes, or a new one.
-    fn overlay_node(&self, overlay: &Overlay, mut found: Node) -> Ino {
+    /// The node there is of the file `found` describes, or a new one. Nothing for a directory
+    /// that was moved in its layer to below where it still is here: as Linux has it, the two
+    /// are not to be in each other, and until the other is looked up where it is now there is
+    /// no such entry.
+    fn overlay_node(&self, overlay: &Overlay, mut found: Node) -> Option<Ino> {
         let real = found.real();
         let name = found
             .names
@@ -663,6 +755,10 @@ impl Vfs {
             nodes.by_real.get(&real)
         };
         if let Some(ino) = known.copied() {
+            let moves = |node: &Node| node.dir && (node.parent != name.0 || ino == Ino::ROOT);
+            if nodes.all.get(&ino).is_some_and(moves) && nodes.is_above(ino, name.0) {
+                return None;
+            }
             nodes.change(ino, |node| {
                 if node.dir {
                     node.parent = name.0;
@@ -670,7 +766,7 @@ impl Vfs {
                 }
                 node.names.insert(name);
             });
-            return ino;
+            return Some(ino);
         }
         found.origin = match found.upper {
             Some(upper) if !found.dir => self.origin_of(overlay, upper),
@@ -689,7 +785,7 @@ impl Vfs {
                 .by_real
                 .extend(reals.into_iter().map(|real| (real, ino)));
         }
-        ino
+        Some(ino)
     }
 
     /// Whether a file of a layer has more than one name.
@@ -752,7 +848,7 @@ impl Vfs {
         ino: Ino,
         dir: bool,
     ) -> (DevNumber, u64) {
-        let own = self.mounts[index(mount)].dev;
+        let own = self.mounts[mount].dev;
         let real = self.attr_of(of).map_or(0, |attr| attr.ino);
         if overlay.is_one_device() {
             return (own, real);
@@ -774,7 +870,7 @@ impl Vfs {
     /// The device the file `id` is on.
     pub(crate) fn device(&self, node: Vnode) -> DevNumber {
         let mount = self.mount_of(node);
-        let own = self.mounts[index(mount)].dev;
+        let own = self.mounts[mount].dev;
         let (Some(overlay), Vnode::Inode(id)) = (self.overlay(mount), node) else {
             return own;
         };
@@ -910,41 +1006,80 @@ impl Vfs {
         }
     }
 
-    /// The node `ino` in the upper layer, where it is copied first if it is not there.
+    /// The node `ino` in the upper layer, where it is copied first if it is not there, after the
+    /// directories it is in.
     pub(super) fn raise(
         &mut self,
         overlay: &Overlay,
         ino: Ino,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
-        let node = overlay.node(ino).ok_or(Errno::ESTALE)?;
-        if let Some(upper) = node.upper {
-            return Ok(upper);
+        // There may be more directories above it than the stack has room for.
+        let mut way = Vec::new();
+        let mut at = ino;
+        let mut climb = Climb::from(ino);
+        let mut real = loop {
+            let node = overlay.node(at).ok_or(Errno::ESTALE)?;
+            if node.upper.is_some() {
+                break node.upper;
+            }
+            self.may_raise(overlay, &node)?;
+            way.push(at);
+            match node.names.first() {
+                Some((dir, _)) if climb.goes(*dir) => at = *dir,
+                Some(_) => return Err(Errno::ELOOP),
+                None if node.dir => return Err(Errno::ESTALE),
+                None => break None,
+            }
+        };
+        for ino in way.into_iter().rev() {
+            let above = match real {
+                Some(real) => Some(self.written_dir(overlay, real)?),
+                None => None,
+            };
+            real = Some(self.raise_one(overlay, ino, above, now)?);
         }
-        let (_, work) = overlay.upper.ok_or(Errno::EROFS)?;
+        real.ok_or(Errno::ESTALE)
+    }
+
+    /// Whether a node of a lower layer may be copied up.
+    fn may_raise(&self, overlay: &Overlay, node: &Node) -> Result<(), Errno> {
+        if overlay.upper.is_none() {
+            return Err(Errno::EROFS);
+        }
         if node.refused {
             return Err(Errno::EPERM);
         }
-        let lower = node.lowers[0].1;
-        let attr = self.attr_of(lower).ok_or(Errno::ESTALE)?;
+        let attr = self.attr_of(node.real()).ok_or(Errno::ESTALE)?;
         let owners = &overlay.cred.user_ns;
         if owners.show(IdKind::User, attr.uid).is_none()
             || owners.show(IdKind::Group, attr.gid).is_none()
         {
             return Err(Errno::EOVERFLOW);
         }
+        Ok(())
+    }
+
+    /// Copies the node `ino` of a lower layer up, into the directory `above` of the upper one
+    /// where it has a name.
+    fn raise_one(
+        &mut self,
+        overlay: &Overlay,
+        ino: Ino,
+        above: Option<InodeId>,
+        now: Timespec,
+    ) -> Result<InodeId, Errno> {
+        let node = overlay.node(ino).ok_or(Errno::ESTALE)?;
+        let (_, work) = overlay.upper.ok_or(Errno::EROFS)?;
+        let lower = node.real();
+        let attr = self.attr_of(lower).ok_or(Errno::ESTALE)?;
         let place = node.names.first().cloned();
-        let above = match &place {
-            Some((dir, _)) => Some(self.raise_dir(overlay, *dir, now)?),
-            None if node.dir => return Err(Errno::ESTALE),
-            None => None,
-        };
         let temporary = overlay.temporary();
         let made = self.copy_of(overlay, work, &temporary, lower, &attr, now);
         let real = match made {
             Ok(real) => real,
             Err(errno) => {
-                self.remove_all(work, &temporary, now).ok();
+                self.remove_entry(work, &temporary, now).ok();
                 return Err(errno);
             }
         };
@@ -959,7 +1094,7 @@ impl Vfs {
             _ => self.remove_entry(work, &temporary, now),
         };
         if let Err(errno) = put {
-            self.remove_all(work, &temporary, now).ok();
+            self.remove_entry(work, &temporary, now).ok();
             if node.held > 0 {
                 self.release(Vnode::Inode(real));
             }
@@ -993,6 +1128,11 @@ impl Vfs {
     /// behalf that is done, has to be let to.
     fn raise_dir(&mut self, overlay: &Overlay, dir: Ino, now: Timespec) -> Result<InodeId, Errno> {
         let real = self.raise(overlay, dir, now)?;
+        self.written_dir(overlay, real)
+    }
+
+    /// The directory `real` of the upper layer, where who mounted the overlay may change it.
+    fn written_dir(&self, overlay: &Overlay, real: InodeId) -> Result<InodeId, Errno> {
         let attr = self.attr_of(real).ok_or(Errno::ESTALE)?;
         if attr.permits(&overlay.cred, MAY_WRITE | MAY_EXEC) {
             Ok(real)
@@ -1118,9 +1258,15 @@ impl Vfs {
     }
 
     /// Removes the whiteouts in a directory of the upper layer that is empty but for them.
-    fn clear_whiteouts(&mut self, dir: InodeId, now: Timespec) -> Result<(), Errno> {
+    fn clear_whiteouts(
+        &mut self,
+        overlay: &Overlay,
+        dir: InodeId,
+        now: Timespec,
+    ) -> Result<(), Errno> {
         for (name, found) in self.children(dir) {
             if self.is_whiteout(found) {
+                self.may_change(dir, &overlay.cred)?;
                 self.remove_entry(dir, &name, now)?;
             }
         }
@@ -1226,7 +1372,7 @@ impl Vfs {
             node.names.clear();
             node.held = 1;
         });
-        self.mounts[index(dir.mount)].held += 1;
+        self.mounts[dir.mount].held += 1;
         Ok(id)
     }
 
@@ -1270,7 +1416,7 @@ impl Vfs {
         };
         if let Some(upper) = overlay.node(id.ino).and_then(|node| node.upper) {
             if isdir != 0 {
-                self.clear_whiteouts(upper, now)?;
+                self.clear_whiteouts(overlay, upper, now)?;
             }
             self.remove_entry(above, name, now)?;
         }
@@ -1305,6 +1451,7 @@ impl Vfs {
     fn path_below(overlay: &Overlay, dir: Ino) -> Vec<u8> {
         let mut parts: Vec<Vec<u8>> = Vec::new();
         let mut at = dir;
+        let mut climb = Climb::from(dir);
         while at != Ino::ROOT
             && let Some(node) = overlay.node(at)
         {
@@ -1319,6 +1466,9 @@ impl Vfs {
                 break;
             }
             parts.push(name);
+            if !climb.goes(at) {
+                break;
+            }
         }
         let parts = parts.iter().rev();
         parts.flat_map(|part| [b"/", &part[..]].concat()).collect()
@@ -1388,6 +1538,10 @@ impl Vfs {
             .entry(new.0, new.1)
             .map(|target| (target, self.isdir(target)));
         let (_, work) = overlay.upper.ok_or(Errno::EROFS)?;
+        // The layers may have been changed since the caller looked.
+        if self.isdir(id) != 0 && self.is_ancestor(id, new.0) {
+            return Err(Errno::EINVAL);
+        }
         self.ready_to_move(overlay, id, new.0, now)?;
         let from = self.raise_dir(overlay, old.0.ino, now)?;
         let to = self.raise_dir(overlay, new.0.ino, now)?;
@@ -1398,7 +1552,7 @@ impl Vfs {
         };
         let there = self.entry(to, new.1);
         if let Some(there) = there.filter(|there| self.is_directory(*there)) {
-            self.clear_whiteouts(there, now)?;
+            self.clear_whiteouts(overlay, there, now)?;
         }
         if there.is_some_and(|there| self.is_whiteout(there)) {
             // The whiteout goes where the file was, and covers that name if it has to.
@@ -1440,6 +1594,10 @@ impl Vfs {
         // Neither is made ready where the other may not be moved.
         for id in [first, second] {
             let node = overlay.node(id.ino).ok_or(Errno::ESTALE)?;
+            let to = if id == first { new.0 } else { old.0 };
+            if node.dir && self.is_ancestor(id, to) {
+                return Err(Errno::EINVAL);
+            }
             if node.dir && !node.lowers.is_empty() && overlay.redirect != Redirect::Make {
                 return Err(Errno::EXDEV);
             }
@@ -1508,7 +1666,7 @@ impl Vfs {
         let sealed = overlay.upper.is_none();
         let ino = Ino::ROOT;
         let root = Vnode::Inode(InodeId { mount, ino });
-        let entry = &mut self.mounts[index(mount)];
+        let entry = &mut self.mounts[mount];
         (entry.root, entry.overlay) = (root, Some(overlay));
         self.acquire(root);
         if sealed {
