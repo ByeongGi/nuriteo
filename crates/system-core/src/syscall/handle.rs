@@ -3,14 +3,19 @@
 //! A handle names an inode of a stored filesystem by its number. A store never gives a number
 //! twice, so a handle needs no generation: one whose inode is gone is stale for good. In its
 //! place is the device of the filesystem, so that a handle opens nothing on another.
+//!
+//! The handle of a control group is its id, which is the inode number of its directory.
 
 use super::{Cx, Require, SysResult, count};
 use crate::abi::{DirFd, Errno, OpenFlags, at};
 use crate::task::caps::cap;
-use crate::vfs::{Follow, InodeId, MountId, Vfs, Vnode};
+use crate::task::cgroup::ROOT;
+use crate::vfs::{CgFile, Follow, InodeId, MountId, ProcNode, Vfs, Vnode};
 
 /// `FILEID_INO64_GEN`: a 64-bit inode number and a generation.
 const HANDLE_TYPE: i32 = 0x81;
+/// `FILEID_KERNFS`: the id of a control group.
+const HANDLE_KERNFS: i32 = 0xfe;
 /// The bytes of a handle: the inode number and, for the generation, the device.
 const HANDLE_BYTES: usize = 12;
 /// `MAX_HANDLE_SZ`.
@@ -51,6 +56,13 @@ impl Cx<'_> {
             Follow::Yes
         };
         let node = self.resolve_or_empty(dirfd, path, flags & at::AT_EMPTY_PATH != 0, follow)?;
+        if let Vnode::Proc(mount, ProcNode::Cgroup(..)) = node {
+            let number = i32::try_from(Vfs::mount_number(mount)).expect("few mounts");
+            out[..4].copy_from_slice(&number.to_le_bytes());
+            out[4..8].copy_from_slice(&HANDLE_KERNFS.to_le_bytes());
+            out[8..16].copy_from_slice(&self.walker().attr(node).ino.to_le_bytes());
+            return Ok(16);
+        }
         let (mount, ino) = match node {
             // The number of a file of an overlay is only one while it is known.
             Vnode::Inode(id)
@@ -92,6 +104,18 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let within = self.dirfd_node(mount_fd, Require::Any)?;
+        if let Vnode::Proc(mount, ProcNode::Cgroup(..)) = within {
+            let id: [u8; 8] = bytes.try_into().map_err(|_| Errno::ESTALE)?;
+            let id = u64::from_le_bytes(id);
+            let groups = self.tasks.cgroups.below(ROOT).into_iter();
+            let node = std::iter::once(ROOT)
+                .chain(groups)
+                .map(|group| Vnode::Proc(mount, ProcNode::Cgroup(group, CgFile::Dir)))
+                .find(|node| self.walker().attr(*node).ino == id)
+                .filter(|_| i32::from_le_bytes(*kind) == HANDLE_KERNFS)
+                .ok_or(Errno::ESTALE)?;
+            return self.open_node(node, flags, false);
+        }
         if i32::from_le_bytes(*kind) != HANDLE_TYPE || bytes.len() != HANDLE_BYTES {
             return Err(Errno::ESTALE);
         }
