@@ -34,6 +34,7 @@ const CASE_MS = Number(process.env["GVISOR_CASE_MS"] ?? 60_000);
 const SHUTDOWN_MS = 5_000;
 /** How often the cases of one program are started again after one that ended it. */
 const RESTARTS = 60;
+const RLIMIT_NOFILE = 7;
 const RUNFILES = "runfiles/_main/test/syscalls/linux";
 const FLAGS = "/tmp/flags";
 const ENV = [
@@ -126,6 +127,8 @@ async function withMachine<T>(program: string, job: (machine: Machine) => Promis
     await drain(root, links.stdoutFd);
     assert.deepEqual(await wait(root, links.pid), { kind: "exited", code: 0 }, "busybox --install");
     await root.shell.chdir("/tmp");
+    // As many descriptors as a container has where gVisor runs its tests: one opens 66000.
+    await root.shell.prlimit64(0, RLIMIT_NOFILE, { rlim_cur: 1n << 20n, rlim_max: 1n << 20n });
     return await job(root);
   } finally {
     await Promise.race([shutdown(machine).catch(() => undefined), after(SHUTDOWN_MS)]);
