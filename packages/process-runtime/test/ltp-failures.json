@@ -149,7 +149,6 @@
     "io_submit/io_submit01": "na-library",
     "io_submit/io_submit04": "na-features",
     "io_uring/io_uring04": "na-options",
-    "ioctl/ioctl03": "na-features",
     "ioctl/ioctl08": "na-filesystems",
     "ioctl/ioctl09": "na-tools",
     "ioctl/ioctl_ficlone01": "na-filesystems",

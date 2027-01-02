@@ -3,7 +3,8 @@
 //! tables of them, and neighbours, and tells the sockets of a group what changed.
 //!
 //! Of the kinds of links there are `dummy`, `veth` and `bridge`, and `tun` is shown, which
-//! `/dev/net/tun` makes ([`crate::inet`]). Routes with several ways and the parts of a bridge that are switches' own (VLANs, the spanning tree) are `EOPNOTSUPP`.
+//! `/dev/net/tun` makes ([`crate::inet`]). Routes with several ways and the parts of a bridge
+//! that are switches' own (VLANs, the spanning tree) are `EOPNOTSUPP`.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;

@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1423 |
 | 빌드한 것 | 1420 |
-| 통과 | 1141 |
-| 해당 없음 | 201 |
+| 통과 | 1142 |
+| 해당 없음 | 200 |
 | 실패 | 61 |
 | 견주지 않음 | 17 |
 
-해당 없는 것을 빼면 1219개 가운데 1141개(93%)가 통과한다.
+해당 없는 것을 빼면 1220개 가운데 1142개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -68,7 +68,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 35 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 38 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
-| 39 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
+| 38 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
 | 27 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
 | 7 | `na-swap` | 스왑이 없다 |
 | 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |
@@ -93,7 +93,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **소켓.** `SO_RCVTIMEO`와 `SO_SNDTIMEO`가 기다리는 호출을 끝낸다. LTP는 이것을 보지 않아 커널의 시험과 `threads waits`가 본다. 시그널로 끊긴 `connect`를 다시 부르면 하던 연결을 이어 기다린다. 받는 쪽의 큐가 차서 기다리던 유닉스 데이터그램은 받는 소켓이 닫히면 `ECONNREFUSED`다. 전에는 끝없이 잤다(`sendmsg02`). `MSG_MORE`, `TCP_CORK`, 멀티캐스트 그룹, `IPV6_ADDRFORM`, `AF_UNSPEC`으로 끊기가 있다.
 - **futex.** 자는 스레드를 커널이 안다. 깨운 수와 옮긴 수가 맞고 `FUTEX_WAIT_BITSET`의 비트를 따른다.
 - **네임스페이스.** 사용자, 네트워크, cgroup, 시간 네임스페이스와 `clone`, `clone3`의 `CLONE_NEW*`, 종료 신호, `CLONE_PARENT`가 생겼다. 붙인 `mqueue`는 붙인 쪽의 IPC 네임스페이스를 보이고, 사용자 네임스페이스는 Linux와 같은 깊이까지 들어간다.
-- **네트워크.** raw 소켓과 tun 장치, 링크가 바뀐 소식이 생겨 `sendmsg03`과 `netns_netlink`가 통과한다.
+- **네트워크.** raw 소켓과 tun 장치, 링크가 바뀐 소식이 생겨 `sendmsg03`, `netns_netlink`, `ioctl03`이 통과한다.
 - **마운트.** 디스크립터로 다루는 마운트 호출과 `statmount`, `listmount`가 있고, 마운트가 전파되고(shared, slave, unbindable), `nosymfollow`와 접근 시각의 플래그가 듣고, `pivot_root`가 인자를 Linux처럼 살핀다. overlayfs가 있다([가상 커널](virtual-kernel.md)).
 - **설정.** `/proc/sys`의 한도를 root가 바꾸면 그때부터 듣는다.
 - **새로 있는 것.** `kcmp`, `cachestat`, `fchmodat2`, `file_getattr`과 `file_setattr`, `vhangup`, 파일의 속성 플래그, 임대, `SCHED_DEADLINE`, `F_SETSIG`와 `F_SETOWN_EX`, `mlock`의 셈(`VmLck`, `RLIMIT_MEMLOCK`)과 `/proc/self/smaps`, `ru_maxrss`, 대기 중에 쌓이는 타이머의 넘침이다.

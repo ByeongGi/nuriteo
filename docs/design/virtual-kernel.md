@@ -424,7 +424,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
     - **패킷의 길**(`inet/`). 네임스페이스를 넘는 것은 진짜 패킷으로 간다. 같은 네임스페이스의 소켓끼리는 지금처럼 바로 잇고, 부팅 때의 네임스페이스에서 밖으로 나가는 것은 호스트의 중계로 간다. 패킷은 한 줄로 서고(`Wire`), 시스템 콜이 끝날 때와 타이머에 이어서 처리한다. 한 번에 2만 개까지 나르고 쉬어서, 브리지를 고리로 이어도 커널이 멈추지 않는다.
       - 링크: `veth` 쌍, `bridge`(주소를 배우고 5분 뒤 잊는다), `dummy`, `tun`과 `tap`. 이더넷 프레임, ARP와 IPv6의 이웃 찾기, 이웃의 상태가 있다.
       - IPv4와 IPv6: 조각내기와 모으기, TTL, 경로 표와 규칙(`ip route`, `ip rule`), `net.ipv4.ip_forward`와 `net.ipv6.conf.*.forwarding`에 따른 전달, 닿지 못할 때의 ICMP 오류. 오류는 소켓의 `SO_ERROR`가 되고 `IP_RECVERR`를 켠 소켓은 `MSG_ERRQUEUE`로 읽는다.
-      - TCP: 연결, 창, 재전송, 재설정, 반만 닫기. 혼잡 제어와 선택 확인은 없다. 잃는 곳이 대기열뿐이어서다.
+      - TCP: 연결, 창과 그 배율, 혼잡 제어(느린 시작), 재전송, 재설정, 반만 닫기. 선택 확인(SACK)은 없고, 순서가 어긋난 세그먼트는 버려 다시 받는다.
       - ICMP 소켓(`net.ipv4.ping_group_range` 안의 그룹)과 원시 소켓(`CAP_NET_RAW`). `SO_ATTACH_FILTER`는 이 둘과 netlink 소켓에 있고, 나머지 소켓에서는 `ENOPROTOOPT`다.
     - **netfilter**(`inet/nft.rs`, `inet/nfnl.rs`). `nft`와 netavark가 쓰는 nftables의 netlink를 받는다. 표의 종류는 `ip`, `ip6`, `inet`이고, 사슬은 `filter`, `nat`, `route`와 훅 다섯이다. 묶음(batch)은 모두 되거나 하나도 되지 않는다. 식은 `payload`, `meta`, `ct`, `cmp`, `bitwise`, `lookup`, `immediate`, `counter`, `limit`, `log`, `reject`, `masquerade`, `snat`과 `dnat`, `redirect`, `fib`이고, 집합은 구간과 맵, 판정 맵까지 된다. 연결 추적은 TCP, UDP, ICMP를 안다. 그 밖(flowtable, 이름 있는 객체, 시간이 지나면 빠지는 원소, 패킷 고쳐 쓰기, `iptables-nft`가 쓰는 xt 호환 식)은 그것이 없는 커널처럼 `EOPNOTSUPP`나 `ENOENT`다. iptables의 `setsockopt`도 없다.
     - **`/dev/net/tun`**(`inet/tun.rs`, `syscall/tundev.rs`). `TUNSETIFF`로 `tun`이나 `tap` 인터페이스를 만들고 패킷을 읽고 쓴다. 파일을 닫으면 인터페이스도 없어지고, `TUNSETPERSIST`(`ip tuntap add`)면 남는다. 파일 여럿을 한 인터페이스에 붙이기(`IFF_MULTI_QUEUE`)와 체크섬을 미루는 머리(`IFF_VNET_HDR`)는 `EINVAL`이다.
