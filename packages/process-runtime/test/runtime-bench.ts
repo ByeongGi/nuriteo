@@ -39,11 +39,15 @@ print(sorted(took[10:])[7])
   return { file: "work.py", text, run: ["/usr/bin/python3", "work.py"] };
 }
 
-/** Times `work()` of JavaScript for some seconds: the last quarter of its rounds, compiled by then if ever. */
+/**
+ * Times `work()` of JavaScript for some seconds of CPU time, so that a busy machine does not leave it
+ * with less compiled: the last quarter of its rounds.
+ */
 function script(work: string): Work {
   const text = `${work}
 const took = [];
-for (const from = Date.now(); Date.now() - from < 12000 || took.length < 8;) {
+const spent = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+while (spent() < 12000 || took.length < 8) {
   const before = process.cpuUsage();
   work();
   const { user, system } = process.cpuUsage(before);
@@ -98,7 +102,10 @@ const WORKS: Readonly<Record<string, Work>> = {
   "js-sort": script(
     "function work() { let s = 42; const a = Array.from({ length: 20000 }, () => (s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff)); return a.sort((x, y) => x - y)[0]; }"
   ),
-  "java-start": { ...java("static void work() {}"), text: "public class Work { public static void main(String[] a) { System.out.println(0); } }" },
+  "java-start": {
+    ...java("static void work() {}"),
+    text: "public class Work { public static void main(String[] a) { System.out.println(0); } }"
+  },
   "java-fib": java(
     "static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } static int out; static void work() { out += fib(24); }"
   ),
@@ -182,10 +189,14 @@ try {
   ]);
   for (const name of names) {
     const started = performance.now();
-    const child = await spawn(machine, ["sh", "-c", `cd /home/user/${name} && exec "$@"`, "sh", ...(WORKS[name]?.run ?? [])], {
-      path: "/bin/busybox",
-      env: ["PATH=/usr/bin:/bin", "HOME=/home/user", "OPENBLAS_NUM_THREADS=1"]
-    });
+    const child = await spawn(
+      machine,
+      ["sh", "-c", `cd /home/user/${name} && exec "$@"`, "sh", ...(WORKS[name]?.run ?? [])],
+      {
+        path: "/bin/busybox",
+        env: ["PATH=/usr/bin:/bin", "HOME=/home/user", "OPENBLAS_NUM_THREADS=1"]
+      }
+    );
     const output = await drain(machine, child.stdoutFd);
     const status = await wait(machine, child.pid);
     // After what the runtime warns of.

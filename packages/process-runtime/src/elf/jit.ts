@@ -625,7 +625,9 @@ class Unit {
    */
   atomicAt(insn: { readonly pc: number }, base: number, size: number, writes: boolean): this {
     this.block().x(base).tee(L.addr);
-    this.const64(size - 1).op(0x83, 0x50).if();
+    this.const64(size - 1)
+      .op(0x83, 0x50)
+      .if();
     this.#may(this.tables.own, writes, 1, 1);
     this.end();
     return this.leaveAt(insn.pc, LEFT.interpret).end();

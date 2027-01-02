@@ -229,9 +229,16 @@ function floating(): number[] {
 function atomics(): number[] {
   const width = pick([2, 3]);
   const at = offset(8) & ~7;
-  const place = i(at + (below(30) === 0 ? 1 + below(7) : pick([0, 0, 4 * (3 - width)])), DATA_REG, 0, SCRATCH_REG, 0x13);
+  const place = i(
+    at + (below(30) === 0 ? 1 + below(7) : pick([0, 0, 4 * (3 - width)])),
+    DATA_REG,
+    0,
+    SCRATCH_REG,
+    0x13
+  );
   const order = below(4);
-  const amo = (funct5: number, from: number): number => r((funct5 << 2) | order, from, SCRATCH_REG, width, target(), 0x2f);
+  const amo = (funct5: number, from: number): number =>
+    r((funct5 << 2) | order, from, SCRATCH_REG, width, target(), 0x2f);
   if (below(2) === 0) return [place, amo(pick([0, 1, 4, 8, 12, 16, 20, 24, 28]), reg())];
   const between = pick([
     [],

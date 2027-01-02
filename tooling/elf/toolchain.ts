@@ -1416,7 +1416,10 @@ export function fetchAlpineRoot(packages: readonly RootPackage[] = GCC_ROOT): st
   return packages.map((name) => {
     const { file, sha256, community, release = "v3.20" }: PinnedPackage = ROOT_PACKAGES[name];
     const apk = path.join(TOOLCHAIN, "alpine-root", file);
-    const repository = ALPINE.replace("v3.20", release).replace("/main/", community === true ? "/community/" : "/main/");
+    const repository = ALPINE.replace("v3.20", release).replace(
+      "/main/",
+      community === true ? "/community/" : "/main/"
+    );
     if (!fs.existsSync(apk)) fetchChecked(`${repository}/${file}`, apk, sha256);
     return apk;
   });
