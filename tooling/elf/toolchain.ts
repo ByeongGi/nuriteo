@@ -44,6 +44,9 @@ const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TOOLCHAIN = path.join(ROOT, "target/elf-toolchain");
 /** zig's name for riscv64 Linux with musl, the baseline RV64GC. */
 export const TARGET = "riscv64-linux-musl";
+/** zig's name for RV64GC with all that crates/rv64-emu has past it: RVA23 but its vectors, with Zbc, Zbkb and Zfh. */
+export const EXTENDED_CPU =
+  "baseline_rv64+zicbom+zicbop+zicboz+zicond+zihintntl+zihintpause+zimop+zawrs+zfa+zfh+zcb+zcmop+zba+zbb+zbc+zbkb+zbs";
 
 function run(command: string, args: readonly string[], env?: NodeJS.ProcessEnv): void {
   const ran = spawnSync(command, [...args], { stdio: ["ignore", "inherit", "inherit"], env: env ?? process.env });

@@ -15,6 +15,8 @@ pub const WINDOW: u64 = 1 << 36;
 pub const WINDOW_SIZE: u64 = 1 << 30;
 /// Bytes of a page: what the host gives a program access to, or does not.
 pub const PAGE: u64 = 4096;
+/// Bytes of a cache block, as `riscv_hwprobe` reports them: what `cbo.zero` zeroes.
+pub const BLOCK: u64 = 64;
 /// Pages a process's own space may have, which are all that 32 bits address.
 pub const OWN_PAGES: usize = 1 << 20;
 /// Pages of the shared memory.
@@ -316,6 +318,29 @@ impl Memory {
     pub fn shares(&self, addr: u64, len: u64, write: bool) -> bool {
         let need = if write { access::WRITE } else { access::READ };
         matches!(self.edge(addr, len, need), Ok(Place::Far(_)))
+    }
+
+    /// `cbo.zero`: zeroes the [`BLOCK`] `addr` is in, which is on one page, so it is all done or
+    /// faults, at the start of the block.
+    #[cold]
+    #[inline(never)]
+    pub fn zero_block(&self, addr: u64) -> Result<(), Fault> {
+        let block = addr & !(BLOCK - 1);
+        for at in (block..block + BLOCK).step_by(8) {
+            self.write64(at, 0)?;
+        }
+        Ok(())
+    }
+
+    /// `cbo.clean` and `cbo.flush`: nothing to do in a memory without caches, but to fault where
+    /// the program may neither read nor write.
+    #[cold]
+    #[inline(never)]
+    pub fn manage_block(&self, addr: u64) -> Result<(), Fault> {
+        if self.at::<{ access::READ }>(addr, 1).is_ok() {
+            return Ok(());
+        }
+        self.at::<{ access::WRITE }>(addr, 1).map(|_| ())
     }
 
     /// The instruction at `pc`, or its low half when that is one: what is above a 16-bit
