@@ -847,6 +847,11 @@ impl Conn {
         }
     }
 
+    /// Whether a call is in the midst of what it does with the files.
+    pub(crate) fn is_awaited(&self) -> bool {
+        self.requests.values().any(|request| request.wanted)
+    }
+
     /// Ends every request, as when the server is gone: who waits is told so.
     pub(crate) fn abort(&mut self) {
         if matches!(self.state, State::Fresh | State::Aborted) {

@@ -1061,7 +1061,10 @@ impl Vfs {
             return Err(Errno::EINVAL);
         }
         // The mount's own hold on its root is the one that is always there.
-        if !mount.added || (mount.held > 1 && !lazy) {
+        let awaited = self
+            .fuse_of(id)
+            .is_some_and(|fuse| fuse.conn.borrow().is_awaited());
+        if !mount.added || ((mount.held > 1 || awaited) && !lazy) {
             return Err(Errno::EBUSY);
         }
         let mut gone = if lazy { self.tree(id) } else { vec![id] };
