@@ -714,6 +714,8 @@ pub mod nr {
     pub const NURITEO_USERFAULT: u32 = 0x8025;
     /// `nuriteo_userfault_wait` (extension).
     pub const NURITEO_USERFAULT_WAIT: u32 = 0x8026;
+    /// `nuriteo_next_mask` (extension).
+    pub const NURITEO_NEXT_MASK: u32 = 0x802a;
     /// `nuriteo_keyctl_get` (extension).
     pub const NURITEO_KEYCTL_GET: u32 = 0x801b;
     /// `nuriteo_key_data` (extension).
@@ -726,12 +728,12 @@ pub mod nr {
     pub const NURITEO_PERF_WORK: u32 = 0x8028;
     /// `nuriteo_perf_take` (extension).
     pub const NURITEO_PERF_TAKE: u32 = 0x8029;
-    /// `nuriteo_perf_sample` (extension).
-    pub const NURITEO_PERF_SAMPLE: u32 = 0x802a;
     /// `nuriteo_perf_mapped` (extension).
     pub const NURITEO_PERF_MAPPED: u32 = 0x802b;
     /// `nuriteo_bpf_reply` (extension).
     pub const NURITEO_BPF_REPLY: u32 = 0x802c;
+    /// `nuriteo_perf_sample` (extension).
+    pub const NURITEO_PERF_SAMPLE: u32 = 0x802e;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -763,7 +765,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::IO_SETUP => ("io_setup", Status::Implemented, false),
         nr::IO_DESTROY => ("io_destroy", Status::Implemented, false),
         nr::IO_SUBMIT => ("io_submit", Status::Implemented, false),
-        nr::IO_CANCEL => ("io_cancel", Status::Enosys, false),
+        nr::IO_CANCEL => ("io_cancel", Status::Implemented, false),
         nr::IO_GETEVENTS => ("io_getevents", Status::Implemented, false),
         nr::SETXATTR => ("setxattr", Status::Implemented, false),
         nr::LSETXATTR => ("lsetxattr", Status::Implemented, false),
@@ -1109,15 +1111,16 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_BARRIER => ("nuriteo_barrier", Status::Implemented, true),
         nr::NURITEO_USERFAULT => ("nuriteo_userfault", Status::Implemented, true),
         nr::NURITEO_USERFAULT_WAIT => ("nuriteo_userfault_wait", Status::Implemented, true),
+        nr::NURITEO_NEXT_MASK => ("nuriteo_next_mask", Status::Implemented, true),
         nr::NURITEO_KEYCTL_GET => ("nuriteo_keyctl_get", Status::Implemented, true),
         nr::NURITEO_KEY_DATA => ("nuriteo_key_data", Status::Implemented, true),
         nr::NURITEO_WRITEFILE => ("nuriteo_writefile", Status::Implemented, true),
         nr::NURITEO_PERF_MAP => ("nuriteo_perf_map", Status::Implemented, true),
         nr::NURITEO_PERF_WORK => ("nuriteo_perf_work", Status::Implemented, true),
         nr::NURITEO_PERF_TAKE => ("nuriteo_perf_take", Status::Implemented, true),
-        nr::NURITEO_PERF_SAMPLE => ("nuriteo_perf_sample", Status::Implemented, true),
         nr::NURITEO_PERF_MAPPED => ("nuriteo_perf_mapped", Status::Implemented, true),
         nr::NURITEO_BPF_REPLY => ("nuriteo_bpf_reply", Status::Implemented, true),
+        nr::NURITEO_PERF_SAMPLE => ("nuriteo_perf_sample", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -2673,6 +2676,8 @@ pub mod socket {
     pub const SO_DETACH_FILTER: u32 = 27;
     /// `SO_ACCEPTCONN`.
     pub const SO_ACCEPTCONN: u32 = 30;
+    /// `SO_PEERNAME`.
+    pub const SO_PEERNAME: u32 = 28;
     /// `SO_SNDBUFFORCE`.
     pub const SO_SNDBUFFORCE: u32 = 32;
     /// `SO_RCVBUFFORCE`.
@@ -2693,6 +2698,8 @@ pub mod socket {
     pub const TCP_KEEPINTVL: u32 = 5;
     /// `TCP_KEEPCNT`.
     pub const TCP_KEEPCNT: u32 = 6;
+    /// `TCP_USER_TIMEOUT`.
+    pub const TCP_USER_TIMEOUT: u32 = 18;
     /// `IP_TOS`.
     pub const IP_TOS: u32 = 1;
     /// `IP_TTL`.
@@ -5136,6 +5143,15 @@ pub struct IoSubmitArgs<'f> {
     pub events: &'f [u8],
 }
 
+/// Arguments of `io_cancel`.
+#[derive(Debug)]
+pub struct IoCancelArgs {
+    /// `ctx_id` argument.
+    pub ctx_id: i64,
+    /// `iocb` argument.
+    pub iocb: i64,
+}
+
 /// Arguments of `io_getevents`.
 #[derive(Debug)]
 pub struct IoGeteventsArgs<'f> {
@@ -7333,6 +7349,8 @@ pub struct IoUringSetupArgs {
     pub ring_addr: i64,
     /// `sqes_addr` argument.
     pub sqes_addr: i64,
+    /// `setup` argument.
+    pub setup: u32,
 }
 
 /// Arguments of `io_uring_enter`.
@@ -7348,13 +7366,15 @@ pub struct IoUringEnterArgs<'f> {
 
 /// Arguments of `io_uring_register`.
 #[derive(Debug)]
-pub struct IoUringRegisterArgs {
+pub struct IoUringRegisterArgs<'f> {
     /// `fd` argument.
     pub fd: Fd,
     /// `opcode` argument.
     pub opcode: u32,
     /// `value` argument.
     pub value: i64,
+    /// `given` argument.
+    pub given: &'f [u8],
 }
 
 /// Arguments of `open_tree`.
@@ -8002,6 +8022,13 @@ pub struct NuriteoUserfaultWaitArgs {
     pub inside: u32,
 }
 
+/// Arguments of `nuriteo_next_mask`.
+#[derive(Debug)]
+pub struct NuriteoNextMaskArgs {
+    /// `mask` argument.
+    pub mask: Option<u64>,
+}
+
 /// Arguments of `nuriteo_keyctl_get`.
 #[derive(Debug)]
 pub struct NuriteoKeyctlGetArgs<'f> {
@@ -8068,13 +8095,6 @@ pub struct NuriteoPerfTakeArgs<'f> {
     pub records: &'f mut [u8],
 }
 
-/// Arguments of `nuriteo_perf_sample`.
-#[derive(Debug)]
-pub struct NuriteoPerfSampleArgs {
-    /// `pc` argument.
-    pub pc: i64,
-}
-
 /// Arguments of `nuriteo_perf_mapped`.
 #[derive(Debug)]
 pub struct NuriteoPerfMappedArgs<'f> {
@@ -8095,6 +8115,13 @@ pub struct NuriteoPerfMappedArgs<'f> {
 pub struct NuriteoBpfReplyArgs<'f> {
     /// `reply` argument.
     pub reply: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_perf_sample`.
+#[derive(Debug)]
+pub struct NuriteoPerfSampleArgs {
+    /// `pc` argument.
+    pub pc: i64,
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -8224,6 +8251,8 @@ pub enum Syscall<'f> {
     IoDestroy(IoDestroyArgs),
     /// `io_submit` (2).
     IoSubmit(IoSubmitArgs<'f>),
+    /// `io_cancel` (3).
+    IoCancel(IoCancelArgs),
     /// `io_getevents` (4).
     IoGetevents(IoGeteventsArgs<'f>),
     /// `setxattr` (5).
@@ -8677,7 +8706,7 @@ pub enum Syscall<'f> {
     /// `io_uring_enter` (426).
     IoUringEnter(IoUringEnterArgs<'f>),
     /// `io_uring_register` (427).
-    IoUringRegister(IoUringRegisterArgs),
+    IoUringRegister(IoUringRegisterArgs<'f>),
     /// `open_tree` (428).
     OpenTree(OpenTreeArgs<'f>),
     /// `move_mount` (429).
@@ -8796,6 +8825,8 @@ pub enum Syscall<'f> {
     NuriteoUserfault(NuriteoUserfaultArgs),
     /// `nuriteo_userfault_wait` (0x8026).
     NuriteoUserfaultWait(NuriteoUserfaultWaitArgs),
+    /// `nuriteo_next_mask` (0x802a).
+    NuriteoNextMask(NuriteoNextMaskArgs),
     /// `nuriteo_keyctl_get` (0x801b).
     NuriteoKeyctlGet(NuriteoKeyctlGetArgs<'f>),
     /// `nuriteo_key_data` (0x801c).
@@ -8808,12 +8839,12 @@ pub enum Syscall<'f> {
     NuriteoPerfWork(NuriteoPerfWorkArgs<'f>),
     /// `nuriteo_perf_take` (0x8029).
     NuriteoPerfTake(NuriteoPerfTakeArgs<'f>),
-    /// `nuriteo_perf_sample` (0x802a).
-    NuriteoPerfSample(NuriteoPerfSampleArgs),
     /// `nuriteo_perf_mapped` (0x802b).
     NuriteoPerfMapped(NuriteoPerfMappedArgs<'f>),
     /// `nuriteo_bpf_reply` (0x802c).
     NuriteoBpfReply(NuriteoBpfReplyArgs<'f>),
+    /// `nuriteo_perf_sample` (0x802e).
+    NuriteoPerfSample(NuriteoPerfSampleArgs),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8826,6 +8857,7 @@ impl Syscall<'_> {
             Self::IoSetup(_) => nr::IO_SETUP,
             Self::IoDestroy(_) => nr::IO_DESTROY,
             Self::IoSubmit(_) => nr::IO_SUBMIT,
+            Self::IoCancel(_) => nr::IO_CANCEL,
             Self::IoGetevents(_) => nr::IO_GETEVENTS,
             Self::Setxattr(_) => nr::SETXATTR,
             Self::Lsetxattr(_) => nr::LSETXATTR,
@@ -9112,15 +9144,16 @@ impl Syscall<'_> {
             Self::NuriteoBarrier => nr::NURITEO_BARRIER,
             Self::NuriteoUserfault(_) => nr::NURITEO_USERFAULT,
             Self::NuriteoUserfaultWait(_) => nr::NURITEO_USERFAULT_WAIT,
+            Self::NuriteoNextMask(_) => nr::NURITEO_NEXT_MASK,
             Self::NuriteoKeyctlGet(_) => nr::NURITEO_KEYCTL_GET,
             Self::NuriteoKeyData(_) => nr::NURITEO_KEY_DATA,
             Self::NuriteoWritefile(_) => nr::NURITEO_WRITEFILE,
             Self::NuriteoPerfMap(_) => nr::NURITEO_PERF_MAP,
             Self::NuriteoPerfWork(_) => nr::NURITEO_PERF_WORK,
             Self::NuriteoPerfTake(_) => nr::NURITEO_PERF_TAKE,
-            Self::NuriteoPerfSample(_) => nr::NURITEO_PERF_SAMPLE,
             Self::NuriteoPerfMapped(_) => nr::NURITEO_PERF_MAPPED,
             Self::NuriteoBpfReply(_) => nr::NURITEO_BPF_REPLY,
+            Self::NuriteoPerfSample(_) => nr::NURITEO_PERF_SAMPLE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -9143,6 +9176,10 @@ pub(super) fn decode_args<'f>(
         nr::IO_SUBMIT => Syscall::IoSubmit(IoSubmitArgs {
             ctx_id: a[0],
             events: r.input(a[1], len(a[2]))?,
+        }),
+        nr::IO_CANCEL => Syscall::IoCancel(IoCancelArgs {
+            ctx_id: a[0],
+            iocb: a[1],
         }),
         nr::IO_GETEVENTS => Syscall::IoGetevents(IoGeteventsArgs {
             ctx_id: a[0],
@@ -10203,6 +10240,7 @@ pub(super) fn decode_args<'f>(
             cq_entries: uint(a[1]),
             ring_addr: a[2],
             sqes_addr: a[3],
+            setup: uint(a[4]),
         }),
         nr::IO_URING_ENTER => Syscall::IoUringEnter(IoUringEnterArgs {
             fd: Fd::from_raw(a[0]),
@@ -10213,6 +10251,7 @@ pub(super) fn decode_args<'f>(
             fd: Fd::from_raw(a[0]),
             opcode: uint(a[1]),
             value: a[2],
+            given: r.input(a[3], len(a[4]))?,
         }),
         nr::OPEN_TREE => Syscall::OpenTree(OpenTreeArgs {
             dirfd: DirFd::from_raw(a[0]),
@@ -10510,6 +10549,9 @@ pub(super) fn decode_args<'f>(
             seen: a[2],
             inside: uint(a[3]),
         }),
+        nr::NURITEO_NEXT_MASK => Syscall::NuriteoNextMask(NuriteoNextMaskArgs {
+            mask: r.sigset(a[0], a[1])?,
+        }),
         nr::NURITEO_KEYCTL_GET => Syscall::NuriteoKeyctlGet(NuriteoKeyctlGetArgs {
             option: sint(a[0]),
             key: sint(a[1]),
@@ -10540,9 +10582,6 @@ pub(super) fn decode_args<'f>(
             tail: a[1],
             records: r.output(a[2], len(a[3]))?,
         }),
-        nr::NURITEO_PERF_SAMPLE => Syscall::NuriteoPerfSample(NuriteoPerfSampleArgs {
-            pc: a[0],
-        }),
         nr::NURITEO_PERF_MAPPED => Syscall::NuriteoPerfMapped(NuriteoPerfMappedArgs {
             addr: a[0],
             length: a[1],
@@ -10552,6 +10591,9 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_BPF_REPLY => Syscall::NuriteoBpfReply(NuriteoBpfReplyArgs {
             reply: r.output(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_PERF_SAMPLE => Syscall::NuriteoPerfSample(NuriteoPerfSampleArgs {
+            pc: a[0],
         }),
         other => Syscall::Unimplemented(other),
     })

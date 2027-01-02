@@ -862,6 +862,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::socket::SO_SNDTIMEO, libc::SO_SNDTIMEO as u32, "SO_SNDTIMEO");
     assert_eq!(abi::socket::SO_DETACH_FILTER, libc::SO_DETACH_FILTER as u32, "SO_DETACH_FILTER");
     assert_eq!(abi::socket::SO_ACCEPTCONN, libc::SO_ACCEPTCONN as u32, "SO_ACCEPTCONN");
+    assert_eq!(abi::socket::SO_PEERNAME, libc::SO_PEERNAME as u32, "SO_PEERNAME");
     assert_eq!(abi::socket::SO_SNDBUFFORCE, libc::SO_SNDBUFFORCE as u32, "SO_SNDBUFFORCE");
     assert_eq!(abi::socket::SO_RCVBUFFORCE, libc::SO_RCVBUFFORCE as u32, "SO_RCVBUFFORCE");
     assert_eq!(abi::socket::SO_PROTOCOL, libc::SO_PROTOCOL as u32, "SO_PROTOCOL");
@@ -872,6 +873,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::socket::TCP_KEEPIDLE, libc::TCP_KEEPIDLE as u32, "TCP_KEEPIDLE");
     assert_eq!(abi::socket::TCP_KEEPINTVL, libc::TCP_KEEPINTVL as u32, "TCP_KEEPINTVL");
     assert_eq!(abi::socket::TCP_KEEPCNT, libc::TCP_KEEPCNT as u32, "TCP_KEEPCNT");
+    assert_eq!(abi::socket::TCP_USER_TIMEOUT, libc::TCP_USER_TIMEOUT as u32, "TCP_USER_TIMEOUT");
     assert_eq!(abi::socket::IP_TOS, libc::IP_TOS as u32, "IP_TOS");
     assert_eq!(abi::socket::IP_TTL, libc::IP_TTL as u32, "IP_TTL");
     assert_eq!(abi::socket::IPV6_V6ONLY, libc::IPV6_V6ONLY as u32, "IPV6_V6ONLY");

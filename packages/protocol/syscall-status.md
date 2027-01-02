@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 298 |
-| enosys | 54 |
+| implemented | 300 |
+| enosys | 53 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -32,7 +32,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x800f | `nuriteo_memory` | implemented | tells the kernel how much the caller's runner has mapped for its program, for /proc/<pid>/stat, statm and status: size is the bytes of address space mapped, resident those of it that are not only reserved, and touched the bytes of the pages that hold something, which a runner counts when nuriteo_sigtake says with a 4 in the handler of no signal that it is to, and is -1 otherwise. A fork's child has its parent's figures, and a new image the nominal ones until its runner tells |
 | 0x8010 | `nuriteo_set_comm` | implemented | prctl PR_SET_NAME, whose name is in the memory of the caller: names the calling thread with the first 15 bytes of name. The name of a process, which /proc/<pid>/comm, stat and status read, is that of its first thread |
 | 0x8011 | `nuriteo_get_comm` | implemented | prctl PR_GET_NAME: writes the name of the calling thread and a zero byte to buf and returns the bytes written; ERANGE when buf is too short |
-| 0x8012 | `nuriteo_uring_take` | implemented | the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 12 bytes: the operations still running, the completions left, and the size the first of them needs when out was too small for it. Returns the bytes written |
+| 0x8012 | `nuriteo_uring_take` | implemented | the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 16 bytes: the operations still running, the completions left, the size the first of them needs when out was too small for it, and whether the host is to look for buffers the program added. Returns the bytes written |
 | 0x8013 | `nuriteo_trace` | implemented | what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result, 6 the core was written when value is 1, or could not be), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, or of smaps when the address in reply is 1, and then call with op 5; reply has the address and the length, and the bytes to write. With bit 5 set a read or write reaches only what the program itself may read or write, as process_vm_readv and process_vm_writev do, and without it all that is mapped. With bit 4 alone it writes the core of the process (nuriteo_core), whose other threads wait, and then calls with op 6. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler |
 | 0x8014 | `nuriteo_asleep` | implemented | tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), or that it runs again (0): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts |
 | 0x8015 | `nuriteo_task` | implemented | for task 0, the id of the calling thread that every PID namespace has in common; for such an id, whether that thread is still there (1) or not (0). A runner asks it of a waiter on a futex processes share that does not answer |
@@ -50,15 +50,16 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8024 | `nuriteo_barrier` | implemented | returns when every other thread of the process that ran program code has come out of it once: what one of them was in the middle of when the call was made is done by then |
 | 0x8025 | `nuriteo_userfault` | implemented | what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. With an fd of -1 op 2 is for every userfaultfd of the process, as the memory is unmapped. ESRCH when the memory the file is for is not the caller's |
 | 0x8026 | `nuriteo_userfault_wait` | implemented | the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, and 2 when it is to fail with SIGBUS |
+| 0x802a | `nuriteo_next_mask` | implemented | keeps a signal mask for the next io_getevents or nuriteo_uring_take of the calling thread, which has it until it returns: for io_pgetevents and io_uring_enter, whose other arguments leave no room for one |
 | 0x801b | `nuriteo_keyctl_get` | implemented | what KEYCTL_DESCRIBE, KEYCTL_READ, KEYCTL_GET_SECURITY and KEYCTL_CAPABILITIES put in their buffer, as much of it as buf has room for; returns the length of all of it |
 | 0x801c | `nuriteo_key_data` | implemented | keeps the beginning of a payload for the next add_key of the calling thread, which brings the rest: with its names a payload of nearly 1 MiB does not fit in a frame |
 | 0x8023 | `nuriteo_writefile` | implemented | openat(dirfd, path, O_WRONLY | O_CREAT | O_CLOEXEC, mode), with O_TRUNC when offset is 0, + pwrite64 at offset + close, in one round trip: no process sees the file between the truncation and the write, and one that watches it with inotify is told of one change. Returns the bytes written; what one call did not carry goes at its offset in the next |
 | 0x8027 | `nuriteo_perf_map` | implemented | the caller's runner has made memory for the records of the perf_event_open event fd: a page that says where they are, then a power of two of pages for them, or none. EINVAL for another length and for an event that has memory already or is inherited on every processor |
 | 0x8028 | `nuriteo_perf_work` | implemented | what the caller's runner does for perf_event_open, as six 64-bit numbers: how many nanoseconds and how many instructions apart it calls nuriteo_perf_sample (0 is never), and the address, the bytes for records and the head of the first memory for records above the address after that the kernel has something for, or with all not 0 of the first there is. The address is 0 when there is none. The last is 1 when an event asks for the files a new program has mapped, which nuriteo_perf_mapped gives |
 | 0x8029 | `nuriteo_perf_take` | implemented | takes whole records for the memory at addr, of which the program has read up to tail: as many as fit there and in the buffer. Returns their bytes, which go where the head was |
-| 0x802a | `nuriteo_perf_sample` | implemented | the program of the calling thread is at pc, for the events that take samples of it |
 | 0x802b | `nuriteo_perf_mapped` | implemented | a part of the program or its interpreter that the caller's runner mapped before the program began, which nuriteo_mapped is not told of: length bytes at addr, from offset of the file path, with the protection prot. For the events that asked for mappings |
 | 0x802c | `nuriteo_bpf_reply` | implemented | takes what the last bpf of the caller had to say besides its result: the value or the key of a map, the log of the verifier, what a test run returned (the result, the nanoseconds and the packet), or a struct bpf_prog_info or bpf_map_info, of which that of a program has the ids of its maps and its instructions after it. Returns how many bytes of it were written; the next call goes on after them, and 0 is the end |
+| 0x802e | `nuriteo_perf_sample` | implemented | the program of the calling thread is at pc, for the events that take samples of it |
 
 ## Linux calls
 
@@ -67,7 +68,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0 | `io_setup` | implemented |
 | 1 | `io_destroy` | implemented |
 | 2 | `io_submit` | implemented |
-| 3 | `io_cancel` | enosys |
+| 3 | `io_cancel` | implemented |
 | 4 | `io_getevents` | implemented |
 | 5 | `setxattr` | implemented |
 | 6 | `lsetxattr` | implemented |
