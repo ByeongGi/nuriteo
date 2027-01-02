@@ -43,7 +43,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn drop_record_locks(&mut self, file: &OpenFile) {
-        if let Vnode::Inode(inode) = self.vfs.canon_node(file.kind.vnode())
+        if let Some(inode) = self.vfs.lock_key(file.kind.vnode())
             && self.vfs.locks.release(inode, self.pid)
         {
             self.woken.push(WaitKey::Lock(inode));
@@ -63,7 +63,7 @@ impl Cx<'_> {
             LOCK_UN => None,
             _ => return Err(Errno::EINVAL.into()),
         };
-        let Vnode::Inode(inode) = self.vfs.canon_node(file.kind.vnode()) else {
+        let Some(inode) = self.vfs.lock_key(file.kind.vnode()) else {
             // Nothing else can open what is not in a file system, so the lock is the caller's.
             return Ok(0);
         };
@@ -177,7 +177,7 @@ impl Cx<'_> {
         } else {
             Owner::Process(pid)
         };
-        let Vnode::Inode(inode) = self.vfs.canon_node(file.kind.vnode()) else {
+        let Some(inode) = self.vfs.lock_key(file.kind.vnode()) else {
             return Err(Errno::EINVAL.into());
         };
         let kind = match u32::try_from(lock.l_type) {
@@ -190,8 +190,9 @@ impl Cx<'_> {
             Ok(seek::SEEK_SET) => 0,
             Ok(seek::SEEK_CUR) => i64::try_from(file.offset.get()).expect("offsets fit in i64"),
             Ok(seek::SEEK_END) => {
-                self.look_again(Vnode::Inode(inode))?;
-                i64::try_from(self.vfs.inode_attr(inode).size).expect("sizes fit in i64")
+                self.look_again(file.kind.vnode())?;
+                let size = self.walker().attr(file.kind.vnode()).size;
+                i64::try_from(size).expect("sizes fit in i64")
             }
             _ => return Err(Errno::EINVAL.into()),
         };

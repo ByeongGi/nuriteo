@@ -6,11 +6,13 @@
  * when the file was read; what others wrote to the rest of the file stays.
  *
  * Where the runner chooses the address, the mapping is in the memory processes share
- * (elf/window.ts), with its copy after it: every process that maps the same part of the file
- * with the same length has the same pages, and sees at once what the others store. At an
- * address the program chose, when the file is already mapped with another length, and for a
- * second mapping of the same part in one process, the mapping is in the process's own memory,
- * and then two processes see each other's changes only through the file.
+ * (elf/window.ts), with its copy in step: every process that maps the same part of the file has
+ * the same pages, and sees at once what the others store; a process that maps another part with
+ * some of them has those at one address. A part that is open only for reading is there when
+ * somebody has it there already. At an address the program chose, when the part is not inside
+ * of the pages set apart for the file, and for the very same part once more, the mapping is in
+ * the process's own memory, and then two processes see each other's changes only through the
+ * file.
  *
  * What Linux does that this does not: what another process writes to the file with `write`
  * shows in a mapping already made only after `msync` with `MS_INVALIDATE`, and a process killed
@@ -55,7 +57,7 @@ type Entry = {
   length: number;
   /** Whether what the program stores goes back to the file. */
   writable: boolean;
-  /** Where the copy is, or 0 when nothing is written back. */
+  /** Where the copy is, or 0 when there is none: in the process's own memory of one that is not written back. */
   copy: number;
   offset: number;
   /** The id of the System V segment attached here, or -1. */
@@ -186,7 +188,31 @@ export type SharedKind = {
   readonly behind?: number;
   /** Where in the memory processes share it is to be. */
   readonly at?: number;
+  /** Only the pages other mappings of the file have already. */
+  readonly join?: boolean;
 };
+
+/** A mapping in the memory processes share. */
+export type Far = {
+  readonly addr: number;
+  /** How many bytes of it the file has. */
+  readonly there: number;
+  /** The pages were there; those past what others had mapped are not filled yet. */
+  readonly joined: boolean;
+  /** What the process had of the pages before, by their addresses, lengths and kinds (elf/rights.ts). */
+  readonly had: readonly (readonly [addr: number, length: number, kind: number])[];
+};
+
+/** `munmap` in the memory processes share, after the table was told: what other entries of it have stays. */
+export function unmapFar(host: ElfHost, addr: number, length: number): number {
+  const end = addr + pageUp(length);
+  const kept = withTable(host, false, (entries) =>
+    entries
+      .filter((entry) => entry.far && entry.addr < end && entry.addr + entry.length > addr)
+      .map((entry) => [Math.max(entry.addr, addr), Math.min(entry.addr + entry.length, end)] as const)
+  );
+  return host.window.unmap(addr, length, kept ?? []);
+}
 
 /** Puts a mapping in the table; false when there is no room. */
 function record(host: ElfHost, entry: Omit<Entry, "at">): boolean {
@@ -246,17 +272,26 @@ export function mapFar(
   offset: number,
   length: number,
   fill: (addr: number) => void,
-  { segment = -1, writable = true, behind, at }: SharedKind = {}
-): { readonly addr: number; readonly there: number } | number | undefined {
+  { segment = -1, writable = true, behind, at, join = false }: SharedKind = {}
+): Far | number | undefined {
   if (!host.window.available) return undefined;
   if (writable && behind === undefined && !writes(host, fd)) return -ERRNO.EACCES;
   const size = pageUp(length);
-  const got = host.window.mapFile(fd, offset, size, {
-    ...(at === undefined ? {} : { at }),
-    ...(behind === undefined ? {} : { behind })
-  });
+  const got = join
+    ? host.window.joinFile(fd, offset, size)
+    : host.window.mapFile(fd, offset, size, {
+        ...(at === undefined ? {} : { at }),
+        ...(behind === undefined ? {} : { behind })
+      });
   if (typeof got === "number") return undefined;
-  const { addr, copy } = got;
+  const { addr, copy, had } = got;
+  // A process that can write to the pages through another mapping of its own would be able to
+  // through this one: it is a copy then.
+  if (join && had.some(([, , kind]) => (kind & KIND.readOnly) === 0)) {
+    unmapFar(host, addr, size);
+    for (const [at, bytes, kind] of had) host.window.adopt(at - WINDOW, at - WINDOW + bytes, kind);
+    return undefined;
+  }
   let failed = -ERRNO.ENOMEM;
   try {
     const source = behind === undefined ? fd : FILE_BEHIND;
@@ -268,14 +303,14 @@ export function mapFar(
         host.window.bytes.copyWithin(copy - WINDOW, addr - WINDOW, addr - WINDOW + size);
         host.window.ready(addr);
       }
-      const entry = { addr, length: size, writable, copy: writable ? copy : 0, offset, segment, far: true };
-      if (record(host, entry)) return { addr, there };
+      const entry = { addr, length: size, writable, copy, offset, segment, far: true };
+      if (record(host, entry)) return { addr, there, joined: !got.fill, had };
     } else failed = there;
   } catch (error) {
-    host.window.unmap(addr, size);
+    unmapFar(host, addr, size);
     throw error;
   }
-  host.window.unmap(addr, size);
+  unmapFar(host, addr, size);
   return failed;
 }
 
@@ -300,6 +335,14 @@ export function fileBehind(
     if (entry === undefined) return undefined;
     const { addr: start, length, offset, copy, segment } = entry;
     return { start, end: start + length, offset, copy, segment };
+  });
+}
+
+/** Where what the file held is kept of the page at `page`, in the memory processes share; undefined when it is not there. */
+export function copyBehind(host: ElfHost, page: number): number | undefined {
+  return withTable(host, false, (entries) => {
+    const entry = entries.find((other) => other.far && page >= other.addr && page < other.addr + other.length);
+    return entry === undefined || entry.copy === 0 ? undefined : entry.copy + page - entry.addr;
   });
 }
 
@@ -375,13 +418,15 @@ export function syncAllShared(host: ElfHost): void {
 /**
  * `[addr, addr + length)` is about to be unmapped or mapped over: what changed there is
  * written back, and the mappings lose that part. Of one cut in two both ends stay, unless the
- * table has no room for another.
+ * table has no room for another. Of two in the same place, one that is just there goes alone.
  */
 export function releaseShared(host: ElfHost, addr: number, length: number): void {
   const end = addr + pageUp(length);
   const freed: [number, number][] = [];
   withTable(host, false, (entries, free) => {
-    for (const entry of entries) {
+    const here = entries.filter((entry) => entry.far && entry.addr === addr && entry.addr + entry.length === end);
+    const one = here.find((entry) => !entry.writable) ?? here[0];
+    for (const entry of one === undefined ? entries : [one]) {
       const last = entry.addr + entry.length;
       const [from, to] = [Math.max(addr, entry.addr), Math.min(end, last)];
       if (from >= to) continue;

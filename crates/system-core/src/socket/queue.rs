@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use super::Ucred;
 use super::addr::SockAddr;
 use crate::file::OpenFile;
 
@@ -15,6 +16,8 @@ pub(crate) struct Record {
     start: usize,
     pub(crate) from: Option<SockAddr>,
     pub(crate) fds: Vec<Rc<OpenFile>>,
+    /// Who sent it, by the numbers of the kernel: of a Unix socket.
+    pub(crate) by: Option<Ucred>,
     /// What else the receiver asked to be told of it.
     pub(crate) told: Vec<super::Told>,
 }
@@ -26,6 +29,7 @@ impl Record {
             start: 0,
             from,
             fds,
+            by: None,
             told: Vec::new(),
         }
     }
@@ -43,6 +47,7 @@ pub(crate) struct Taken {
     pub(crate) message: usize,
     pub(crate) from: Option<SockAddr>,
     pub(crate) fds: Vec<Rc<OpenFile>>,
+    pub(crate) by: Option<Ucred>,
     pub(crate) told: Vec<super::Told>,
 }
 
@@ -113,6 +118,7 @@ impl RecvQueue {
 
     /// Reads a byte stream into `bufs` from offset `skip`: across records, stopping after the
     /// first record that carries descriptors, as Linux `unix_stream_read_generic` does.
+    /// With `apart` it also stops before the bytes of another sender.
     /// `peek` leaves the bytes queued; `discard` drops them without copying (TCP `MSG_TRUNC`).
     pub(crate) fn read_stream(
         &mut self,
@@ -120,6 +126,7 @@ impl RecvQueue {
         skip: usize,
         peek: bool,
         discard: bool,
+        apart: bool,
     ) -> Taken {
         let want = bufs.iter().map(|buf| buf.len()).sum::<usize>() - skip;
         let mut taken = Taken::default();
@@ -130,6 +137,9 @@ impl RecvQueue {
             };
             if taken.bytes == 0 {
                 taken.from.clone_from(&record.from);
+                taken.by = record.by;
+            } else if apart && taken.by != record.by {
+                break;
             }
             let chunk = record.unread().len().min(want - taken.bytes);
             if !discard {
@@ -177,6 +187,7 @@ impl RecvQueue {
             message: data.len(),
             from: record.from.clone(),
             fds: Vec::new(),
+            by: record.by,
             told: record.told.clone(),
         };
         if peek {
@@ -224,12 +235,12 @@ mod tests {
         let mut q = queue(&[b"abc", b"defg"]);
         let mut a = [0; 2];
         let mut b = [0; 4];
-        let taken = q.read_stream(&mut [&mut a, &mut b], 1, false, false);
+        let taken = q.read_stream(&mut [&mut a, &mut b], 1, false, false, false);
         assert_eq!(taken.bytes, 5);
         assert_eq!((&a, &b), (&[0, b'a'], b"bcde"));
         assert_eq!(q.bytes(), 2);
         let mut c = [0; 8];
-        assert_eq!(q.read_stream(&mut [&mut c], 0, true, false).bytes, 2);
+        assert_eq!(q.read_stream(&mut [&mut c], 0, true, false, false).bytes, 2);
         assert_eq!(q.bytes(), 2, "peek leaves bytes");
     }
 

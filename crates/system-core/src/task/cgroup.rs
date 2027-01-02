@@ -211,6 +211,8 @@ pub(crate) struct Group {
     pub(crate) maker: Option<Owner>,
     /// The owners of those files that `chown` or `chmod` changed, by their number.
     pub(crate) owners: BTreeMap<u64, Owner>,
+    /// The extended attributes of its directory and its files, by their number.
+    pub(crate) xattrs: BTreeMap<u64, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// Whether it had processes and was frozen when `cgroup.events` was last told of.
     pub(crate) told: (bool, bool),
     /// The controllers `cgroup.subtree_control` turned on for the groups below.

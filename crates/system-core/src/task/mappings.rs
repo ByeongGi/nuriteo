@@ -127,6 +127,18 @@ impl Mappings {
             .is_some_and(|(_, mapping)| mapping.sharing == Sharing::Writable)
     }
 
+    /// Whether what is mapped from `start` to `end` is all there to be written.
+    pub(crate) fn covered(&self, start: u64, end: u64) -> bool {
+        let mut at = start;
+        while at < end {
+            match self.at(at) {
+                Some((_, mapping)) if mapping.sharing == Sharing::Writable => at = mapping.end,
+                _ => return false,
+            }
+        }
+        true
+    }
+
     /// Whether the program may write through a mapping to a file that `is` the one in question.
     pub(crate) fn may_write(&self, is: impl Fn(&OpenFile) -> bool) -> bool {
         self.by_start

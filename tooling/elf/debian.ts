@@ -240,6 +240,138 @@ const GLIBC_ROOT: readonly Pinned[] = [
   }
 ];
 
+/** systemd as pid 1 with its journal, the message bus its tools talk over, and what they need. */
+const SYSTEMD_PACKAGES: readonly Pinned[] = [
+  {
+    file: "pool/main/s/systemd/systemd_257.13-1~deb13u1_riscv64.deb",
+    sha256: "50dadfbfd84399e8f3c3bbc53ec43bb31f4fe06e555e32be2cfd576cf56487a0"
+  },
+  {
+    file: "pool/main/s/systemd/systemd-sysv_257.13-1~deb13u1_riscv64.deb",
+    sha256: "c7b41e1edfccc7a392b05c5426bb3f2cfc4ba76db40e01f431aa16e57627142c"
+  },
+  {
+    file: "pool/main/s/systemd/libsystemd-shared_257.13-1~deb13u1_riscv64.deb",
+    sha256: "06e4cd32e47aa2db652535e4196d112e17920e85cb61bff544064a3dfbf59735"
+  },
+  {
+    file: "pool/main/d/dbus/dbus_1.16.2-2_riscv64.deb",
+    sha256: "b6cede77f253d9eabe4f024163dc66874177e920ec462012eeed062955576ae7"
+  },
+  {
+    file: "pool/main/d/dbus/dbus-daemon_1.16.2-2_riscv64.deb",
+    sha256: "ccc2fa0cd6dd22c7ba5a6087e30d56210059633c3c6f7a57d6742125a35b8e79"
+  },
+  {
+    file: "pool/main/d/dbus/dbus-bin_1.16.2-2_riscv64.deb",
+    sha256: "cc9b08e04a446bd7260d6056e81145851bb0ea13ecfa5eef685d9fde2b9bd338"
+  },
+  {
+    file: "pool/main/d/dbus/dbus-system-bus-common_1.16.2-2_all.deb",
+    sha256: "262e9ec8aae4e38bfa341648f9498b29280a81458601e1c265a36a24771d120a"
+  },
+  {
+    file: "pool/main/d/dbus/dbus-session-bus-common_1.16.2-2_all.deb",
+    sha256: "98bd27836c7170839ed9c84b00daad9ed7155bd3d42e3f0ec3faf497aafa5f5f"
+  },
+  {
+    file: "pool/main/d/dbus/libdbus-1-3_1.16.2-2_riscv64.deb",
+    sha256: "0aed66b1f62fd8f038d4bbca4707b8214cb0b7550dd7789d27efa33f456ee7f9"
+  },
+  {
+    file: "pool/main/s/systemd/libpam-systemd_257.13-1~deb13u1_riscv64.deb",
+    sha256: "992aeebf7faa2cef14d2306ddf3281d63851e0171df6eeff0060dab323fc8b8b"
+  },
+  {
+    file: "pool/main/u/util-linux/util-linux_2.41.5-0+deb13u1_riscv64.deb",
+    sha256: "00f2e7a286dd570172ed2586c135ef249a29ef3f1683c74a8f209c9ca9b7b32c"
+  },
+  {
+    file: "pool/main/u/util-linux/mount_2.41.5-0+deb13u1_riscv64.deb",
+    sha256: "40cd019933efa3ed97d318a526a5784398f8552a811cbd4b6c23ad7551ad0a4f"
+  },
+  {
+    file: "pool/main/u/util-linux/login_4.16.0-2+really2.41.5-0+deb13u1_riscv64.deb",
+    sha256: "40757c243787c4f6fb10e05ace3684a3fca72945a353ab89aea318eeae59cdac"
+  },
+  {
+    file: "pool/main/s/shadow/login.defs_4.17.4-2_all.deb",
+    sha256: "b4bbb8242cbf5588de7aafeb9d578a3dee1db2891f444ab454fd30bd80ccf2b4"
+  },
+  {
+    file: "pool/main/a/apparmor/libapparmor1_4.1.0-1_riscv64.deb",
+    sha256: "f77c95360997f5e7435dde53f23deedbe7f1791eb23725de1b863713211053b0"
+  },
+  {
+    file: "pool/main/a/audit/libaudit1_4.0.2-2+deb13u1_riscv64.deb",
+    sha256: "69b65713b787512eef20c407ce9d02926e60af3c43bd2464a54ac7bea7b8c3fb"
+  },
+  {
+    file: "pool/main/u/util-linux/libmount1_2.41.5-0+deb13u1_riscv64.deb",
+    sha256: "6e699c242b9c82bd2e4fa6c33ef1d9579f4a6389f82beace2371aa9af3a4984d"
+  },
+  {
+    file: "pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_riscv64.deb",
+    sha256: "1d40b51c92ed4ccd3e9d16f53022781e5a7f5fea983f2384ae49e7ba2c155e26"
+  },
+  {
+    file: "pool/main/p/pam/libpam0g_1.7.0-5_riscv64.deb",
+    sha256: "3d3174e530e5c95819ed68ef62d7f1cb51a9a16f512595c70e9443f93962ba4b"
+  },
+  {
+    file: "pool/main/p/pam/libpam-modules_1.7.0-5_riscv64.deb",
+    sha256: "7f7b549b606fa211798c63ee16f5f396643c23c77963347281b1404eda3fa04d"
+  },
+  {
+    file: "pool/main/p/pam/libpam-runtime_1.7.0-5_all.deb",
+    sha256: "b02792c9ed6174db695a653b95ef3629fdac3a73ba1eff1754ab161b5711bfbf"
+  },
+  {
+    file: "pool/main/p/pam/libpam-modules-bin_1.7.0-5_riscv64.deb",
+    sha256: "1d7f08dd204b3f381da56c71c9a2f0a9508aa54d874e39eac7108eec5b62d234"
+  },
+  {
+    file: "pool/main/libs/libseccomp/libseccomp2_2.6.0-2_riscv64.deb",
+    sha256: "17f38aef157c29f0b6633c5af9dec711a93aeb0af960ffd649034ee675a14c67"
+  },
+  {
+    file: "pool/main/libc/libcap-ng/libcap-ng0_0.8.5-4+b1_riscv64.deb",
+    sha256: "2d3a19435ca2479b992f47d7db0b8c598ce05cf88cb0103d91b3d76a1524681b"
+  },
+  {
+    file: "pool/main/u/util-linux/libsmartcols1_2.41.5-0+deb13u1_riscv64.deb",
+    sha256: "3ecb8527c53677526cbc89139859ca834f413b2b4d0f86f65fb7d4a582ccc19b"
+  },
+  {
+    file: "pool/main/u/util-linux/liblastlog2-2_2.41.5-0+deb13u1_riscv64.deb",
+    sha256: "fc6789882ef56d8b3f4a2d3d61a41cfc76597e9eb6710c30b70252d5cda985ec"
+  },
+  {
+    file: "pool/main/s/systemd/libudev1_257.13-1~deb13u1_riscv64.deb",
+    sha256: "20e69815e1c80172b98e0d2a2db7de4f2fc4af7bc9186f651b2226ccd16748d2"
+  },
+  {
+    file: "pool/main/k/kmod/libkmod2_34.2-2_riscv64.deb",
+    sha256: "ba5a8c327ee0001a464652c79dc2d086a4e9842106521362d1dec0e97c1995a2"
+  },
+  {
+    file: "pool/main/p/procps/procps_4.0.4-9_riscv64.deb",
+    sha256: "691f80b8d234a4674e260c833c4cb31d83e374a3dd3241ff37cd6db318522db4"
+  },
+  {
+    file: "pool/main/p/procps/libproc2-0_4.0.4-9_riscv64.deb",
+    sha256: "db2c78a8726667b5c39b48d8b5bd76600f68b2af347c7172028c818f7a748a7d"
+  },
+  {
+    file: "pool/main/h/hostname/hostname_3.25_riscv64.deb",
+    sha256: "bc80f7d2e752dc5ea888d9706be301ef05c7dad62ee63f1384b82465793f2390"
+  },
+  {
+    file: "pool/main/l/linux-base/linux-sysctl-defaults_4.12.1_all.deb",
+    sha256: "025ed30ad079eaad556483db388e6dfb37dfda80dbd251a8a69dadd415fcb27a"
+  }
+];
+
 /**
  * What the root needs besides to build Rust programs: rustc with the LLVM it loads and the
  * standard library's crates, cargo, and gcc with binutils and the C library's files to link.
@@ -573,6 +705,11 @@ function unpacked(packages: readonly Pinned[]): RootEntry[] {
 /** The files of the root with the shells, the tools, Python and Perl (about 30 MB of packages). */
 export function debianRoot(): RootEntry[] {
   return unpacked(GLIBC_ROOT);
+}
+
+/** That root with systemd in it. */
+export function debianSystemdRoot(): RootEntry[] {
+  return unpacked([...GLIBC_ROOT, ...SYSTEMD_PACKAGES]);
 }
 
 /** That root with the Rust toolchain and gcc in it (about 190 MB of packages). */

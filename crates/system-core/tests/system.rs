@@ -84,6 +84,8 @@ fn sysinfo_reports_host_memory_and_tmpfs_use() {
 fn random_bytes_come_from_the_host_in_chunks_it_can_serve() {
     let record = Rc::new(RefCell::new(Record::default()));
     let mut session = Session::with_host(RecordingHost::new(Rc::clone(&record)));
+    // The boot took some for its id.
+    record.borrow_mut().random_chunks.clear();
     let len = 200_000;
     let mut builder = FrameBuilder::new(nr::GETRANDOM, 1);
     builder

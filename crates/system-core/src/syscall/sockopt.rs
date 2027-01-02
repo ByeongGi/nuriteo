@@ -27,6 +27,8 @@ const NO_ID: u32 = u32::MAX;
 
 const SO_BINDTODEVICE: u32 = 25;
 const SO_ATTACH_FILTER: u32 = 26;
+const SO_PASSSEC: u32 = 34;
+const SO_PASSPIDFD: u32 = 76;
 const SO_MARK: u32 = 36;
 const IP_HDRINCL: u32 = 3;
 const IP_RETOPTS: u32 = 7;
@@ -233,6 +235,9 @@ impl Cx<'_> {
                     so::SO_BROADCAST => opts.broadcast = on,
                     so::SO_OOBINLINE => opts.oobinline = on,
                     so::SO_PASSCRED => opts.passcred = on,
+                    SO_PASSPIDFD if !unix => return Err(Errno::EOPNOTSUPP),
+                    SO_PASSPIDFD => opts.passpidfd = on,
+                    SO_PASSSEC => opts.passsec = on,
                     so::SO_DEBUG | so::SO_DONTROUTE => {}
                     so::SO_RCVBUF => {
                         let value = value.cast_unsigned().min(MAX_BUF);
@@ -405,6 +410,8 @@ impl Cx<'_> {
                         so::SO_BROADCAST => u32::from(s.opts.broadcast),
                         so::SO_OOBINLINE => u32::from(s.opts.oobinline),
                         so::SO_PASSCRED => u32::from(s.opts.passcred),
+                        SO_PASSPIDFD => u32::from(s.opts.passpidfd),
+                        SO_PASSSEC => u32::from(s.opts.passsec),
                         so::SO_DEBUG | so::SO_DONTROUTE => 0,
                         so::SO_RCVBUF => s.opts.rcvbuf,
                         so::SO_SNDBUF => s.opts.sndbuf,

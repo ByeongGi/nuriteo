@@ -154,6 +154,13 @@ pub(crate) struct Address {
 }
 
 impl Address {
+    /// Whether it is an IPv4 address in the same network as `other`, of the same length.
+    pub(crate) fn beside(&self, other: &Self) -> bool {
+        self.ip.is_ipv4()
+            && self.prefix == other.prefix
+            && Prefix::of(self.ip, self.prefix) == Prefix::of(other.ip, other.prefix)
+    }
+
     pub(crate) fn new(ip: IpAddr, prefix: u8) -> Self {
         let broadcast = match ip {
             IpAddr::V4(ip) if prefix < 31 && !ip.is_loopback() => {
@@ -200,13 +207,15 @@ pub(crate) struct Conf {
     pub(crate) rp_filter: u8,
     /// Others are told of its address when it comes up.
     pub(crate) arp_notify: bool,
+    /// When an address goes the next in its network takes its place.
+    pub(crate) promotes: bool,
     pub(crate) disable_v6: bool,
 }
 
 impl Conf {
     /// The files of `/proc/sys/net/ipv4/conf` and of the one of IPv6, as `ls` lists them.
     /// Those that no field here has are always 0.
-    pub(crate) const FILES_V4: [&'static str; 11] = [
+    pub(crate) const FILES_V4: [&'static str; 12] = [
         "accept_local",
         "accept_redirects",
         "accept_source_route",
@@ -214,6 +223,7 @@ impl Conf {
         "arp_ignore",
         "arp_notify",
         "forwarding",
+        "promote_secondaries",
         "proxy_arp",
         "route_localnet",
         "rp_filter",
@@ -241,6 +251,7 @@ impl Conf {
         match (v4, Self::file(v4, file)) {
             (true, "arp_notify") => self.arp_notify.into(),
             (true, "forwarding") => self.forwards_v4.into(),
+            (true, "promote_secondaries") => self.promotes.into(),
             (true, "route_localnet") => self.route_localnet.into(),
             (true, "rp_filter") => self.rp_filter,
             (false, "disable_ipv6") => self.disable_v6.into(),
@@ -255,6 +266,7 @@ impl Conf {
         match (v4, Self::file(v4, file)) {
             (true, "arp_notify") => self.arp_notify = on,
             (true, "forwarding") => self.forwards_v4 = on,
+            (true, "promote_secondaries") => self.promotes = on,
             (true, "route_localnet") => self.route_localnet = on,
             (true, "rp_filter") => self.rp_filter = u8::try_from(value.min(2)).expect("small"),
             (false, "disable_ipv6") => self.disable_v6 = on,
@@ -331,6 +343,12 @@ pub(crate) struct Interface {
 pub(crate) const RELAY_INDEX: u32 = 2;
 
 impl Interface {
+    /// Whether there was an address in the same network before `own`.
+    pub(crate) fn is_secondary(&self, own: &Address) -> bool {
+        let mut before = self.addresses.iter().take_while(|known| known.ip != own.ip);
+        before.any(|known| known.beside(own))
+    }
+
     fn new(name: &str, index: u32, link: Link) -> Self {
         let loopback = matches!(link, Link::Loopback);
         let tunnel = matches!(&link, Link::Tun(tap) if !tap.ethernet);
