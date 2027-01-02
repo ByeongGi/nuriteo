@@ -4,7 +4,9 @@
 use super::Cx;
 use crate::abi::{Access, Errno, Fd};
 use crate::file::{FileKind, OpenFile};
-use crate::vfs::loopdev::{LO_FLAGS_AUTOCLEAR, LO_FLAGS_READ_ONLY, LO_NAME_SIZE};
+use crate::vfs::loopdev::{
+    LO_FLAGS_AUTOCLEAR, LO_FLAGS_PARTSCAN, LO_FLAGS_READ_ONLY, LO_NAME_SIZE,
+};
 use crate::vfs::{InodeId, Vnode};
 
 /// `struct loop_info64`: where the fields read and written here are.
@@ -62,6 +64,26 @@ impl Cx<'_> {
         self.vfs.loop_attach(number, file, flags)
     }
 
+    /// `LOOP_CHANGE_FD`: another regular file, as long as the one the device has, which must be
+    /// read-only.
+    pub(super) fn loop_change_fd(&mut self, number: u32, fd: i64) -> Result<(), Errno> {
+        let old = self.vfs.loop_device(number).ok_or(Errno::ENXIO)?;
+        if old.flags & LO_FLAGS_READ_ONLY == 0 {
+            return Err(Errno::EINVAL);
+        }
+        let old = old.file;
+        let backing = self.file(Fd::from_raw(fd))?;
+        let FileKind::Regular(file) = backing.kind else {
+            return Err(Errno::EINVAL);
+        };
+        let file = self.vfs.canon(file);
+        if self.vfs.inode_attr(file).size != self.vfs.inode_attr(old).size {
+            return Err(Errno::EINVAL);
+        }
+        self.vfs.loop_change(number, file);
+        Ok(())
+    }
+
     /// `LOOP_SET_STATUS64`: where in the file the device starts, how much of it there is,
     /// whether the file is let go with the last mount, and the name to show.
     pub(super) fn loop_set_status(&mut self, number: u32, status: &[u8]) -> Result<(), Errno> {
@@ -84,8 +106,10 @@ impl Cx<'_> {
         }
         device.offset = offset;
         device.limit = limit;
-        let autoclear = u32_at(status, info::FLAGS) & LO_FLAGS_AUTOCLEAR;
-        device.flags = (device.flags & !LO_FLAGS_AUTOCLEAR) | autoclear;
+        // To look for partitions is kept to be asked for: none are shown.
+        let settable = LO_FLAGS_AUTOCLEAR | LO_FLAGS_PARTSCAN;
+        let set = u32_at(status, info::FLAGS) & settable;
+        device.flags = (device.flags & !settable) | set;
         device
             .name
             .copy_from_slice(&status[info::FILE_NAME..info::FILE_NAME + LO_NAME_SIZE]);
@@ -181,6 +205,7 @@ impl Cx<'_> {
         let now = self.now();
         let take = self.vfs.room(file, start + offset, take)?;
         self.vfs.write(file, start + offset, &buf[..take], now)?;
+        self.vfs.count_written(number, take as u64);
         Ok(take)
     }
 

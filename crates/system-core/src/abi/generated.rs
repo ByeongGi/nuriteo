@@ -2145,6 +2145,12 @@ pub mod ioctl {
     pub const BLKSSZGET: u32 = 4712;
     /// `BLKGETSIZE64`.
     pub const BLKGETSIZE64: u32 = 2148012658;
+    /// `LOOP_CHANGE_FD`.
+    pub const LOOP_CHANGE_FD: u32 = 19462;
+    /// `BLKRASET`.
+    pub const BLKRASET: u32 = 4706;
+    /// `BLKRAGET`.
+    pub const BLKRAGET: u32 = 4707;
     /// `LOOP_SET_CAPACITY`.
     pub const LOOP_SET_CAPACITY: u32 = 19463;
     /// `LOOP_SET_DIRECT_IO`.
@@ -8259,6 +8265,12 @@ pub enum IoctlRequest<'f> {
     Blksszget(&'f mut [u8]),
     /// `BLKGETSIZE64` with its output bytes.
     Blkgetsize64(&'f mut [u8]),
+    /// `LOOP_CHANGE_FD` with its argument passed by value.
+    LoopChangeFd(i64),
+    /// `BLKRASET` with its argument passed by value.
+    Blkraset(i64),
+    /// `BLKRAGET` with its output bytes.
+    Blkraget(&'f mut [u8]),
     /// `LOOP_SET_CAPACITY`; the argument is unused.
     LoopSetCapacity,
     /// `LOOP_SET_DIRECT_IO` with its argument passed by value.
@@ -9419,6 +9431,9 @@ pub(super) fn decode_args<'f>(
                 ioctl::BLKGETSIZE => IoctlRequest::Blkgetsize(r.output(a[2], 8)?),
                 ioctl::BLKSSZGET => IoctlRequest::Blksszget(r.output(a[2], 4)?),
                 ioctl::BLKGETSIZE64 => IoctlRequest::Blkgetsize64(r.output(a[2], 8)?),
+                ioctl::LOOP_CHANGE_FD => IoctlRequest::LoopChangeFd(a[2]),
+                ioctl::BLKRASET => IoctlRequest::Blkraset(a[2]),
+                ioctl::BLKRAGET => IoctlRequest::Blkraget(r.output(a[2], 8)?),
                 ioctl::LOOP_SET_CAPACITY => IoctlRequest::LoopSetCapacity,
                 ioctl::LOOP_SET_DIRECT_IO => IoctlRequest::LoopSetDirectIo(a[2]),
                 ioctl::LOOP_SET_BLOCK_SIZE => IoctlRequest::LoopSetBlockSize(a[2]),

@@ -37,6 +37,9 @@
     "ioctl.BLKGETSIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKSSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKGETSIZE64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.LOOP_CHANGE_FD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKRASET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
+    "ioctl.BLKRAGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
     "ioctl.LOOP_SET_CAPACITY": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
     "ioctl.LOOP_SET_DIRECT_IO": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
     "ioctl.LOOP_SET_BLOCK_SIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which util-linux and e2fsprogs are built with",
@@ -456,6 +459,9 @@
       "BLKGETSIZE": 4704,
       "BLKSSZGET": 4712,
       "BLKGETSIZE64": 2148012658,
+      "LOOP_CHANGE_FD": 19462,
+      "BLKRASET": 4706,
+      "BLKRAGET": 4707,
       "LOOP_SET_CAPACITY": 19463,
       "LOOP_SET_DIRECT_IO": 19464,
       "LOOP_SET_BLOCK_SIZE": 19465,
@@ -3233,6 +3239,19 @@
               "written": "all"
             },
             "BLKGETSIZE64": {
+              "dir": "out",
+              "size": {
+                "fixed": 8
+              },
+              "written": "all"
+            },
+            "LOOP_CHANGE_FD": {
+              "dir": "value"
+            },
+            "BLKRASET": {
+              "dir": "value"
+            },
+            "BLKRAGET": {
               "dir": "out",
               "size": {
                 "fixed": 8

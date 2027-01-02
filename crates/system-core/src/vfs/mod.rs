@@ -612,6 +612,7 @@ pub(crate) struct Vfs {
     loops: [Option<loopdev::Loop>; loopdev::LOOPS as usize],
     /// How many open files there are of each.
     loop_opens: [u32; loopdev::LOOPS as usize],
+    loop_use: [loopdev::Use; loopdev::LOOPS as usize],
     /// Open ptys by index, for `/dev/pts/N`.
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
     /// inotify watches and host subscriptions, and the events waiting for the kernel.
@@ -705,6 +706,7 @@ impl Vfs {
             sockfs: Self::ROOT_MOUNT,
             loops: Default::default(),
             loop_opens: Default::default(),
+            loop_use: Default::default(),
             ptys: BTreeMap::new(),
             watches: Watches::default(),
             uring: crate::file::uring::Deferred::default(),

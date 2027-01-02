@@ -418,6 +418,9 @@ impl Cx<'_> {
             | IoctlRequest::LoopGetStatus64(_)
             | IoctlRequest::LoopConfigure(_)
             | IoctlRequest::LoopCtlGetFree
+            | IoctlRequest::LoopChangeFd(_)
+            | IoctlRequest::Blkraset(_)
+            | IoctlRequest::Blkraget(_)
             | IoctlRequest::LoopSetCapacity
             | IoctlRequest::LoopSetDirectIo(_)
             | IoctlRequest::LoopSetBlockSize(_)

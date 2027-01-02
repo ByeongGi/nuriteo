@@ -1245,6 +1245,7 @@ impl Vfs {
             return;
         }
         if self.mount_ref(owner).store.is_some() {
+            self.unmounted(owner);
             // No one is left to be told that the file of its device could not be written.
             let _ = self.end_image(owner);
             let empty = MemStore::with_root(0o755, stored_time(self.boot));

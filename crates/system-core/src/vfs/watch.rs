@@ -416,6 +416,28 @@ impl Vfs {
         }
     }
 
+    /// The filesystem of `owner` is unmounted, and what watched its files is told.
+    pub(super) fn unmounted(&mut self, owner: MountId) {
+        let all = self.watches.marks.keys().copied();
+        let nodes: Vec<Vnode> = all
+            .filter(|node| matches!(node, Vnode::Inode(id) if id.mount == owner))
+            .collect();
+        for node in nodes {
+            for mark in self.watches.marks.remove(&node).unwrap_or_default() {
+                // Every watch has it, whatever it asked for.
+                for mask in [inotify::IN_UNMOUNT, inotify::IN_IGNORED] {
+                    let event = Event {
+                        wd: mark.wd,
+                        mask,
+                        cookie: 0,
+                        name: None,
+                    };
+                    self.watches.send(&mark.owner, event);
+                }
+            }
+        }
+    }
+
     /// Stamps a change of `id`'s data and reports `IN_MODIFY`.
     /// `IN_MOVED_FROM` and `IN_MOVED_TO` with one fresh cookie.
     pub(super) fn notify_move(

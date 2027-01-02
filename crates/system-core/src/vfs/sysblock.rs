@@ -1,11 +1,11 @@
 //! `/sys/block`: what there is to read of the loop devices, which `lsblk` and `losetup` list
 //! them by.
 
-use super::loopdev::{LO_FLAGS_AUTOCLEAR, LOOP_MAJOR, LOOPS};
+use super::loopdev::{LO_FLAGS_AUTOCLEAR, LO_FLAGS_PARTSCAN, LOOP_MAJOR, LOOPS};
 use super::{FileType, Vnode, Walker};
 
 /// The directory of a device, and what is in it: the directories by [`DIRS`].
-const ENTRIES: [&str; 35] = [
+const ENTRIES: [&str; 36] = [
     "",
     "alignment_offset",
     "capability",
@@ -40,6 +40,7 @@ const ENTRIES: [&str; 35] = [
     "ro",
     "size",
     "slaves",
+    "stat",
     "uevent",
 ];
 const DIRS: [&str; 5] = ["", "holders", "loop", "queue", "slaves"];
@@ -141,6 +142,7 @@ impl Walker<'_> {
                 path.push(b'\n');
                 return path;
             }
+            "loop/partscan" => u32::from(flag(LO_FLAGS_PARTSCAN)).to_string(),
             "loop/offset" => device.map_or(0, |device| device.offset).to_string(),
             "loop/sizelimit" => device.map_or(0, |device| device.limit).to_string(),
             "queue/discard_granularity" => "4096".to_owned(),
@@ -149,10 +151,17 @@ impl Walker<'_> {
             | "queue/logical_block_size"
             | "queue/minimum_io_size"
             | "queue/physical_block_size" => sector,
-            "queue/nr_requests" | "queue/read_ahead_kb" => "128".to_owned(),
+            "queue/nr_requests" => "128".to_owned(),
+            "queue/read_ahead_kb" => (self.vfs.read_ahead(number) / 2).to_string(),
             "queue/zoned" => "none".to_owned(),
             "ro" => u32::from(device.is_some() && !self.vfs.loop_is_written(number)).to_string(),
             "size" => (size / 512).to_string(),
+            // What was written, and the time of it, which is not measured: a millisecond each.
+            "stat" => {
+                let used = self.vfs.loop_use[number as usize];
+                let (writes, written) = (used.writes, used.written);
+                format!("0 0 0 0 {writes} 0 {written} {writes} 0 {writes} {writes} 0 0 0 0 0 0")
+            }
             "uevent" => format!(
                 "MAJOR={LOOP_MAJOR}\nMINOR={number}\nDEVNAME={name}\nDEVTYPE=disk\nDISKSEQ={}",
                 number + 1,

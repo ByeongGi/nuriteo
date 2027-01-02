@@ -566,6 +566,19 @@ impl Cx<'_> {
             {
                 self.loop_discard(&file, number, range)?;
             }
+            IoctlRequest::LoopChangeFd(backing) if let Some(number) = Self::loop_of(&file) => {
+                self.loop_change_fd(number, backing)?;
+            }
+            // How much is read ahead is kept to be asked for: nothing is, from memory.
+            IoctlRequest::Blkraset(sectors) if let Some(number) = Self::loop_of(&file) => {
+                if !self.cred().can(crate::task::caps::cap::SYS_ADMIN) {
+                    return Err(Errno::EACCES);
+                }
+                self.vfs.set_read_ahead(number, sectors.cast_unsigned());
+            }
+            IoctlRequest::Blkraget(out) if let Some(number) = Self::loop_of(&file) => {
+                out.copy_from_slice(&self.vfs.read_ahead(number).to_le_bytes());
+            }
             // The size is that of the file whenever it is asked for.
             IoctlRequest::LoopSetCapacity if let Some(number) = Self::loop_of(&file) => {
                 self.vfs.loop_device(number).ok_or(Errno::ENXIO)?;
@@ -662,6 +675,9 @@ impl Cx<'_> {
             | IoctlRequest::LoopGetStatus64(_)
             | IoctlRequest::LoopConfigure(_)
             | IoctlRequest::LoopCtlGetFree
+            | IoctlRequest::LoopChangeFd(_)
+            | IoctlRequest::Blkraset(_)
+            | IoctlRequest::Blkraget(_)
             | IoctlRequest::LoopSetCapacity
             | IoctlRequest::LoopSetDirectIo(_)
             | IoctlRequest::LoopSetBlockSize(_)

@@ -12,8 +12,30 @@ pub(crate) const LOOP_MAJOR: u32 = 7;
 pub(crate) const LO_FLAGS_READ_ONLY: u32 = 1;
 /// `LO_FLAGS_AUTOCLEAR`: the file is let go when the last user of the device is gone.
 pub(crate) const LO_FLAGS_AUTOCLEAR: u32 = 4;
+/// `LO_FLAGS_PARTSCAN`.
+pub(crate) const LO_FLAGS_PARTSCAN: u32 = 8;
 /// `LO_NAME_SIZE`.
 pub(crate) const LO_NAME_SIZE: usize = 64;
+
+/// What is kept of a loop device whether it has a file or not.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Use {
+    /// In sectors of 512 bytes, as `BLKRASET` set it.
+    read_ahead: u64,
+    /// How often it was written, and the sectors that were.
+    pub(super) writes: u64,
+    pub(super) written: u64,
+}
+
+impl Default for Use {
+    fn default() -> Self {
+        Self {
+            read_ahead: 256,
+            writes: 0,
+            written: 0,
+        }
+    }
+}
 
 /// A loop device that has a file.
 #[derive(Debug, Clone)]
@@ -94,6 +116,30 @@ impl Vfs {
         if let Some(device) = self.loops[number as usize].take() {
             self.release(Vnode::Inode(device.file));
         }
+    }
+
+    /// Gives the loop device `number`, which has a file, the file `file` in its place.
+    pub(crate) fn loop_change(&mut self, number: u32, file: InodeId) {
+        self.acquire(Vnode::Inode(file));
+        let old = self
+            .loop_device_mut(number)
+            .map(|device| std::mem::replace(&mut device.file, file));
+        self.release(Vnode::Inode(old.unwrap_or(file)));
+    }
+
+    pub(crate) fn read_ahead(&self, number: u32) -> u64 {
+        self.loop_use[number as usize].read_ahead
+    }
+
+    pub(crate) fn set_read_ahead(&mut self, number: u32, sectors: u64) {
+        self.loop_use[number as usize].read_ahead = sectors;
+    }
+
+    /// Counts a write of `bytes` to the file of the loop device `number`.
+    pub(crate) fn count_written(&mut self, number: u32, bytes: u64) {
+        let used = &mut self.loop_use[number as usize];
+        used.writes += 1;
+        used.written += bytes.div_ceil(512);
     }
 
     pub(crate) fn loop_opened(&mut self, number: u32) {

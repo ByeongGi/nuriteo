@@ -90,6 +90,7 @@ impl Vfs {
                 return Err(Errno::EIO);
             }
             self.write(file, start + at, &bytes, when)?;
+            self.count_written(number, bytes.len() as u64);
         }
         self.store_mut(owner).was_written();
         Ok(())

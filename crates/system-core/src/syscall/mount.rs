@@ -279,7 +279,7 @@ impl Cx<'_> {
         let target = self.vfs.cross(target);
         self.require_here(target)?;
         // The root of a served filesystem may be a file.
-        let fstype = a.fstype.as_ref().map_or(&b""[..], |name| name.as_bytes());
+        let fstype = a.fstype.as_ref().ok_or(Errno::EINVAL)?.as_bytes();
         let served = super::fuse::type_of(fstype).is_some();
         if !served && !self.walker().attr(target).is_dir() {
             return Err(Errno::ENOTDIR);
@@ -607,7 +607,7 @@ impl Cx<'_> {
     /// be named too, which is then only read. The bytes are read once: what is written to the
     /// file later does not show.
     fn image(&mut self, asked: &Asked, name: &'static str) -> Result<MountId, Errno> {
-        let source = asked.source.as_deref().ok_or(Errno::EFAULT)?;
+        let source = asked.source.as_deref().ok_or(Errno::EINVAL)?;
         let source = self.resolve_at(DirFd::Cwd, source, Follow::Yes)?;
         let attr = self.walker().attr(source);
         // A loop device is the file it has; one with none has no filesystem.
