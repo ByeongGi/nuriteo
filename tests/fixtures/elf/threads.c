@@ -3999,7 +3999,8 @@ static int terminals(void) {
   if (tty_pair(&master, &slave) != 0) return perror("a terminal"), 1;
   struct termios usual;
   tcgetattr(slave, &usual);
-  printf("flags: %x %x %x %x\n", usual.c_iflag, usual.c_oflag, usual.c_cflag, usual.c_lflag);
+  // Newer C libraries put the speed of the input there, which the kernel leaves out.
+  printf("flags: %x %x %x %x\n", usual.c_iflag, usual.c_oflag, usual.c_cflag & ~0x100f0000u, usual.c_lflag);
   printf("characters:");
   for (int at = 0; at < 17; at += 1) printf(" %d", usual.c_cc[at]);
   printf("\n");
