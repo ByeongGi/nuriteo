@@ -5,12 +5,12 @@ pub(crate) mod cgroup;
 pub(crate) mod control;
 pub(crate) mod coredump;
 pub(crate) mod cpu;
-pub(crate) mod device;
 pub(crate) mod keys;
 pub(crate) mod landlock;
 pub(crate) mod mappings;
 pub(crate) mod ns;
 mod oom;
+pub(crate) mod perf;
 pub(crate) mod ptrace;
 pub(crate) mod seccomp;
 pub(crate) mod settings;
@@ -664,6 +664,12 @@ pub(crate) struct Task {
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock layers the task restricted itself with.
     pub(crate) landlock: landlock::Domain,
+    /// What its runner was last told to do for the events that count it.
+    pub(crate) perf_plan: crate::file::perf::Plan,
+    /// An event wants to know what its runner mapped for a new program.
+    pub(crate) perf_maps: bool,
+    /// What the last `bpf` of the task has for `nuriteo_bpf_reply`.
+    pub(crate) bpf_reply: Vec<u8>,
     /// Its keyrings.
     pub(crate) keys: keys::Rings,
     /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
@@ -700,6 +706,9 @@ impl Task {
             slack: Slack::default(),
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
+            perf_maps: false,
+            bpf_reply: Vec::new(),
+            perf_plan: crate::file::perf::Plan::default(),
             keys: keys::Rings::default(),
             comm: None,
             ns,
@@ -776,8 +785,12 @@ pub(crate) struct Tasks {
     pid_ns: Rc<ns::PidNs>,
     /// The mount namespaces made that have not ended.
     mnt_made: Vec<(u64, std::rc::Weak<ns::MntNs>)>,
+    /// The events of `perf_event_open`.
+    pub(crate) perf: perf::Events,
     /// The tree of control groups.
     pub(crate) cgroups: cgroup::Cgroups,
+    /// The programs and maps of `bpf`.
+    pub(crate) bpf: crate::bpf::Objects,
     /// The inode number of the next namespace made.
     next_ns: u64,
     /// The number of the last barrier (`syscall/barrier.rs`).
@@ -801,6 +814,7 @@ impl Tasks {
     /// The table with only pid 1: the in-kernel init, owned by root, with no runner.
     pub(crate) fn new(init_cwd: Vnode, start: Timespec) -> Self {
         let mut tasks = Self {
+            perf: perf::Events::default(),
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             timed: BTreeSet::new(),
@@ -825,6 +839,7 @@ impl Tasks {
             pid_ns: ns::PidNs::boot(),
             mnt_made: Vec::new(),
             cgroups: cgroup::Cgroups::new(),
+            bpf: crate::bpf::Objects::default(),
             next_ns: ns::FIRST_MADE,
             fences: 0,
         };
@@ -1193,6 +1208,10 @@ impl Tasks {
 
     pub(crate) fn threads(&self) -> impl Iterator<Item = &Task> {
         self.tasks.values()
+    }
+
+    pub(crate) fn task_ids(&self) -> Vec<TaskId> {
+        self.tasks.keys().copied().collect()
     }
 
     /// The namespaces of the process `pid`: those its first thread is in. A process with no

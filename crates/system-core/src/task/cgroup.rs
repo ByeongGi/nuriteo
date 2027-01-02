@@ -15,11 +15,12 @@
 //!   which goes first.
 
 use std::collections::BTreeMap;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 use super::cpu::CpuTime;
-use super::device::{ALLOW_MULTI, ALLOW_OVERRIDE, About, Attached, Program};
 use crate::abi::{Errno, Timespec};
+use crate::bpf::Program;
+use crate::bpf::attached::{ALLOW_MULTI, ALLOW_OVERRIDE, Attached};
 use crate::time::{add, remaining};
 
 /// The group every process starts in.
@@ -214,17 +215,14 @@ pub(crate) struct Group {
     pub(crate) subtree: u8,
     /// `cgroup.freeze`: nothing in it or below it runs.
     pub(crate) frozen: bool,
-    /// The programs that say which devices its processes may use.
-    pub(crate) devices: Attached,
+    /// The programs that are asked what its processes may do, by `BPF_CGROUP_*`.
+    pub(crate) programs: BTreeMap<u32, Attached>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Cgroups {
     groups: BTreeMap<u32, Group>,
     next: u32,
-    /// Every program that was loaded, for as long as something has it.
-    programs: Vec<Weak<Program>>,
-    next_program: u32,
     /// The mount option `nsdelegate`: a cgroup namespace is a bound for who is in it.
     pub(crate) ns_delegate: bool,
     /// When the memory of groups near their limit is counted again.
@@ -240,8 +238,6 @@ impl Cgroups {
         Self {
             groups: BTreeMap::from([(ROOT, root)]),
             next: ROOT + 1,
-            programs: Vec::new(),
-            next_program: 1,
             ns_delegate: true,
             recount: None,
         }
@@ -459,44 +455,28 @@ impl Cgroups {
         chain
     }
 
-    /// Loads a program, as one that says which devices may be used.
-    ///
-    /// # Errors
-    /// Those of [`Program::new`].
-    pub(crate) fn load(&mut self, about: About, insns: &[u8]) -> Result<Rc<Program>, Errno> {
-        let program = Rc::new(Program::new(self.next_program, about, insns)?);
-        self.next_program += 1;
-        self.programs.retain(|known| known.strong_count() > 0);
-        self.programs.push(Rc::downgrade(&program));
-        Ok(program)
+    /// The programs that are asked about a process of the group `id` at `hook`: its own or else
+    /// those of the nearest above, and of every one above that is asked along with those below.
+    pub(crate) fn asked(&self, id: u32, hook: u32) -> Vec<Rc<Program>> {
+        let mut asked: Vec<Rc<Program>> = Vec::new();
+        for at in self.up_from(id) {
+            let attached = self.groups.get(&at).and_then(|at| at.programs.get(&hook));
+            if let Some(attached) = attached
+                && (asked.is_empty() || attached.flags & ALLOW_MULTI != 0)
+            {
+                asked.extend(attached.programs.iter().cloned());
+            }
+        }
+        asked
     }
 
-    /// The loaded program with the number `id`.
-    pub(crate) fn program(&self, id: u32) -> Option<Rc<Program>> {
-        let mut all = self.programs.iter().filter_map(Weak::upgrade);
-        all.find(|program| program.id == id)
-    }
-
-    /// The programs that are asked about a process of the group `id`: its own or else the
-    /// nearest above, and every one above that is asked along with those below it.
-    pub(crate) fn asked(&self, id: u32) -> impl Iterator<Item = &Attached> {
-        let mut any = false;
-        let chain = self.up_from(id).into_iter();
-        let attached = chain.filter_map(|at| self.groups.get(&at).map(|group| &group.devices));
-        attached.filter(move |attached| {
-            let asked = !any || attached.flags & ALLOW_MULTI != 0;
-            any |= asked && !attached.programs.is_empty();
-            asked
-        })
-    }
-
-    /// Whether the groups above `id` let it have programs of its own.
-    pub(crate) fn may_attach_below(&self, id: u32) -> bool {
+    /// Whether the groups above `id` let it have programs of its own for `hook`.
+    pub(crate) fn may_attach_below(&self, id: u32, hook: u32) -> bool {
         let above = self.up_from(id).into_iter().skip(1);
         above
-            .filter_map(|at| self.groups.get(&at))
-            .find(|group| !group.devices.programs.is_empty())
-            .is_none_or(|group| group.devices.flags & (ALLOW_MULTI | ALLOW_OVERRIDE) != 0)
+            .filter_map(|at| self.groups.get(&at)?.programs.get(&hook))
+            .find(|attached| !attached.programs.is_empty())
+            .is_none_or(|attached| attached.flags & (ALLOW_MULTI | ALLOW_OVERRIDE) != 0)
     }
 
     /// Whether the group `id` or one above it is frozen.

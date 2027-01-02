@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1423 |
 | 빌드한 것 | 1420 |
-| 통과 | 1137 |
-| 해당 없음 | 202 |
-| 실패 | 64 |
+| 통과 | 1145 |
+| 해당 없음 | 195 |
+| 실패 | 63 |
 | 견주지 않음 | 17 |
 
-해당 없는 것을 빼면 1218개 가운데 1137개(93%)가 통과한다.
+해당 없는 것을 빼면 1225개 가운데 1145개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -48,7 +48,8 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 3 | `device-tmpfs` | 장치의 파일 시스템으로 준 tmpfs가 장치에 아무것도 남기지 않는다. 다시 붙이면 비어 있고, 같은 것을 두 번 붙일 수 있고, 블록의 크기가 `/tmp`와 같다 |
-| 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
+| 2 | `epoll` | `/proc/mounts`가 바뀐 것을 epoll이 알리지 않고 `EPOLLEXCLUSIVE`가 하나씩 깨우지 않는다 |
+| 1 | `endless-counters` | 프로세서의 카운터가 모자랄 때까지 하나에 1초씩 연다. 여기서는 모자라지 않아 40초를 넘긴다 |
 | 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
 | 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
 | 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
@@ -66,11 +67,11 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 9 | `na-calls` | 없는 시스템 콜이다 |
+| 1 | `na-calls` | 없는 시스템 콜이다 |
 | 35 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
-| 39 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
+| 37 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
-| 39 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
+| 42 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
 | 27 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
 | 7 | `na-swap` | 스왑이 없다 |
 | 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |

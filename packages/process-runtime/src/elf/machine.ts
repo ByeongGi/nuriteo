@@ -351,6 +351,11 @@ export class Machine {
     return this.#registers.getUint32(CPU.executed, true);
   }
 
+  /** And the high half of them all. */
+  get executedHigh(): number {
+    return this.#registers.getUint32(CPU.executed + 4, true);
+  }
+
   /** Instructions this hart has run. */
   get instructions(): number {
     const regs = this.#registers;

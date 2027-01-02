@@ -265,6 +265,8 @@ impl Cx<'_> {
     }
 }
 
+const PR_TASK_PERF_EVENTS_DISABLE: i32 = 31;
+const PR_TASK_PERF_EVENTS_ENABLE: i32 = 32;
 const PR_SET_PDEATHSIG: i32 = 1;
 const PR_GET_PDEATHSIG: i32 = 2;
 const PR_GET_DUMPABLE: i32 = 3;
@@ -401,6 +403,8 @@ impl Cx<'_> {
                 };
                 return Ok(0);
             }
+            PR_TASK_PERF_EVENTS_DISABLE => return self.perf_enable_own(false),
+            PR_TASK_PERF_EVENTS_ENABLE => return self.perf_enable_own(true),
             _ => {}
         }
         let may_set = self.cred().can_here(cap::SETPCAP);
