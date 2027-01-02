@@ -1,10 +1,11 @@
-//! F, D and Zfh arithmetic in integers, for a hart that looks at `fcsr`: every result is rounded in
-//! the mode asked for and comes with the IEEE 754 exception flags it raises.
+//! F, D and Zfh arithmetic in integers: every result is rounded in the mode asked for and comes
+//! with the IEEE 754 exception flags it raises.
 //!
-//! The arithmetic of `float` is the host's: round to nearest even, no flags. That is what a
-//! program gets until it writes `fcsr` or reads the flags; from then on its hart computes here
-//! (`Cpu::precise`). Half precision, which the host does not have, is always computed here. A result is first held exactly, as a sign, an integer and a power of two
-//! with one bit for whatever was lost below, and then rounded once by [`Format::round`].
+//! The arithmetic of `float` is the host's: round to nearest even, no flags. Here is computed
+//! what that cannot: any other rounding mode, the flags of what is not simple enough for
+//! `quick`, and half precision. A result is first held exactly, as a sign, an integer and a
+//! power of two with one bit for whatever was lost below, and then rounded once by
+//! [`Format::round`].
 //!
 //! NaNs are RISC-V's: every NaN result is the canonical quiet one, and a signaling operand
 //! raises the invalid flag. Tininess is detected after rounding.
@@ -817,20 +818,13 @@ mod tests {
         }
     }
 
+    // Which NaN the host gives is not specified; these are what the interpreter makes of it.
     fn canonical64(value: f64) -> u64 {
-        if value.is_nan() {
-            DOUBLE.nan()
-        } else {
-            value.to_bits()
-        }
+        crate::float::bits_double(value)
     }
 
     fn canonical32(value: f32) -> u64 {
-        if value.is_nan() {
-            SINGLE.nan()
-        } else {
-            u64::from(value.to_bits())
-        }
+        u64::from(crate::float::box_single(value) as u32)
     }
 
     #[test]
