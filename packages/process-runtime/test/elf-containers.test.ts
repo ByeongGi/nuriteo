@@ -257,16 +257,7 @@ try {
   await installRoot(root.shell, [
     ...alpineRoot(
       withPodman
-        ? [
-            ...new Set([
-              ...RUNTIMES_ROOT,
-              ...PODMAN_PACKAGES,
-              ...NFT_PACKAGES,
-              "libncursesw",
-              "readline",
-              ...TUNNEL_PACKAGES
-            ])
-          ]
+        ? [...new Set([...RUNTIMES_ROOT, ...PODMAN_PACKAGES, ...NFT_PACKAGES, ...TUNNEL_PACKAGES])]
         : RUNTIMES_ROOT
     ),
     ...IMAGE

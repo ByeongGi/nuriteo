@@ -978,6 +978,8 @@ export const NFT_PACKAGES: readonly RootPackage[] = [
   "iproute2-minimal",
   "gmp",
   "jansson",
+  "libncursesw",
+  "readline",
   "libnftnl",
   "nftables"
 ];
