@@ -2820,6 +2820,8 @@ function mapMemory(host: ElfHost): number {
     if (far) releaseWindow(host, chosen, length);
     const at = host.window.map(length, { at: chosen });
     if (at >= 0) host.window.protect(at, length, prot & PROT.all);
+    // Of a /dev/zero that is open to be read: `mprotect` does not make it writable.
+    if (at >= 0 && access === O_RDONLY) host.window.mark(at, length, KIND.readOnly, true);
     return at;
   }
   // A file mapped shared for writing is there too, with every process that maps it.
@@ -2883,6 +2885,7 @@ function mapMemory(host: ElfHost): number {
     if (sharing && !shared) host.space.mark(start, length, KIND.readOnly, true);
   }
   if (growsDown) host.space.mark(at, length, KIND.growsDown, true);
+  if (anonymous && access === O_RDONLY) host.space.mark(at, length, KIND.readOnly, true);
   if (sharing) host.space.mark(at, length, KIND.shared, true);
   // Only now that the file is there may anything use it.
   host.space.protect(at, length, prot & PROT.all);

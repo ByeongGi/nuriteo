@@ -25,7 +25,7 @@ impl Cx<'_> {
     /// `kill`: one process, the caller's group (`0`), every process the caller may signal
     /// (`-1`), or a group (`-pgid`).
     pub(super) fn kill(&mut self, pid: i32, signal: i32) -> SysResult {
-        let targets: Vec<Pid> = match pid {
+        let mut targets: Vec<Pid> = match pid {
             i32::MIN => return Err(Errno::ESRCH),
             -1 => self
                 .tasks
@@ -67,6 +67,9 @@ impl Cx<'_> {
         if targets.is_empty() {
             return Err(Errno::ESRCH);
         }
+        // The caller last: a signal that ends it does so at once, and who sends the others is asked
+        // of it. Linux has it see its own on its way out of the call.
+        targets.sort_by_key(|target| *target == self.pid);
         let mut result = Err(Errno::EPERM);
         for target in targets {
             let outcome = self.signal_process(Target::Process(target), target, signal, None);

@@ -14,6 +14,8 @@
  * `LTP=<regular expression>` runs only the tests whose name it matches, and compares nothing.
  * `LTP_SHARD=<n>/<of>` runs every `of`th test from the `n`th, and compares those.
  * `LTP_MACHINES=<n>` is how many run at a time.
+ * `LTP_SECONDS=<n>` gives each test so long instead, and `LTP_SINGLE_FS_TYPE=<type>` has a test
+ * that runs on every filesystem there is run on that one: to tell a slow test from one that hangs.
  *
  * Needs `pnpm build:elf-fixtures` and `pnpm build:ltp`.
  */
@@ -33,6 +35,8 @@ import { asRoot, bootMachine, drain, installRoot, shutdown, spawn, wait } from "
 
 const LTPROOT = "/opt/ltp";
 const BIN = `${LTPROOT}/testcases/bin`;
+const SECONDS = process.env["LTP_SECONDS"] === undefined ? undefined : Number(process.env["LTP_SECONDS"]);
+const ONE_FILESYSTEM = process.env["LTP_SINGLE_FS_TYPE"];
 const ENV = [
   `PATH=/usr/bin:/bin:/usr/sbin:/sbin:${BIN}`,
   "HOME=/root",
@@ -44,10 +48,12 @@ const ENV = [
   // asks for every filesystem there is runs on ext2, ext3, ext4 and a tmpfs.
   "LTP_DEV_FS_TYPE=ext4",
   // Tests that repeat something for a set time do it for a hundredth of that.
-  "LTP_RUNTIME_MUL=0.01"
+  "LTP_RUNTIME_MUL=0.01",
+  ...(SECONDS === undefined ? [] : [`LTP_TIMEOUT_MUL=${SECONDS / 30}`]),
+  ...(ONE_FILESYSTEM === undefined ? [] : [`LTP_SINGLE_FS_TYPE=${ONE_FILESYSTEM}`])
 ];
 /** LTP gives a test 30 s by itself and kills it then; this is for one that LTP cannot kill. */
-const TIMEOUT_MS = 40_000;
+const TIMEOUT_MS = ((SECONDS ?? 30) + 10) * 1000;
 /**
  * Tests that set a clock ten seconds back in a time namespace, which a clock that has not come
  * that far refuses, as on Linux. A machine's monotonic clock counts from the start of this

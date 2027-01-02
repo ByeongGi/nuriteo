@@ -1360,6 +1360,7 @@ with O_PATH, fadvise: E9, lseek: E9, F_SETOWN: E9
 copy_file_range onto itself: E22, to a pipe: E22
 sendfile to a file that appends: E22
 a shared mapping of /dev/zero that a child wrote to: 7
+one of a /dev/zero open to be read, made writable: E13
 flock of a pipe: 0, of its other end: E11
 ppoll of nothing: 0, time left 0
 rt_sigpending of 9 bytes: E22, of none: 0

@@ -593,3 +593,18 @@ fn a_waiting_parent_is_told_what_memory_the_child_had() {
     let most = i64::from_le_bytes(out[32..40].try_into().expect("8 bytes"));
     assert_eq!(most, 3 << 10, "ru_maxrss is in KiB");
 }
+
+#[test]
+fn who_kills_its_own_group_sees_to_the_others_as_well() {
+    let mut rig = Rig::new();
+    let leader = rig.child(rig.shell);
+    let pid = i64::from(rig.kernel.pid_of(leader).expect("it lives").as_u32());
+    assert_eq!(rig.raw(leader, nr::SETPGID, &[0, 0]), 0);
+    let others: Vec<TaskId> = (0..3).map(|_| rig.child(leader)).collect();
+    let killed = rig.submit(leader, nr::KILL, &[-pid, i64::from(signal::SIGKILL)]);
+    assert!(!matches!(killed, SysOutcome::Blocked), "{killed:?}");
+    for task in others {
+        assert_eq!(rig.kernel.pid_of(task), None, "one of the group is left");
+    }
+    assert_eq!(rig.wait4(rig.shell, pid, 0).0, pid);
+}

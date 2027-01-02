@@ -1553,6 +1553,11 @@ static int call_rules(void) {
   int status;
   waitpid(child, &status, 0);
   printf("a shared mapping of /dev/zero that a child wrote to: %d\n", *shared);
+  int reads_zero = open("/dev/zero", O_RDONLY);
+  void *only_read = mmap(NULL, 4096, PROT_READ, MAP_SHARED, reads_zero, 0);
+  a = mprotect(only_read, 4096, PROT_READ | PROT_WRITE);
+  printf("one of a /dev/zero open to be read, made writable: %s\n", number(a));
+  close(reads_zero);
   errno = 0;
   a = flock(pipes[0], LOCK_EX | LOCK_NB);
   printf("flock of a pipe: %s", number(a));
