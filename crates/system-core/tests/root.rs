@@ -1939,35 +1939,75 @@ fn a_squashfs_image_in_a_file_is_mounted_read_only() {
     }
 }
 
-/// `bpf` as the runner asks it: the command, the program's type, the instructions or the words
-/// of the attributes, and the index for a query.
-fn bpf(kernel: &mut Kernel, task: TaskId, cmd: i64, kind: i64, data: &[u8], index: i64) -> i64 {
+/// `bpf` as the runner asks it: the command, the attributes, what they point to, and the index.
+fn bpf_with(
+    kernel: &mut Kernel,
+    task: TaskId,
+    cmd: i64,
+    attr: &[u8],
+    more: &[u8],
+    index: i64,
+) -> i64 {
+    let mut data = attr.to_vec();
+    data.resize(160, 0);
+    data.extend(more);
     let mut frame = FrameBuilder::new(nr::BPF, 1);
-    frame.arg(0, cmd).arg(1, kind).input(2, data);
-    frame.arg(3, common::len(data.len())).arg(4, index);
+    frame.arg(0, cmd).input(1, &data);
+    frame.arg(2, common::len(data.len())).arg(3, index);
     call(kernel, task, &frame).0
+}
+
+fn bpf(kernel: &mut Kernel, task: TaskId, cmd: i64, attr: &[u8], index: i64) -> i64 {
+    bpf_with(kernel, task, cmd, attr, &[], index)
+}
+
+/// Loads a program of a type for a hook.
+fn bpf_load(kernel: &mut Kernel, task: TaskId, kind: u8, hook: u8, insns: &[u8]) -> i64 {
+    let mut attr = [0; 72];
+    attr[0] = kind;
+    attr[4] = u8::try_from(insns.len() / 8).expect("a short program");
+    attr[24] = 1;
+    attr[28..32].copy_from_slice(&256_u32.to_le_bytes());
+    attr[32] = 1;
+    attr[68] = hook;
+    let mut more = b"GPL".to_vec();
+    more.resize(128, 0);
+    more.extend(insns);
+    bpf_with(kernel, task, 5, &attr, &more, 0)
+}
+
+/// What the last `bpf` had to say.
+fn bpf_reply(kernel: &mut Kernel, task: TaskId) -> Vec<u8> {
+    let mut frame = FrameBuilder::new(nr::NURITEO_BPF_REPLY, 1);
+    frame.output(0, 1024).arg(1, 1024);
+    let (length, mut reply) = call(kernel, task, &frame);
+    reply.truncate(usize::try_from(length).expect("a reply"));
+    reply
 }
 
 #[test]
 fn a_program_says_which_devices_a_control_group_may_use() {
-    const LOAD: i64 = 5;
     const ATTACH: i64 = 8;
     const DETACH: i64 = 9;
     const BY_ID: i64 = 13;
     const QUERY: i64 = 16;
-    const CGROUP_SKB: i64 = 8;
-    const CGROUP_DEVICE: i64 = 15;
+    const CGROUP_SKB: u8 = 8;
+    const CGROUP_DEVICE: u8 = 15;
     const MULTI: i64 = 2;
     const REPLACE: i64 = 4;
     let words = |words: [i64; 5]| -> Vec<u8> {
         let word = |word: i64| u32::try_from(word).expect("small").to_le_bytes();
         words.into_iter().flat_map(word).collect()
     };
-    // `r0 = *(u32 *)(r1 + 8); r0 ^= refused; exit`: every device but those of that minor.
+    // `r0 = *(u32 *)(r1 + 8); if r0 == refused goto 2; r0 = 1; exit; r0 = 0; exit`: every
+    // device but those of that minor.
     let but = |refused: u8| -> Vec<u8> {
         [
             [0x61, 0x10, 8, 0, 0, 0, 0, 0],
-            [0xa7, 0, 0, 0, refused, 0, 0, 0],
+            [0x15, 0, 2, 0, refused, 0, 0, 0],
+            [0xb7, 0, 0, 0, 1, 0, 0, 0],
+            [0x95, 0, 0, 0, 0, 0, 0, 0],
+            [0xb7, 0, 0, 0, 0, 0, 0, 0],
             [0x95, 0, 0, 0, 0, 0, 0, 0],
         ]
         .concat()
@@ -1980,12 +2020,17 @@ fn a_program_says_which_devices_a_control_group_may_use() {
     let inner = call(kernel, root, &openat("/sys/fs/cgroup/box/inner", 0, 0)).0;
 
     // Root loads one, of this type; what else `bpf` does is not there.
-    let refused = bpf(kernel, user, LOAD, CGROUP_DEVICE, &but(5), 0);
+    let refused = bpf_load(kernel, user, CGROUP_DEVICE, 0, &but(5));
     assert_eq!(refused, errno(Errno::EPERM));
-    assert_eq!(bpf(kernel, root, LOAD, 1, &but(5), 0), errno(Errno::EINVAL));
-    assert_eq!(bpf(kernel, root, 0, 0, &[], 0), errno(Errno::ENOSYS));
-    let no_zero = bpf(kernel, root, LOAD, CGROUP_DEVICE, &but(5), 0);
-    let no_full = bpf(kernel, root, LOAD, CGROUP_DEVICE, &but(7), 0);
+    let hidden = [[0x61, 0x10, 76, 0, 0, 0, 0, 0], [0x95, 0, 0, 0, 0, 0, 0, 0]];
+    let wrong = bpf_load(kernel, root, 1, 0, &hidden.concat());
+    assert_eq!(wrong, errno(Errno::EACCES), "that is not in a packet");
+    let log = bpf_reply(kernel, root);
+    assert_eq!(log, b"invalid bpf_context access off=76 size=4\n\0");
+    assert_eq!(bpf_load(kernel, root, 2, 0, &but(5)), errno(Errno::EINVAL));
+    assert_eq!(bpf(kernel, root, 18, &[], 0), errno(Errno::EINVAL));
+    let no_zero = bpf_load(kernel, root, CGROUP_DEVICE, 0, &but(5));
+    let no_full = bpf_load(kernel, root, CGROUP_DEVICE, 0, &but(7));
     assert!(no_zero > inner && no_full > no_zero);
     let mut read = FrameBuilder::new(nr::READ, 1);
     read.arg(0, no_zero).output(1, 8).arg(2, 8);
@@ -1993,36 +2038,33 @@ fn a_program_says_which_devices_a_control_group_may_use() {
 
     // A program that sees packets is loaded, and attached nowhere.
     let all = [[0xb7, 0, 0, 0, 1, 0, 0, 0], [0x95, 0, 0, 0, 0, 0, 0, 0]].concat();
-    let packets = bpf(kernel, root, LOAD, CGROUP_SKB, &all, 0);
+    let packets = bpf_load(kernel, root, CGROUP_SKB, 0, &all);
     assert!(packets > no_full);
     for (to, refused) in [(0, Errno::EOPNOTSUPP), (6, Errno::EINVAL)] {
         let attach = words([group, packets, to, 0, 0]);
-        let answer = bpf(kernel, root, ATTACH, 0, &attach, 0);
+        let answer = bpf(kernel, root, ATTACH, &attach, 0);
         assert_eq!(answer, errno(refused), "{to}");
     }
 
     let attach = words([group, no_zero, 6, MULTI, 0]);
-    assert_eq!(bpf(kernel, root, ATTACH, 0, &attach, 0), 0);
+    assert_eq!(bpf(kernel, root, ATTACH, &attach, 0), 0);
     assert_eq!(
-        bpf(kernel, root, ATTACH, 0, &attach, 0),
+        bpf(kernel, root, ATTACH, &attach, 0),
         errno(Errno::EINVAL),
         "it is there already"
     );
     let other = words([group, no_full, 6, 0, 0]);
     assert_eq!(
-        bpf(kernel, root, ATTACH, 0, &other, 0),
+        bpf(kernel, root, ATTACH, &other, 0),
         errno(Errno::EPERM),
         "others are there with other flags"
     );
     let below = words([inner, no_full, 6, 0, 0]);
-    assert_eq!(bpf(kernel, root, ATTACH, 0, &below, 0), 0);
+    assert_eq!(bpf(kernel, root, ATTACH, &below, 0), 0);
     let query = words([group, 6, 0, 0, 0]);
-    assert_eq!(bpf(kernel, root, QUERY, 0, &query, 0), MULTI << 32 | 1);
-    let id = bpf(kernel, root, QUERY, 0, &query, 1);
-    assert_eq!(
-        bpf(kernel, root, QUERY, 0, &words([inner, 6, 1, 0, 0]), 0),
-        2
-    );
+    assert_eq!(bpf(kernel, root, QUERY, &query, 0), MULTI << 32 | 1);
+    let id = bpf(kernel, root, QUERY, &query, 1);
+    assert_eq!(bpf(kernel, root, QUERY, &words([inner, 6, 1, 0, 0]), 0), 2);
 
     // Outside of the group nothing changes; in it and below it the programs are asked.
     let opened = |kernel: &mut Kernel, path| {
@@ -2054,25 +2096,233 @@ fn a_program_says_which_devices_a_control_group_may_use() {
     assert_eq!(node(kernel, 3), 0);
 
     // One takes the place of another, by the id the query gave; then none is left.
-    let old = bpf(kernel, root, BY_ID, 0, &words([id, 0, 0, 0, 0]), 0);
+    let old = bpf(kernel, root, BY_ID, &words([id, 0, 0, 0, 0]), 0);
     assert!(old > 0);
     let replace = words([group, no_full, 6, MULTI | REPLACE, old]);
-    assert_eq!(bpf(kernel, root, ATTACH, 0, &replace, 0), 0);
+    assert_eq!(bpf(kernel, root, ATTACH, &replace, 0), 0);
     assert_eq!(both(kernel), (0, no));
     let gone = errno(Errno::ENOENT);
-    assert_eq!(bpf(kernel, root, DETACH, 0, &attach, 0), gone);
+    assert_eq!(bpf(kernel, root, DETACH, &attach, 0), gone);
     let detach = words([group, no_full, 6, 0, 0]);
-    assert_eq!(bpf(kernel, root, DETACH, 0, &detach, 0), 0);
-    assert_eq!(bpf(kernel, root, DETACH, 0, &below, 0), 0);
+    assert_eq!(bpf(kernel, root, DETACH, &detach, 0), 0);
+    assert_eq!(bpf(kernel, root, DETACH, &below, 0), 0);
     assert_eq!(both(kernel), (0, 0));
     for fd in [old, no_zero] {
         assert_eq!(raw(kernel, root, nr::CLOSE, &[fd]), 0);
     }
     assert_eq!(
-        bpf(kernel, root, BY_ID, 0, &words([id, 0, 0, 0, 0]), 0),
+        bpf(kernel, root, BY_ID, &words([id, 0, 0, 0, 0]), 0),
         gone,
         "nothing has it any more"
     );
+}
+
+#[test]
+fn a_map_and_a_program_have_names_and_ids() {
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    let word = |word: i64| u32::try_from(word).expect("small").to_le_bytes();
+    let words = |words: &[i64]| -> Vec<u8> { words.iter().copied().flat_map(word).collect() };
+    let hash = words(&[1, 4, 8, 2]);
+    assert_eq!(bpf(kernel, user, 0, &hash, 0), errno(Errno::EPERM));
+    let map = bpf(kernel, root, 0, &hash, 0);
+    assert!(map >= 0, "{map}");
+    // The sizes, an update, a lookup, and the key after none.
+    let element = words(&[map]);
+    assert_eq!(bpf(kernel, root, 1, &element, 1), 8 << 16 | 4);
+    let given = [1, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1];
+    assert_eq!(bpf_with(kernel, root, 2, &element, &given, 0), 0);
+    assert_eq!(bpf_with(kernel, root, 1, &element, &given[..4], 0), 0);
+    assert_eq!(bpf_reply(kernel, root), &given[4..]);
+    assert_eq!(bpf(kernel, root, 4, &element, 0), 0);
+    assert_eq!(bpf_reply(kernel, root), &given[..4]);
+    let none = bpf_with(kernel, root, 4, &element, &given[..4], 0);
+    assert_eq!(none, errno(Errno::ENOENT));
+
+    // A name in a `bpf` filesystem, which is no file to open and holds the map.
+    mkdir(kernel, root, "/tmp/pins");
+    assert_eq!(mount(kernel, root, "/tmp/pins", "bpf", 0, None), 0);
+    let pin = words(&[0, 0, map]);
+    let path = cstr("/tmp/pins/table");
+    let path = &path[..path.len() - 1];
+    assert_eq!(
+        bpf_with(kernel, root, 6, &pin, b"/tmp/table", 0),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(bpf_with(kernel, root, 6, &pin, path, 0), 0);
+    assert_eq!(
+        bpf_with(kernel, root, 6, &pin, path, 0),
+        errno(Errno::EEXIST)
+    );
+    assert_eq!(
+        put(kernel, root, "/tmp/pins/other", "x"),
+        errno(Errno::EPERM)
+    );
+    let opened = call(kernel, root, &openat("/tmp/pins/table", 0, 0)).0;
+    assert_eq!(opened, errno(Errno::EIO));
+    assert_eq!(raw(kernel, root, nr::CLOSE, &[map]), 0);
+    let id = bpf(kernel, root, 12, &[], 0);
+    assert_eq!(id, 1);
+    let denied = bpf_with(kernel, user, 7, &[], path, 0);
+    assert_eq!(denied, errno(Errno::EACCES));
+    // Got to be read only.
+    let mut read_only = words(&[0, 0, 0, 1 << 3]);
+    let map = bpf_with(kernel, root, 7, &read_only, path, 0);
+    assert!(map >= 0, "{map}");
+    read_only.clear();
+    let element = words(&[map]);
+    assert_eq!(bpf_with(kernel, root, 1, &element, &given[..4], 0), 0);
+    assert_eq!(
+        bpf_with(kernel, root, 2, &element, &given, 0),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(bpf(kernel, root, 15, &element, 0), 0);
+    let info = bpf_reply(kernel, root);
+    assert_eq!(
+        (info.len(), &info[..24]),
+        (88, &words(&[1, 1, 4, 8, 2, 0])[..])
+    );
+    // Without a name and a descriptor it is gone.
+    let gone = path_call(kernel, root, nr::UNLINKAT, "/tmp/pins/table", &[0]);
+    assert_eq!(gone, 0);
+    assert_eq!(raw(kernel, root, nr::CLOSE, &[map]), 0);
+    assert_eq!(bpf(kernel, root, 12, &[], 0), errno(Errno::ENOENT));
+}
+
+#[test]
+fn a_program_says_which_addresses_a_control_group_may_use() {
+    const BIND4: u8 = 8;
+    const CONNECT4: u8 = 10;
+    let (mut kernel, _, root) = boot();
+    let kernel = &mut kernel;
+    mkdir(kernel, root, "/sys/fs/cgroup/box");
+    let group = call(kernel, root, &openat("/sys/fs/cgroup/box", 0, 0)).0;
+    let attach = |kernel: &mut Kernel, kind, hook: u8, insns: &[[u8; 8]]| {
+        let program = bpf_load(kernel, root, kind, hook, &insns.concat());
+        assert!(program > 0, "{program}");
+        let attr = [group, program, i64::from(hook), 2];
+        let attr = attr.map(|word| u32::try_from(word).expect("small").to_le_bytes());
+        assert_eq!(bpf(kernel, root, 8, &attr.concat(), 0), 0);
+    };
+    let exit = [0x95, 0, 0, 0, 0, 0, 0, 0];
+    let yes = [0xb7, 0, 0, 0, 1, 0, 0, 0];
+    // What is bound to port 1000 has port 2000, and who connects to 3000 comes to 2000.
+    let moved = |from: u16, to: u16| {
+        let [a, b] = from.to_be_bytes();
+        let [c, d] = to.to_be_bytes();
+        [
+            [0x61, 0x12, 24, 0, 0, 0, 0, 0],
+            [0x55, 2, 2, 0, a, b, 0, 0],
+            [0xb7, 2, 0, 0, c, d, 0, 0],
+            [0x63, 0x21, 24, 0, 0, 0, 0, 0],
+            yes,
+            exit,
+        ]
+    };
+    attach(kernel, 18, BIND4, &moved(1000, 2000));
+    attach(kernel, 18, CONNECT4, &moved(3000, 2000));
+    set(kernel, root, "/sys/fs/cgroup/box/cgroup.procs", "0");
+    let address = |port: u16| {
+        let [a, b] = port.to_be_bytes();
+        [2, 0, a, b, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    };
+    let socket = |kernel: &mut Kernel, kind| raw(kernel, root, nr::SOCKET, &[2, kind, 0]);
+    let named = |kernel: &mut Kernel, number, fd, port| {
+        let mut frame = FrameBuilder::new(number, 1);
+        frame.arg(0, fd).input(1, &address(port)).arg(2, 16);
+        call(kernel, root, &frame).0
+    };
+    let server = socket(kernel, 1);
+    assert_eq!(named(kernel, nr::BIND, server, 1000), 0);
+    assert_eq!(raw(kernel, root, nr::LISTEN, &[server, 1]), 0);
+    let client = socket(kernel, 1);
+    assert_eq!(named(kernel, nr::CONNECT, client, 3000), 0);
+    let other = socket(kernel, 1);
+    assert_eq!(
+        named(kernel, nr::CONNECT, other, 3001),
+        errno(Errno::ECONNREFUSED)
+    );
+
+    // No sockets for datagrams any more, and the others as before.
+    let streams = [
+        [0x61, 0x12, 8, 0, 0, 0, 0, 0],
+        [0xb7, 0, 0, 0, 0, 0, 0, 0],
+        [0x55, 2, 1, 0, 1, 0, 0, 0],
+        yes,
+        exit,
+    ];
+    attach(kernel, 9, 2, &streams);
+    assert_eq!(socket(kernel, 2), errno(Errno::EPERM));
+    assert!(socket(kernel, 1) > 0);
+}
+
+#[test]
+fn a_filter_says_what_a_socket_gets() {
+    const SOL_SOCKET: i64 = 1;
+    const ATTACH: i64 = 50;
+    const DETACH: i64 = 27;
+    const LOCK: i64 = 44;
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    // `r6 = r1; r0 = ((u8 *) packet)[at]; exit`: as much of it as its first byte says.
+    let filter = |at: u8| {
+        [
+            [0xbf, 0x16, 0, 0, 0, 0, 0, 0],
+            [0x30, 0, 0, 0, at, 0, 0, 0],
+            [0x95, 0, 0, 0, 0, 0, 0, 0],
+        ]
+        .concat()
+    };
+    let option = |kernel: &mut Kernel, task, fd, name, value: i64| {
+        let value = i32::try_from(value).expect("small").to_le_bytes();
+        let mut frame = FrameBuilder::new(nr::SETSOCKOPT, 1);
+        frame.arg(0, fd).arg(1, SOL_SOCKET).arg(2, name);
+        frame.input(3, &value).arg(4, 4);
+        call(kernel, task, &frame).0
+    };
+    let program = bpf_load(kernel, root, 1, 0, &filter(0));
+    let mut pair = FrameBuilder::new(nr::SOCKETPAIR, 1);
+    pair.arg(0, 1).arg(1, 2 | 0o4000).arg(2, 0).output(3, 8);
+    let (made, fds) = call(kernel, root, &pair);
+    assert_eq!(made, 0);
+    let [a, b] = [0, 4].map(|at| i64::from(fds[at]));
+    assert_eq!(option(kernel, root, b, DETACH, 0), errno(Errno::ENOENT));
+    assert_eq!(option(kernel, root, b, ATTACH, a), errno(Errno::EINVAL));
+    assert_eq!(option(kernel, root, b, ATTACH, program), 0);
+    let send = |kernel: &mut Kernel, data: &[u8]| {
+        let mut frame = FrameBuilder::new(nr::WRITE, 1);
+        frame
+            .arg(0, a)
+            .input(1, data)
+            .arg(2, common::len(data.len()));
+        call(kernel, root, &frame).0
+    };
+    let receive = |kernel: &mut Kernel| {
+        let mut frame = FrameBuilder::new(nr::READ, 1);
+        frame.arg(0, b).output(1, 16).arg(2, 16);
+        let (length, data) = call(kernel, root, &frame);
+        usize::try_from(length).map(|length| data[..length].to_vec())
+    };
+    assert_eq!(send(kernel, &[0, 1, 2]), 3, "it is not told");
+    assert!(receive(kernel).is_err());
+    assert_eq!(send(kernel, &[2, 1, 2]), 3);
+    assert_eq!(receive(kernel), Ok(vec![2, 1]));
+    assert_eq!(option(kernel, root, b, LOCK, 1), 0);
+    assert_eq!(option(kernel, root, b, LOCK, 0), errno(Errno::EPERM));
+    assert_eq!(option(kernel, root, b, DETACH, 0), errno(Errno::EPERM));
+
+    // Of a connection there are no packets here.
+    let stream = raw(kernel, root, nr::SOCKET, &[2, 1, 0]);
+    let refused = option(kernel, root, stream, ATTACH, program);
+    assert_eq!(refused, errno(Errno::EOPNOTSUPP));
+    assert!(raw(kernel, user, nr::SOCKET, &[2, 1, 0]) >= 0);
+
+    // A test run: what it returned, and the packet with its Ethernet header emptied.
+    let attr = [u32::try_from(program).expect("small").to_le_bytes(); 1].concat();
+    let packet = [&[0; 14][..], &[7, 8, 9]].concat();
+    assert_eq!(bpf_with(kernel, root, 10, &attr, &packet, 0), 0);
+    let reply = bpf_reply(kernel, root);
+    assert_eq!((&reply[..4], &reply[8..]), (&[7, 0, 0, 0][..], &packet[..]));
 }
 
 #[test]

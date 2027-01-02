@@ -215,8 +215,10 @@ const VERSION = 26;
 /** How often a userfaultfd had a page put in place, and whether one was ever told to watch any. */
 const PAGES_PUT = 27;
 const WATCHES = 28;
+/** Whether the process ever had memory for the records of `perf_event_open` (elf/perf.ts). */
+const RECORDS = 29;
 /** Who waits on the futexes of the process's own memory (elf/waiters.ts). */
-const WAITERS = 29;
+const WAITERS = 30;
 /** More threads than a process has, and room for some that wait on many futexes at once. */
 const WAITERS_SIZE = waitersSize(2048);
 const RANGES = WAITERS + WAITERS_SIZE;
@@ -324,6 +326,15 @@ export class Space {
 
   set screened(value: boolean) {
     Atomics.store(this.#state, SCREENED, value ? 1 : 0);
+  }
+
+  /** Whether the kernel may have records of `perf_event_open` for memory of the process (elf/perf.ts). */
+  get records(): boolean {
+    return Atomics.load(this.#state, RECORDS) !== 0;
+  }
+
+  set records(value: boolean) {
+    Atomics.store(this.#state, RECORDS, value ? 1 : 0);
   }
 
   /** The page of the table of shared file mappings, or 0 when none was made. */

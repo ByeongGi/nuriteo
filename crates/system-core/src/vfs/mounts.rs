@@ -199,18 +199,35 @@ impl Vfs {
     }
 
     /// A mount of a new filesystem in memory, in no place yet: its root has mode `perm` and
-    /// belongs to `uid` and `gid`, and it holds what `limits` lets it.
+    /// belongs to `owner`, and it holds what `limits` lets it.
     pub(crate) fn tmpfs(
         &mut self,
         perm: u32,
-        (uid, gid): (u32, u32),
+        owner: (u32, u32),
         limits: Limits,
         now: Timespec,
     ) -> MountId {
         let mut store = MemStore::with_root(perm, stored_time(now));
         store.set_limits(limits).expect("it is empty");
-        let mount = self.stored_fs(Fs::Memfs(Backing::Memory), Box::new(store));
-        self.mount_mut(mount).made = Some((perm, uid, gid));
+        let mount = self.in_memory(Fs::Memfs(Backing::Memory), store, owner, now);
+        self.mount_mut(mount).made = Some((perm, owner.0, owner.1));
+        mount
+    }
+
+    /// The same of a filesystem of files for the kernel's programs, which has no limits.
+    pub(crate) fn bpf_fs(&mut self, perm: u32, owner: (u32, u32), now: Timespec) -> MountId {
+        let store = MemStore::with_root(perm, stored_time(now));
+        self.in_memory(Fs::Bpf, store, owner, now)
+    }
+
+    fn in_memory(
+        &mut self,
+        fs: Fs,
+        store: MemStore,
+        (uid, gid): (u32, u32),
+        now: Timespec,
+    ) -> MountId {
+        let mount = self.stored_fs(fs, Box::new(store));
         let owner = SetAttr {
             uid: Some(uid),
             gid: Some(gid),
@@ -263,7 +280,7 @@ impl Vfs {
         store: Option<Box<dyn FileStore>>,
     ) {
         let made = match fs {
-            Fs::Memfs(_) | Fs::Devtmpfs => {
+            Fs::Memfs(_) | Fs::Devtmpfs | Fs::Bpf => {
                 let mut store =
                     store.unwrap_or_else(|| Box::new(MemStore::with_root(perm, stored_time(now))));
                 // One on a device has no limit to set.
@@ -509,6 +526,14 @@ impl Vfs {
     /// one that was there.
     pub(crate) fn owner(&self, mount: MountId) -> MountId {
         self.mount_ref(mount).shares.unwrap_or(mount)
+    }
+
+    /// Whether `mount` is of the type `fs`, and it or another mount of its filesystem is still
+    /// in a place or in use.
+    pub(crate) fn stands(&self, mount: MountId, fs: Fs) -> bool {
+        self.mounts().any(|(id, entry)| {
+            self.owner(id) == mount && entry.fs == fs && (entry.ns.is_some() || entry.held > 0)
+        })
     }
 
     /// The one id of an inode, whichever mount it was reached through: what the kernel keeps

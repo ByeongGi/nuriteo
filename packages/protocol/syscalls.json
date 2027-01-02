@@ -23,6 +23,9 @@
     "ioctl.PERF_EVENT_IOC_DISABLE": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
     "ioctl.PERF_EVENT_IOC_REFRESH": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
     "ioctl.PERF_EVENT_IOC_RESET": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_PERIOD": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_SET_OUTPUT": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_PAUSE_OUTPUT": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
     "ioctl.PERF_EVENT_IOC_ID": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
     "ioctl.LOOP_SET_FD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.LOOP_CLR_FD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
@@ -423,6 +426,9 @@
       "PERF_EVENT_IOC_DISABLE": 9217,
       "PERF_EVENT_IOC_REFRESH": 9218,
       "PERF_EVENT_IOC_RESET": 9219,
+      "PERF_EVENT_IOC_PERIOD": 1074275332,
+      "PERF_EVENT_IOC_SET_OUTPUT": 9221,
+      "PERF_EVENT_IOC_PAUSE_OUTPUT": 1074013193,
       "PERF_EVENT_IOC_ID": 2148017159,
       "LOOP_SET_FD": 19456,
       "LOOP_CLR_FD": 19457,
@@ -699,6 +705,7 @@
       "SO_SNDLOWAT": 19,
       "SO_RCVTIMEO": 20,
       "SO_SNDTIMEO": 21,
+      "SO_DETACH_FILTER": 27,
       "SO_ACCEPTCONN": 30,
       "SO_PEERNAME": 28,
       "SO_SNDBUFFORCE": 32,
@@ -738,7 +745,9 @@
       "SCM_CREDENTIALS": 2,
       "SHUT_RD": 0,
       "SHUT_WR": 1,
-      "SHUT_RDWR": 2
+      "SHUT_RDWR": 2,
+      "SO_LOCK_FILTER": 44,
+      "SO_ATTACH_BPF": 50
     },
     "inotify": {
       "IN_ACCESS": 1,
@@ -3125,6 +3134,18 @@
               "dir": "value"
             },
             "PERF_EVENT_IOC_RESET": {
+              "dir": "value"
+            },
+            "PERF_EVENT_IOC_PERIOD": {
+              "dir": "in",
+              "size": {
+                "fixed": 8
+              }
+            },
+            "PERF_EVENT_IOC_SET_OUTPUT": {
+              "dir": "value"
+            },
+            "PERF_EVENT_IOC_PAUSE_OUTPUT": {
               "dir": "value"
             },
             "PERF_EVENT_IOC_ID": {
@@ -7904,7 +7925,7 @@
       "name": "perf_event_open",
       "nr": 241,
       "status": "implemented",
-      "doc": "Software counters of one thread (PERF_TYPE_SOFTWARE): CPU_CLOCK and TASK_CLOCK count the nanoseconds it ran, CONTEXT_SWITCHES the times it parked, and the faults and migrations stay at zero. read gives the count, then the times and the id the read format asks for; the ioctls ENABLE, DISABLE, RESET and ID work. Here attr is the bytes of the struct perf_event_attr and len their length. Every other event type is ENOENT, as on a machine with no counters: instructions are counted by no one. Sampling is EOPNOTSUPP, a group or PERF_FORMAT_GROUP EINVAL, a counter of every thread (pid -1) EACCES; inherit is not followed",
+      "doc": "Counters and samples of threads. PERF_TYPE_SOFTWARE: CPU_CLOCK and TASK_CLOCK count the nanoseconds a thread ran and CONTEXT_SWITCHES the times it parked; page faults, migrations and the rest stay at zero, as nothing of the kind happens here, and BPF_OUTPUT is ENOENT. PERF_TYPE_HARDWARE: INSTRUCTIONS counts the instructions of the program the emulator ran and CPU_CYCLES the same, as rdcycle does; every other type and event is ENOENT, as on a machine whose processor lacks it. Groups, every read format, inherit, enable_on_exec, a processor, pid -1 (with CAP_PERFMON, or perf_event_paranoid below 1) and PERF_FLAG_FD_OUTPUT work; PERF_FLAG_PID_CGROUP is EOPNOTSUPP. The clocks and INSTRUCTIONS take samples of IP, TID, TIME, ADDR, READ, ID, CPU, PERIOD, STREAM_ID and IDENTIFIER, no closer than 10 microseconds or 10000 instructions, and with MMAP, MMAP2, COMM, TASK records; call chains, registers, stacks and the like are EOPNOTSUPP. Here attr is the bytes of the struct perf_event_attr and len their length",
       "args": [
         {
           "name": "attr",
@@ -8500,15 +8521,10 @@
       "name": "bpf",
       "nr": 280,
       "status": "implemented",
-      "doc": "BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE or BPF_PROG_TYPE_CGROUP_SKB program (the second is attached nowhere: EOPNOTSUPP), BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another",
+      "doc": "Programs are verified, then run by an interpreter: SOCKET_FILTER (SO_ATTACH_BPF on sockets for datagrams and Unix sockets), CGROUP_DEVICE, CGROUP_SOCK (creation) and CGROUP_SOCK_ADDR (bind, connect, and sendmsg of UDP). CGROUP_SKB is loaded and attached nowhere (EOPNOTSUPP). Maps are HASH, ARRAY, PERCPU_HASH and PERCPU_ARRAY. Every other type of program and map, BTF, links, batches and iterators are EINVAL, as in a kernel built without them; unprivileged users get EPERM. The commands on programs, maps and files of a bpf filesystem that crates/system-core/src/syscall/bpf.rs lists; EINVAL for the others. data is the first 160 bytes of union bpf_attr and after them what it points to: for BPF_PROG_LOAD 128 bytes of the licence and the instructions, for the commands on an element of a map the key and the value, for BPF_PROG_TEST_RUN the packet, for BPF_OBJ_PIN and BPF_OBJ_GET the path. What goes back besides a number is got with nuriteo_bpf_reply. For the commands on an element an index of 1 asks how long a key is, and above the low 16 bits how long the value. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another. The commands that look for the next id return it",
       "args": [
         {
           "name": "cmd",
-          "type": "uint",
-          "dir": "in"
-        },
-        {
-          "name": "kind",
           "type": "uint",
           "dir": "in"
         },
@@ -9700,7 +9716,7 @@
       "nr": 32770,
       "extension": true,
       "status": "implemented",
-      "doc": "dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable",
+      "doc": "dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable. With no signal the handler says what else the runner is to do: 1 to call nuriteo_trace, 2 nuriteo_map_cuts, 4 nuriteo_perf_work",
       "args": [
         {
           "name": "info",
@@ -10424,7 +10440,7 @@
       "nr": 32798,
       "extension": true,
       "status": "implemented",
-      "doc": "tells the kernel that the caller's runner has mapped the file fd from offset at addr, or with fd -2 the file that is mapped at behind. kind is 1 for a private mapping, 2 for a shared one the program can never write, 3 for a shared one it may, and 0 when no file is mapped there any more. The file stays open while it is mapped; ENODEV for one that is not regular, which is not followed. Returns how many bytes of the mapping the file has",
+      "doc": "tells the kernel that the caller's runner has mapped the file fd from offset at addr, or with fd -2 the file that is mapped at behind. kind is 1 for a private mapping, 2 for a shared one the program can never write, 3 for a shared one it may, and 0 when no file is mapped there any more; 256 more says that the program may run it. The file stays open while it is mapped; ENODEV for one that is not regular, which is not followed. Returns how many bytes of the mapping the file has",
       "args": [
         {
           "name": "fd",
@@ -10777,6 +10793,181 @@
         }
       ],
       "ret": "count"
+    },
+    {
+      "name": "nuriteo_perf_map",
+      "nr": 32807,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the caller's runner has made memory for the records of the perf_event_open event fd: a page that says where they are, then a power of two of pages for them, or none. EINVAL for another length and for an event that has memory already or is inherited on every processor",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_perf_work",
+      "nr": 32808,
+      "extension": true,
+      "status": "implemented",
+      "doc": "what the caller's runner does for perf_event_open, as six 64-bit numbers: how many nanoseconds and how many instructions apart it calls nuriteo_perf_sample (0 is never), and the address, the bytes for records and the head of the first memory for records above the address after that the kernel has something for, or with all not 0 of the first there is. The address is 0 when there is none. The last is 1 when an event asks for the files a new program has mapped, which nuriteo_perf_mapped gives",
+      "args": [
+        {
+          "name": "after",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "all",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "work",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 48
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_perf_take",
+      "nr": 32809,
+      "extension": true,
+      "status": "implemented",
+      "doc": "takes whole records for the memory at addr, of which the program has read up to tail: as many as fit there and in the buffer. Returns their bytes, which go where the head was",
+      "args": [
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "tail",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "records",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "records"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_perf_mapped",
+      "nr": 32811,
+      "extension": true,
+      "status": "implemented",
+      "doc": "a part of the program or its interpreter that the caller's runner mapped before the program began, which nuriteo_mapped is not told of: length bytes at addr, from offset of the file path, with the protection prot. For the events that asked for mappings",
+      "args": [
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "prot",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "path"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_bpf_reply",
+      "nr": 32812,
+      "extension": true,
+      "status": "implemented",
+      "doc": "takes what the last bpf of the caller had to say besides its result: the value or the key of a map, the log of the verifier, what a test run returned (the result, the nanoseconds and the packet), or a struct bpf_prog_info or bpf_map_info, of which that of a program has the ids of its maps and its instructions after it. Returns how many bytes of it were written; the next call goes on after them, and 0 is the end",
+      "args": [
+        {
+          "name": "reply",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "reply"
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_perf_sample",
+      "nr": 32814,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the program of the calling thread is at pc, for the events that take samples of it",
+      "args": [
+        {
+          "name": "pc",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }

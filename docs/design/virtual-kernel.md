@@ -441,7 +441,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 없는 것: `io`, `cpuset`, `hugetlb`, `rdma`, `misc` 컨트롤러, 압력 정보(`*.pressure`), `memory.reclaim`, `cpu.max.burst`, `cpu.idle`, `cgroup.threads`에 쓰기, v1 계층.
   - 트리는 `/sys/fs/cgroup`에 붙은 `cgroup2` 파일 시스템이고, `mount -t cgroup2`로 다른 자리에도 붙인다. 붙인 프로세스의 cgroup 네임스페이스의 루트가 그 마운트의 루트다.
   - `cgroup.freeze`에 1을 쓰면 그 그룹과 아래 그룹의 프로세스가 멈춘다(`Process.frozen`). 멈춘 신호(`SIGSTOP`)를 받은 프로세스와 같은 자리에서 기다리되 부모에게 알리지 않고 `SIGCONT`로 풀리지 않는다. 얼어 있는 그룹으로 옮겨 온 프로세스도 멈추고, `SIGKILL`은 듣는다. `cgroup.kill`에 1을 쓰면 그 아래가 모두 `SIGKILL`로 끝난다.
-  - 그룹이 쓸 수 있는 장치는 `bpf`로 붙인 프로그램이 정한다(`task/device.rs`, `syscall/bpf.rs`). `BPF_PROG_TYPE_CGROUP_DEVICE` 프로그램을 읽어 들여(`BPF_PROG_LOAD`) 검사하고 실제로 돌린다. 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`, `BPF_PROG_GET_FD_BY_ID`가 있다. 명령은 산술, 비교, 앞으로 가는 점프, 문맥 읽기뿐이다. 맵, 헬퍼 호출, 스택, 뒤로 가는 점프를 쓰는 프로그램은 거절하고, `bpf`의 나머지 명령은 `ENOSYS`다. 패킷을 보는 프로그램(`BPF_PROG_TYPE_CGROUP_SKB`)은 읽어 들이기만 하고, 붙이면 `EOPNOTSUPP`다. 아무 패킷도 보여 주지 않으므로 붙은 척하지 않는다.
+  - 그룹이 쓸 수 있는 장치와 소켓이 갈 수 있는 주소는 `bpf`로 붙인 프로그램이 정한다([eBPF](#617-ebpf)). 문자·블록 장치를 열거나 `mknod`로 만들거나 `access`로 물을 때, 소켓을 만들거나 `bind`, `connect`, UDP `sendmsg`를 할 때 그 그룹과 위 그룹의 프로그램에 묻고, 하나라도 0을 돌려주면 `EPERM`이다. `BPF_PROG_ATTACH`(`ALLOW_OVERRIDE`, `ALLOW_MULTI`, `REPLACE`), `BPF_PROG_DETACH`, `BPF_PROG_QUERY`가 있다.
 - 컨테이너 런타임: Alpine의 crun 1.17, runc 1.1.14, podman 5.2.5를 고치지 않고 돌린다. 이미지는 시험이 만든 두 층의 OCI 이미지이고(지운 파일, 가린 디렉터리, 바뀐 파일이 있다), 루트는 overlay다.
   - crun(`elf-root.test.ts`): root로는 위의 제어 그룹과 장치 프로그램까지 만든다. 일반 사용자로는 사용자 네임스페이스 안에서 돌고, 넘겨받은 그룹이 있으면 그 아래에 그룹을 만들어 제한과 `pause`, `resume`까지 된다. `run`(터미널 있는 것과 없는 것), `create`, `start`, `state`, `exec`, `pause`, `resume`, `update --pids-limit`, `kill`, `delete`가 된다. 컨테이너마다 세션 키링을 만든다.
   - runc(`elf-containers.test.ts`, `pnpm test:elf-root`에 들어 있다): root와 일반 사용자로 `run`이 된다.
@@ -496,9 +496,11 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 다른 디렉터리로 옮기거나 링크하는 것은 두 디렉터리 모두에 `REFER`가 있어야 한다. `REFER`는 다루지 않는 겹도 막는다. 옮긴 자리에서 어느 겹이 원래 자리보다 더 많이 허락하게 되어도 안 된다. 이 둘은 `EXDEV`이고, 만들기나 지우기 권한이 없으면 `EACCES`가 먼저다.
   - 이미 연 디스크립터는 하던 일을 계속한다. `ftruncate`만은 열 때 `TRUNCATE`가 막혀 있었으면 그 디스크립터로도 막힌다.
   - Linux와 다른 점: riscv64 실행기는 `truncate(path)`를 열고 `ftruncate`하는 것으로 하므로 `TRUNCATE`에 더해 `WRITE_FILE`도 묻게 된다. 규칙이 가리킨 파일이 지워져도 Linux는 inode를 붙들지만 여기서는 붙들지 않는다. 지워진 파일의 규칙은 아무것도 허락하지 않게 된다.
-- `perf_event_open`: 스레드 하나의 소프트웨어 카운터다(`file/perf.rs`, `syscall/perf.rs`). 커널이 스레드에 대해 아는 것만 센다. `CPU_CLOCK`과 `TASK_CLOCK`은 스레드가 돈 시간(ns), `CONTEXT_SWITCHES`는 스레드가 멈춰 기다린 횟수이고, 페이지 폴트와 이주 같은 것은 0에 머문다. `read`는 값과 읽기 형식이 청한 시간·id를 주고, `ioctl`의 `ENABLE`, `DISABLE`, `RESET`, `ID`가 된다.
-  - 하드웨어 카운터(명령 수, 캐시 미스)는 없다. 프로그램의 프로세서는 실행기 안의 에뮬레이터여서 커널이 셀 수 없다. 카운터가 없는 Linux 기계처럼 `ENOENT`다. 추적점, 중단점도 `ENOENT`다.
-  - 표본 수집(`sample_period`)은 `EOPNOTSUPP`, 그룹과 `PERF_FORMAT_GROUP`은 `EINVAL`, 모든 스레드의 카운터(pid -1)는 `EACCES`다. `inherit`는 받되 자식을 세지 않는다. 디스크립터를 `mmap`할 수 없다.
+- `perf_event_open`: 스레드가 무엇을 얼마나 했는지 세고 표본을 뽑는다(`file/perf.rs`, `task/perf.rs`, `syscall/perf.rs`, 실행기의 `elf/perf.ts`). 고치지 않은 Alpine의 `perf`로 `perf stat`, `perf record`, `perf report`가 된다(`elf-root.test.ts`).
+  - 소프트웨어 이벤트: `CPU_CLOCK`과 `TASK_CLOCK`은 스레드가 돈 시간(ns), `CONTEXT_SWITCHES`는 스레드가 멈춰 기다린 횟수다. 페이지 폴트와 이주, 정렬 폴트는 여기서 일어나지 않으므로 0에 머문다. `BPF_OUTPUT`은 `ENOENT`다.
+  - 하드웨어 이벤트: `INSTRUCTIONS`는 에뮬레이터가 돌린 명령 수다. 에뮬레이터가 시간 조각을 나누려고 이미 세던 수를 시스템 콜과 조각 끝에 채널에 적을 뿐이라 접근이나 명령마다 드는 비용은 없다. `CPU_CYCLES`는 같은 수다(`rdcycle`과 같다). 클록 수를 아는 프로세서가 없어 명령 하나를 한 클록으로 친 것이다. 캐시, 분기, 추적점, 중단점, raw 이벤트는 그것이 없는 기계처럼 `ENOENT`다. 카운터가 모자라는 일이 없어 번갈아 세지 않는다.
+  - 그룹, 모든 읽기 형식, `inherit`, `enable_on_exec`, 프로세서별 이벤트, `PERF_FLAG_FD_OUTPUT`, `PR_TASK_PERF_EVENTS_ENABLE`과 `DISABLE`이 된다. 모든 프로세스(pid -1)는 `CAP_PERFMON`이 있거나 `perf_event_paranoid`가 1보다 작아야 한다. 커널을 세려면 2보다 작아야 한다(`EACCES`). `PERF_FLAG_PID_CGROUP`은 `EOPNOTSUPP`다.
+  - 표본: 두 시계와 명령 수가 `mmap`한 고리에 `PERF_RECORD_SAMPLE`을 적는다. 커널은 프로그램의 메모리를 보지 않으므로 기록을 모아 두고 실행기가 고리에 옮긴다. 간격은 10µs나 명령 10000개보다 촘촘하지 않다. 표본에는 IP, TID, TIME, ADDR, READ, ID, CPU, PERIOD, STREAM_ID, IDENTIFIER가 담기고 `MMAP`, `MMAP2`, `COMM`, `FORK`, `EXIT` 기록이 따라간다. 호출 사슬(`perf record -g`), 레지스터, 스택, 분기 기록은 `EOPNOTSUPP`다. 실행기가 명령 몇 개를 묶어 번역하므로 IP는 묶음의 경계에 놓인다.
 
 ### 6.11 System V IPC
 
@@ -626,6 +628,44 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - **끝.** 만료되거나 취소된 키는 `/proc/sys/kernel/keys/gc_delay`초 뒤에 키링에서 빠진다. 따로 도는 것이 없어 키를 다루는 다음 호출이 뺀다. 무효로 한 키는 바로 빠진다.
 - **한도.** 사용자마다 키의 수와 바이트를 세고 `maxkeys`, `maxbytes`, `root_maxkeys`, `root_maxbytes`를 넘으면 `EDQUOT`이다. `/proc/keys`는 읽는 이가 볼 수 있는 키를, `/proc/key-users`는 사용자마다의 합을 보인다.
 - **없는 것.** `KEYCTL_DH_COMPUTE`, 공개 키 연산(`KEYCTL_PKEY_*`), `KEYCTL_WATCH_KEY`는 그 기능 없이 빌드한 Linux처럼 `EOPNOTSUPP`이고 `KEYCTL_CAPABILITIES`에도 없다. `asymmetric`, `encrypted`, `trusted` 종류가 없고, 규칙으로 제한하는 키링(`KEYCTL_RESTRICT_KEYRING`에 종류를 준 것)은 규칙을 가진 종류가 없어 `ENOENT`다. 아무것도 더 받지 않게 하는 제한은 있다.
+
+### 6.17 eBPF
+
+`bpf`는 프로그램을 읽어 들여 검증하고 해석기로 돌린다(`crates/system-core/src/bpf`, `syscall/bpf.rs`). JIT는 없다. 고치지 않은 Alpine의 `bpftool`과 libbpf가 clang으로 만든 오브젝트를 올리고 붙인다(`elf-root.test.ts`).
+
+**무엇을 고를지.** 이 커널에 물을 자리가 실제로 있고, 물은 답을 끝까지 지킬 수 있는 것만 있다. 반만 지키는 정책은 없는 것보다 나쁘다. 프로그램은 붙었다고 믿는데 아무것도 막지 않기 때문이다.
+
+| 프로그램 | 어디서 도나 |
+| --- | --- |
+| `SOCKET_FILTER` | UDP 소켓과 유닉스 소켓이 받는 것(`SO_ATTACH_BPF`, `SO_DETACH_BPF`, `SO_LOCK_FILTER`) |
+| `CGROUP_DEVICE` | 장치를 열고 만들 때 |
+| `CGROUP_SOCK` | 소켓을 만들 때(`INET_SOCK_CREATE`) |
+| `CGROUP_SOCK_ADDR` | `bind`, `connect`, UDP `sendmsg`(IPv4와 IPv6). 주소와 포트를 바꿀 수 있다 |
+
+맵은 `HASH`, `ARRAY`, `PERCPU_HASH`, `PERCPU_ARRAY`다. 키는 512바이트, 값은 1MiB까지이고 모든 맵을 합해 64MiB까지다(`ENOMEM`). 헬퍼는 맵의 찾기·고치기·지우기, 시각, 난수, 프로세서 번호, `get_current_uid_gid`(제어 그룹), `skb_load_bytes`(소켓)다. `BPF_MAP_FREEZE`, `BPF_OBJ_GET_INFO_BY_FD`, id로 찾기와 세기, `BPF_PROG_TEST_RUN`(소켓 필터), `/sys/fs/bpf`에 붙이는 `bpf` 파일 시스템의 핀이 있다.
+
+**없는 것과 그 답.**
+
+| 없는 것 | 답 | 까닭 |
+| --- | --- | --- |
+| `CGROUP_SKB` | 붙일 때 `EOPNOTSUPP` | 이 커널에는 패킷이 없다. 연결은 바이트 큐 둘이다. 올리는 것은 된다: runc와 podman의 라이브러리가 그룹에 프로그램을 붙일 수 있는지 이것으로 알아본다. 패킷을 들여다보는 프로그램은 올라가지 않는다(`EACCES`) |
+| XDP, tc | `EINVAL` | 위와 같다 |
+| TCP 소켓의 `SO_ATTACH_BPF` | `EOPNOTSUPP` | 위와 같다 |
+| kprobe, 추적점, `perf_event`, LSM, struct_ops | `EINVAL` | 프로그램이 들여다볼 Linux의 함수와 구조체가 없다 |
+| `RINGBUF` | `EINVAL` | 읽는 쪽이 `mmap`한 메모리를 커널과 함께 고친다. 커널은 프로그램의 메모리를 보지 않는다 |
+| LRU, LPM, 맵 안의 맵, `MMAPABLE` | `EINVAL` | 아직 쓰는 것을 보지 못했다 |
+| BTF, 링크(`BPF_LINK_CREATE`), 묶음 명령, 프로그램 사이의 호출 | `EINVAL` | 위의 네 종류는 이것 없이 올라간다. libbpf가 스스로 물러선다 |
+| 고전 BPF의 `SO_ATTACH_FILTER` | `ENOPROTOOPT` | 아직 없다 |
+| 다른 종류의 `BPF_PROG_TEST_RUN` | `EOPNOTSUPP` | Linux는 524(`ENOTSUPP`)다 |
+
+`unprivileged_bpf_disabled`는 2로 정해져 있다. `CAP_BPF`(또는 `CAP_SYS_ADMIN`)가 없으면 `EPERM`이고, 제어 그룹의 프로그램에는 `CAP_NET_ADMIN`도 있어야 한다.
+
+**안전.** 올리는 프로그램은 믿지 않는다. 지키는 벽은 둘이다.
+
+- 검증기(`verify.rs`)는 갈라지는 길을 모두 따라가며 레지스터마다 가질 수 있는 수의 범위와 가리키는 곳을 안다. 스택, 문맥, 맵의 값 밖을 읽거나 쓰는 것, 찾았는지 보지 않은 값, 쓰지 않은 스택을 읽는 것, 주소를 수로 내보내는 것, 끝나지 않는 고리를 거절한다. 커널의 주소를 수로 볼 수 있는 `CAP_PERFMON`의 예외는 두지 않는다. 명령은 65,536개까지, 따라가는 명령은 131,072개까지다(`E2BIG`). Linux의 백만 개보다 적어서 큰 프로그램은 Linux에서 되고 여기서 안 될 수 있다.
+- 해석기(`run.rs`)는 검증기를 믿지 않는다. 주소는 수가 아니라 어느 메모리의 몇 번째인지를 담은 값이어서 커널의 메모리를 가리킬 방법이 없다. 접근마다 경계를 다시 보고 걸음 수를 세며, 어긋나면 프로그램이 0을 돌려준 것으로 친다(패킷은 버리고 접근은 막는다).
+
+시험(`bpf/tests.rs`)은 아무렇게나 만든 프로그램 수만 개를 검증기에 넣고, 통과한 것을 돌려 해석기가 한 번도 어긋남을 만나지 않는지 본다. `threads bpf`는 맵과 거절과 소켓 필터를 실제 Linux와 견준다.
 
 ## 7. 전송
 

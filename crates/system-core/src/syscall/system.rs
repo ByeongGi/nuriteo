@@ -81,6 +81,13 @@ impl Cx<'_> {
     pub(super) fn change_setting(&mut self, change: Change, data: &[u8]) -> Result<(), Errno> {
         match change {
             Change::Settings(settings) => {
+                // The one setting that is below nothing, where it lets everyone do all.
+                if let [Setting::PerfParanoid] = settings
+                    && data.trim_ascii() == b"-1"
+                {
+                    self.tasks.settings.set(Setting::PerfParanoid, u64::MAX);
+                    return Ok(());
+                }
                 let numbers = numbers(data, settings.len())?;
                 let mut accepted = Vec::new();
                 for (setting, number) in settings.iter().zip(numbers) {

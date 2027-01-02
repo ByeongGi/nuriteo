@@ -53,7 +53,8 @@ impl Cx<'_> {
         };
         let attr = self.walker().attr_with_blocks(node);
         let mount = self.vfs.mount_entry(attr.mount);
-        let stored = mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs);
+        let stored =
+            mount.fs.is_image() || matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs | Fs::Bpf);
         let stored = stored || mount.fs == Fs::Overlay;
         let dev = self.vfs.device(node);
         let requested = a.mask.bits();
@@ -151,7 +152,7 @@ impl Cx<'_> {
             0
         };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
-            Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue => (0, 0, 0, 0),
+            Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue | Fs::Bpf => (0, 0, 0, 0),
             Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => return self.statfs_memory(id, f_type, fsid, sealed),
             // The room is that of the layer that is written.

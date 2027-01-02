@@ -10,11 +10,12 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { buildEmulator, EMULATOR } from "../../../tooling/elf/build-emulator.ts";
-import { alpineFile, compileRiscv, fetchAlpineRoot } from "../../../tooling/elf/toolchain.ts";
+import { alpineFile, compileBpf, compileRiscv, fetchAlpineRoot } from "../../../tooling/elf/toolchain.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SOURCE = fileURLToPath(new URL("../wali-libc/probe.c", import.meta.url));
 const THREADS_SOURCE = fileURLToPath(new URL("./threads.c", import.meta.url));
+const CONNECT_SOURCE = fileURLToPath(new URL("./connect.bpf.c", import.meta.url));
 const OUT = `${ROOT}target/elf-fixtures/`;
 
 /** Where the dynamic linker is in a Linux root, and where a test, which is not root, can put it. */
@@ -35,6 +36,8 @@ export type ElfFixtures = {
   /** threads.c as a static riscv64 program and built for this machine. */
   readonly threads: string;
   readonly threadsNative: string;
+  /** connect.bpf.c, for the virtual machine of eBPF. */
+  readonly connect: string;
   /** Alpine's static busybox and its musl, the dynamic linker of `dynamicProbe`. */
   readonly busybox: string;
   readonly musl: string;
@@ -47,7 +50,8 @@ const FIXTURES = {
   dynamicProbe: `${OUT}libc-probe-dynamic`,
   native: `${OUT}libc-probe-native`,
   threads: `${OUT}threads`,
-  threadsNative: `${OUT}threads-native`
+  threadsNative: `${OUT}threads-native`,
+  connect: `${OUT}connect.bpf.o`
 };
 
 const fresh = (file: string, source = SOURCE): boolean =>
@@ -83,6 +87,7 @@ export function buildElfFixtures(): ElfFixtures {
   if (!fresh(FIXTURES.native)) compileNative(SOURCE, FIXTURES.native);
   if (!fresh(FIXTURES.threads, THREADS_SOURCE)) compileRiscv([THREADS_SOURCE], FIXTURES.threads);
   if (!fresh(FIXTURES.threadsNative, THREADS_SOURCE)) compileNative(THREADS_SOURCE, FIXTURES.threadsNative);
+  if (!fresh(FIXTURES.connect, CONNECT_SOURCE)) compileBpf(CONNECT_SOURCE, FIXTURES.connect);
   fetchAlpineRoot();
   return { ...FIXTURES, busybox: alpineFile("busybox"), musl: alpineFile("musl") };
 }
@@ -94,7 +99,8 @@ export function findElfFixtures(): ElfFixtures | undefined {
     fresh(FIXTURES.dynamicProbe) &&
     fresh(FIXTURES.native) &&
     fresh(FIXTURES.threads, THREADS_SOURCE) &&
-    fresh(FIXTURES.threadsNative, THREADS_SOURCE);
+    fresh(FIXTURES.threadsNative, THREADS_SOURCE) &&
+    fresh(FIXTURES.connect, CONNECT_SOURCE);
   const alpine = `${ROOT}target/elf-toolchain/alpine/`;
   const [busybox, musl] = [`${alpine}busybox.static`, `${alpine}ld-musl-riscv64.so.1`];
   return built && fs.existsSync(busybox) && fs.existsSync(musl) ? { ...FIXTURES, busybox, musl } : undefined;

@@ -22,6 +22,8 @@ export type ProcessServices = {
   readonly stopProcess: (pid: number) => void;
   /** Raises or lowers the signal word of `task`: it has a signal whose handler its runner must run. */
   readonly signalPending: (task: number, pending: boolean) => void;
+  /** The instructions the runner of `task` says it ran, 0 for one that does not count. */
+  readonly instructions: (task: number) => number;
 };
 
 const text = new TextDecoder();

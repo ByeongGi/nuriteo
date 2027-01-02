@@ -9,6 +9,7 @@ use super::{CallResult, Cx, Stop, count};
 use crate::abi::{
     Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
 };
+use crate::bpf::hook;
 use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::socket::addr::{SockAddr, canonical, family_of, parse_v4, parse_v6};
 use crate::socket::conn::{self, v6};
@@ -47,6 +48,28 @@ pub(super) struct Received {
     pub(super) from: Option<SockAddr>,
     pub(super) flags: u32,
     pub(super) fds: Vec<Rc<OpenFile>>,
+}
+
+/// `skb->protocol` of what a socket is sent.
+pub(crate) fn packet_protocol(to: &Socket) -> u16 {
+    const ETH_P_IP: u16 = 0x0800;
+    const ETH_P_IPV6: u16 = 0x86dd;
+    match to.domain {
+        Domain::Unix | Domain::Netlink => 0,
+        Domain::Inet => ETH_P_IP,
+        Domain::Inet6 => ETH_P_IPV6,
+    }
+}
+
+/// The header of a UDP datagram of `length` bytes, which a filter sees before them. The sum is
+/// of none, which 0 is for.
+pub(crate) fn udp_header(from: u16, to: u16, length: usize) -> [u8; 8] {
+    let length = u16::try_from(length + 8).unwrap_or(u16::MAX);
+    let mut header = [0; 8];
+    for (field, value) in header.chunks_exact_mut(2).zip([from, to, length]) {
+        field.copy_from_slice(&value.to_be_bytes());
+    }
+    header
 }
 
 impl Cx<'_> {
@@ -233,6 +256,22 @@ impl Cx<'_> {
         Ok(count(done))
     }
 
+    /// What the filter of a socket that is sent `data` lets through of it; `header` is what the
+    /// filter sees before it, all of which stays.
+    fn filtered(&mut self, to: &SocketRef, header: &[u8], data: &[u8]) -> Option<usize> {
+        let (filter, protocol) = {
+            let to = to.borrow();
+            (to.filter.clone(), packet_protocol(&to))
+        };
+        let Some(filter) = filter else {
+            return Some(data.len());
+        };
+        let packet = [header, data].concat();
+        let cpu = self.me().sched.cpu();
+        let kept = crate::syscall::bpf::filtered(self.host, &filter, &packet, protocol, cpu)?;
+        Some(kept.saturating_sub(header.len()))
+    }
+
     /// A seqpacket send: one record that must fit whole; Linux ignores a destination.
     fn seqpacket_send(
         &mut self,
@@ -255,6 +294,10 @@ impl Cx<'_> {
         if data.len() + 32 > sock.borrow().opts.sndbuf as usize {
             return Err(Errno::EMSGSIZE.into());
         }
+        // What the other side's filter drops was sent all the same.
+        let Some(kept) = self.filtered(&peer, &[], data) else {
+            return Ok(count(data.len()));
+        };
         let mut p = peer.borrow_mut();
         if sock.borrow().room(&p) < data.len() {
             if nonblock {
@@ -265,7 +308,11 @@ impl Cx<'_> {
                 sock.borrow().queues.id,
             )]));
         }
-        p.rx.push(Record::new(data.to_vec(), sock.borrow().local.clone(), fds));
+        p.rx.push(Record::new(
+            data[..kept].to_vec(),
+            sock.borrow().local.clone(),
+            fds,
+        ));
         p.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
@@ -303,7 +350,14 @@ impl Cx<'_> {
         };
         let dest = match dest {
             _ if let Some(dest) = begun_for => dest,
-            Some(bytes) => udp_dest(domain, bytes, v6only)?,
+            Some(bytes) => {
+                let dest = udp_dest(domain, bytes, v6only)?;
+                let hook = match canonical(dest) {
+                    SocketAddr::V4(_) => hook::SENDMSG4,
+                    SocketAddr::V6(_) => hook::SENDMSG6,
+                };
+                self.ask_address(sock, hook, dest)?.0
+            }
             None => sock
                 .borrow()
                 .remote
@@ -381,6 +435,11 @@ impl Cx<'_> {
         match receiver {
             Some(receiver) => {
                 let same = Rc::ptr_eq(&receiver, sock);
+                let header = udp_header(from.port(), dest.port(), data.len());
+                let Some(kept) = self.filtered(&receiver, &header, data) else {
+                    return Ok(count(sent));
+                };
+                let data = &data[..kept];
                 let push = |r: &mut Socket, woken: &mut Vec<WaitKey>| {
                     if r.rx.bytes() + data.len() <= r.opts.rcvbuf as usize {
                         r.rx.push(Record::new(
@@ -445,10 +504,15 @@ impl Cx<'_> {
         let find = |named| self.net_ns(named);
         let answers = crate::socket::netif::answer(&ns, data, port, able, &find);
         let kernel = SockAddr::Netlink { port: 0, groups: 0 };
-        let mut s = sock.borrow_mut();
-        for answer in answers {
-            s.rx.push(Record::new(answer, Some(kernel.clone()), Vec::new()));
+        for mut answer in answers {
+            let Some(kept) = self.filtered(sock, &[], &answer) else {
+                continue;
+            };
+            answer.truncate(kept);
+            let record = Record::new(answer, Some(kernel.clone()), Vec::new());
+            sock.borrow_mut().rx.push(record);
         }
+        let mut s = sock.borrow_mut();
         s.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
@@ -494,6 +558,7 @@ impl Cx<'_> {
         }
         let same = Rc::ptr_eq(&target, sock);
         let from = sock.borrow().local.clone();
+        let kept = self.filtered(&target, &[], data);
         let mut t = if same {
             sock.borrow_mut()
         } else {
@@ -517,7 +582,11 @@ impl Cx<'_> {
             }
             return Err(Stop::Block(vec![WaitKey::Writable(t.queues.id)]));
         }
-        t.rx.push(Record::new(data.to_vec(), from, fds));
+        // What the other side's filter drops was sent all the same.
+        let Some(kept) = kept else {
+            return Ok(count(data.len()));
+        };
+        t.rx.push(Record::new(data[..kept].to_vec(), from, fds));
         t.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
