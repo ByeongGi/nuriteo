@@ -34,6 +34,7 @@ import {
   GIT_PACKAGES,
   GNU_PACKAGES,
   KEY_PACKAGES,
+  LINK_PACKAGES,
   NAMESPACE_PACKAGES,
   OPENRC_PACKAGES,
   PERF_PACKAGES,
@@ -395,6 +396,74 @@ icmp type echo-request counter packets 1 bytes N
 elements = { 90-99 }
 Error: Could not process rule: No such file or directory
 0
+`;
+
+/**
+ * What is next to a link: tcpdump and arping at one end of a pair, a VLAN and a macvlan on top
+ * of it, and the rules `iptables` makes of nftables with its own modules.
+ */
+const LINKS = `exec 2>&1; export PATH=/${NAMESPACE_BIN}:$PATH:/usr/sbin:/sbin
+mkdir -p /var/run; N="ip netns exec"; ip netns add far
+ip link add v0 type veth peer name eth0 netns far; ip addr add 10.6.0.1/24 dev v0; ip link set v0 up
+ip -n far addr add 10.6.0.2/24 dev eth0; ip -n far link set eth0 up; ip -n far link set lo up
+echo "-- seen"
+tcpdump -lnt -i v0 -c 4 > /tmp/links-seen 2> /tmp/links-dump & dump=$!
+for t in $(seq 50); do grep -q listening /tmp/links-dump && break; sleep 0.1; done
+ping -c 1 -W 2 10.6.0.2 | grep -o "1 received"; wait $dump; sed 's/id [0-9]*/id N/; s/is-at [0-9a-f:]*/is-at MAC/' /tmp/links-seen
+arping -c 1 -I v0 10.6.0.2 | grep -o "Received 1 response"
+echo "-- on top"
+for at in 1: 2:far; do n=\${at%:*}; ns=\${at#*:}; run=\${ns:+$N $ns}; dev=eth0; test $n = 1 && dev=v0
+  $run ip link add link $dev name v5 type vlan id 5; $run ip addr add 10.55.0.$n/24 dev v5; $run ip link set v5 up; done
+tcpdump -lnte -i v0 -c 1 vlan 5 and icmp > /tmp/links-seen 2> /tmp/links-dump & dump=$!
+for t in $(seq 50); do grep -q listening /tmp/links-dump && break; sleep 0.1; done
+ping -c 1 -W 2 10.55.0.2 | grep -o "1 received"; wait $dump; grep -o "vlan 5, p 0, ethertype IPv4" /tmp/links-seen
+ip netns add own; ip link add link v0 name m0 type macvlan mode bridge; ip link set m0 netns own; ip -n own addr add 10.6.0.3/24 dev m0; ip -n own link set m0 up
+$N own ping -c 1 -W 2 10.6.0.2 | grep -o "1 received"
+ip link add x0 type vxlan id 5 dev v0 dstport 4789 2>&1 | head -1
+echo "-- iptables"
+iptables -t nat -A OUTPUT -p tcp -d 10.6.0.1 --dport 8080 -j DNAT --to-destination 10.6.0.2:80
+iptables -A OUTPUT -p tcp -m multiport --dports 90,91 -m conntrack --ctstate NEW -m comment --comment shut -j REJECT --reject-with tcp-reset
+($N far sh -c 'echo by another port | nc -l -p 80') & ${connect("10.6.0.1 8080")}; wait $!
+nc -w 2 10.6.0.2 90 < /dev/null 2> /dev/null || echo refused
+iptables-save | grep -- '^-A'; iptables -F; iptables -t nat -F
+ip link del v0; ip link show v5 2>&1; ip netns del far; ip netns del own
+`;
+const LINKS_OUTPUT = `-- seen
+1 received
+ARP, Request who-has 10.6.0.2 tell 10.6.0.1, length 28
+ARP, Reply 10.6.0.2 is-at MAC, length 28
+IP 10.6.0.1 > 10.6.0.2: ICMP echo request, id N, seq 1, length 64
+IP 10.6.0.2 > 10.6.0.1: ICMP echo reply, id N, seq 1, length 64
+Received 1 response
+-- on top
+1 received
+vlan 5, p 0, ethertype IPv4
+1 received
+RTNETLINK answers: Not supported
+-- iptables
+by another port
+refused
+-A OUTPUT -p tcp -m multiport --dports 90,91 -m conntrack --ctstate NEW -m comment --comment shut -j REJECT --reject-with tcp-reset
+-A OUTPUT -d 10.6.0.1/32 -p tcp -m tcp --dport 8080 -j DNAT --to-destination 10.6.0.2:80
+Device "v5" does not exist.
+`;
+
+/**
+ * pasta, as podman gives a user's containers their network: what goes out by it and what comes in.
+ * Who asks does not end its side first: this pasta then sends what it has again and again, which
+ * its version 2025_03_20 mends.
+ */
+const PASTA = `exec 2>&1; export PATH=/${NAMESPACE_BIN}:$PATH; mkdir /tmp/through; cd /tmp/through
+seq 1 400000 > big; md5sum < big; (printf 'HTTP/1.0 200 OK\\r\\n\\r\\n'; cat big) > page
+cat > serve <<'IN'
+while [ ! -e done ]; do nc -l -p $1 < page > /dev/null; done
+IN
+cat > ask <<'IN'
+n=0; until wget -q -T 5 -O got.$$ http://$1 2> /dev/null && cmp -s big got.$$; do n=$((n + 1)); [ $n -lt 100 ] || break; sleep 0.1; done; md5sum < got.$$
+IN
+sh serve 7071 2> /dev/null & pasta --config-net -q -- sh -c 'ip -4 -o addr show eth0 | tr -s " " | cut -d " " -f 4; sh ask 10.0.2.2:7071'
+pasta --config-net -q -t 7070 -- sh serve 7070 2> /dev/null & sh ask 127.0.0.1:7070
+touch done; killall nc; wait; cd ..; rm -r through
 `;
 
 /** slirp4netns at the other end of a tap interface: a user's network, with no rights outside it. */
@@ -933,6 +1002,7 @@ try {
     ...KEY_PACKAGES,
     ...WATCH_PACKAGES,
     ...TUNNEL_PACKAGES,
+    ...LINK_PACKAGES,
     ...PERF_PACKAGES
   ];
   const entries = [
@@ -944,9 +1014,9 @@ try {
       if (!NAMESPACE_PROGRAM.test(entry.path)) return [];
       return [{ ...entry, path: `${NAMESPACE_BIN}/${entry.path.split("/").at(-1)}` }];
     }),
-    ...alpineRoot(["gmp", "jansson", "libnftnl", "nftables", "iputils-ping"]).flatMap((entry) => {
+    ...alpineRoot(["gmp", "jansson", "libnftnl", "nftables", "iputils-ping", "iputils-arping"]).flatMap((entry) => {
       if (entry.path.startsWith("usr/lib/")) return [entry];
-      if (!/bin\/(nft|ping)$/u.test(entry.path)) return [];
+      if (!/bin\/(nft|ping|arping)$/u.test(entry.path)) return [];
       return [{ ...entry, path: `${NAMESPACE_BIN}/${entry.path.split("/").at(-1)}` }];
     }),
     { kind: "dir", path: GNU_BIN, mode: 0o755 } as const,
@@ -1940,6 +2010,14 @@ writes where root does: no
   assert.equal(await run(root, ["sh", "-c", TUNNELS], "/bin/sh"), TUNNELS_OUTPUT);
   console.log(
     `  ok networks by ip netns: a bridge, routes, nft's filter and addresses, and slirp4netns at a tap interface (${Math.round(performance.now() - started)} ms)`
+  );
+
+  started = performance.now();
+  assert.equal(await run(root, ["sh", "-c", LINKS], "/bin/sh"), LINKS_OUTPUT);
+  const through = (await run(machine, ["sh", "-c", PASTA], "/bin/sh")).split("\n");
+  assert.deepEqual(through, [through[0], "10.0.2.15/24", through[0], through[0], ""]);
+  console.log(
+    `  ok tcpdump and arping at a link, a VLAN and a macvlan on it, iptables, and pasta for a user (${Math.round(performance.now() - started)} ms)`
   );
 
   // The wall clock is this machine's own: root sets it, and everyone and every new file is of that time.

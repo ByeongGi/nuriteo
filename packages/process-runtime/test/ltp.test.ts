@@ -57,6 +57,8 @@ const SET_BACK: ReadonlySet<string> = new Set(["clock_gettime/clock_gettime03", 
 const SET_BACK_MS = 11_000;
 const SHUTDOWN_MS = 5_000;
 const TCONF = 32;
+/** What `uname -r` says. */
+const RELEASE = "6.12.0-nuriteo";
 const RESULTS = fileURLToPath(new URL("../../../target/ltp-results.json", import.meta.url));
 const only = process.env["LTP"];
 const [shard = 1, shards = 1] = (process.env["LTP_SHARD"] ?? "1/1").split("/").map(Number);
@@ -114,7 +116,21 @@ const base: readonly RootEntry[] = [
 ];
 
 /** The `ip` that the tests of network namespaces run: that of busybox makes no tunnels. */
-const IP = alpineRoot(["libcap2", "libmnl", "zlib", "zstd-libs", "libelf", "musl-fts", "iproute2-minimal"]);
+const IP = [
+  ...alpineRoot(["libcap2", "libmnl", "zlib", "zstd-libs", "libelf", "musl-fts", "iproute2-minimal", "net-tools"]),
+  // Where `ip netns` keeps its namespaces.
+  dir("var"),
+  dir("var/run"),
+  // The drivers a test that is a script looks for, which are in the kernel.
+  dir("lib/modules"),
+  dir(`lib/modules/${RELEASE}`),
+  file(`lib/modules/${RELEASE}/modules.dep`, new Uint8Array(), 0o644),
+  file(
+    `lib/modules/${RELEASE}/modules.builtin`,
+    new TextEncoder().encode("kernel/drivers/net/dummy.ko\nkernel/drivers/net/veth.ko\n"),
+    0o644
+  )
+];
 
 type Outcome = "pass" | "not applicable" | "fail";
 type Result = {
@@ -136,7 +152,8 @@ async function run(test: LtpTest): Promise<Result> {
   let started = performance.now();
   try {
     const root = await asRoot(machine);
-    const programs = [test.program, ...(helpers.get(test.name.split("/")[0] ?? "") ?? [])];
+    const directories = [test.name.split("/")[0] ?? "", ...(test.program.endsWith(".sh") ? ["lib"] : [])];
+    const programs = [test.program, ...directories.flatMap((directory) => helpers.get(directory) ?? [])];
     await installRoot(root.shell, [
       ...base,
       ...(test.name.startsWith("netns/") ? IP : []),
