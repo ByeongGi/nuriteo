@@ -10,7 +10,7 @@ use crate::abi::{Errno, Fd, epoll, nr, raw_call, set_frame_nr};
 use crate::file::FileKind;
 use crate::file::uring::{Cancel, Done, Entry, How, Op, Ring, Work, cqe, u32_at, u64_at};
 use crate::task::TaskId;
-use crate::wait::{CallState, Parked, Reply, Slot, WaitKey};
+use crate::wait::{CallState, OpClass, Parked, Reply, Slot, WaitKey};
 
 type RingRef = Rc<RefCell<Ring>>;
 type Chain = VecDeque<Entry>;
@@ -19,8 +19,14 @@ type Chain = VecDeque<Entry>;
 const READ_MULTISHOT: u8 = 49;
 /// What the host calls the first registered file, and those after it by what follows.
 const REGISTERED_FILE: i64 = 0x4000_0000;
+/// The operations that the cancels of one call may look at, where nothing but to look at each
+/// tells which they are for. That takes a fraction of a second, in which nothing else runs.
+const MOST_LOOKS: usize = 1 << 21;
 /// `IORING_OP_WAITID`.
 const WAITID: u8 = 50;
+
+/// What a cancel by `user_data` is for: a linked timeout goes with what it limits.
+const ANY_BUT_LINKED: [OpClass; 3] = [OpClass::Call, OpClass::Poll, OpClass::Timeout];
 
 fn failed(errno: Errno) -> i32 {
     -errno.as_raw()
@@ -65,6 +71,7 @@ impl Kernel {
             return false;
         }
         let mut any = false;
+        self.ring_looks = MOST_LOOKS;
         while !self.vfs.uring.is_empty() {
             any = true;
             let work = std::mem::take(&mut self.vfs.uring);
@@ -72,7 +79,7 @@ impl Kernel {
                 self.ring_close(&ring);
             }
             for (ring, cancel) in work.cancels {
-                let res = self.ring_cancel_all(&ring, &cancel, |_| true);
+                let res = self.ring_cancel_all(&ring, &cancel, &ANY_BUT_LINKED);
                 let mut ring = ring.borrow_mut();
                 ring.cancelled = Some(res);
                 let key = WaitKey::Readable(ring.queues.id);
@@ -104,7 +111,8 @@ impl Kernel {
 
     fn ring_close(&mut self, ring: &RingRef) {
         ring.borrow_mut().held.clear();
-        for (task, slot) in self.waits.ops_of(ring, |_| true) {
+        let id = ring.borrow().queues.id;
+        for (task, slot) in self.waits.ops_of(id, |_| true) {
             if let Some(parked) = self.unpark(task, slot) {
                 self.finish_state(task, parked.state, None);
             }
@@ -197,7 +205,7 @@ impl Kernel {
                 // There is nothing before it, or something that was over at once.
                 Work::LinkTimeout => failed(Errno::EINVAL),
                 Work::Cancel(user_data) => match self.ring_wanted(task, ring, &entry, user_data) {
-                    Ok(cancel) => self.ring_cancel_all(ring, &cancel, |_| true),
+                    Ok(cancel) => self.ring_cancel_all(ring, &cancel, &ANY_BUT_LINKED),
                     Err(errno) => failed(errno),
                 },
                 Work::PollUpdate(user_data) => self.ring_poll_update(ring, &entry, user_data),
@@ -229,7 +237,7 @@ impl Kernel {
             && count > 0
         {
             let mut ring = ring.borrow_mut();
-            op.until = Some(ring.posted.wrapping_add(count));
+            op.until = Some(ring.posted + u64::from(count));
             ring.counting += 1;
         }
         let slot = self.waits.op_slot();
@@ -421,7 +429,7 @@ impl Kernel {
         let goes_on = goes_on
             && {
                 let ring = op.ring.borrow();
-                ring.done.len() < ring.cq_entries as usize
+                ring.done.len() < ring.cq_entries as usize && ring.has_room()
             }
             && !Self::ring_echoes(&op);
         if !goes_on {
@@ -437,6 +445,7 @@ impl Kernel {
             buffer: outcome.buffer,
             note: op.entry.note.clone(),
             out: outcome.out,
+            charge: None,
         };
         let counted = !matches!(op.entry.work, Work::Timeout { .. });
         let polls = op.entry.work == Work::Poll;
@@ -601,8 +610,8 @@ impl Kernel {
                     if let Some(group) = ring.groups.get_mut(&op.entry.group)
                         && group.buffers.front() == Some(&buffer)
                     {
-                        group.buffers.pop_front();
                         group.taken = group.taken.wrapping_add(1);
+                        ring.consume(op.entry.group, 1);
                     }
                     // The host puts some of its own before what arrived.
                     outcome.res += op.entry.overhead.cast_signed();
@@ -694,8 +703,11 @@ impl Kernel {
         let mut next = next;
         if goes_on && let Ok(length) = usize::try_from(outcome.res) {
             let output = &outcome.out[..length.min(outcome.out.len())];
-            for held in &mut next {
-                held.patch(entry.place, output);
+            for place in &entry.feeds {
+                let found = next.binary_search_by_key(place, |held| held.place);
+                if let Some(held) = found.ok().and_then(|at| next.get_mut(at)) {
+                    held.patch(entry.place, output);
+                }
             }
         }
         self.ring_post(ring, entry, outcome);
@@ -723,6 +735,7 @@ impl Kernel {
                 buffer: outcome.buffer,
                 note: entry.note,
                 out: outcome.out,
+                charge: entry.charge,
             };
             self.ring_told(ring, done, counted);
         }
@@ -764,12 +777,8 @@ impl Kernel {
         if ring.borrow().counting == 0 {
             return;
         }
-        let posted = ring.borrow().posted;
-        let over = |op: &Op| {
-            op.until
-                .is_some_and(|until| posted.wrapping_sub(until).cast_signed() >= 0)
-        };
-        for (task, slot) in self.waits.ops_of(ring, over) {
+        let (id, posted) = (ring.borrow().queues.id, ring.borrow().posted);
+        for (task, slot) in self.waits.ops_counted(id, posted) {
             self.ring_stop(task, slot, Outcome::of(0));
         }
     }
@@ -779,7 +788,8 @@ impl Kernel {
         if !std::mem::take(&mut ring.borrow_mut().fed) {
             return;
         }
-        for (task, slot) in self.waits.ops_of(ring, |op| op.starved) {
+        let id = ring.borrow().queues.id;
+        for (task, slot) in self.waits.ops_starved(id) {
             if let Some(parked) = self.unpark(task, slot) {
                 self.ring_go(task, slot, parked.state);
             }
@@ -839,18 +849,24 @@ impl Kernel {
 
     /// Cancels the operations `cancel` is for. The result is their number when it is for more
     /// than one, and else whether there was one.
-    fn ring_cancel_all(
-        &mut self,
-        ring: &RingRef,
-        cancel: &Cancel,
-        also: impl Fn(&Op) -> bool,
-    ) -> i32 {
+    fn ring_cancel_all(&mut self, ring: &RingRef, cancel: &Cancel, classes: &[OpClass]) -> i32 {
         let many = cancel.has(Cancel::ALL | Cancel::ANY);
-        let wanted = |op: &Op| op.entry.work != Work::LinkTimeout && cancel.meets(op) && also(op);
-        let mut found = self.waits.ops_of(ring, wanted);
-        if !many {
-            found.truncate(1);
-        }
+        let id = ring.borrow().queues.id;
+        let named = !cancel.has(Cancel::ANY | Cancel::FD | Cancel::OP);
+        // To look at each is for what has no index, and for those held back, which have none.
+        let looks = if named { 0 } else { self.waits.count_ops(id) } + ring.borrow().held.len();
+        let Some(left) = self.ring_looks.checked_sub(looks) else {
+            return failed(Errno::EAGAIN);
+        };
+        self.ring_looks = left;
+        let found = if named {
+            (self.waits).ops_named(id, cancel.user_data, classes, many)
+        } else {
+            let wanted = |op: &Op| op.entry.work != Work::LinkTimeout && cancel.meets(op);
+            let mut found = self.waits.ops_of(id, wanted);
+            found.truncate(if many { usize::MAX } else { 1 });
+            found
+        };
         let waits = found.first().is_some_and(|(owner, slot)| {
             let op = self.waits.op_mut(*owner, *slot);
             op.is_some_and(|op| op.entry.opcode == WAITID)
@@ -893,14 +909,13 @@ impl Kernel {
         const MULTI: u32 = 1;
         const EVENTS: u32 = 2;
         const USER_DATA: u32 = 4;
-        let polls = |op: &Op| op.entry.work == Work::Poll;
         if entry.frame.len() < 16 {
-            return self.ring_cancel_all(ring, &Cancel::of_user_data(user_data), polls);
+            let cancel = Cancel::of_user_data(user_data);
+            return self.ring_cancel_all(ring, &cancel, &[OpClass::Poll]);
         }
         let flags = u32_at(&entry.frame, 0);
-        let found = self
-            .waits
-            .ops_of(ring, |op| polls(op) && op.entry.user_data == user_data);
+        let id = ring.borrow().queues.id;
+        let found = (self.waits).ops_named(id, user_data, &[OpClass::Poll], false);
         let Some((task, slot)) = found.first().copied() else {
             return failed(Errno::ENOENT);
         };
@@ -929,14 +944,13 @@ impl Kernel {
         // `IORING_LINK_TIMEOUT_UPDATE`, for which the host sets the field, asks for one that is
         // linked to an operation.
         let linked = entry.slot.is_some();
-        let found = self.waits.ops_of(ring, |op| {
-            op.entry.user_data == user_data
-                && match op.entry.work {
-                    Work::Timeout { .. } => entry.frame.is_empty() || !linked,
-                    Work::LinkTimeout => !entry.frame.is_empty() && linked,
-                    _ => false,
-                }
-        });
+        let class = if linked && !entry.frame.is_empty() {
+            OpClass::LinkTimeout
+        } else {
+            OpClass::Timeout
+        };
+        let id = ring.borrow().queues.id;
+        let found = self.waits.ops_named(id, user_data, &[class], false);
         let Some((task, slot)) = found.first().copied() else {
             return failed(Errno::ENOENT);
         };

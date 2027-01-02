@@ -298,7 +298,7 @@ const HOW = {
   VALUE: 4096
 } as const;
 /** In what the kernel's `io_uring_enter` returns: completions wait, and operations still run. */
-const [WAITING, RUNNING] = [2 ** 32, 2 ** 33];
+const [WAITING, RUNNING, FULL] = [2 ** 32, 2 ** 33, 2 ** 34];
 const WRITTEN: readonly Written[] = ["all", "ret", "pos", "seq", "next"];
 /** One output in an entry's note: where it is in the frame's output and where it goes. */
 const NOTE_OUT = 28;
@@ -331,6 +331,8 @@ export type Ring = {
   fixed: readonly { readonly addr: number; readonly length: number }[] | undefined;
   /** The longest buffer this host saw provided to each group. */
   readonly longest: Map<number, number>;
+  /** The kernel said that it has little room left for it. */
+  full: boolean;
 };
 
 const sqeSize = (setup: number): number => ((setup & SETUP.SQE128) !== 0 ? 2 * SQE : SQE);
@@ -381,7 +383,8 @@ function ringOf(host: ElfHost, fd: number): Ring {
     version,
     groups,
     fixed: undefined,
-    longest: new Map<number, number>()
+    longest: new Map<number, number>(),
+    full: false
   };
   host.rings.set(fd, found);
   return found;
@@ -1292,16 +1295,58 @@ function feed(host: ElfHost, fd: number, ring: Ring, all: boolean): void {
   }
 }
 
-/** Gives the kernel up to `count` entries of the submission ring; returns how many it took and what it said of the ring then. */
-function submit(host: ElfHost, fd: number, ring: Ring, count: number): { taken: number; state: number } {
+/** What the kernel says to entries it has no room for. */
+const NO_ROOM: readonly number[] = [ERRNO.EAGAIN, ERRNO.EBUSY, ERRNO.ENOMEM];
+
+/** Gives the kernel entries, and returns how many of them it took and what it said of the ring then; or the error when it took none for want of room. */
+function give(
+  host: ElfHost,
+  fd: number,
+  ring: Ring,
+  records: readonly Uint8Array[]
+): { accepted: number; state: number; refused: number } {
+  const given = new Uint8Array(records.reduce((sum, record) => sum + record.byteLength, 0));
+  records.reduce((at, record) => (given.set(record, at), at + record.byteLength), 0);
+  try {
+    const state = host.invoke(NR.io_uring_enter, [fd, ringToken(ring), input(given), given.byteLength]);
+    ring.full = state >= FULL;
+    return { accepted: state % WAITING, state: state % FULL, refused: 0 };
+  } catch (error) {
+    if (!isRefusal(error) || !NO_ROOM.includes(error.errno)) throw error;
+    return { accepted: 0, state: 0, refused: error.errno };
+  }
+}
+
+/** Collects what is complete from a ring that was full, and returns 0 when there is room again. */
+function makeRoom(host: ElfHost, fd: number, ring: Ring): number {
+  const { left } = collect(host, fd, ring, 0, 0);
+  const { refused } = give(host, fd, ring, []);
+  if (refused !== 0 || !ring.full) return refused;
+  return left > 0 ? ERRNO.EBUSY : ERRNO.EAGAIN;
+}
+
+/**
+ * Gives the kernel up to `count` entries of the submission ring; returns how many it took, what
+ * it said of the ring then, and the error when there was no room for more. The kernel keeps
+ * only so much for a ring and says so before it refuses any: some entries are done as they are
+ * made ready here, and must not be made ready twice.
+ */
+function submit(
+  host: ElfHost,
+  fd: number,
+  ring: Ring,
+  count: number
+): { taken: number; state: number; refused: number } {
   const memory = ringMemory(host, ring);
   const array = URING.cqes + ring.cq * cqeSize(ring.setup);
   const stride = sqeSize(ring.setup);
   let head = memory.getUint32(URING.sqHead, true);
   const waiting = (memory.getUint32(URING.sqTail, true) - head) >>> 0;
   const wanted = Math.min(count, waiting, ring.sq);
-  let [taken, state, stopped] = [0, 0, false];
+  let [taken, state, refused, stopped] = [0, 0, 0, false];
   while (taken < wanted && !stopped) {
+    if (ring.full) refused = makeRoom(host, fd, ring);
+    if (refused !== 0) break;
     // As many as a frame holds, a write carries its bytes, and if it can be whole chains.
     const records: Uint8Array[] = [];
     let chain: Entry[] = [];
@@ -1330,16 +1375,18 @@ function submit(host: ElfHost, fd: number, ring: Ring, count: number): { taken: 
       else [chain, whole] = [[], records.length];
       if (((entry.how ?? 0) & HOW.BAD) !== 0 && (ring.setup & SETUP.SUBMIT_ALL) === 0) stopped = chain.length === 0;
     }
-    if (records.length > 0) {
-      const given = new Uint8Array(records.reduce((sum, record) => sum + record.byteLength, 0));
-      records.reduce((at, record) => (given.set(record, at), at + record.byteLength), 0);
-      state = host.invoke(NR.io_uring_enter, [fd, ringToken(ring), input(given), given.byteLength]);
+    while (records.length > 0 && refused === 0) {
+      const given = give(host, fd, ring, records);
+      if (given.refused === 0) state = given.state;
+      records.splice(0, given.accepted);
+      taken += given.accepted;
+      head = (head + given.accepted) >>> 0;
+      memory.setUint32(URING.sqHead, head, true);
+      // Another thread, or another ring, took the room there was.
+      if (records.length > 0) refused = given.refused === ERRNO.ENOMEM ? given.refused : makeRoom(host, fd, ring);
     }
-    taken += records.length;
-    head = (head + records.length) >>> 0;
-    memory.setUint32(URING.sqHead, head, true);
   }
-  return { taken, state };
+  return { taken, state, refused };
 }
 
 /**
@@ -1429,7 +1476,8 @@ export function ioUringEnter(host: ElfHost): number {
       register(host, fd, REGISTER.MUTE, muted);
       memory.setUint32(URING.muted, muted, true);
     }
-    const { taken, state } = count > 0 ? submit(host, fd, ring, count) : { taken: 0, state: 0 };
+    const { taken, state, refused } = count > 0 ? submit(host, fd, ring, count) : { taken: 0, state: 0, refused: 0 };
+    if (taken === 0 && refused !== 0) return -refused;
     const waits = (flags & ENTER.GETEVENTS) !== 0;
     let [running, left] = [state >= RUNNING ? 1 : 0, 0];
     if (waits || taken === 0 || state % RUNNING >= WAITING) {

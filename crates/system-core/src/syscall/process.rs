@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{
-    Errno, Fd, KcmpArgs, Mode, Rlimit, Rusage, Siginfo, open, rlimit, signal as sig, wait,
+    Errno, Fd, KcmpArgs, Mode, Rlimit, Rusage, Siginfo, limits, open, rlimit, signal as sig, wait,
 };
 use crate::file::FileKind;
 use crate::task::caps::cap;
@@ -106,6 +106,9 @@ impl Cx<'_> {
 
     pub(super) fn getcwd(&mut self, buf: &mut [u8]) -> SysResult {
         let path = self.walker().path_of(self.cwd())?;
+        if path.len() >= limits::PATH_MAX {
+            return Err(Errno::ENAMETOOLONG);
+        }
         if path.len() + 1 > buf.len() {
             return Err(Errno::ERANGE);
         }

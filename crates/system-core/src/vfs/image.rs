@@ -2,7 +2,7 @@
 //! file of the device when it is asked for, with the changes to `/`, and when they are
 //! unmounted.
 
-use super::{Fs, MountId, Vfs, index, kernel_time, store_errno, stored_time};
+use super::{Fs, MountId, Vfs, kernel_time, store_errno, stored_time};
 use crate::abi::{Errno, Timespec};
 
 impl Vfs {
@@ -75,7 +75,7 @@ impl Vfs {
     /// Writes what changed in the image that is the filesystem `owner`. What could not be
     /// written is tried again the next time.
     fn write_image(&mut self, owner: MountId) -> Result<(), Errno> {
-        let Some(number) = self.mounts[index(owner)].device else {
+        let Some(number) = self.mounts[owner].device else {
             return Ok(());
         };
         self.store_mut(owner).commit().map_err(image_errno)?;
