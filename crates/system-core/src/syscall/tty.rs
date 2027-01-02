@@ -6,11 +6,12 @@ use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{
-    Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Termios, Winsize, open, termios as t,
+    Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Termios, Termios2, Winsize, open, termios as t,
 };
 use crate::file::pty::{Pty, SlaveRead};
 use crate::file::{FileKind, OpenFile};
 use crate::task::caps::cap;
+use crate::task::settings::Setting;
 use crate::task::signal::{Handler, Signal};
 use crate::time;
 use crate::vfs::{DevNumber, InodeId, PTS_MAJOR};
@@ -29,7 +30,13 @@ impl Cx<'_> {
         number: DevNumber,
         flags: OpenFlags,
     ) -> Option<Result<FileKind, Errno>> {
+        let root = self.cred().can(cap::SYS_ADMIN);
         Some(match (number.major, number.minor) {
+            (TTYAUX_MAJOR, 1) => {
+                let ids = [self.new_file_id(), self.new_file_id()];
+                let pty = self.vfs.console(|| Pty::console(ids, node));
+                open_slave(&pty, root).map(|()| slave(pty, node))
+            }
             (TTYAUX_MAJOR, 2) => {
                 let master = self.new_file_id();
                 let slave = self.new_file_id();
@@ -41,11 +48,11 @@ impl Cx<'_> {
                     .map(|pty| FileKind::PtyMaster(pty, node))
             }
             (TTYAUX_MAJOR, 0) => match self.proc().ctty.clone() {
-                Some(pty) => open_slave(&pty).map(|()| slave(pty, node)),
+                Some(pty) => open_slave(&pty, root).map(|()| slave(pty, node)),
                 None => Err(Errno::ENXIO),
             },
             (PTS_MAJOR, index) => match self.vfs.pty(index) {
-                Some(pty) => open_slave(&pty).map(|()| {
+                Some(pty) => open_slave(&pty, root).map(|()| {
                     if !flags.has(open::O_NOCTTY) {
                         self.acquire_ctty(&pty);
                     }
@@ -63,9 +70,13 @@ impl Cx<'_> {
         if !self.cred().can(cap::SYS_TTY_CONFIG) {
             return Err(Errno::EPERM);
         }
-        let Some(pty) = self.proc().ctty.clone() else {
-            return Ok(0);
-        };
+        if let Some(pty) = self.proc().ctty.clone() {
+            self.hang_up(&pty);
+        }
+        Ok(0)
+    }
+
+    fn hang_up(&mut self, pty: &Rc<RefCell<Pty>>) {
         let mut inner = pty.borrow_mut();
         inner.hangups += 1;
         inner.flush_input();
@@ -73,8 +84,7 @@ impl Cx<'_> {
         inner.master_queues.wake_all(self.woken);
         inner.slave_queues.wake_all(self.woken);
         drop(inner);
-        self.sys().hangup(&pty);
-        Ok(0)
+        self.sys().hangup(pty);
     }
 
     /// Makes `pty` the controlling terminal of a session leader that has none, as Linux
@@ -145,7 +155,7 @@ impl Cx<'_> {
         let key = match &file.kind {
             FileKind::PtyMaster(pty, _) => {
                 let mut inner = pty.borrow_mut();
-                if inner.master_unread() > 0 {
+                if want > 0 && inner.master_readable() {
                     let data = inner.master_read(want);
                     inner.slave_queues.wake_writers(self.woken);
                     super::pipe::scatter(&data, bufs);
@@ -163,7 +173,8 @@ impl Cx<'_> {
                 self.check_change(pty, Signal::TTIN)?;
                 let key = WaitKey::Readable(pty.borrow().slave_queues.id);
                 if let Some(data) = self.slave_read(pty, want)? {
-                    pty.borrow_mut().master_queues.wake_writers(self.woken);
+                    // There is room for what was typed and waits.
+                    self.type_in(pty, None);
                     super::pipe::scatter(&data, bufs);
                     return Ok(count(data.len()));
                 }
@@ -181,7 +192,7 @@ impl Cx<'_> {
     /// What a slave read returns now: data, end of file as empty data, or `None` to wait.
     fn slave_read(&mut self, pty: &Rc<RefCell<Pty>>, want: usize) -> Result<Option<Vec<u8>>, Stop> {
         let mut inner = pty.borrow_mut();
-        if inner.termios.c_lflag & t::ICANON != 0 {
+        if inner.canonical() {
             return Ok(match inner.read_line(want) {
                 SlaveRead::Data(data) => Some(data),
                 SlaveRead::Eof => Some(Vec::new()),
@@ -211,6 +222,37 @@ impl Cx<'_> {
         Ok(None)
     }
 
+    /// Passes what was typed, and `byte` after it, through the line discipline, and sends the
+    /// signals it raised.
+    fn type_in(&mut self, pty: &Rc<RefCell<Pty>>, byte: Option<u8>) {
+        let mut signals = Vec::new();
+        let mut inner = pty.borrow_mut();
+        match byte {
+            Some(byte) => {
+                inner.master_write(&[byte], &mut signals);
+            }
+            None => inner.settle(&mut signals),
+        }
+        inner.slave_queues.wake_readers(self.woken);
+        inner.master_queues.wake_all(self.woken);
+        let pgrp = inner.pgrp;
+        drop(inner);
+        if let Some(pgrp) = pgrp {
+            for signal in signals {
+                self.sys().send_group(pgrp, signal);
+            }
+        }
+    }
+
+    /// Where `/dev/console` prints: on the terminal `TIOCCONS` asked for it, if there is one.
+    fn printed_on(&self, pty: Rc<RefCell<Pty>>) -> Rc<RefCell<Pty>> {
+        if !pty.borrow().console {
+            return pty;
+        }
+        let other = self.vfs.console_output();
+        other.filter(|other| !other.borrow().hung_up).unwrap_or(pty)
+    }
+
     /// `write` and `writev` of a pty end; a blocking write waits until everything is taken.
     pub(super) fn tty_write(&mut self, fd: Fd, file: &Rc<OpenFile>, bufs: &[&[u8]]) -> CallResult {
         let data = bufs.concat();
@@ -219,7 +261,7 @@ impl Cx<'_> {
             FileKind::PtySlave(pty, _, opened) if pty.borrow().lost(*opened) => {
                 return Err(Errno::EIO.into());
             }
-            FileKind::PtySlave(pty, ..) => (Rc::clone(pty), false),
+            FileKind::PtySlave(pty, ..) => (self.printed_on(Rc::clone(pty)), false),
             _ => unreachable!("only pty ends reach tty_write"),
         };
         if !master && pty.borrow().termios.c_lflag & t::TOSTOP != 0 {
@@ -309,10 +351,25 @@ impl Cx<'_> {
             }
             IoctlRequest::Tiocoutq(out) => out.copy_from_slice(&0_i32.to_le_bytes()),
             IoctlRequest::Tcgets(out) => pty.borrow().termios.encode(out),
+            IoctlRequest::Tcgets2(out) => pty.borrow().termios2().encode(out),
             IoctlRequest::Tcsets(bytes)
             | IoctlRequest::Tcsetsw(bytes)
-            | IoctlRequest::Tcsetsf(bytes) => {
-                let flush = matches!(request, IoctlRequest::Tcsetsf(_));
+            | IoctlRequest::Tcsetsf(bytes)
+            | IoctlRequest::Tcsets2(bytes)
+            | IoctlRequest::Tcsetsw2(bytes)
+            | IoctlRequest::Tcsetsf2(bytes) => {
+                let flush = matches!(
+                    request,
+                    IoctlRequest::Tcsetsf(_) | IoctlRequest::Tcsetsf2(_)
+                );
+                let speeds = matches!(
+                    request,
+                    IoctlRequest::Tcsets2(_)
+                        | IoctlRequest::Tcsetsw2(_)
+                        | IoctlRequest::Tcsetsf2(_)
+                )
+                .then(|| Termios2::decode(bytes))
+                .map(|given| (given.c_ispeed, given.c_ospeed));
                 self.check_change(&pty, Signal::TTOU)?;
                 let mut termios = Termios::decode(bytes);
                 termios.c_cflag = (termios.c_cflag & !PTY_CFLAG_CLEAR) | t::CS8 | t::CREAD;
@@ -321,8 +378,10 @@ impl Cx<'_> {
                     inner.flush_input();
                 }
                 inner.set_termios(termios);
+                inner.set_speeds(speeds);
                 inner.slave_queues.wake_all(self.woken);
-                inner.master_queues.wake_all(self.woken);
+                drop(inner);
+                self.type_in(&pty, None);
             }
             IoctlRequest::Tiocgwinsz(out) => pty.borrow().winsize.encode(out),
             IoctlRequest::Tiocswinsz(bytes) => {
@@ -357,10 +416,59 @@ impl Cx<'_> {
             }
             IoctlRequest::Tiocsptlck(bytes) if master => pty.borrow_mut().locked = int(bytes) != 0,
             IoctlRequest::Tiocgptpeer(flags) if master => return Ok(self.open_peer(&pty, flags)?),
-            IoctlRequest::Tiocgptpeer(_) => return Err(Errno::EIO.into()),
-            IoctlRequest::Tiocgptn(_) | IoctlRequest::Tiocsptlck(_) => {
-                return Err(Errno::ENOTTY.into());
+            IoctlRequest::Tiocgptlck(out) if master => {
+                let locked = i32::from(pty.borrow().locked);
+                out.copy_from_slice(&locked.to_le_bytes());
             }
+            IoctlRequest::Tiocpkt(bytes) if master => pty.borrow_mut().set_packet(int(bytes) != 0),
+            IoctlRequest::Tiocgpkt(out) if master => {
+                let packet = i32::from(pty.borrow().packet);
+                out.copy_from_slice(&packet.to_le_bytes());
+            }
+            IoctlRequest::Tiocsig(number) if master => {
+                let asked = [Signal::INT, Signal::QUIT, Signal::TSTP]
+                    .into_iter()
+                    .find(|signal| i64::from(signal.number()) == number)
+                    .ok_or(Errno::EINVAL)?;
+                let pgrp = pty.borrow().pgrp;
+                if let Some(pgrp) = pgrp {
+                    self.sys().send_group(pgrp, asked);
+                }
+            }
+            IoctlRequest::Tiocgptpeer(_) => return Err(Errno::EIO.into()),
+            IoctlRequest::Tiocgptn(_)
+            | IoctlRequest::Tiocsptlck(_)
+            | IoctlRequest::Tiocgptlck(_)
+            | IoctlRequest::Tiocpkt(_)
+            | IoctlRequest::Tiocgpkt(_)
+            | IoctlRequest::Tiocsig(_) => return Err(Errno::ENOTTY.into()),
+            // The line discipline is `N_TTY`, and there is no other.
+            IoctlRequest::Tiocgetd(out) => out.copy_from_slice(&0_i32.to_le_bytes()),
+            IoctlRequest::Tiocsetd(bytes) => {
+                self.check_change(&pty, Signal::TTOU)?;
+                if int(bytes) != 0 {
+                    return Err(Errno::EINVAL.into());
+                }
+            }
+            // Of a master only what it is itself counts, which nothing opens again.
+            IoctlRequest::Tiocexcl => pty.borrow_mut().exclusive |= !master,
+            IoctlRequest::Tiocnxcl => pty.borrow_mut().exclusive &= master,
+            IoctlRequest::Tiocgexcl(out) => {
+                let exclusive = i32::from(!master && pty.borrow().exclusive);
+                out.copy_from_slice(&exclusive.to_le_bytes());
+            }
+            IoctlRequest::Tiocgdev(out) => {
+                let device = pty.borrow().device().encode();
+                out.copy_from_slice(&u32::try_from(device).expect("small").to_le_bytes());
+            }
+            IoctlRequest::Tiocsti(byte) => self.tiocsti(&pty, byte[0])?,
+            IoctlRequest::Tiocvhangup => {
+                if !self.cred().can(cap::SYS_ADMIN) {
+                    return Err(Errno::EPERM.into());
+                }
+                self.hang_up(&pty);
+            }
+            IoctlRequest::Tioccons => self.tioccons(&pty, master)?,
             IoctlRequest::Tiocsctty(_) => self.tiocsctty(&pty, file)?,
             IoctlRequest::Tiocnotty => {
                 if !self.is_ctty(&pty) {
@@ -387,7 +495,9 @@ impl Cx<'_> {
                 } else {
                     (input, output)
                 };
-                if input {
+                if input && master {
+                    inner.flush_typed();
+                } else if input {
                     inner.flush_input();
                 }
                 if output {
@@ -396,12 +506,23 @@ impl Cx<'_> {
                 inner.master_queues.wake_all(self.woken);
                 inner.slave_queues.wake_all(self.woken);
             }
-            IoctlRequest::Tcsbrk(_) => self.check_change(&pty, Signal::TTOU)?,
+            // A pty has no line to break, and what is written is with the master at once.
+            IoctlRequest::Tcsbrk(_)
+            | IoctlRequest::Tcsbrkp(_)
+            | IoctlRequest::Tiocsbrk
+            | IoctlRequest::Tioccbrk => self.check_change(&pty, Signal::TTOU)?,
             IoctlRequest::Tcxonc(action) => {
                 self.check_change(&pty, Signal::TTOU)?;
-                if !(0..=3).contains(&action) {
-                    return Err(Errno::EINVAL.into());
+                let mut inner = pty.borrow_mut();
+                match action {
+                    // Of the master's own output, which is what is typed, nothing is held.
+                    0..=3 if master => {}
+                    0 | 1 => inner.hold(action == 0),
+                    2 | 3 => inner.send_flow(action == 2),
+                    _ => return Err(Errno::EINVAL.into()),
                 }
+                inner.master_queues.wake_all(self.woken);
+                inner.slave_queues.wake_all(self.woken);
             }
             IoctlRequest::Fioqsize(_)
             | IoctlRequest::PerfEventIocEnable(_)
@@ -465,6 +586,38 @@ impl Cx<'_> {
         Ok(0)
     }
 
+    /// `TIOCSTI`: `byte` as if it was typed. Unless `dev.tty.legacy_tiocsti` says otherwise it is
+    /// for who may do everything, and then for a process on its own terminal.
+    fn tiocsti(&mut self, pty: &Rc<RefCell<Pty>>, byte: u8) -> Result<(), Errno> {
+        let root = self.cred().can(cap::SYS_ADMIN);
+        if !root && self.setting(Setting::LegacyTiocsti) == 0 {
+            return Err(Errno::EIO);
+        }
+        if !root && !self.is_ctty(pty) {
+            return Err(Errno::EPERM);
+        }
+        self.type_in(pty, Some(byte));
+        Ok(())
+    }
+
+    /// `TIOCCONS`: what is printed on `/dev/console` comes here, or on the console itself again.
+    fn tioccons(&mut self, pty: &Rc<RefCell<Pty>>, master: bool) -> Result<(), Errno> {
+        if !self.cred().can(cap::SYS_ADMIN) {
+            return Err(Errno::EPERM);
+        }
+        if master {
+            return Err(Errno::ENOTTY);
+        }
+        if pty.borrow().console {
+            self.vfs.print_console_on(None);
+        } else if self.vfs.console_output().is_some() {
+            return Err(Errno::EBUSY);
+        } else {
+            self.vfs.print_console_on(Some(pty));
+        }
+        Ok(())
+    }
+
     /// `TIOCSPGRP` with Linux `tiocspgrp`'s checks.
     fn tiocspgrp(&mut self, pty: &Rc<RefCell<Pty>>, pgrp: i32) -> Result<(), Stop> {
         match self.check_change(pty, Signal::TTOU) {
@@ -511,7 +664,7 @@ impl Cx<'_> {
 
     /// `TIOCGPTPEER`: opens the slave from the master without a path lookup.
     fn open_peer(&mut self, pty: &Rc<RefCell<Pty>>, flags: i64) -> SysResult {
-        open_slave(pty)?;
+        open_slave(pty, self.cred().can(cap::SYS_ADMIN))?;
         let flags = OpenFlags::decode(flags | i64::from(open::O_NOCTTY))?;
         let cloexec = if flags.has(open::O_CLOEXEC) {
             Cloexec::Close
@@ -530,10 +683,13 @@ fn slave(pty: Rc<RefCell<Pty>>, inode: InodeId) -> FileKind {
 }
 
 /// Counts a new slave description, refusing a locked or hung-up pty as Linux `pty_open`.
-fn open_slave(pty: &Rc<RefCell<Pty>>) -> Result<(), Errno> {
+fn open_slave(pty: &Rc<RefCell<Pty>>, root: bool) -> Result<(), Errno> {
     let mut inner = pty.borrow_mut();
     if inner.locked || inner.hung_up {
         return Err(Errno::EIO);
+    }
+    if inner.exclusive && inner.slaves > 0 && !root {
+        return Err(Errno::EBUSY);
     }
     inner.slaves += 1;
     inner.slave_closed = false;

@@ -702,7 +702,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
     }
     assert_eq!(
         names(session.list("/proc/sys")),
-        ["fs", "kernel", "net", "user", "vm"]
+        ["dev", "fs", "kernel", "net", "user", "vm"]
     );
     assert_eq!(names(session.list("/proc/sys/net")), ["core", "ipv4"]);
     assert_eq!(
@@ -1056,10 +1056,14 @@ fn a_riscv64_program_reads_the_cpuinfo_of_its_machine() {
         .filter(|line| line.starts_with("processor"))
         .count();
     assert_eq!(harts.len(), counted, "as many harts as the kernel has CPUs");
+    let isa = "rv64imafdc_zicbom_zicbop_zicboz_zicond_zicsr_zifencei_zihintntl_zihintpause_zimop_\
+               zaamo_zalrsc_zawrs_zfa_zfh_zfhmin_zca_zcb_zcd_zcmop_zba_zbb_zbc_zbkb_zbkc_zbs";
     assert_eq!(
         harts[0],
-        "processor\t: 0\nhart\t\t: 0\nisa\t\t: rv64imafdc\nmmu\t\t: sv39\n\
-         mvendorid\t: 0x0\nmarchid\t\t: 0x0\nmimpid\t\t: 0x0"
+        format!(
+            "processor\t: 0\nhart\t\t: 0\nisa\t\t: {isa}\nmmu\t\t: sv39\n\
+             mvendorid\t: 0x0\nmarchid\t\t: 0x0\nmimpid\t\t: 0x0\nhart isa\t: {isa}"
+        )
     );
     // Another kind of program reads of the kernel's own machine.
     assert!(text(&mut session, "/proc/cpuinfo").contains("model name"));

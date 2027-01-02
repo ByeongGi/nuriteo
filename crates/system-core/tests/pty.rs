@@ -186,3 +186,59 @@ fn vhangup_ends_what_is_open_on_the_terminal_and_leaves_it_to_open_again() {
     assert_eq!(write(&mut session, master, b"new\r"), 4);
     assert_eq!(read(&mut session, again, 8), (4, b"new\n".to_vec()));
 }
+
+#[test]
+fn only_root_types_into_a_terminal_unless_the_setting_says_otherwise() {
+    let mut session = Session::new();
+    let (master, slave) = openpty(&mut session);
+    let typed = ioctl_int(&mut session, slave, ioctl::TIOCSTI, i32::from(b'x'));
+    assert_eq!(typed, errno(Errno::EIO));
+    let user = session.task;
+    session.task = session
+        .kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    let setting = session.open("/proc/sys/dev/tty/legacy_tiocsti", open::O_RDWR);
+    assert_eq!(read(&mut session, setting, 8), (2, b"0\n".to_vec()));
+    // Written at its start: what comes after a place in it is ignored.
+    let path = "/proc/sys/dev/tty/legacy_tiocsti";
+    let setting = session.open(path, open::O_WRONLY);
+    assert_eq!(write(&mut session, setting, b"1\n"), 2);
+    session.task = user;
+    // Then one's own terminal is the only one.
+    let typed = ioctl_int(&mut session, slave, ioctl::TIOCSTI, i32::from(b'x'));
+    assert_eq!(typed, errno(Errno::EPERM));
+    assert!(session.ret(&FrameBuilder::new(nr::SETSID, 1)) > 0);
+    assert_eq!(ioctl_int(&mut session, slave, ioctl::TIOCSCTTY, 0), 0);
+    for byte in *b"x\r" {
+        let typed = ioctl_int(&mut session, slave, ioctl::TIOCSTI, i32::from(byte));
+        assert_eq!(typed, 0);
+    }
+    assert_eq!(read(&mut session, slave, 8), (2, b"x\n".to_vec()));
+    assert_eq!(read(&mut session, master, 8), (3, b"x\r\n".to_vec()));
+}
+
+#[test]
+fn the_console_prints_on_the_terminal_that_asked_for_it() {
+    let mut session = Session::new();
+    session.task = session
+        .kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    let console = session.open("/dev/console", open::O_RDWR | open::O_NOCTTY);
+    assert!(console >= 0, "{console}");
+    assert_eq!(write(&mut session, console, b"to nobody"), 9);
+    let (master, slave) = openpty(&mut session);
+    let mut tioccons = FrameBuilder::new(nr::IOCTL, 1);
+    tioccons.arg(0, slave).arg(1, i64::from(ioctl::TIOCCONS));
+    assert_eq!(session.ret(&tioccons), 0);
+    assert_eq!(session.ret(&tioccons), errno(Errno::EBUSY));
+    assert_eq!(write(&mut session, console, b"here\n"), 5);
+    assert_eq!(read(&mut session, master, 16), (6, b"here\r\n".to_vec()));
+    // Asked of the console itself, it ends.
+    tioccons.arg(0, console);
+    assert_eq!(session.ret(&tioccons), 0);
+    assert_eq!(write(&mut session, console, b"gone"), 4);
+    assert_eq!(write(&mut session, slave, b"after"), 5);
+    assert_eq!(read(&mut session, master, 16), (5, b"after".to_vec()));
+}

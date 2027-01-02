@@ -8,7 +8,9 @@
  * With the root of another checkout whose fixtures are built, its emulator and translator run
  * too, in turns with this one's: every round times each once, in an order that is reversed
  * every other round. A line has the medians of `ROUNDS` rounds and, of the rounds, the median
- * of this one's time over the other's. `INTERPRET=1` times the interpreters instead.
+ * of this one's time over the other's. `INTERPRET=1` times the interpreters instead. With
+ * `EXTENDED=1` and no other checkout the two are this one's, running the programs built for
+ * RV64GC and built for a processor with Zba, Zbb, Zbs, Zicond and the others.
  */
 import path from "node:path";
 
@@ -18,6 +20,7 @@ import type { Process } from "./bench-process.ts";
 const ROUNDS = Number(process.env["ROUNDS"] ?? "21");
 const ONLY = new RegExp(process.env["ONLY"] ?? "", "u");
 const INTERPRETED = process.env["INTERPRET"] === "1";
+const EXTENDED = process.env["EXTENDED"] === "1";
 const HEAP = 4 << 20;
 const MIB = 1 << 20;
 /** The CPU time one measurement should take, and all before the first, for the engine to compile the code well. */
@@ -42,15 +45,27 @@ const WORKS: readonly Work[] = [
 const time = (of: Process, work: Work, rounds: number): readonly [number, bigint] =>
   timeProcess(of, [work.which, of.heap, MIB, rounds], INTERPRETED);
 
-const programs = new Map<string, Uint8Array>();
-for (const source of new Set(WORKS.map((work) => work.source))) programs.set(source, benchProgram(source));
-
 const other = process.argv[2];
-const checkouts = [...(other === undefined ? [] : [path.resolve(other)]), ROOT];
+/** What runs in turns: a checkout, and for which processor it has the programs built. */
+type Side = { readonly root: string; readonly extended: boolean };
+const plain: Side = { root: ROOT, extended: false };
+const sides: readonly Side[] =
+  other !== undefined
+    ? [{ root: path.resolve(other), extended: false }, plain]
+    : EXTENDED
+      ? [plain, { root: ROOT, extended: true }]
+      : [plain];
+const programs = new Map<string, Uint8Array>();
+for (const source of new Set(WORKS.map((work) => work.source)))
+  for (const extended of new Set(sides.map((side) => side.extended)))
+    programs.set(`${source} ${extended}`, benchProgram(source, extended));
+
 const ratios: number[] = [];
 for (const work of WORKS.filter(({ name }) => ONLY.test(name))) {
   const processes = await Promise.all(
-    checkouts.map((root) => startProcess(root, programs.get(work.source) as Uint8Array, HEAP))
+    sides.map(({ root, extended }) =>
+      startProcess(root, programs.get(`${work.source} ${extended}`) as Uint8Array, HEAP)
+    )
   );
   let rounds = 1;
   for (const of of processes) {

@@ -2109,6 +2109,46 @@ pub mod ioctl {
     pub const TIOCSPTLCK: u32 = 1074025521;
     /// `TIOCGPTPEER`.
     pub const TIOCGPTPEER: u32 = 21569;
+    /// `TCGETS2`.
+    pub const TCGETS2: u32 = 2150388778;
+    /// `TCSETS2`.
+    pub const TCSETS2: u32 = 1076646955;
+    /// `TCSETSW2`.
+    pub const TCSETSW2: u32 = 1076646956;
+    /// `TCSETSF2`.
+    pub const TCSETSF2: u32 = 1076646957;
+    /// `TCSBRKP`.
+    pub const TCSBRKP: u32 = 21541;
+    /// `TIOCSBRK`.
+    pub const TIOCSBRK: u32 = 21543;
+    /// `TIOCCBRK`.
+    pub const TIOCCBRK: u32 = 21544;
+    /// `TIOCEXCL`.
+    pub const TIOCEXCL: u32 = 21516;
+    /// `TIOCNXCL`.
+    pub const TIOCNXCL: u32 = 21517;
+    /// `TIOCGEXCL`.
+    pub const TIOCGEXCL: u32 = 2147767360;
+    /// `TIOCSTI`.
+    pub const TIOCSTI: u32 = 21522;
+    /// `TIOCPKT`.
+    pub const TIOCPKT: u32 = 21536;
+    /// `TIOCGPKT`.
+    pub const TIOCGPKT: u32 = 2147767352;
+    /// `TIOCGPTLCK`.
+    pub const TIOCGPTLCK: u32 = 2147767353;
+    /// `TIOCSIG`.
+    pub const TIOCSIG: u32 = 1074025526;
+    /// `TIOCGETD`.
+    pub const TIOCGETD: u32 = 21540;
+    /// `TIOCSETD`.
+    pub const TIOCSETD: u32 = 21539;
+    /// `TIOCGDEV`.
+    pub const TIOCGDEV: u32 = 2147767346;
+    /// `TIOCVHANGUP`.
+    pub const TIOCVHANGUP: u32 = 21559;
+    /// `TIOCCONS`.
+    pub const TIOCCONS: u32 = 21533;
     /// `PERF_EVENT_IOC_ENABLE`.
     pub const PERF_EVENT_IOC_ENABLE: u32 = 9216;
     /// `PERF_EVENT_IOC_DISABLE`.
@@ -2589,6 +2629,8 @@ pub mod termios {
     pub const ECHOKE: u32 = 2048;
     /// `FLUSHO`.
     pub const FLUSHO: u32 = 4096;
+    /// `EXTPROC`.
+    pub const EXTPROC: u32 = 65536;
     /// `PENDIN`.
     pub const PENDIN: u32 = 16384;
     /// `IEXTEN`.
@@ -4323,6 +4365,84 @@ impl Termios {
             c_lflag: u32::from_le_bytes(field(bytes, 12)),
             c_line: u8::from_le_bytes(field(bytes, 16)),
             c_cc: field(bytes, 17),
+        }
+    }
+}
+
+/// aarch64 Linux `termios2` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Termios2 {
+    /// `c_iflag` field.
+    pub c_iflag: u32,
+    /// `c_oflag` field.
+    pub c_oflag: u32,
+    /// `c_cflag` field.
+    pub c_cflag: u32,
+    /// `c_lflag` field.
+    pub c_lflag: u32,
+    /// `c_line` field.
+    pub c_line: u8,
+    /// `c_cc` field.
+    pub c_cc: [u8; 19],
+    /// `c_ispeed` field.
+    pub c_ispeed: u32,
+    /// `c_ospeed` field.
+    pub c_ospeed: u32,
+}
+
+impl Termios2 {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 44;
+    /// Byte offset of `c_iflag`.
+    pub const OFFSET_C_IFLAG: usize = 0;
+    /// Byte offset of `c_oflag`.
+    pub const OFFSET_C_OFLAG: usize = 4;
+    /// Byte offset of `c_cflag`.
+    pub const OFFSET_C_CFLAG: usize = 8;
+    /// Byte offset of `c_lflag`.
+    pub const OFFSET_C_LFLAG: usize = 12;
+    /// Byte offset of `c_line`.
+    pub const OFFSET_C_LINE: usize = 16;
+    /// Byte offset of `c_cc`.
+    pub const OFFSET_C_CC: usize = 17;
+    /// Byte offset of `c_ispeed`.
+    pub const OFFSET_C_ISPEED: usize = 36;
+    /// Byte offset of `c_ospeed`.
+    pub const OFFSET_C_OSPEED: usize = 40;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..4].copy_from_slice(&self.c_iflag.to_le_bytes());
+        out[4..8].copy_from_slice(&self.c_oflag.to_le_bytes());
+        out[8..12].copy_from_slice(&self.c_cflag.to_le_bytes());
+        out[12..16].copy_from_slice(&self.c_lflag.to_le_bytes());
+        out[16..17].copy_from_slice(&self.c_line.to_le_bytes());
+        out[17..36].copy_from_slice(&self.c_cc);
+        out[36..40].copy_from_slice(&self.c_ispeed.to_le_bytes());
+        out[40..44].copy_from_slice(&self.c_ospeed.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            c_iflag: u32::from_le_bytes(field(bytes, 0)),
+            c_oflag: u32::from_le_bytes(field(bytes, 4)),
+            c_cflag: u32::from_le_bytes(field(bytes, 8)),
+            c_lflag: u32::from_le_bytes(field(bytes, 12)),
+            c_line: u8::from_le_bytes(field(bytes, 16)),
+            c_cc: field(bytes, 17),
+            c_ispeed: u32::from_le_bytes(field(bytes, 36)),
+            c_ospeed: u32::from_le_bytes(field(bytes, 40)),
         }
     }
 }
@@ -8201,6 +8321,14 @@ pub enum IoctlRequest<'f> {
     Tcsetsw(&'f [u8]),
     /// `TCSETSF` with its input bytes.
     Tcsetsf(&'f [u8]),
+    /// `TCGETS2` with its output bytes.
+    Tcgets2(&'f mut [u8]),
+    /// `TCSETS2` with its input bytes.
+    Tcsets2(&'f [u8]),
+    /// `TCSETSW2` with its input bytes.
+    Tcsetsw2(&'f [u8]),
+    /// `TCSETSF2` with its input bytes.
+    Tcsetsf2(&'f [u8]),
     /// `TIOCGWINSZ` with its output bytes.
     Tiocgwinsz(&'f mut [u8]),
     /// `TIOCSWINSZ` with its input bytes.
@@ -8223,6 +8351,38 @@ pub enum IoctlRequest<'f> {
     Tiocnotty,
     /// `TIOCGPTPEER` with its argument passed by value.
     Tiocgptpeer(i64),
+    /// `TCSBRKP` with its argument passed by value.
+    Tcsbrkp(i64),
+    /// `TIOCSBRK`; the argument is unused.
+    Tiocsbrk,
+    /// `TIOCCBRK`; the argument is unused.
+    Tioccbrk,
+    /// `TIOCEXCL`; the argument is unused.
+    Tiocexcl,
+    /// `TIOCNXCL`; the argument is unused.
+    Tiocnxcl,
+    /// `TIOCGEXCL` with its output bytes.
+    Tiocgexcl(&'f mut [u8]),
+    /// `TIOCSTI` with its input bytes.
+    Tiocsti(&'f [u8]),
+    /// `TIOCPKT` with its input bytes.
+    Tiocpkt(&'f [u8]),
+    /// `TIOCGPKT` with its output bytes.
+    Tiocgpkt(&'f mut [u8]),
+    /// `TIOCGPTLCK` with its output bytes.
+    Tiocgptlck(&'f mut [u8]),
+    /// `TIOCSIG` with its argument passed by value.
+    Tiocsig(i64),
+    /// `TIOCGETD` with its output bytes.
+    Tiocgetd(&'f mut [u8]),
+    /// `TIOCSETD` with its input bytes.
+    Tiocsetd(&'f [u8]),
+    /// `TIOCGDEV` with its output bytes.
+    Tiocgdev(&'f mut [u8]),
+    /// `TIOCVHANGUP`; the argument is unused.
+    Tiocvhangup,
+    /// `TIOCCONS`; the argument is unused.
+    Tioccons,
     /// `TCFLSH` with its argument passed by value.
     Tcflsh(i64),
     /// `TCSBRK` with its argument passed by value.
@@ -9399,6 +9559,10 @@ pub(super) fn decode_args<'f>(
                 ioctl::TCSETS => IoctlRequest::Tcsets(r.input(a[2], Termios::SIZE as u64)?),
                 ioctl::TCSETSW => IoctlRequest::Tcsetsw(r.input(a[2], Termios::SIZE as u64)?),
                 ioctl::TCSETSF => IoctlRequest::Tcsetsf(r.input(a[2], Termios::SIZE as u64)?),
+                ioctl::TCGETS2 => IoctlRequest::Tcgets2(r.output(a[2], Termios2::SIZE as u64)?),
+                ioctl::TCSETS2 => IoctlRequest::Tcsets2(r.input(a[2], Termios2::SIZE as u64)?),
+                ioctl::TCSETSW2 => IoctlRequest::Tcsetsw2(r.input(a[2], Termios2::SIZE as u64)?),
+                ioctl::TCSETSF2 => IoctlRequest::Tcsetsf2(r.input(a[2], Termios2::SIZE as u64)?),
                 ioctl::TIOCGWINSZ => IoctlRequest::Tiocgwinsz(r.output(a[2], Winsize::SIZE as u64)?),
                 ioctl::TIOCSWINSZ => IoctlRequest::Tiocswinsz(r.input(a[2], Winsize::SIZE as u64)?),
                 ioctl::TIOCGPGRP => IoctlRequest::Tiocgpgrp(r.output(a[2], 4)?),
@@ -9410,6 +9574,22 @@ pub(super) fn decode_args<'f>(
                 ioctl::TIOCSCTTY => IoctlRequest::Tiocsctty(a[2]),
                 ioctl::TIOCNOTTY => IoctlRequest::Tiocnotty,
                 ioctl::TIOCGPTPEER => IoctlRequest::Tiocgptpeer(a[2]),
+                ioctl::TCSBRKP => IoctlRequest::Tcsbrkp(a[2]),
+                ioctl::TIOCSBRK => IoctlRequest::Tiocsbrk,
+                ioctl::TIOCCBRK => IoctlRequest::Tioccbrk,
+                ioctl::TIOCEXCL => IoctlRequest::Tiocexcl,
+                ioctl::TIOCNXCL => IoctlRequest::Tiocnxcl,
+                ioctl::TIOCGEXCL => IoctlRequest::Tiocgexcl(r.output(a[2], 4)?),
+                ioctl::TIOCSTI => IoctlRequest::Tiocsti(r.input(a[2], 1)?),
+                ioctl::TIOCPKT => IoctlRequest::Tiocpkt(r.input(a[2], 4)?),
+                ioctl::TIOCGPKT => IoctlRequest::Tiocgpkt(r.output(a[2], 4)?),
+                ioctl::TIOCGPTLCK => IoctlRequest::Tiocgptlck(r.output(a[2], 4)?),
+                ioctl::TIOCSIG => IoctlRequest::Tiocsig(a[2]),
+                ioctl::TIOCGETD => IoctlRequest::Tiocgetd(r.output(a[2], 4)?),
+                ioctl::TIOCSETD => IoctlRequest::Tiocsetd(r.input(a[2], 4)?),
+                ioctl::TIOCGDEV => IoctlRequest::Tiocgdev(r.output(a[2], 4)?),
+                ioctl::TIOCVHANGUP => IoctlRequest::Tiocvhangup,
+                ioctl::TIOCCONS => IoctlRequest::Tioccons,
                 ioctl::TCFLSH => IoctlRequest::Tcflsh(a[2]),
                 ioctl::TCSBRK => IoctlRequest::Tcsbrk(a[2]),
                 ioctl::TCXONC => IoctlRequest::Tcxonc(a[2]),

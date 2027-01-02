@@ -40,7 +40,8 @@ const ENV = [
   `LTPROOT=${LTPROOT}`,
   `KCONFIG_PATH=${LTPROOT}/kconfig`,
   "LTP_COLORIZE_OUTPUT=n",
-  // No filesystem is written on a device here: what a test wants on one is a tmpfs.
+  // What a test wants on a device that LTP makes for it (a file on a loop device) is ext4; one that
+  // asks for every filesystem there is runs on ext2, ext3, ext4 and a tmpfs.
   "LTP_DEV_FS_TYPE=ext4",
   // Tests that repeat something for a set time do it for a hundredth of that.
   "LTP_RUNTIME_MUL=0.01"

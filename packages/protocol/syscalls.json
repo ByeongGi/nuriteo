@@ -441,6 +441,26 @@
       "TIOCGPTN": 2147767344,
       "TIOCSPTLCK": 1074025521,
       "TIOCGPTPEER": 21569,
+      "TCGETS2": 2150388778,
+      "TCSETS2": 1076646955,
+      "TCSETSW2": 1076646956,
+      "TCSETSF2": 1076646957,
+      "TCSBRKP": 21541,
+      "TIOCSBRK": 21543,
+      "TIOCCBRK": 21544,
+      "TIOCEXCL": 21516,
+      "TIOCNXCL": 21517,
+      "TIOCGEXCL": 2147767360,
+      "TIOCSTI": 21522,
+      "TIOCPKT": 21536,
+      "TIOCGPKT": 2147767352,
+      "TIOCGPTLCK": 2147767353,
+      "TIOCSIG": 1074025526,
+      "TIOCGETD": 21540,
+      "TIOCSETD": 21539,
+      "TIOCGDEV": 2147767346,
+      "TIOCVHANGUP": 21559,
+      "TIOCCONS": 21533,
       "PERF_EVENT_IOC_ENABLE": 9216,
       "PERF_EVENT_IOC_DISABLE": 9217,
       "PERF_EVENT_IOC_REFRESH": 9218,
@@ -681,6 +701,7 @@
       "ECHOPRT": 1024,
       "ECHOKE": 2048,
       "FLUSHO": 4096,
+      "EXTPROC": 65536,
       "PENDIN": 16384,
       "IEXTEN": 32768,
       "VINTR": 0,
@@ -1799,6 +1820,63 @@
           "size": 19,
           "type": "u8[19]",
           "encoding": "bytes"
+        }
+      ]
+    },
+    "termios2": {
+      "size": 44,
+      "align": 4,
+      "libc": null,
+      "doc": "struct termios2: struct termios and the speeds as numbers, as TCGETS2 copies them",
+      "fields": [
+        {
+          "name": "c_iflag",
+          "offset": 0,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_oflag",
+          "offset": 4,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_cflag",
+          "offset": 8,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_lflag",
+          "offset": 12,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_line",
+          "offset": 16,
+          "size": 1,
+          "type": "u8"
+        },
+        {
+          "name": "c_cc",
+          "offset": 17,
+          "size": 19,
+          "type": "u8[19]",
+          "encoding": "bytes"
+        },
+        {
+          "name": "c_ispeed",
+          "offset": 36,
+          "size": 4,
+          "type": "u32"
+        },
+        {
+          "name": "c_ospeed",
+          "offset": 40,
+          "size": 4,
+          "type": "u32"
         }
       ]
     },
@@ -3093,6 +3171,31 @@
                 "struct": "termios"
               }
             },
+            "TCGETS2": {
+              "dir": "out",
+              "size": {
+                "struct": "termios2"
+              },
+              "written": "all"
+            },
+            "TCSETS2": {
+              "dir": "in",
+              "size": {
+                "struct": "termios2"
+              }
+            },
+            "TCSETSW2": {
+              "dir": "in",
+              "size": {
+                "struct": "termios2"
+              }
+            },
+            "TCSETSF2": {
+              "dir": "in",
+              "size": {
+                "struct": "termios2"
+              }
+            },
             "TIOCGWINSZ": {
               "dir": "out",
               "size": {
@@ -3153,6 +3256,71 @@
             "TIOCGPTPEER": {
               "dir": "value"
             },
+            "TCSBRKP": {
+              "dir": "value"
+            },
+            "TIOCSBRK": null,
+            "TIOCCBRK": null,
+            "TIOCEXCL": null,
+            "TIOCNXCL": null,
+            "TIOCGEXCL": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCSTI": {
+              "dir": "in",
+              "size": {
+                "fixed": 1
+              }
+            },
+            "TIOCPKT": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "TIOCGPKT": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCGPTLCK": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCSIG": {
+              "dir": "value"
+            },
+            "TIOCGETD": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCSETD": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "TIOCGDEV": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "TIOCVHANGUP": null,
+            "TIOCCONS": null,
             "TCFLSH": {
               "dir": "value"
             },
