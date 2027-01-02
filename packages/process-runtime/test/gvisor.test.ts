@@ -2,7 +2,7 @@
  * gVisor's system call tests on the kernel (tooling/elf/gvisor.ts). Each program runs as root in
  * a machine of its own and holds many cases, written with googletest: a case passes, fails or
  * skips itself. A case that ends the program, hangs it or kills the kernel is a failure too, and
- * the cases after it run in a new machine.
+ * the cases after it run in a new machine. One that only fails is run once more by itself.
  *
  * The cases that do not pass are listed in gvisor-failures.json, each under a reason, by
  * `<program>:<suite>.<case>`, where a `*` stands for anything. A case that ends otherwise than
@@ -126,6 +126,11 @@ async function withMachine<T>(program: string, job: (machine: Machine) => Promis
     const links = await spawn(root, ["/bin/busybox", "--install", "-s"], { path: "/bin/busybox" });
     await drain(root, links.stdoutFd);
     assert.deepEqual(await wait(root, links.pid), { kind: "exited", code: 0 }, "busybox --install");
+    // Linux takes set-user-ID bits from a /tmp that is of the root file system, as its tests expect.
+    const remount = ["/bin/busybox", "mount", "-o", "remount,suid,dev,exec", "/tmp"];
+    const mounted = await spawn(root, remount, { path: "/bin/busybox" });
+    await drain(root, mounted.stdoutFd);
+    assert.deepEqual(await wait(root, mounted.pid), { kind: "exited", code: 0 }, "remounting /tmp");
     await root.shell.chdir("/tmp");
     // As many descriptors as a container has where gVisor runs its tests: one opens 66000.
     await root.shell.prlimit64(0, RLIMIT_NOFILE, { rlim_cur: 1n << 20n, rlim_max: 1n << 20n });
@@ -232,7 +237,42 @@ async function run(program: string): Promise<Result[]> {
     rest = left;
   }
   for (const name of rest ?? []) if (!results.has(name)) add(name, "fail", "not run", 0, "");
+  const failed = [...results].filter(([, { outcome, result }]) => outcome === "fail" && result === "fail");
+  if (failed.length > 0 && results.size > 1) await alone(program, failed, results);
   return [...results.values()];
+}
+
+/**
+ * Runs cases that failed once more, each in a process of its own: a case that fails may leave a
+ * child, an alarm or a signal behind that the next ones of its process then trip over. One that
+ * passes now has passed, and is counted as one that did so `alone`.
+ */
+async function alone(
+  program: string,
+  failed: readonly [string, Result][],
+  results: Map<string, Result>
+): Promise<void> {
+  const left = [...failed];
+  while (left.length > 0) {
+    try {
+      await withMachine(program, async (root) => {
+        for (let next = left.shift(); next !== undefined; next = left.shift()) {
+          const [name, before] = next;
+          const began = performance.now();
+          let output = "";
+          const how = await execute(root, program, [`--gtest_filter=${name}`], (text) => (output += text));
+          const ms = Math.round(performance.now() - began);
+          if (how === "exit 0" && output.includes("[       OK ]"))
+            results.set(name, { name: before.name, outcome: "pass", result: "alone", ms, output: "" });
+          // What hangs or kills the kernel leaves no machine for the others.
+          if (how === "hung" || how.startsWith("the kernel died")) return;
+        }
+      });
+    } catch (error) {
+      console.log(`${program}: cases run alone: ${String(error)}`);
+      return;
+    }
+  }
 }
 
 async function runAll(queue: string[], machines: number): Promise<Result[]> {
@@ -262,9 +302,10 @@ if (!chosen) {
 }
 fs.writeFileSync(RESULTS, `${JSON.stringify([...results.values()], null, 1)}\n`);
 
+const lone = [...results.values()].filter(({ result }) => result === "alone").length;
 const count = (outcome: Outcome): number => [...results.values()].filter((result) => result.outcome === outcome).length;
 const seconds = Math.round((performance.now() - started) / 1000);
-const summary = `${count("pass")} of ${results.size} cases of ${tests.length} programs pass, ${count("skipped")} skip themselves, ${count("fail")} fail (${seconds} s)`;
+const summary = `${count("pass")} of ${results.size} cases of ${tests.length} programs pass (${lone} only alone), ${count("skipped")} skip themselves, ${count("fail")} fail (${seconds} s)`;
 if (chosen) {
   for (const { name, outcome, result, ms, output } of results.values()) {
     if (outcome === "pass") continue;
