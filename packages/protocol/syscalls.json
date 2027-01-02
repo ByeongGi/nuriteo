@@ -84,7 +84,13 @@
     "ioctl.SIOCADDRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.SIOCDELRT": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
     "ioctl.SIOCSIFHWADDR": "libc does not define it for every target; the value is linux/if_tun.h's or linux/sockios.h's",
-    "ioctl.FUSE_DEV_IOC_CLONE": "libc does not define it; the value is linux/fuse.h's"
+    "ioctl.FUSE_DEV_IOC_CLONE": "libc does not define it; the value is linux/fuse.h's",
+    "ioctl.FIOSETOWN": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.SIOCSPGRP": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.FIOGETOWN": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.SIOCGPGRP": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.SIOCGSTAMP": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with",
+    "ioctl.SIOCGSTAMPNS": "libc does not define it; the value is asm-generic/sockios.h's, which the socket fixtures are built with"
   },
   "frame": {
     "magic": "CCON",
