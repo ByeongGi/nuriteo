@@ -96,7 +96,7 @@ impl Rig {
     }
 
     fn arrive(&mut self, task: TaskId, op: i64, value: i64) -> Option<i64> {
-        let mut regs = vec![0; 528];
+        let mut regs = vec![0; 1080];
         regs[64 * 8..64 * 8 + 8].copy_from_slice(&u64::from(task.as_u32()).to_le_bytes());
         let mut frame = plain(nr::NURITEO_TRACE, &[op, value]);
         if op == CHECK {

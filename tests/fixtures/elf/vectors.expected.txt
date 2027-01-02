@@ -1,0 +1,961 @@
+== compute
+vv 00: 355 ran, 45 illegal, 5cf65d53aebecd91
+vv 01: 355 ran, 45 illegal, e41027dc05ad204e
+vv 02: 355 ran, 45 illegal, 0e5cc1292fbb6bed
+vv 03: 0 ran, 40 illegal, d0abf879875ac400
+vv 04: 355 ran, 45 illegal, f4988bb634ba8f97
+vv 05: 355 ran, 45 illegal, 585a4ab68bed414e
+vv 06: 355 ran, 45 illegal, 1410f917dce21698
+vv 07: 355 ran, 45 illegal, a0fba600cd6d5bbd
+vv 08: 0 ran, 40 illegal, d0abf879875ac400
+vv 09: 355 ran, 45 illegal, e2de2a7c218173e3
+vv 0a: 355 ran, 45 illegal, 203761c1c5151c28
+vv 0b: 355 ran, 45 illegal, 2f49673a46824e31
+vv 0c: 298 ran, 102 illegal, 182cfd0ef6d76d9c
+vv 0d: 0 ran, 40 illegal, d0abf879875ac400
+vv 0e: 274 ran, 126 illegal, a3aab0f0bc07162b
+vv 0f: 0 ran, 40 illegal, d0abf879875ac400
+vv 10: 119 ran, 281 illegal, 444d1c880652a131
+vv 11: 373 ran, 27 illegal, 0469999764930895
+vv 12: 119 ran, 281 illegal, 451710e477628b8e
+vv 13: 373 ran, 27 illegal, f95964eef0a47615
+vv 14: 355 ran, 45 illegal, fb971e7b1538e46e
+vv 15: 355 ran, 45 illegal, c8eeb224ea94d8ca
+vv 16: 0 ran, 40 illegal, d0abf879875ac400
+vv 17: 336 ran, 64 illegal, 38682aec6d8fb97f
+vv 18: 373 ran, 27 illegal, 7dc350a1c2af5055
+vv 19: 373 ran, 27 illegal, 1398df25e50cecf3
+vv 1a: 373 ran, 27 illegal, 687428d7f6585339
+vv 1b: 373 ran, 27 illegal, a5771c1ebbc14c17
+vv 1c: 373 ran, 27 illegal, 1f43259b3c8fb2b7
+vv 1d: 373 ran, 27 illegal, 0301b24ce89c228b
+vv 1e: 0 ran, 40 illegal, d0abf879875ac400
+vv 1f: 0 ran, 40 illegal, d0abf879875ac400
+vv 20: 355 ran, 45 illegal, 7534c94af4d2749e
+vv 21: 355 ran, 45 illegal, be869c9b11c2ad7a
+vv 22: 355 ran, 45 illegal, 4499fb1eed05d1b0
+vv 23: 355 ran, 45 illegal, b76c897a8c0b0c2e
+vv 24: 0 ran, 40 illegal, d0abf879875ac400
+vv 25: 355 ran, 45 illegal, 25385bd68da176e8
+vv 26: 0 ran, 40 illegal, d0abf879875ac400
+vv 27: 355 ran, 45 illegal, 9ee16a7571e9d455
+vv 28: 355 ran, 45 illegal, 82860e455ceed5cf
+vv 29: 355 ran, 45 illegal, 26cdf9da9f7d4add
+vv 2a: 355 ran, 45 illegal, b61faba2ecc5aa2c
+vv 2b: 355 ran, 45 illegal, 1e516af446cb0f14
+vv 2c: 180 ran, 220 illegal, 4ee533e0909265eb
+vv 2d: 180 ran, 220 illegal, 80908f78f157d9c5
+vv 2e: 180 ran, 220 illegal, d085bc5cd048f96c
+vv 2f: 180 ran, 220 illegal, 5678ed64263c7d8e
+vv 30: 289 ran, 111 illegal, d08cb1532658adb6
+vv 31: 289 ran, 111 illegal, aeb0a938963c6ea8
+vv 32: 0 ran, 40 illegal, d0abf879875ac400
+vv 33: 0 ran, 40 illegal, d0abf879875ac400
+vv 34: 0 ran, 40 illegal, d0abf879875ac400
+vv 35: 180 ran, 220 illegal, f5859d2588c6b8c3
+vv 36: 0 ran, 40 illegal, d0abf879875ac400
+vv 37: 0 ran, 40 illegal, d0abf879875ac400
+vv 38: 0 ran, 40 illegal, d0abf879875ac400
+vv 39: 0 ran, 40 illegal, d0abf879875ac400
+vv 3a: 0 ran, 40 illegal, d0abf879875ac400
+vv 3b: 0 ran, 40 illegal, d0abf879875ac400
+vv 3c: 0 ran, 40 illegal, d0abf879875ac400
+vv 3d: 0 ran, 40 illegal, d0abf879875ac400
+vv 3e: 0 ran, 40 illegal, d0abf879875ac400
+vv 3f: 0 ran, 40 illegal, d0abf879875ac400
+vi 00: 368 ran, 32 illegal, 80f98f85b668bd0a
+vi 01: 0 ran, 40 illegal, d0abf879875ac400
+vi 02: 0 ran, 40 illegal, d0abf879875ac400
+vi 03: 368 ran, 32 illegal, ba625229945c6265
+vi 04: 0 ran, 40 illegal, d0abf879875ac400
+vi 05: 0 ran, 40 illegal, d0abf879875ac400
+vi 06: 0 ran, 40 illegal, d0abf879875ac400
+vi 07: 0 ran, 40 illegal, d0abf879875ac400
+vi 08: 0 ran, 40 illegal, d0abf879875ac400
+vi 09: 368 ran, 32 illegal, 81aef5a817ca9d68
+vi 0a: 368 ran, 32 illegal, ffdeeb0bfa895c74
+vi 0b: 368 ran, 32 illegal, 00ba81c975ab172b
+vi 0c: 338 ran, 62 illegal, 51fffefaab8df184
+vi 0d: 0 ran, 40 illegal, d0abf879875ac400
+vi 0e: 338 ran, 62 illegal, ef777173ad1d2f8e
+vi 0f: 368 ran, 32 illegal, 83db841fa1a0b7fc
+vi 10: 99 ran, 301 illegal, 3786886bac9f8ed3
+vi 11: 394 ran, 6 illegal, 1989b251a568a59b
+vi 12: 0 ran, 40 illegal, d0abf879875ac400
+vi 13: 0 ran, 40 illegal, d0abf879875ac400
+vi 14: 368 ran, 32 illegal, e98c26be91c5e9da
+vi 15: 368 ran, 32 illegal, 08307d4fa8977ac8
+vi 16: 0 ran, 40 illegal, d0abf879875ac400
+vi 17: 342 ran, 58 illegal, 2975e14f216e788a
+vi 18: 394 ran, 6 illegal, 3eb69ebf879fa922
+vi 19: 394 ran, 6 illegal, bb2d8611667fb723
+vi 1a: 0 ran, 40 illegal, d0abf879875ac400
+vi 1b: 0 ran, 40 illegal, d0abf879875ac400
+vi 1c: 394 ran, 6 illegal, d71b87c06589e6cb
+vi 1d: 394 ran, 6 illegal, b9c04cab29d3066d
+vi 1e: 394 ran, 6 illegal, 3166c41a7f6bc3fc
+vi 1f: 394 ran, 6 illegal, 822d31125a85af0f
+vi 20: 368 ran, 32 illegal, a99d018196a4ddbc
+vi 21: 368 ran, 32 illegal, 7931875f608b8e7d
+vi 22: 0 ran, 40 illegal, d0abf879875ac400
+vi 23: 0 ran, 40 illegal, d0abf879875ac400
+vi 24: 0 ran, 40 illegal, d0abf879875ac400
+vi 25: 368 ran, 32 illegal, 1aafe11791e75b67
+vi 26: 0 ran, 40 illegal, d0abf879875ac400
+vi 27: 18 ran, 382 illegal, 4526d3445c079f2b
+vi 28: 368 ran, 32 illegal, 0677accdd31903d6
+vi 29: 368 ran, 32 illegal, 7ee53f0d0938ba5d
+vi 2a: 368 ran, 32 illegal, 730274e7ae5d5655
+vi 2b: 368 ran, 32 illegal, e4bfae13e2a4fed7
+vi 2c: 200 ran, 200 illegal, f0fbbe1233869a60
+vi 2d: 200 ran, 200 illegal, dbd2a9c182ae131c
+vi 2e: 200 ran, 200 illegal, a5afc3f9181f3256
+vi 2f: 200 ran, 200 illegal, 250496150363c09f
+vi 30: 0 ran, 40 illegal, d0abf879875ac400
+vi 31: 0 ran, 40 illegal, d0abf879875ac400
+vi 32: 0 ran, 40 illegal, d0abf879875ac400
+vi 33: 0 ran, 40 illegal, d0abf879875ac400
+vi 34: 0 ran, 40 illegal, d0abf879875ac400
+vi 35: 194 ran, 206 illegal, 8de6ccaad9836eb8
+vi 36: 0 ran, 40 illegal, d0abf879875ac400
+vi 37: 0 ran, 40 illegal, d0abf879875ac400
+vi 38: 0 ran, 40 illegal, d0abf879875ac400
+vi 39: 0 ran, 40 illegal, d0abf879875ac400
+vi 3a: 0 ran, 40 illegal, d0abf879875ac400
+vi 3b: 0 ran, 40 illegal, d0abf879875ac400
+vi 3c: 0 ran, 40 illegal, d0abf879875ac400
+vi 3d: 0 ran, 40 illegal, d0abf879875ac400
+vi 3e: 0 ran, 40 illegal, d0abf879875ac400
+vi 3f: 0 ran, 40 illegal, d0abf879875ac400
+vx 00: 368 ran, 32 illegal, 0796fc25a61a9a08
+vx 01: 368 ran, 32 illegal, ecb8e3991756a9d6
+vx 02: 368 ran, 32 illegal, 18ac99da55aeee7b
+vx 03: 368 ran, 32 illegal, c84b7deb2c56a9ef
+vx 04: 368 ran, 32 illegal, 987b232a4ef29c4e
+vx 05: 368 ran, 32 illegal, 7e9064971f532969
+vx 06: 368 ran, 32 illegal, 947c491deac6c9d4
+vx 07: 368 ran, 32 illegal, e49ee49ec1f80411
+vx 08: 0 ran, 40 illegal, d0abf879875ac400
+vx 09: 368 ran, 32 illegal, 54cad01d05bce980
+vx 0a: 368 ran, 32 illegal, 7074b33a8bb65786
+vx 0b: 368 ran, 32 illegal, 5a5ba0eadfce6206
+vx 0c: 338 ran, 62 illegal, 01ed51d65a770786
+vx 0d: 0 ran, 40 illegal, d0abf879875ac400
+vx 0e: 338 ran, 62 illegal, ca8860d91e37750e
+vx 0f: 368 ran, 32 illegal, 58173dddd9307d0e
+vx 10: 99 ran, 301 illegal, b2f33c3595b4649b
+vx 11: 394 ran, 6 illegal, e761da415736a756
+vx 12: 99 ran, 301 illegal, f5a4520d9b6ed658
+vx 13: 394 ran, 6 illegal, 28f0d3bb853546f9
+vx 14: 368 ran, 32 illegal, 6bdfa23604d660b1
+vx 15: 368 ran, 32 illegal, dd26b2f9832fbcaa
+vx 16: 0 ran, 40 illegal, d0abf879875ac400
+vx 17: 342 ran, 58 illegal, 0ea0dca47305736d
+vx 18: 394 ran, 6 illegal, 24c994fda76b9e92
+vx 19: 394 ran, 6 illegal, d2aff19f506c8c49
+vx 1a: 394 ran, 6 illegal, 4ed65ed6945c43e5
+vx 1b: 394 ran, 6 illegal, 2c61db85d6c542a0
+vx 1c: 394 ran, 6 illegal, 4dea9cbdd62afbaa
+vx 1d: 394 ran, 6 illegal, cf2ae4738fb55342
+vx 1e: 394 ran, 6 illegal, 6dc1d95f9282e953
+vx 1f: 394 ran, 6 illegal, 1ba01c7378a67c84
+vx 20: 368 ran, 32 illegal, 1ff88f8b196b890b
+vx 21: 368 ran, 32 illegal, c3b3e5362f26f0da
+vx 22: 368 ran, 32 illegal, 58a0ca951cb9ec28
+vx 23: 368 ran, 32 illegal, e20eb62121cea6b5
+vx 24: 0 ran, 40 illegal, d0abf879875ac400
+vx 25: 368 ran, 32 illegal, 88c8e731de68bb79
+vx 26: 0 ran, 40 illegal, d0abf879875ac400
+vx 27: 368 ran, 32 illegal, ac149f34c5ec8ec5
+vx 28: 368 ran, 32 illegal, ebe0c0e0bb5e7acb
+vx 29: 368 ran, 32 illegal, 23b7ba6bc7607735
+vx 2a: 368 ran, 32 illegal, e2d28aa73692503f
+vx 2b: 368 ran, 32 illegal, 199e128b2e6f23c1
+vx 2c: 200 ran, 200 illegal, 5a0f99d1b89749e6
+vx 2d: 200 ran, 200 illegal, 8d827e853d857fd5
+vx 2e: 200 ran, 200 illegal, 2d2dfbe86ec637c5
+vx 2f: 200 ran, 200 illegal, 9eca4d5f48ec3df3
+vx 30: 0 ran, 40 illegal, d0abf879875ac400
+vx 31: 0 ran, 40 illegal, d0abf879875ac400
+vx 32: 0 ran, 40 illegal, d0abf879875ac400
+vx 33: 0 ran, 40 illegal, d0abf879875ac400
+vx 34: 0 ran, 40 illegal, d0abf879875ac400
+vx 35: 194 ran, 206 illegal, 8f55f0dba329994c
+vx 36: 0 ran, 40 illegal, d0abf879875ac400
+vx 37: 0 ran, 40 illegal, d0abf879875ac400
+vx 38: 0 ran, 40 illegal, d0abf879875ac400
+vx 39: 0 ran, 40 illegal, d0abf879875ac400
+vx 3a: 0 ran, 40 illegal, d0abf879875ac400
+vx 3b: 0 ran, 40 illegal, d0abf879875ac400
+vx 3c: 0 ran, 40 illegal, d0abf879875ac400
+vx 3d: 0 ran, 40 illegal, d0abf879875ac400
+vx 3e: 0 ran, 40 illegal, d0abf879875ac400
+vx 3f: 0 ran, 40 illegal, d0abf879875ac400
+mvv 00: 371 ran, 29 illegal, 717c053531b8cf53
+mvv 01: 371 ran, 29 illegal, aec05573336c1b79
+mvv 02: 371 ran, 29 illegal, 697b6de75213850f
+mvv 03: 371 ran, 29 illegal, cac8e1bb3f16db12
+mvv 04: 371 ran, 29 illegal, cc9c982ff4b1b4d2
+mvv 05: 371 ran, 29 illegal, d4e7d75c1aeca1e2
+mvv 06: 371 ran, 29 illegal, 7f216f2fa846bc88
+mvv 07: 371 ran, 29 illegal, af9f8e4b6af55bf2
+mvv 08: 355 ran, 45 illegal, 56d2e350a51f1f5a
+mvv 09: 355 ran, 45 illegal, fd0e216cf5bdff60
+mvv 0a: 355 ran, 45 illegal, 77a88bfffb8445fb
+mvv 0b: 355 ran, 45 illegal, bba0b2815c1f0da4
+mvv 0c: 80 ran, 320 illegal, 6195ee0dc2f3de46
+mvv 0d: 80 ran, 320 illegal, ce111174f02457c8
+mvv 0e: 0 ran, 40 illegal, d0abf879875ac400
+mvv 0f: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.00: 144 ran, 56 illegal, b8ae80c1c57493d1
+mvv 10.01: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.02: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.03: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.04: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.05: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.06: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.07: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.08: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.09: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.0a: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.0b: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.0c: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.0d: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.0e: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.0f: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.10: 195 ran, 5 illegal, a344318a55895e54
+mvv 10.11: 195 ran, 5 illegal, e3919dc35f9235ca
+mvv 10.12: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.13: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.14: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.15: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.16: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.17: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.18: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.19: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.1a: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.1b: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.1c: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.1d: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.1e: 0 ran, 40 illegal, d0abf879875ac400
+mvv 10.1f: 0 ran, 40 illegal, d0abf879875ac400
+mvv 11: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.00: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.01: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.02: 34 ran, 166 illegal, e5b16db1c5b26699
+mvv 12.03: 34 ran, 166 illegal, bab1cabce8b2edd0
+mvv 12.04: 79 ran, 121 illegal, b1e74b698f53e210
+mvv 12.05: 79 ran, 121 illegal, 71422052c0666161
+mvv 12.06: 116 ran, 84 illegal, 9c999a1dc3024114
+mvv 12.07: 116 ran, 84 illegal, fd80a5923bb8bb12
+mvv 12.08: 185 ran, 15 illegal, 1967820176e03bb5
+mvv 12.09: 185 ran, 15 illegal, 8c8a77b45de49831
+mvv 12.0a: 185 ran, 15 illegal, 8c7e8e98998f9785
+mvv 12.0b: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.0c: 185 ran, 15 illegal, cbaae6738c9f46b1
+mvv 12.0d: 185 ran, 15 illegal, cbabfdf2c2ad7e85
+mvv 12.0e: 185 ran, 15 illegal, f9476b85f5e17d60
+mvv 12.0f: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.10: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.11: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.12: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.13: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.14: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.15: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.16: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.17: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.18: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.19: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.1a: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.1b: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.1c: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.1d: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.1e: 0 ran, 40 illegal, d0abf879875ac400
+mvv 12.1f: 0 ran, 40 illegal, d0abf879875ac400
+mvv 13: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.00: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.01: 165 ran, 35 illegal, e724d9797d574de7
+mvv 14.02: 165 ran, 35 illegal, 2b46f8262656d013
+mvv 14.03: 165 ran, 35 illegal, 14fc493e2c4c7734
+mvv 14.04: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.05: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.06: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.07: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.08: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.09: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.0a: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.0b: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.0c: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.0d: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.0e: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.0f: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.10: 161 ran, 39 illegal, 8bb0e47941000767
+mvv 14.11: 167 ran, 33 illegal, 7aafa87f45a8b65c
+mvv 14.12: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.13: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.14: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.15: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.16: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.17: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.18: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.19: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.1a: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.1b: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.1c: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.1d: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.1e: 0 ran, 40 illegal, d0abf879875ac400
+mvv 14.1f: 0 ran, 40 illegal, d0abf879875ac400
+mvv 15: 0 ran, 40 illegal, d0abf879875ac400
+mvv 16: 0 ran, 40 illegal, d0abf879875ac400
+mvv 17: 297 ran, 103 illegal, 34999166f1c9efd3
+mvv 18: 397 ran, 3 illegal, 6ae10f239712e074
+mvv 19: 397 ran, 3 illegal, 8e0cdb78ebdb3b9d
+mvv 1a: 397 ran, 3 illegal, b3926beb7a008fae
+mvv 1b: 397 ran, 3 illegal, e6294c07dc38c527
+mvv 1c: 397 ran, 3 illegal, c01b42ca7ddc783a
+mvv 1d: 397 ran, 3 illegal, 1c8c1fc70928cb4d
+mvv 1e: 397 ran, 3 illegal, 4252856324f2d654
+mvv 1f: 397 ran, 3 illegal, fa71460647fbc1bc
+mvv 20: 355 ran, 45 illegal, 052400f5cdeaf3d5
+mvv 21: 355 ran, 45 illegal, 7a05adc395ea2f1d
+mvv 22: 355 ran, 45 illegal, 1480ab1ebbbeebcd
+mvv 23: 355 ran, 45 illegal, 89f1bd5aae157126
+mvv 24: 355 ran, 45 illegal, f3cd9ae472725ad6
+mvv 25: 355 ran, 45 illegal, dac730ceec5eaeb9
+mvv 26: 355 ran, 45 illegal, 5eae553f09cfbc42
+mvv 27: 355 ran, 45 illegal, 29750f2c170f8387
+mvv 28: 0 ran, 40 illegal, d0abf879875ac400
+mvv 29: 355 ran, 45 illegal, 1207ec7bb69e1541
+mvv 2a: 0 ran, 40 illegal, d0abf879875ac400
+mvv 2b: 355 ran, 45 illegal, ca74c946294c6ff0
+mvv 2c: 0 ran, 40 illegal, d0abf879875ac400
+mvv 2d: 355 ran, 45 illegal, bbfbb6b49652391e
+mvv 2e: 0 ran, 40 illegal, d0abf879875ac400
+mvv 2f: 355 ran, 45 illegal, a156e3ebe4e80393
+mvv 30: 180 ran, 220 illegal, 037567f7414036c9
+mvv 31: 180 ran, 220 illegal, ff0038849300e23e
+mvv 32: 180 ran, 220 illegal, 9ed42dd2bcf586ca
+mvv 33: 180 ran, 220 illegal, 19c7db100a9a923b
+mvv 34: 160 ran, 240 illegal, 8ffbba33cac52f3f
+mvv 35: 160 ran, 240 illegal, 1f82f231f6e84f27
+mvv 36: 160 ran, 240 illegal, 36ece1445bc1b2a1
+mvv 37: 160 ran, 240 illegal, 40c7ed68da2e0966
+mvv 38: 180 ran, 220 illegal, aeabe4f5cc22170b
+mvv 39: 0 ran, 40 illegal, d0abf879875ac400
+mvv 3a: 180 ran, 220 illegal, cc57cb8d300b34d1
+mvv 3b: 180 ran, 220 illegal, cfb6c0bd0a695e83
+mvv 3c: 180 ran, 220 illegal, 70d1b0f3dee756f3
+mvv 3d: 180 ran, 220 illegal, 0d2c45eadc0527b1
+mvv 3e: 0 ran, 40 illegal, d0abf879875ac400
+mvv 3f: 180 ran, 220 illegal, 214ce4398c379d77
+mvx 00: 0 ran, 40 illegal, d0abf879875ac400
+mvx 01: 0 ran, 40 illegal, d0abf879875ac400
+mvx 02: 0 ran, 40 illegal, d0abf879875ac400
+mvx 03: 0 ran, 40 illegal, d0abf879875ac400
+mvx 04: 0 ran, 40 illegal, d0abf879875ac400
+mvx 05: 0 ran, 40 illegal, d0abf879875ac400
+mvx 06: 0 ran, 40 illegal, d0abf879875ac400
+mvx 07: 0 ran, 40 illegal, d0abf879875ac400
+mvx 08: 368 ran, 32 illegal, 9f1b80acee9cd43c
+mvx 09: 368 ran, 32 illegal, e6ca56eab6bf6833
+mvx 0a: 368 ran, 32 illegal, 8a281287c93f3efb
+mvx 0b: 368 ran, 32 illegal, d6d76c08b4895ca9
+mvx 0c: 66 ran, 334 illegal, 915b958d23d8f684
+mvx 0d: 66 ran, 334 illegal, 1fdfc6d0af505180
+mvx 0e: 338 ran, 62 illegal, f66bebca0c12a618
+mvx 0f: 368 ran, 32 illegal, 5751325fe2ccab69
+mvx 10: 241 ran, 159 illegal, bde013e0f48e1c78
+mvx 11: 0 ran, 40 illegal, d0abf879875ac400
+mvx 12: 0 ran, 40 illegal, d0abf879875ac400
+mvx 13: 0 ran, 40 illegal, d0abf879875ac400
+mvx 14: 0 ran, 40 illegal, d0abf879875ac400
+mvx 15: 0 ran, 40 illegal, d0abf879875ac400
+mvx 16: 0 ran, 40 illegal, d0abf879875ac400
+mvx 17: 0 ran, 40 illegal, d0abf879875ac400
+mvx 18: 0 ran, 40 illegal, d0abf879875ac400
+mvx 19: 0 ran, 40 illegal, d0abf879875ac400
+mvx 1a: 0 ran, 40 illegal, d0abf879875ac400
+mvx 1b: 0 ran, 40 illegal, d0abf879875ac400
+mvx 1c: 0 ran, 40 illegal, d0abf879875ac400
+mvx 1d: 0 ran, 40 illegal, d0abf879875ac400
+mvx 1e: 0 ran, 40 illegal, d0abf879875ac400
+mvx 1f: 0 ran, 40 illegal, d0abf879875ac400
+mvx 20: 368 ran, 32 illegal, ba81d535cad3b88f
+mvx 21: 368 ran, 32 illegal, 12f82260ebc7995b
+mvx 22: 368 ran, 32 illegal, 1b0c6221e51f855f
+mvx 23: 368 ran, 32 illegal, 33b257da5a26e873
+mvx 24: 368 ran, 32 illegal, 3cb09d4a41b302a8
+mvx 25: 368 ran, 32 illegal, f85d9b0730a47e5b
+mvx 26: 368 ran, 32 illegal, e34c205cd9b79550
+mvx 27: 368 ran, 32 illegal, f45ff80b4a89f821
+mvx 28: 0 ran, 40 illegal, d0abf879875ac400
+mvx 29: 368 ran, 32 illegal, d118dfac343d0d64
+mvx 2a: 0 ran, 40 illegal, d0abf879875ac400
+mvx 2b: 368 ran, 32 illegal, 5ba90505a7dd69ba
+mvx 2c: 0 ran, 40 illegal, d0abf879875ac400
+mvx 2d: 368 ran, 32 illegal, 98fa2f3ba0b0ad64
+mvx 2e: 0 ran, 40 illegal, d0abf879875ac400
+mvx 2f: 368 ran, 32 illegal, 9d64f899771ee411
+mvx 30: 194 ran, 206 illegal, 224aa9be21e8798d
+mvx 31: 194 ran, 206 illegal, 079f34b86109184c
+mvx 32: 194 ran, 206 illegal, fb3df229932ac63f
+mvx 33: 194 ran, 206 illegal, 6b165008997e5bdc
+mvx 34: 169 ran, 231 illegal, 58a32d7ae62800c5
+mvx 35: 169 ran, 231 illegal, 32f294d675c3729a
+mvx 36: 169 ran, 231 illegal, fa1351d1870dd942
+mvx 37: 169 ran, 231 illegal, 6c4ec6b65b5b0035
+mvx 38: 194 ran, 206 illegal, d2626cdfb7bb4b9d
+mvx 39: 0 ran, 40 illegal, d0abf879875ac400
+mvx 3a: 194 ran, 206 illegal, 94f64af61e1286bc
+mvx 3b: 194 ran, 206 illegal, 427cf1c41be72c75
+mvx 3c: 194 ran, 206 illegal, 6d09252b66cba246
+mvx 3d: 194 ran, 206 illegal, 5d972179838a9f7f
+mvx 3e: 194 ran, 206 illegal, 53e5bb9608813bb5
+mvx 3f: 194 ran, 206 illegal, c6da6a831bdb0315
+== float
+fvv 00: 228 ran, 172 illegal, e0a0a2bdfe80085e
+fvv 01: 234 ran, 166 illegal, aebdcd06b2f675e4
+fvv 02: 228 ran, 172 illegal, 58837be921da3678
+fvv 03: 234 ran, 166 illegal, aebdcd06b2f675e4
+fvv 04: 228 ran, 172 illegal, 07ad22de756d5690
+fvv 05: 234 ran, 166 illegal, 77db1946216305eb
+fvv 06: 228 ran, 172 illegal, 608aa0bf57752bfd
+fvv 07: 234 ran, 166 illegal, 29c3a0325c389abe
+fvv 08: 228 ran, 172 illegal, fc2d85b88b0da466
+fvv 09: 228 ran, 172 illegal, 2a29c5eeeb3830a1
+fvv 0a: 228 ran, 172 illegal, d7ea7639648d63ad
+fvv 0b: 0 ran, 40 illegal, d0abf879875ac400
+fvv 0c: 0 ran, 40 illegal, d0abf879875ac400
+fvv 0d: 0 ran, 40 illegal, d0abf879875ac400
+fvv 0e: 0 ran, 40 illegal, d0abf879875ac400
+fvv 0f: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.00: 90 ran, 110 illegal, 62f380214f7e32f0
+fvv 10.01: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.02: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.03: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.04: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.05: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.06: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.07: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.08: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.09: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.0a: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.0b: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.0c: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.0d: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.0e: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.0f: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.10: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.11: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.12: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.13: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.14: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.15: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.16: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.17: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.18: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.19: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.1a: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.1b: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.1c: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.1d: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.1e: 0 ran, 40 illegal, d0abf879875ac400
+fvv 10.1f: 0 ran, 40 illegal, d0abf879875ac400
+fvv 11: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.00: 123 ran, 77 illegal, 167c4d601b906c95
+fvv 12.01: 123 ran, 77 illegal, 4a545bdea9617c15
+fvv 12.02: 123 ran, 77 illegal, bbea7820e8eb1612
+fvv 12.03: 123 ran, 77 illegal, 910f2c45e4232323
+fvv 12.04: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.05: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.06: 123 ran, 77 illegal, bec6b7eeaf6b88bd
+fvv 12.07: 123 ran, 77 illegal, baaf31d4e0072372
+fvv 12.08: 47 ran, 153 illegal, 9110b9b145cf92ab
+fvv 12.09: 47 ran, 153 illegal, 9b8aa9b86b73b4dc
+fvv 12.0a: 93 ran, 107 illegal, 76598284a4c50ef8
+fvv 12.0b: 93 ran, 107 illegal, 771b7a36036493a2
+fvv 12.0c: 47 ran, 153 illegal, 4a878ed2e1981e04
+fvv 12.0d: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.0e: 47 ran, 153 illegal, c6932ff0ec037aeb
+fvv 12.0f: 47 ran, 153 illegal, 2f7c4fe875d1d65e
+fvv 12.10: 99 ran, 101 illegal, 5e67663bad551cff
+fvv 12.11: 99 ran, 101 illegal, 42658baa110b71d7
+fvv 12.12: 46 ran, 154 illegal, a3356788ca8ee71b
+fvv 12.13: 46 ran, 154 illegal, 7fc1efe47a210b64
+fvv 12.14: 46 ran, 154 illegal, 74eea2bf69ad14c9
+fvv 12.15: 46 ran, 154 illegal, e5ba2787dbd841f5
+fvv 12.16: 99 ran, 101 illegal, c96e9dc425923bbe
+fvv 12.17: 99 ran, 101 illegal, 6b807a7efc796d21
+fvv 12.18: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.19: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.1a: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.1b: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.1c: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.1d: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.1e: 0 ran, 40 illegal, d0abf879875ac400
+fvv 12.1f: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.00: 123 ran, 77 illegal, c2f117ad15227d29
+fvv 13.01: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.02: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.03: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.04: 123 ran, 77 illegal, 8c6213f988535d1d
+fvv 13.05: 123 ran, 77 illegal, 233ca31ca4862ac0
+fvv 13.06: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.07: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.08: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.09: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.0a: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.0b: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.0c: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.0d: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.0e: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.0f: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.10: 123 ran, 77 illegal, c1b326e9214c6b1d
+fvv 13.11: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.12: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.13: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.14: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.15: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.16: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.17: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.18: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.19: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.1a: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.1b: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.1c: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.1d: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.1e: 0 ran, 40 illegal, d0abf879875ac400
+fvv 13.1f: 0 ran, 40 illegal, d0abf879875ac400
+fvv 14: 0 ran, 40 illegal, d0abf879875ac400
+fvv 15: 0 ran, 40 illegal, d0abf879875ac400
+fvv 16: 0 ran, 40 illegal, d0abf879875ac400
+fvv 17: 0 ran, 40 illegal, d0abf879875ac400
+fvv 18: 237 ran, 163 illegal, 4c0b4d19b8c7afd8
+fvv 19: 237 ran, 163 illegal, 875392567c33e6bb
+fvv 1a: 0 ran, 40 illegal, d0abf879875ac400
+fvv 1b: 237 ran, 163 illegal, 4cb7ca455017e4a2
+fvv 1c: 237 ran, 163 illegal, e0014c140a95faaf
+fvv 1d: 0 ran, 40 illegal, d0abf879875ac400
+fvv 1e: 0 ran, 40 illegal, d0abf879875ac400
+fvv 1f: 0 ran, 40 illegal, d0abf879875ac400
+fvv 20: 228 ran, 172 illegal, c3009c0ecae1eb83
+fvv 21: 0 ran, 40 illegal, d0abf879875ac400
+fvv 22: 0 ran, 40 illegal, d0abf879875ac400
+fvv 23: 0 ran, 40 illegal, d0abf879875ac400
+fvv 24: 228 ran, 172 illegal, fc57e9a7d0be72e5
+fvv 25: 0 ran, 40 illegal, d0abf879875ac400
+fvv 26: 0 ran, 40 illegal, d0abf879875ac400
+fvv 27: 0 ran, 40 illegal, d0abf879875ac400
+fvv 28: 228 ran, 172 illegal, b58f2e46921a2801
+fvv 29: 228 ran, 172 illegal, 9069b99203daa805
+fvv 2a: 228 ran, 172 illegal, a7894a4c7a677e50
+fvv 2b: 228 ran, 172 illegal, e55efa0dd6b509b8
+fvv 2c: 228 ran, 172 illegal, 6a37f1863b7a086d
+fvv 2d: 228 ran, 172 illegal, d04bb253dfe9e10f
+fvv 2e: 228 ran, 172 illegal, a67f3c8d778824c6
+fvv 2f: 228 ran, 172 illegal, ec35407e312158f9
+fvv 30: 84 ran, 316 illegal, 271e21d399e44bb8
+fvv 31: 164 ran, 236 illegal, db3d8a51f1d70e6e
+fvv 32: 84 ran, 316 illegal, 7423caa9a5e9c2c6
+fvv 33: 164 ran, 236 illegal, db3d8a51f1d70e6e
+fvv 34: 76 ran, 324 illegal, f7c2c4ac3910abc1
+fvv 35: 0 ran, 40 illegal, d0abf879875ac400
+fvv 36: 76 ran, 324 illegal, d1b8dfa9ce1842d6
+fvv 37: 0 ran, 40 illegal, d0abf879875ac400
+fvv 38: 84 ran, 316 illegal, 94eea3b5070f87d6
+fvv 39: 0 ran, 40 illegal, d0abf879875ac400
+fvv 3a: 0 ran, 40 illegal, d0abf879875ac400
+fvv 3b: 0 ran, 40 illegal, d0abf879875ac400
+fvv 3c: 84 ran, 316 illegal, e9bcd9de66e873d9
+fvv 3d: 84 ran, 316 illegal, f6a78600781a7f54
+fvv 3e: 84 ran, 316 illegal, ba2f7ba80acdb680
+fvv 3f: 84 ran, 316 illegal, 209dec7b0fb99a13
+fvf 00: 245 ran, 155 illegal, 2bb8cadab32806e8
+fvf 01: 0 ran, 40 illegal, d0abf879875ac400
+fvf 02: 245 ran, 155 illegal, 9bb50766272273ac
+fvf 03: 0 ran, 40 illegal, d0abf879875ac400
+fvf 04: 245 ran, 155 illegal, fcd67b516a409a0e
+fvf 05: 0 ran, 40 illegal, d0abf879875ac400
+fvf 06: 245 ran, 155 illegal, d10e86764b776243
+fvf 07: 0 ran, 40 illegal, d0abf879875ac400
+fvf 08: 245 ran, 155 illegal, 979c2c1c6b167441
+fvf 09: 245 ran, 155 illegal, a92a8ab58c126f17
+fvf 0a: 245 ran, 155 illegal, 64379a312097056c
+fvf 0b: 0 ran, 40 illegal, d0abf879875ac400
+fvf 0c: 0 ran, 40 illegal, d0abf879875ac400
+fvf 0d: 0 ran, 40 illegal, d0abf879875ac400
+fvf 0e: 226 ran, 174 illegal, 465b84d7f4e803c5
+fvf 0f: 245 ran, 155 illegal, ed1251f4c91ff607
+fvf 10: 164 ran, 236 illegal, dde89b609ab71c11
+fvf 11: 0 ran, 40 illegal, d0abf879875ac400
+fvf 12: 0 ran, 40 illegal, d0abf879875ac400
+fvf 13: 0 ran, 40 illegal, d0abf879875ac400
+fvf 14: 0 ran, 40 illegal, d0abf879875ac400
+fvf 15: 0 ran, 40 illegal, d0abf879875ac400
+fvf 16: 0 ran, 40 illegal, d0abf879875ac400
+fvf 17: 238 ran, 162 illegal, d3f39ea3fe5f603b
+fvf 18: 257 ran, 143 illegal, c7eada5430a402bb
+fvf 19: 257 ran, 143 illegal, d3df6168dbe94ce5
+fvf 1a: 0 ran, 40 illegal, d0abf879875ac400
+fvf 1b: 257 ran, 143 illegal, a7cdff42fc232318
+fvf 1c: 257 ran, 143 illegal, eb77dce9d9ef75d4
+fvf 1d: 257 ran, 143 illegal, b5d35d8378e3f3d1
+fvf 1e: 0 ran, 40 illegal, d0abf879875ac400
+fvf 1f: 257 ran, 143 illegal, 631d151f0745da1c
+fvf 20: 245 ran, 155 illegal, 55097d41b0e4cd29
+fvf 21: 245 ran, 155 illegal, dd54a76fb301a015
+fvf 22: 0 ran, 40 illegal, d0abf879875ac400
+fvf 23: 0 ran, 40 illegal, d0abf879875ac400
+fvf 24: 245 ran, 155 illegal, c5ee7edec59c9223
+fvf 25: 0 ran, 40 illegal, d0abf879875ac400
+fvf 26: 0 ran, 40 illegal, d0abf879875ac400
+fvf 27: 245 ran, 155 illegal, 9790da586d19d9b4
+fvf 28: 245 ran, 155 illegal, 69ad4f9e470ca4b5
+fvf 29: 245 ran, 155 illegal, 0f99d9e297535f12
+fvf 2a: 245 ran, 155 illegal, 7870a1c80228536b
+fvf 2b: 245 ran, 155 illegal, 30e4b78f111b0fa3
+fvf 2c: 245 ran, 155 illegal, 2760d89f13a00185
+fvf 2d: 245 ran, 155 illegal, caa9318c7e76bdf4
+fvf 2e: 245 ran, 155 illegal, 635fdbbeb9be1c3d
+fvf 2f: 245 ran, 155 illegal, fd7b94e4f7b71434
+fvf 30: 104 ran, 296 illegal, 9b52a0058789c5d8
+fvf 31: 0 ran, 40 illegal, d0abf879875ac400
+fvf 32: 104 ran, 296 illegal, a35e2356c4b5949f
+fvf 33: 0 ran, 40 illegal, d0abf879875ac400
+fvf 34: 90 ran, 310 illegal, 364e210a3f7c698e
+fvf 35: 0 ran, 40 illegal, d0abf879875ac400
+fvf 36: 90 ran, 310 illegal, 1031749e06cf17af
+fvf 37: 0 ran, 40 illegal, d0abf879875ac400
+fvf 38: 104 ran, 296 illegal, 8eee94bc8a143b14
+fvf 39: 0 ran, 40 illegal, d0abf879875ac400
+fvf 3a: 0 ran, 40 illegal, d0abf879875ac400
+fvf 3b: 0 ran, 40 illegal, d0abf879875ac400
+fvf 3c: 104 ran, 296 illegal, 82e17e7e376545d1
+fvf 3d: 104 ran, 296 illegal, 1053e66774a61a65
+fvf 3e: 104 ran, 296 illegal, 5e8aa07b323b0415
+fvf 3f: 104 ran, 296 illegal, 36b89ee64ebfd218
+== memory
+load 8 unit 00: 337 ran, 63 illegal, c6ebc0dfd06c2c07
+load 8 unit 01: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 02: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 03: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 04: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 05: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 06: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 07: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 08: 213 ran, 187 illegal, e76508eab9d2dc62
+load 8 unit 09: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 0a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 0b: 183 ran, 217 illegal, 5a0029e4cfb0fb60
+load 8 unit 0c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 0d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 0e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 0f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 10: 350 ran, 50 illegal, 1d83830e2bb08b31
+load 8 unit 11: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 12: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 13: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 14: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 15: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 16: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 17: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 18: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 19: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 1a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 1b: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 1c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 1d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 1e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unit 1f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 8 unordered: 274 ran, 126 illegal, 34cdc47fd566e4c7
+load 8 stride: 341 ran, 59 illegal, c276722629ea3754
+load 8 ordered: 274 ran, 126 illegal, 34cdc47fd566e4c7
+load 8 unit 00 across: 174 ran, 26 illegal, ca9c3e115ac639cb
+load 8 unordered across: 158 ran, 42 illegal, 43b6b93d63f1c3c8
+load 8 stride across: 172 ran, 28 illegal, 37a22e642f14edbe
+load 8 ordered across: 158 ran, 42 illegal, 43b6b93d63f1c3c8
+load 16 unit 00: 301 ran, 99 illegal, 204870d9f0cc7e14
+load 16 unit 01: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 02: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 03: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 04: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 05: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 06: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 07: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 08: 213 ran, 187 illegal, 96b1af3b7c8c2d2f
+load 16 unit 09: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 0a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 0b: 0 ran, 400 illegal, 0ce800b5937f4591
+load 16 unit 0c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 0d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 0e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 0f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 10: 322 ran, 78 illegal, b32fc9e47d851760
+load 16 unit 11: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 12: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 13: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 14: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 15: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 16: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 17: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 18: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 19: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 1a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 1b: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 1c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 1d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 1e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unit 1f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 16 unordered: 261 ran, 139 illegal, efe8699447f6d9ce
+load 16 stride: 313 ran, 87 illegal, ba08d748e4748d44
+load 16 ordered: 261 ran, 139 illegal, efe8699447f6d9ce
+load 16 unit 00 across: 157 ran, 43 illegal, dbbd461a3b7b929f
+load 16 unordered across: 125 ran, 75 illegal, 01832e4d6b2a0869
+load 16 stride across: 156 ran, 44 illegal, e8af82878bf85f6a
+load 16 ordered across: 125 ran, 75 illegal, 01832e4d6b2a0869
+load 32 unit 00: 260 ran, 140 illegal, f61d573292eac7aa
+load 32 unit 01: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 02: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 03: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 04: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 05: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 06: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 07: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 08: 213 ran, 187 illegal, b98ce29e811dec92
+load 32 unit 09: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 0a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 0b: 0 ran, 400 illegal, 0ce800b5937f4591
+load 32 unit 0c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 0d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 0e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 0f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 10: 281 ran, 119 illegal, 53e196de750cb19f
+load 32 unit 11: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 12: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 13: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 14: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 15: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 16: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 17: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 18: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 19: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 1a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 1b: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 1c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 1d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 1e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unit 1f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 32 unordered: 260 ran, 140 illegal, 6185a40b6f2c1cf0
+load 32 stride: 266 ran, 134 illegal, d1974e8cf1720002
+load 32 ordered: 260 ran, 140 illegal, 6185a40b6f2c1cf0
+load 32 unit 00 across: 142 ran, 58 illegal, b3145d3434cfe83b
+load 32 unordered across: 127 ran, 73 illegal, d94a1906b64ba383
+load 32 stride across: 135 ran, 65 illegal, 1c1314d3e223d56e
+load 32 ordered across: 127 ran, 73 illegal, d94a1906b64ba383
+load 64 unit 00: 210 ran, 190 illegal, ebe999c909d84a45
+load 64 unit 01: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 02: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 03: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 04: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 05: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 06: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 07: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 08: 217 ran, 183 illegal, 756828b4126cb402
+load 64 unit 09: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 0a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 0b: 0 ran, 400 illegal, 0ce800b5937f4591
+load 64 unit 0c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 0d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 0e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 0f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 10: 213 ran, 187 illegal, 46fe48eef18276e5
+load 64 unit 11: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 12: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 13: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 14: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 15: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 16: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 17: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 18: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 19: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 1a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 1b: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 1c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 1d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 1e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unit 1f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+load 64 unordered: 201 ran, 199 illegal, 98f8715b2b417daf
+load 64 stride: 204 ran, 196 illegal, c1e9265156efd719
+load 64 ordered: 201 ran, 199 illegal, 98f8715b2b417daf
+load 64 unit 00 across: 107 ran, 93 illegal, 339d77788f27be68
+load 64 unordered across: 91 ran, 109 illegal, 95072dd6e5505250
+load 64 stride across: 102 ran, 98 illegal, 3b5117d5ae45bc05
+load 64 ordered across: 91 ran, 109 illegal, 95072dd6e5505250
+store 8 unit 00: 350 ran, 50 illegal, c17b1c0a18186214
+store 8 unit 01: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 02: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 03: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 04: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 05: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 06: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 07: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 08: 213 ran, 187 illegal, 521036faad088a00
+store 8 unit 09: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 0a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 0b: 183 ran, 217 illegal, 370d5f2d0cc82126
+store 8 unit 0c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 0d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 0e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 0f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 10: 0 ran, 400 illegal, 0ce800b5937f4591
+store 8 unit 11: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 12: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 13: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 14: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 15: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 16: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 17: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 18: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 19: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 1a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 1b: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 1c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 1d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 1e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unit 1f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 8 unordered: 313 ran, 87 illegal, d2060bef3f387fab
+store 8 stride: 356 ran, 44 illegal, 4d65a15b02909a59
+store 8 ordered: 313 ran, 87 illegal, 99d8014890d15804
+store 8 unit 00 across: 180 ran, 20 illegal, 932e239fbe68eeca
+store 8 unordered across: 174 ran, 26 illegal, 7bd942e03ee77676
+store 8 stride across: 178 ran, 22 illegal, 7e0fab58088cd5c2
+store 8 ordered across: 174 ran, 26 illegal, 0ba868fbddf50b13
+store 16 unit 00: 313 ran, 87 illegal, c4f2ed0dabbdcbfa
+store 16 unit 01: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 02: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 03: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 04: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 05: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 06: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 07: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 08: 0 ran, 400 illegal, 0ce800b5937f4591
+store 16 unit 09: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 0a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 0b: 0 ran, 400 illegal, 0ce800b5937f4591
+store 16 unit 0c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 0d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 0e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 0f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 10: 0 ran, 400 illegal, 0ce800b5937f4591
+store 16 unit 11: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 12: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 13: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 14: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 15: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 16: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 17: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 18: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 19: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 1a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 1b: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 1c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 1d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 1e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unit 1f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 16 unordered: 286 ran, 114 illegal, d2546b0f6f80563c
+store 16 stride: 322 ran, 78 illegal, fbe2d4660e7c07cf
+store 16 ordered: 286 ran, 114 illegal, f2763b945c1922ce
+store 16 unit 00 across: 161 ran, 39 illegal, b5754226a6070c43
+store 16 unordered across: 143 ran, 57 illegal, 07395a7d86eb9ab5
+store 16 stride across: 161 ran, 39 illegal, de7e020a2d02dd99
+store 16 ordered across: 143 ran, 57 illegal, 9679f199a98c01a4
+store 32 unit 00: 267 ran, 133 illegal, e042b42dacf75c2b
+store 32 unit 01: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 02: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 03: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 04: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 05: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 06: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 07: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 08: 0 ran, 400 illegal, 0ce800b5937f4591
+store 32 unit 09: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 0a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 0b: 0 ran, 400 illegal, 0ce800b5937f4591
+store 32 unit 0c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 0d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 0e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 0f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 10: 0 ran, 400 illegal, 0ce800b5937f4591
+store 32 unit 11: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 12: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 13: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 14: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 15: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 16: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 17: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 18: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 19: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 1a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 1b: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 1c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 1d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 1e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unit 1f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 32 unordered: 284 ran, 116 illegal, d55db2bd44c2dfff
+store 32 stride: 276 ran, 124 illegal, 24320554329f6c2c
+store 32 ordered: 284 ran, 116 illegal, 860d9930c7a6eee3
+store 32 unit 00 across: 147 ran, 53 illegal, 54df5ed4d25a33a4
+store 32 unordered across: 138 ran, 62 illegal, d4355d3da38991c3
+store 32 stride across: 141 ran, 59 illegal, ad5aff9ec74ebb3e
+store 32 ordered across: 138 ran, 62 illegal, 99b6b588fabbbace
+store 64 unit 00: 214 ran, 186 illegal, 9d5370f34330dad0
+store 64 unit 01: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 02: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 03: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 04: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 05: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 06: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 07: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 08: 0 ran, 400 illegal, 0ce800b5937f4591
+store 64 unit 09: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 0a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 0b: 0 ran, 400 illegal, 0ce800b5937f4591
+store 64 unit 0c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 0d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 0e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 0f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 10: 0 ran, 400 illegal, 0ce800b5937f4591
+store 64 unit 11: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 12: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 13: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 14: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 15: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 16: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 17: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 18: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 19: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 1a: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 1b: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 1c: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 1d: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 1e: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unit 1f: 0 ran, 8 illegal, 7a0fb3064b6c196b
+store 64 unordered: 226 ran, 174 illegal, 2f9c28e36b040aeb
+store 64 stride: 213 ran, 187 illegal, 5f61b16d298c8796
+store 64 ordered: 226 ran, 174 illegal, d0ac03cb26c0e8f7
+store 64 unit 00 across: 109 ran, 91 illegal, 2e0804a216d2913e
+store 64 unordered across: 99 ran, 101 illegal, 455a9c1f66faebe9
+store 64 stride across: 107 ran, 93 illegal, b4036d2c6f48cf6d
+store 64 ordered across: 99 ran, 101 illegal, e4a5e3efbf2ea6ba
+== shape
+vsetvli: 4096 ran, 0 illegal, 22c824f52e3de189
+vsetivli: 4096 ran, 0 illegal, d2d32837d628bdff
+vsetvl: 3977 ran, 119 illegal, cc33bf9318595332
+vstart: 64 ran, 0 illegal, fa2f873887e7cbaa
+vxsat: 64 ran, 0 illegal, cb72f1d23f342c7b
+vxrm: 64 ran, 0 illegal, 335c3007034da78e
+vcsr: 64 ran, 0 illegal, 92b4146f003d65f1
+vl written: 0 ran, 64 illegal, cbf29ce484222325
+vlenb: 64 ran, 0 illegal, 4fc46a750c369f1b
+vxsat of vcsr: 64 ran, 0 illegal, 30f9745ac0e629e8
+vxrm of vcsr: 64 ran, 0 illegal, 46bafa16695cfe21

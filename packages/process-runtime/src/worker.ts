@@ -37,6 +37,7 @@ export function parseLaunch(value: unknown): Launch {
     endpoint: { channel, doorbell },
     image: {
       path: fields["path"],
+      ...(typeof fields["called"] === "string" ? { called: fields["called"] } : {}),
       argv: strings(fields["argv"], "argv"),
       envp: strings(fields["envp"], "envp"),
       kind: imageKind(fields["kind"]),

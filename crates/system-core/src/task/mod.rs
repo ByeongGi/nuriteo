@@ -116,6 +116,9 @@ pub struct ProcessImage {
     /// Absolute path of the program the runner loads; empty when the process has none, which
     /// makes `/proc/<pid>/exe` fail with `ENOENT`.
     pub path: Vec<u8>,
+    /// The path as `execve` was given it, which the program reads as `AT_EXECFN`: a symbolic
+    /// link's own name, and for a `#!` script the script's.
+    pub called: Vec<u8>,
     /// Argument vector; for a `#!` script the interpreter and its argument come first.
     pub argv: Vec<Vec<u8>>,
     /// Environment strings, `NAME=value`.
@@ -664,6 +667,8 @@ pub(crate) struct Task {
     pub(crate) sched: crate::syscall::sched::Sched,
     /// The timer slack the task asked for.
     pub(crate) slack: Slack,
+    /// Whether it may use the vector instructions of riscv64.
+    pub(crate) vectors: VectorControl,
     /// What the task's system calls go through.
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock layers the task restricted itself with.
@@ -709,6 +714,7 @@ impl Task {
             cpu: CpuClock::new(),
             sched: crate::syscall::sched::Sched::default(),
             slack: Slack::default(),
+            vectors: VectorControl::default(),
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
             perf_maps: false,
@@ -719,6 +725,65 @@ impl Task {
             ns,
             apart: None,
         }
+    }
+}
+
+/// `PR_RISCV_V_SET_CONTROL`: whether a thread of a riscv64 program may use vector instructions.
+/// The kernel keeps it, for it outlives the program, and the runner goes by it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VectorControl(u8);
+
+impl Default for VectorControl {
+    fn default() -> Self {
+        Self(Self::ON)
+    }
+}
+
+impl VectorControl {
+    const OFF: u8 = 1;
+    const ON: u8 = 2;
+    /// The program there is, in these bits, and above them the one the thread runs next, where 0
+    /// says nothing of it.
+    const NOW: u8 = 3;
+    const NEXT: u32 = 2;
+    /// What is said of the next program holds for those after it too.
+    const INHERIT: u8 = 1 << 4;
+
+    pub(crate) fn raw(self) -> i64 {
+        i64::from(self.0)
+    }
+
+    /// After the thread asked for `arg`. What it has it cannot give back.
+    pub(crate) fn set(self, arg: i64) -> Result<Self, Errno> {
+        let arg = u8::try_from(arg)
+            .ok()
+            .filter(|arg| arg & !(Self::INHERIT | 0xf) == 0)
+            .ok_or(Errno::EINVAL)?;
+        let held = self.0 & Self::NOW;
+        let now = match arg & Self::NOW {
+            0 => held,
+            Self::OFF if held != Self::OFF => return Err(Errno::EPERM),
+            3 => return Err(Errno::EINVAL),
+            asked => asked,
+        };
+        if arg >> Self::NEXT & Self::NOW == 3 {
+            return Err(Errno::EINVAL);
+        }
+        Ok(Self(arg & !Self::NOW | now))
+    }
+
+    /// That of the program the thread runs next.
+    pub(crate) fn of_next(self) -> Self {
+        let now = match self.0 >> Self::NEXT & Self::NOW {
+            0 => Self::ON,
+            asked => asked,
+        };
+        let kept = if self.0 & Self::INHERIT == 0 {
+            0
+        } else {
+            self.0 & !Self::NOW
+        };
+        Self(kept | now)
     }
 }
 
@@ -1102,6 +1167,7 @@ impl Tasks {
         first.keys = child.keys;
         first.sched = child.sched;
         first.slack = child.slack;
+        first.vectors = child.vectors;
         self.tasks.insert(TaskId(pid.0), first);
         self.crowd_grew(pid);
         TaskId(pid.0)
@@ -1777,10 +1843,37 @@ pub(crate) struct Child {
     pub(crate) sched: crate::syscall::sched::Sched,
     /// Its timer slack, likewise.
     pub(crate) slack: Slack,
+    /// Whether it may use vector instructions, likewise.
+    pub(crate) vectors: VectorControl,
     /// The auxiliary vector of the image: its parent's for a fork, none for a new image.
     pub(crate) auxv: Rc<[u8]>,
     /// What its runner has mapped: its parent's for a fork.
     pub(crate) memory: Option<(u64, u64)>,
     /// The name of the process: its parent's for a fork.
     pub(crate) name: Option<Vec<u8>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VectorControl;
+    use crate::abi::Errno;
+
+    /// As Linux 6.18 has it in `riscv_v_vstate_ctrl_set_current` and `start_thread`.
+    #[test]
+    fn vectors_are_allowed_to_a_thread_and_to_the_programs_it_runs() {
+        let on = VectorControl::default();
+        assert_eq!((on.raw(), on.of_next().raw()), (2, 2));
+        assert_eq!(on.set(1).err(), Some(Errno::EPERM), "what it has it keeps");
+        for wrong in [3, 3 << 2, 1 << 5, -1, 1 << 40] {
+            assert_eq!(on.set(wrong).err(), Some(Errno::EINVAL), "{wrong}");
+        }
+        // Off for the next program only, and for all after it.
+        let next = on.set(1 << 2).expect("allowed");
+        assert_eq!((next.raw(), next.of_next().raw()), (6, 1));
+        assert_eq!(next.of_next().of_next().raw(), 2);
+        let all = on.set(1 << 4 | 1 << 2).expect("allowed").of_next();
+        assert_eq!((all.raw(), all.of_next().raw()), (21, 21));
+        // A program that was started without them can have them.
+        assert_eq!(all.set(2).expect("allowed").raw(), 2);
+    }
 }

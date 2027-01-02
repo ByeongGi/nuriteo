@@ -115,6 +115,7 @@ impl Cx<'_> {
             keys: self.me().keys.inherited(),
             sched: self.me().sched.inherited(),
             slack: self.me().slack.inherited(),
+            vectors: self.me().vectors.of_next(),
             auxv: std::rc::Rc::from([]),
             memory: None,
             name: None,
@@ -345,6 +346,7 @@ impl Cx<'_> {
             keys: self.me().keys.inherited(),
             sched: self.me().sched.inherited(),
             slack: self.me().slack.inherited(),
+            vectors: self.me().vectors,
             auxv: std::rc::Rc::clone(&parent.auxv),
             memory: parent.memory,
             // A child is named as the thread that made it.
@@ -517,6 +519,7 @@ impl Cx<'_> {
         let (mask, ns) = (me.mask, me.ns.clone());
         let (seccomp, landlock) = (me.seccomp.clone(), me.landlock.clone());
         let (sched, slack) = (me.sched.clone(), me.slack);
+        let vectors = me.vectors.of_next();
         // The process is from here on where the thread is that goes on.
         if let Some(apart) = self.me_mut().apart.take() {
             let process = self.proc_mut();
@@ -543,6 +546,7 @@ impl Cx<'_> {
         (me.mask, me.ns) = (mask, ns);
         (me.seccomp, me.landlock) = (seccomp, landlock);
         (me.sched, me.slack) = (sched, slack);
+        me.vectors = vectors;
         // A new program has nothing attached, nor mapped.
         self.forget_mappings(0, u64::MAX);
         let process = self.proc_mut();
@@ -631,6 +635,14 @@ impl Cx<'_> {
         let mut scripts = Vec::new();
         // The name is of the path as it was called: a symbolic link's own, and a script's.
         let name = crate::task::comm_of_path(path);
+        // As Linux `alloc_bprm` names a program that is reached through a descriptor.
+        let called = match dirfd {
+            DirFd::Fd(fd) if path.is_empty() => format!("/dev/fd/{}", fd.as_u32()).into_bytes(),
+            DirFd::Fd(fd) if !path.starts_with(b"/") => {
+                [format!("/dev/fd/{}/", fd.as_u32()).as_bytes(), path].concat()
+            }
+            _ => path.to_vec(),
+        };
         let mut path = path.to_vec();
         for depth in 0..=MAX_INTERPRETERS {
             let (node, found_in) = self.locate_at(dirfd, &path, Follow::Yes)?;
@@ -665,7 +677,11 @@ impl Cx<'_> {
                     let rest = argv.into_iter().skip(1);
                     argv = std::iter::once(interpreter.clone())
                         .chain(arg)
-                        .chain(std::iter::once(path))
+                        .chain(std::iter::once(if depth == 0 {
+                            called.clone()
+                        } else {
+                            path
+                        }))
                         .chain(rest)
                         .collect();
                     path = interpreter;
@@ -725,6 +741,7 @@ impl Cx<'_> {
             };
             let image = ProcessImage {
                 path: walker.shown_path(named),
+                called,
                 argv,
                 envp,
                 kind,

@@ -1060,8 +1060,9 @@ fn a_riscv64_program_reads_the_cpuinfo_of_its_machine() {
         .filter(|line| line.starts_with("processor"))
         .count();
     assert_eq!(harts.len(), counted, "as many harts as the kernel has CPUs");
-    let isa = "rv64imafdc_zicbom_zicbop_zicboz_zicond_zicsr_zifencei_zihintntl_zihintpause_zimop_\
-               zaamo_zalrsc_zawrs_zfa_zfh_zfhmin_zca_zcb_zcd_zcmop_zba_zbb_zbc_zbkb_zbkc_zbs";
+    let isa = "rv64imafdcv_zicbom_zicbop_zicboz_zicond_zicsr_zifencei_zihintntl_zihintpause_zimop_\
+               zaamo_zalrsc_zawrs_zfa_zfh_zfhmin_zca_zcb_zcd_zcmop_zba_zbb_zbc_zbkb_zbkc_zbs_zvbb_zvbc_\
+               zve32f_zve32x_zve64d_zve64f_zve64x_zvfh_zvfhmin_zvkb";
     assert_eq!(
         harts[0],
         format!(

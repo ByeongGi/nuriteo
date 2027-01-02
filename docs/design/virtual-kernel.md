@@ -641,7 +641,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - 커널에는 메모리도 레지스터도 없으므로 프로세스를 바로 끝내지 않는다. 모든 스레드가 추적받는 스레드처럼 레지스터를 들고 `nuriteo_trace`에 와서 멈춘다. 다 모이면 시그널을 받은 스레드의 호스트가 답으로 "코어를 써라"를 받고, `nuriteo_core`로 파일과 커널이 아는 노트를 받아 메모리를 쓴 뒤 알린다. 그때 프로세스가 끝나고 상태에 코어 비트(`WCOREDUMP`, `CLD_DUMPED`)가 선다. 쓰지 못했으면 비트가 없다.
 - `SIGKILL`은 덤프를 기다리지 않는다. 5초 안에 오지 않는 스레드와 끊을 수 없는 일(`fork`)을 하는 스레드는 빼고 쓴다.
 - 이름은 `/proc/sys/kernel/core_pattern`(기본값 `core`)과 `core_uses_pid`를 따른다. `%p %P %i %I %u %g %d %s %t %h %e %f %E %c %%`를 안다. 파일은 프로세스의 권한으로 만들고, 있던 것은 지우고 새로 만든다.
-- 노트는 스레드마다 `NT_PRSTATUS`와 `NT_FPREGSET`, 그리고 `NT_PRPSINFO`, `NT_SIGINFO`, `NT_AUXV`, `NT_FILE`이다. 무엇을 쓸지는 `/proc/<pid>/coredump_filter`가 정하고, 기본값(`0x33`)이면 프로세스의 메모리만 쓴다. 바꾸지 않은 파일 매핑은 주소만 남고 디버거가 `NT_FILE`의 파일에서 읽는다. 프로그램이 `MADV_DONTDUMP`로 뺀 메모리(비밀 키 따위)는 내용이 들어가지 않고, `fork`한 자식에서도 그렇다.
+- 노트는 스레드마다 `NT_PRSTATUS`와 `NT_FPREGSET`, 벡터를 쓴 스레드면 `NT_RISCV_VECTOR`, 그리고 `NT_PRPSINFO`, `NT_SIGINFO`, `NT_AUXV`, `NT_FILE`이다. 무엇을 쓸지는 `/proc/<pid>/coredump_filter`가 정하고, 기본값(`0x33`)이면 프로세스의 메모리만 쓴다. 바꾸지 않은 파일 매핑은 주소만 남고 디버거가 `NT_FILE`의 파일에서 읽는다. 프로그램이 `MADV_DONTDUMP`로 뺀 메모리(비밀 키 따위)는 내용이 들어가지 않고, `fork`한 자식에서도 그렇다.
 - 0인 페이지는 파일의 구멍이다. 코어의 크기에는 들고 자리는 차지하지 않는다.
 - `core_pattern`이 `|`로 시작하면(프로그램에 넘기는 것) 코어를 남기지 않는다. 다른 프로세스와 나누는 메모리(`elf/window.ts`)도 들어가지 않는다. Linux의 기본값은 이름 없는 공유 메모리를 넣는다. riscv64가 아닌 프로그램은 코어를 남기지 않는다.
 

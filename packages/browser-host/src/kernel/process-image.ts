@@ -7,6 +7,8 @@ export type ImageKind = (typeof IMAGE_KINDS)[number];
 /** What a new process runs, after the kernel applied `#!` lines. Strings are decoded as UTF-8. */
 export type ProcessImage = {
   readonly path: string;
+  /** The path as `execve` was given it, where a program is started by one. */
+  readonly called?: string;
   readonly argv: readonly string[];
   readonly envp: readonly string[];
   readonly kind: ImageKind;
@@ -47,10 +49,11 @@ export function decodeProcessImage(bytes: Uint8Array): ProcessImage {
   const kind = IMAGE_KINDS[u32()];
   if (kind === undefined) throw new RangeError("process image has an unknown kind");
   const path = string();
+  const called = string();
   const argv = strings();
   const envp = strings();
   const resumes = u32() !== 0;
   const token = u32();
   if (at !== bytes.byteLength) throw new RangeError(`process image has ${bytes.byteLength - at} trailing bytes`);
-  return { path, argv, envp, kind, ...(resumes ? { resume: token } : {}) };
+  return { path, ...(called === "" ? {} : { called }), argv, envp, kind, ...(resumes ? { resume: token } : {}) };
 }
