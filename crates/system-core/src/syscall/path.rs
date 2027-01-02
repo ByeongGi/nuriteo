@@ -114,7 +114,7 @@ impl Cx<'_> {
                     self.landlock(parent.dir, None, access::MAKE_REG)?;
                     walker.require_dir_writable(parent.dir)?;
                     let dir = Vfs::stored(parent.dir)?;
-                    let perm = a.mode.bits() & !self.place().umask.get().bits();
+                    let perm = self.masked(a.mode.bits());
                     let name = name.to_vec();
                     self.vfs.fuse.settled()?;
                     let bits = flags.bits();
@@ -588,7 +588,7 @@ impl Cx<'_> {
         self.landlock(parent.dir, None, access::MAKE_DIR)?;
         walker.require_dir_writable(parent.dir)?;
         let dir = Vfs::stored(parent.dir)?;
-        let perm = a.mode.bits() & 0o1777 & !self.place().umask.get().bits();
+        let perm = self.masked(a.mode.bits() & 0o1777);
         let name = name.to_vec();
         let now = self.now();
         self.vfs.create(dir, name, Kind::Dir, perm, &cred, now)?;
@@ -792,7 +792,7 @@ impl Cx<'_> {
             _ => {}
         }
         let dir = Vfs::stored(parent.dir)?;
-        let perm = a.mode & 0o7777 & !self.place().umask.get().bits();
+        let perm = self.masked(a.mode & 0o7777);
         let name = name.to_vec();
         let now = self.now();
         let id = self.vfs.create(dir, name, kind, perm, &cred, now)?;

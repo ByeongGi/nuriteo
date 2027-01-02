@@ -265,12 +265,19 @@ impl Fuse {
         self.hub.who().map_or(0, |who| who.umask)
     }
 
+    /// The mode a server is told for a new file that is to have `perm`.
+    fn told_mode(&self, perm: u32) -> u32 {
+        let whole = self.hub.mode().filter(|_| self.has(init::DONT_MASK));
+        whole.map_or(perm, |mode| mode & 0o7777)
+    }
+
     fn make(&self, dir: Ino, name: &[u8], node: &NewInode) -> Result<Ino, Errno> {
         let (size, kind) = (Size::Exactly(proto::ENTRY), node.kind.file_kind());
+        let perm = self.told_mode(node.perm);
         let (op, body) = match &node.kind {
             NodeKind::Directory => (
                 op::MKDIR,
-                Body::new().int(node.perm).int(self.umask()).name(name),
+                Body::new().int(perm).int(self.umask()).name(name),
             ),
             NodeKind::Symlink(target) => (op::SYMLINK, Body::new().name(name).name(target)),
             other => {
@@ -282,7 +289,7 @@ impl Fuse {
                     _ => (0, mode::S_IFREG),
                 };
                 let rdev = u32::try_from(rdev).unwrap_or(0);
-                let body = Body::new().int(bits | node.perm).int(rdev);
+                let body = Body::new().int(bits | perm).int(rdev);
                 (op::MKNOD, body.int(self.umask()).int(0).name(name))
             }
         };
@@ -397,7 +404,7 @@ impl Fuse {
         let told = flags & !(open::O_NOCTTY | open::O_CLOEXEC);
         let body = Body::new()
             .int(told)
-            .int(mode::S_IFREG | perm)
+            .int(mode::S_IFREG | self.told_mode(perm))
             .int(self.umask())
             .int(0)
             .name(name);

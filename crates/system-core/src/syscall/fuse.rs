@@ -63,6 +63,13 @@ impl Cx<'_> {
         self.vfs.fuse.enter(log, who, now, wall);
     }
 
+    /// The mode `bits` of a new file without what the umask of the caller takes from it. A
+    /// server may want to do that itself.
+    pub(super) fn masked(&self, bits: u32) -> u32 {
+        self.vfs.fuse.make_with(bits);
+        bits & !self.place().umask.get().bits()
+    }
+
     /// `result`, if the call has all it asked of the servers; else what became of that.
     pub(super) fn leave_servers(&mut self, result: CallResult) -> CallResult {
         let (log, became) = self.vfs.fuse.leave();

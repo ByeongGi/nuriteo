@@ -849,6 +849,41 @@ const ROOT_PACKAGES = {
     file: "fio-3.36-r0.apk",
     sha256: "cb4c832261b956ef3220d5bc2609fb33efcfa007ea51c635c6d90e7da5bb6568",
     community: true
+  },
+  /** `fusermount3` and the library servers of files are written with, its second version, and servers. */
+  "fuse-common": {
+    file: "fuse-common-3.16.2-r0.apk",
+    sha256: "a4bb31a3cacb1010ef3467498bcef4b6b59aa198e4dca69c74c540f726902d4f"
+  },
+  "fuse3-libs": {
+    file: "fuse3-libs-3.16.2-r0.apk",
+    sha256: "b509e06636e291eeb76917b983deb495f34249f01b98b9fec104b9879264c2a1"
+  },
+  fuse3: {
+    file: "fuse3-3.16.2-r0.apk",
+    sha256: "30f20c7ddaa5d135e4b0fe4af88eb240231c9d3daa3cf07c95471b7fe6ebd30c"
+  },
+  fuse: {
+    file: "fuse-2.9.9-r5.apk",
+    sha256: "353b975e28eed5a17de278f2d21079de5467732f0976b0a3d0eb9819e365ee7d"
+  },
+  fuse2fs: {
+    file: "fuse2fs-1.47.0-r5.apk",
+    sha256: "f012d860b6ff6cb2660a4a9a1bfda378a13c3e6423f3b55529e2f03046b85487"
+  },
+  sshfs: {
+    file: "sshfs-3.7.6-r0.apk",
+    sha256: "58929781d697871e23c76f45a5487b750fd6a7f6c6723e5c27a5a8bc2bc85991"
+  },
+  "fuse-overlayfs": {
+    file: "fuse-overlayfs-1.14-r0.apk",
+    sha256: "3eec41c0fcb545d0d2f210a229079618621b8e6ee0b0cee0f05c4fa015053f8f",
+    community: true
+  },
+  squashfuse: {
+    file: "squashfuse-0.5.2-r0.apk",
+    sha256: "4d520fc91baa6772c3ec955779e6e92608064c1f1768712d3e0904b50d991f28",
+    community: true
   }
 } as const;
 
@@ -1114,6 +1149,48 @@ export const SERVER_ROOT: readonly RootPackage[] = [
   "mariadb-common",
   "mariadb-client",
   "mariadb"
+];
+
+/** Servers of files with `/dev/fuse`, and what each needs: the OpenSSH server for sshfs, and what makes images. */
+export const FUSE_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  "zlib",
+  "zstd-libs",
+  "lz4-libs",
+  "xz-libs",
+  "lzo",
+  ...E2FS_PACKAGES,
+  "fuse-common",
+  "fuse3-libs",
+  "fuse3",
+  "fuse",
+  "squashfs-tools",
+  "squashfuse",
+  "fuse2fs",
+  "fuse-overlayfs",
+  "libattr",
+  "attr",
+  "pcre2",
+  "libffi",
+  "libintl",
+  "libmount",
+  "glib",
+  "libcrypto3",
+  "libssl3",
+  "libedit",
+  "skalibs",
+  "utmps-libs",
+  "ncurses-terminfo-base",
+  "libncursesw",
+  "openssh-keygen",
+  "openssh-client-common",
+  "openssh-client-default",
+  "openssh-sftp-server",
+  "openssh-server-common",
+  "openssh-server",
+  "sshfs"
 ];
 
 /** curl, git with its network helpers, and pip with Python: programs that talk to servers elsewhere. */

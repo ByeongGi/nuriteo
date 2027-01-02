@@ -93,6 +93,7 @@ pub(super) mod init {
     pub(crate) const ASYNC_READ: u32 = 1;
     pub(crate) const ATOMIC_O_TRUNC: u32 = 1 << 3;
     pub(crate) const BIG_WRITES: u32 = 1 << 5;
+    pub(crate) const DONT_MASK: u32 = 1 << 6;
     pub(crate) const SPLICE_WRITE: u32 = 1 << 7;
     pub(crate) const SPLICE_MOVE: u32 = 1 << 8;
     pub(crate) const SPLICE_READ: u32 = 1 << 9;
@@ -108,6 +109,7 @@ pub(super) mod init {
     pub(crate) const OFFERED: u32 = ASYNC_READ
         | ATOMIC_O_TRUNC
         | BIG_WRITES
+        | DONT_MASK
         | SPLICE_WRITE
         | SPLICE_MOVE
         | SPLICE_READ

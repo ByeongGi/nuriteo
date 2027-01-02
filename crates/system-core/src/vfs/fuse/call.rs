@@ -127,6 +127,8 @@ struct Call {
     /// The open file it is about.
     handle: Option<Rc<Handle>>,
     rename_flags: u32,
+    /// The mode it gives a new file, before its umask.
+    mode: Option<u32>,
 }
 
 /// What became of a call: `Ok(None)` if it has all it asked for, `Ok(Some)` with what it waits
@@ -194,6 +196,7 @@ impl Hub {
             fault: None,
             handle: None,
             rename_flags: 0,
+            mode: None,
         });
     }
 
@@ -245,6 +248,17 @@ impl Hub {
 
     pub(super) fn handle(&self) -> Option<Rc<Handle>> {
         self.call.borrow().as_ref()?.handle.clone()
+    }
+
+    /// The mode the call gives a new file, before its umask.
+    pub(crate) fn make_with(&self, mode: u32) {
+        if let Some(call) = &mut *self.call.borrow_mut() {
+            call.mode = Some(mode);
+        }
+    }
+
+    pub(super) fn mode(&self) -> Option<u32> {
+        self.call.borrow().as_ref()?.mode
     }
 
     /// The flags `renameat2` has, which the kernel heeds itself before it moves a name.

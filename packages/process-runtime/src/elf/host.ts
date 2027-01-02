@@ -1609,6 +1609,9 @@ function copyFileRange(host: ElfHost): number {
   return done;
 }
 
+/** The number of `/dev/fuse`, 10:229. */
+const DEV_FUSE = 0xae5n;
+
 /** `SPLICE_F_MOVE`, `NONBLOCK`, `MORE` and `GIFT`. */
 const SPLICE_FLAGS = 0xf;
 
@@ -1627,15 +1630,25 @@ function splice(host: ElfHost): number {
   const [fromPipe, toPipe] = [isPipe(host, source), isPipe(host, target)];
   if ((fromPipe && sourceAt !== 0) || (toPipe && targetAt !== 0)) return -ERRNO.ESPIPE;
   if (!fromPipe && !toPipe) return -ERRNO.EINVAL;
+  const other = host.sys.fstat(fromPipe ? target : source);
   // An epoll, an eventfd and their like have no type and are not spliced: known before either end is waited for.
-  if ((host.sys.fstat(fromPipe ? target : source).st_mode & S_IFMT) === 0) return -ERRNO.EINVAL;
+  if ((other.st_mode & S_IFMT) === 0) return -ERRNO.EINVAL;
   // What is appended to has no place of its own to splice to.
   if (!toPipe && (host.descriptor(target) & O.O_APPEND) !== 0) return -ERRNO.EINVAL;
   const from: End = { fd: source, at: sourceAt === 0 ? undefined : offsetAt(host, sourceAt) };
   const to: End = { fd: target, at: targetAt === 0 ? undefined : offsetAt(host, targetAt) };
+  let count = host.count(4);
+  const nonblock = (host.uint(5) & SPLICE_F_NONBLOCK) !== 0;
+  if (fromPipe && nonblock && !readable(host, source)) return -ERRNO.EAGAIN;
+  if (toPipe) {
+    // What fits is moved and the rest is not waited for; only a full pipe is.
+    const room = host.invoke(NR.fcntl, [target, F_GETPIPE_SZ, 0]) - held(host, target);
+    if (room <= 0 && nonblock) return -ERRNO.EAGAIN;
+    count = Math.min(count, room > 0 ? room : PAGE);
+  }
   let done: number;
   try {
-    done = move(host, from, to, host.count(4), false);
+    done = fromPipe && other.st_rdev === DEV_FUSE ? answer(host, source, target, count) : move(host, from, to, count, false);
   } catch (error) {
     // A directory is no file to splice from, whatever `read` says of it.
     if (error instanceof SyscallError && error.errno === ERRNO.EISDIR) return -ERRNO.EINVAL;
@@ -1904,6 +1917,31 @@ function vmsplice(host: ElfHost): number {
     filled += part.length;
   }
   return host.invoke(NR.write, [fd, input(data.subarray(0, filled)), filled]);
+}
+
+/** Whether a read of `fd` would not wait. */
+function readable(host: ElfHost, fd: number): boolean {
+  const pollfd = new DataView(new ArrayBuffer(POLLFD_SIZE));
+  pollfd.setInt32(0, fd, true);
+  pollfd.setInt16(4, POLLIN, true);
+  const now = input(new Uint8Array(16));
+  return host.invoke(NR.ppoll, [inout(new Uint8Array(pollfd.buffer)), 1, now, 0, SIGSET_SIZE]) > 0;
+}
+
+/**
+ * Passes an answer a server put in a pipe to `/dev/fuse`, which takes it in one piece. What
+ * `vmsplice` puts in a pipe on Linux is still the memory of the program, and libfuse counts on
+ * it: where a file ended early it corrects the length in the header that is in the pipe already.
+ * Here that was copied, so a length that is too much is made what there is.
+ */
+function answer(host: ElfHost, source: number, device: number, count: number): number {
+  const bytes = host.take(NR.read, [source, output(Math.min(count, ROOM)), Math.min(count, ROOM)]);
+  if (bytes.byteLength === 0) return 0;
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.byteLength >= 16 && header.getUint32(0, true) > bytes.byteLength) {
+    header.setUint32(0, bytes.byteLength, true);
+  }
+  return host.invoke(NR.write, [device, input(bytes), bytes.byteLength]);
 }
 
 /** How many bytes the pipe `fd` holds. */
