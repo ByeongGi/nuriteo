@@ -34,7 +34,7 @@
     "file-pages": "the pages of a file are as many as were mapped at once: `mremap` makes a mapping of a file longer only where it may move it",
     "shared-writes": "what a program writes to a mapping of a file is in the file at `msync`, and is not told to be dirty before that",
     "swap": "there is no swap space, and the tests ask where the blocks of a file for it are (`FS_IOC_FIEMAP`) before they ask for that",
-    "long-rows": "runs on ext2, ext3, ext4 and a tmpfs one after the other, or makes and removes 65000 links, and ends before or after the 40 seconds a test is given as the machine is busy or not"
+    "long-rows": "runs on ext2, ext3, ext4 and a tmpfs one after the other, and ends before or after the 40 seconds a test is given as the machine is busy or not"
   },
   "failures": {
     "bind/bind02": "ports",
@@ -281,7 +281,6 @@
     "futex/futex_wait05": "timing",
     "getrusage/getrusage04": "timing",
     "landlock/landlock04": "long-rows",
-    "linkat/linkat02": "long-rows",
     "nanosleep/nanosleep01": "timing",
     "poll/poll02": "timing",
     "prctl/prctl09": "timing",
