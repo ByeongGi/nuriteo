@@ -3826,26 +3826,20 @@ static int ring_results(struct ring *ring) {
   return count;
 }
 
-/** `threads uring`: io_uring by its system calls, with the rings read and written here. */
-static int uring(void) {
+/** Makes a ring of `count` entries and maps it; -1 when there is none to have. */
+static int ring_make(struct ring *made, unsigned count, struct io_uring_params *given) {
   struct io_uring_params params;
   memset(&params, 0, sizeof params);
   struct ring ring;
-  ring.fd = (int)syscall(SYS_io_uring_setup, 4, &params);
-  if (ring.fd < 0) {
-    // A machine that keeps io_uring from its programs has nothing to compare with.
-    printf("io_uring: none here\n");
-    return 0;
-  }
-  int single = (params.features & IORING_FEAT_SINGLE_MMAP) != 0;
-  printf("setup: %u and %u entries, one mapping: %s\n", params.sq_entries, params.cq_entries, single ? "yes" : "no");
+  ring.fd = (int)syscall(SYS_io_uring_setup, count, &params);
+  if (ring.fd < 0) return -1;
   size_t sq_size = params.sq_off.array + params.sq_entries * sizeof(unsigned);
   size_t cq_size = params.cq_off.cqes + params.cq_entries * sizeof(struct io_uring_cqe);
   size_t size = sq_size > cq_size ? sq_size : cq_size;
   char *rings = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, ring.fd, IORING_OFF_SQ_RING);
   size_t entries = params.sq_entries * sizeof(struct io_uring_sqe);
   ring.sqes = mmap(NULL, entries, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, ring.fd, IORING_OFF_SQES);
-  if (rings == MAP_FAILED || (void *)ring.sqes == MAP_FAILED) return perror("mmap of a ring"), 1;
+  if (rings == MAP_FAILED || (void *)ring.sqes == MAP_FAILED) return perror("mmap of a ring"), -1;
   ring.sq_tail = (unsigned *)(rings + params.sq_off.tail);
   ring.sq_mask = (unsigned *)(rings + params.sq_off.ring_mask);
   ring.sq_array = (unsigned *)(rings + params.sq_off.array);
@@ -3853,6 +3847,22 @@ static int uring(void) {
   ring.cq_tail = (unsigned *)(rings + params.cq_off.tail);
   ring.cq_mask = (unsigned *)(rings + params.cq_off.ring_mask);
   ring.cqes = (struct io_uring_cqe *)(rings + params.cq_off.cqes);
+  *made = ring;
+  *given = params;
+  return 0;
+}
+
+/** `threads uring`: io_uring by its system calls, with the rings read and written here. */
+static int uring(void) {
+  struct io_uring_params params;
+  struct ring ring;
+  if (ring_make(&ring, 4, &params) != 0) {
+    // A machine that keeps io_uring from its programs has nothing to compare with.
+    printf("io_uring: none here\n");
+    return 0;
+  }
+  int single = (params.features & IORING_FEAT_SINGLE_MMAP) != 0;
+  printf("setup: %u and %u entries, one mapping: %s\n", params.sq_entries, params.cq_entries, single ? "yes" : "no");
 
   // What does not wait is complete when the call returns.
   int ends[2];
@@ -4017,6 +4027,265 @@ static int uring(void) {
   return 0;
 }
 
+static int ring_register(struct ring *ring, unsigned what, const void *given, unsigned count) {
+  return (int)syscall(SYS_io_uring_register, ring->fd, what, given, count);
+}
+
+/** Waits for `count` completions and prints each with what its flags say, as they come. */
+static void ring_flagged(struct ring *ring, unsigned count) {
+  for (unsigned at = 0; at < count; at += 1) {
+    unsigned head = *ring->cq_head;
+    while (head == __atomic_load_n(ring->cq_tail, __ATOMIC_ACQUIRE)) {
+      if (ring_enter(ring, 0, 1) < 0) return perror("io_uring_enter");
+    }
+    struct io_uring_cqe cqe = ring->cqes[head & *ring->cq_mask];
+    __atomic_store_n(ring->cq_head, head + 1, __ATOMIC_RELEASE);
+    printf("  %llu: %d", (unsigned long long)cqe.user_data, cqe.res);
+    if (cqe.flags & IORING_CQE_F_BUFFER) printf(", buffer %u", cqe.flags >> IORING_CQE_BUFFER_SHIFT);
+    if (cqe.flags & IORING_CQE_F_MORE) printf(", more");
+    if (cqe.flags & IORING_CQE_F_NOTIF) printf(", the buffer is free");
+    printf("\n");
+  }
+}
+
+/** `threads rings`: what io_uring has beyond single calls: what is registered, and what goes on. */
+static int rings_more(void) {
+  setvbuf(stdout, NULL, _IONBF, 0);
+  struct io_uring_params params;
+  struct ring ring, other;
+  if (ring_make(&ring, 8, &params) != 0) {
+    printf("io_uring: none here\n");
+    return 0;
+  }
+  int ends[2], pair[2];
+  char data[64] = {0};
+  if (pipe(ends) != 0 || socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return perror("pipe"), 1;
+
+  printf("a receive of 20 ms at most:\n");
+  struct __kernel_timespec span = {.tv_sec = 0, .tv_nsec = 20 * 1000 * 1000};
+  struct io_uring_sqe *sqe = ring_sqe(&ring, IORING_OP_RECV, pair[0], 1);
+  sqe->addr = (uint64_t)(uintptr_t)data;
+  sqe->len = sizeof data;
+  sqe->flags = IOSQE_IO_LINK;
+  sqe = ring_sqe(&ring, IORING_OP_LINK_TIMEOUT, -1, 2);
+  sqe->addr = (uint64_t)(uintptr_t)&span;
+  sqe->len = 1;
+  ring_enter(&ring, 2, 2);
+  ring_results(&ring);
+  printf("and of one that is in time:\n");
+  ssize_t wrote = write(pair[1], "in time", 7);
+  sqe = ring_sqe(&ring, IORING_OP_RECV, pair[0], 1);
+  sqe->addr = (uint64_t)(uintptr_t)data;
+  sqe->len = sizeof data;
+  sqe->flags = IOSQE_IO_LINK;
+  sqe = ring_sqe(&ring, IORING_OP_LINK_TIMEOUT, -1, 2);
+  sqe->addr = (uint64_t)(uintptr_t)&span;
+  sqe->len = 1;
+  ring_enter(&ring, 2, 2);
+  ring_results(&ring);
+  printf("written %zd, read \"%s\"\n", wrote, data);
+
+  // A message with a descriptor goes one way and comes out the other.
+  memset(data, 0, sizeof data);
+  struct iovec out = {.iov_base = "a message", .iov_len = 9}, in = {.iov_base = data, .iov_len = sizeof data};
+  union {
+    struct cmsghdr head;
+    char room[CMSG_SPACE(sizeof(int))];
+  } sent, got;
+  memset(&sent, 0, sizeof sent);
+  memset(&got, 0, sizeof got);
+  struct msghdr sends = {.msg_iov = &out, .msg_iovlen = 1, .msg_control = &sent, .msg_controllen = sizeof sent};
+  struct msghdr receives = {.msg_iov = &in, .msg_iovlen = 1, .msg_control = &got, .msg_controllen = sizeof got};
+  sent.head.cmsg_level = SOL_SOCKET;
+  sent.head.cmsg_type = SCM_RIGHTS;
+  sent.head.cmsg_len = CMSG_LEN(sizeof(int));
+  memcpy(CMSG_DATA(&sent.head), &ends[1], sizeof(int));
+  sqe = ring_sqe(&ring, IORING_OP_RECVMSG, pair[0], 3);
+  sqe->addr = (uint64_t)(uintptr_t)&receives;
+  sqe->len = 1;
+  sqe = ring_sqe(&ring, IORING_OP_SENDMSG, pair[1], 4);
+  sqe->addr = (uint64_t)(uintptr_t)&sends;
+  sqe->len = 1;
+  ring_enter(&ring, 2, 2);
+  printf("a message:\n");
+  ring_results(&ring);
+  int passed = -1;
+  memcpy(&passed, CMSG_DATA(&got.head), sizeof passed);
+  printf("\"%s\", a descriptor with it: %s, which works: %zd\n", data, got.head.cmsg_type == SCM_RIGHTS ? "yes" : "no",
+         write(passed, "x", 1));
+  close(passed);
+  (void)!read(ends[0], data, 1);
+
+  // Registered files stand for descriptors, and outlive them.
+  int spare = dup(ends[1]);
+  int files[3] = {ends[0], spare, -1};
+  printf("files registered: %d", ring_register(&ring, IORING_REGISTER_FILES, files, 3));
+  printf(", again: %s\n", ring_register(&ring, IORING_REGISTER_FILES, files, 3) < 0 && errno == EBUSY ? "EBUSY" : "?");
+  close(spare);
+  char *fixed = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  struct iovec buffer = {.iov_base = fixed, .iov_len = 4096};
+  printf("a buffer registered: %d\n", ring_register(&ring, IORING_REGISTER_BUFFERS, &buffer, 1));
+  memcpy(fixed, "registered", 10);
+  sqe = ring_sqe(&ring, IORING_OP_WRITE_FIXED, 1, 5);
+  sqe->addr = (uint64_t)(uintptr_t)fixed;
+  sqe->len = 10;
+  sqe->flags = IOSQE_FIXED_FILE | IOSQE_IO_LINK;
+  sqe = ring_sqe(&ring, IORING_OP_READ_FIXED, 0, 6);
+  sqe->addr = (uint64_t)(uintptr_t)fixed + 100;
+  sqe->len = 100;
+  sqe->flags = IOSQE_FIXED_FILE;
+  sqe = ring_sqe(&ring, IORING_OP_READ_FIXED, 0, 7);
+  sqe->addr = (uint64_t)(uintptr_t)fixed + 4000;
+  sqe->len = 100;
+  sqe->flags = IOSQE_FIXED_FILE;
+  ring_enter(&ring, 3, 3);
+  printf("by their places, and past the buffer:\n");
+  ring_results(&ring);
+  printf("read: \"%s\"\n", fixed + 100);
+
+  // A file opened into a place has no descriptor; it is read there, and closed there.
+  sqe = ring_sqe(&ring, IORING_OP_OPENAT, AT_FDCWD, 9);
+  sqe->addr = (uint64_t)(uintptr_t) "/proc/sys/kernel/ostype";
+  sqe->open_flags = O_RDONLY;
+  sqe->file_index = 3;
+  sqe->flags = IOSQE_IO_LINK;
+  memset(data, 0, sizeof data);
+  sqe = ring_sqe(&ring, IORING_OP_READ, 2, 10);
+  sqe->addr = (uint64_t)(uintptr_t)data;
+  sqe->len = sizeof data;
+  // A short read breaks a link, but not this kind.
+  sqe->flags = IOSQE_FIXED_FILE | IOSQE_IO_HARDLINK;
+  sqe = ring_sqe(&ring, IORING_OP_CLOSE, 0, 11);
+  sqe->file_index = 3;
+  ring_enter(&ring, 3, 3);
+  printf("opened into a place, read and closed:\n");
+  ring_results(&ring);
+  printf("read: %s", data);
+
+  // One receive goes on, each time into the next buffer of a ring of them.
+  const unsigned count = 4;
+  struct io_uring_buf_ring *buffers = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  struct io_uring_buf_reg group = {.ring_addr = (uint64_t)(uintptr_t)buffers, .ring_entries = count, .bgid = 7};
+  printf("a ring of buffers: %d\n", ring_register(&ring, IORING_REGISTER_PBUF_RING, &group, 1));
+  static char rooms[4][8];
+  struct io_uring_buf *slots = (struct io_uring_buf *)buffers;
+  for (unsigned at = 0; at < 2; at += 1) {
+    slots[at].addr = (uint64_t)(uintptr_t)rooms[at];
+    slots[at].len = sizeof rooms[at];
+    slots[at].bid = (uint16_t)(at + 40);
+  }
+  uint16_t *tail = (uint16_t *)((char *)buffers + 14);
+  __atomic_store_n(tail, 2, __ATOMIC_RELEASE);
+  sqe = ring_sqe(&ring, IORING_OP_RECV, pair[0], 12);
+  sqe->ioprio = IORING_RECV_MULTISHOT;
+  sqe->flags = IOSQE_BUFFER_SELECT;
+  sqe->buf_group = 7;
+  ring_enter(&ring, 1, 0);
+  wrote = write(pair[1], "one", 3);
+  ring_flagged(&ring, 1);
+  wrote = write(pair[1], "two", 3);
+  ring_flagged(&ring, 1);
+  printf("received \"%.3s\" and \"%.3s\"; and with no buffer left:\n", rooms[0], rooms[1]);
+  wrote = write(pair[1], "three", 5);
+  ring_flagged(&ring, 1);
+  slots[2].addr = (uint64_t)(uintptr_t)rooms[2];
+  slots[2].len = 2;
+  slots[2].bid = 42;
+  __atomic_store_n(tail, 3, __ATOMIC_RELEASE);
+  sqe = ring_sqe(&ring, IORING_OP_RECV, pair[0], 13);
+  sqe->flags = IOSQE_BUFFER_SELECT;
+  sqe->buf_group = 7;
+  ring_enter(&ring, 1, 1);
+  ring_flagged(&ring, 1);
+  printf("the start of it: \"%.2s\"\n", rooms[2]);
+  (void)!read(pair[0], data, 3);
+
+  // A poll that goes on tells of every time there is more.
+  sqe = ring_sqe(&ring, IORING_OP_POLL_ADD, ends[0], 14);
+  sqe->poll32_events = POLLIN;
+  sqe->len = IORING_POLL_ADD_MULTI;
+  ring_enter(&ring, 1, 0);
+  printf("a poll that goes on, until it is cancelled:\n");
+  for (int round = 0; round < 2; round += 1) {
+    wrote = write(ends[1], "x", 1);
+    ring_flagged(&ring, 1);
+    (void)!read(ends[0], data, 1);
+  }
+  sqe = ring_sqe(&ring, IORING_OP_ASYNC_CANCEL, ends[0], 15);
+  sqe->cancel_flags = IORING_ASYNC_CANCEL_FD | IORING_ASYNC_CANCEL_ALL;
+  ring_enter(&ring, 1, 2);
+  ring_results(&ring);
+
+  // An accept that goes on.
+  struct sockaddr_un name = {.sun_family = AF_UNIX};
+  snprintf(name.sun_path, sizeof name.sun_path, "/tmp/rings-%d.sock", (int)getpid());
+  unlink(name.sun_path);
+  int listener = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (bind(listener, (struct sockaddr *)&name, sizeof name) != 0 || listen(listener, 4) != 0) return perror("listen"), 1;
+  sqe = ring_sqe(&ring, IORING_OP_ACCEPT, listener, 16);
+  sqe->ioprio = IORING_ACCEPT_MULTISHOT;
+  ring_enter(&ring, 1, 0);
+  int accepted[2] = {-1, -1};
+  for (int round = 0; round < 2; round += 1) {
+    int client = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (connect(client, (struct sockaddr *)&name, sizeof name) != 0) return perror("connect"), 1;
+    ring_enter(&ring, 0, 1);
+    unsigned head = *ring.cq_head;
+    struct io_uring_cqe cqe = ring.cqes[head & *ring.cq_mask];
+    __atomic_store_n(ring.cq_head, head + 1, __ATOMIC_RELEASE);
+    accepted[round] = cqe.res;
+    printf("accepted: %s, more: %s\n", cqe.res >= 0 ? "yes" : "no", (cqe.flags & IORING_CQE_F_MORE) ? "yes" : "no");
+    close(client);
+  }
+  printf("two descriptors: %s\n", accepted[0] != accepted[1] ? "yes" : "no");
+  unlink(name.sun_path);
+  sqe = ring_sqe(&ring, IORING_OP_ASYNC_CANCEL, -1, 22);
+  sqe->addr = 16;
+  ring_enter(&ring, 1, 2);
+  printf("and no more:\n");
+  ring_results(&ring);
+
+  // A message to another ring is a completion there.
+  if (ring_make(&other, 2, &params) != 0) return 1;
+  sqe = ring_sqe(&ring, IORING_OP_MSG_RING, other.fd, 17);
+  sqe->len = 1234;
+  sqe->off = 99;
+  ring_enter(&ring, 1, 1);
+  printf("a message to another ring, and there:\n");
+  ring_results(&ring);
+  ring_enter(&other, 0, 1);
+  ring_results(&other);
+
+  // Entries that hold back those after them, and that are heard of only when they fail.
+  memset(data, 0, sizeof data);
+  sqe = ring_sqe(&ring, IORING_OP_READ, ends[0], 18);
+  sqe->addr = (uint64_t)(uintptr_t)data;
+  sqe->len = sizeof data;
+  sqe = ring_sqe(&ring, IORING_OP_NOP, -1, 19);
+  sqe->flags = IOSQE_IO_DRAIN;
+  int submitted = ring_enter(&ring, 2, 0);
+  int early = ring_results(&ring);
+  wrote = write(ends[1], "now", 3);
+  ring_enter(&ring, 0, 2);
+  printf("held back: %d submitted, %d complete; after %zd bytes:\n", submitted, early, wrote);
+  ring_results(&ring);
+  sqe = ring_sqe(&ring, IORING_OP_NOP, -1, 20);
+  sqe->flags = IOSQE_CQE_SKIP_SUCCESS;
+  sqe = ring_sqe(&ring, IORING_OP_READ, -1, 21);
+  sqe->flags = IOSQE_CQE_SKIP_SUCCESS;
+  ring_enter(&ring, 2, 1);
+  printf("heard of only when it fails:\n");
+  ring_results(&ring);
+
+  int files_gone = ring_register(&ring, IORING_UNREGISTER_FILES, NULL, 0);
+  int buffers_gone = ring_register(&ring, IORING_UNREGISTER_BUFFERS, NULL, 0);
+  int buffers_again = ring_register(&ring, IORING_UNREGISTER_BUFFERS, NULL, 0);
+  int why_not = errno;
+  printf("let go: files %d, buffers %d, again %s\n", files_gone, buffers_gone,
+         buffers_again < 0 && why_not == ENXIO ? "ENXIO" : "?");
+  return 0;
+}
+
 /* Linux AIO by its system calls: operations submitted to a context, their events taken from it. */
 static int async_io(void) {
   aio_context_t context = 0;
@@ -4081,6 +4350,35 @@ static int async_io(void) {
   printf("an operation there is not: %s\n", outcome((int)syscall(SYS_io_submit, context, 1, bad_list)));
   printf("nothing submitted: %ld\n", syscall(SYS_io_submit, context, 0, bad_list));
   printf("io_cancel of what is done: %s\n", outcome((int)syscall(SYS_io_cancel, context, &write_it, events)));
+
+  // A poll waits for its file, and can be cancelled; a wait for events takes a signal mask.
+  int ends[2];
+  if (pipe(ends) != 0) return perror("pipe"), 1;
+  struct iocb polls[2], *poll_list[2] = {&polls[0], &polls[1]};
+  memset(polls, 0, sizeof polls);
+  for (int i = 0; i < 2; i++) {
+    polls[i].aio_data = 10 + (unsigned)i;
+    polls[i].aio_lio_opcode = IOCB_CMD_POLL;
+    polls[i].aio_fildes = (unsigned)ends[0];
+    polls[i].aio_buf = i == 0 ? POLLIN : POLLPRI;
+  }
+  printf("two polls submitted: %ld\n", syscall(SYS_io_submit, context, 2, poll_list));
+  printf("neither done: %ld\n", syscall(SYS_io_getevents, context, 0, 4, events, &none));
+  long wrote = write(ends[1], "x", 1);
+  struct timespec second = {1, 0};
+  sigset_t mask;
+  sigfillset(&mask);
+  struct {
+    const sigset_t *mask;
+    size_t size;
+  } keep = {&mask, 8};
+  got = syscall(SYS_io_pgetevents, context, 1, 4, events, &second, &keep);
+  printf("after %ld byte: %ld, data %llu, readable: %s\n", wrote, got, (unsigned long long)events[0].data,
+         (events[0].res & POLLIN) ? "yes" : "no");
+  int cancelled = (int)syscall(SYS_io_cancel, context, &polls[1], events);
+  printf("the other cancelled: %s\n", cancelled == -1 && errno == EINPROGRESS ? "in progress" : "not in progress");
+  got = syscall(SYS_io_getevents, context, 1, 4, events, &second);
+  printf("its event: %ld, data %llu, result %lld\n", got, (unsigned long long)events[0].data, (long long)events[0].res);
   printf("io_destroy: %s\n", outcome((int)syscall(SYS_io_destroy, context)));
   printf("again: %s\n", outcome((int)syscall(SYS_io_destroy, context)));
   printf("events of no context: %s\n", outcome((int)syscall(SYS_io_getevents, context, 0, 4, events, &none)));
@@ -6344,6 +6642,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "cputimes") == 0) return cpu_times();
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();
+  if (strcmp(mode, "rings") == 0) return rings_more();
   if (strcmp(mode, "together") == 0) return shared_memory();
   if (strcmp(mode, "order") == 0) return store_order();
   if (strcmp(mode, "ptrace") == 0) return tracing();

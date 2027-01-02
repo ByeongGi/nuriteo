@@ -727,6 +727,30 @@ impl Sys<'_> {
         }
     }
 
+    /// Gives up what `task` waits in, and what rings do for it: others may hold those rings, and
+    /// find there that it was cancelled.
+    pub(crate) fn drop_calls(&mut self, task: TaskId) {
+        for parked in self.waits.cancel_task(task) {
+            for (_, pinned) in parked.state.pins {
+                self.release(pinned);
+            }
+            if let Some(op) = parked.state.op {
+                self.vfs.uring.cancelled.push((task, op));
+            }
+        }
+    }
+
+    /// The io_urings `task` registered are its own no more.
+    pub(crate) fn forget_rings(&mut self, task: TaskId) {
+        let rings = self
+            .tasks
+            .task_mut(task)
+            .map(|task| std::mem::take(&mut task.rings));
+        for ring in rings.into_iter().flatten().flatten() {
+            self.release(ring);
+        }
+    }
+
     /// `task` does not wait for a page any more.
     fn forget_fault(&self, task: TaskId) {
         let process = self.tasks.pid_of(task).and_then(|pid| self.tasks.get(pid));
@@ -760,17 +784,20 @@ impl Sys<'_> {
         let Some(pid) = self.tasks.pid_of(task) else {
             return;
         };
-        for parked in self.waits.cancel_task(task) {
-            for (_, pinned) in parked.state.pins {
-                self.release(pinned);
-            }
+        // What rings do for a thread goes on without it, as long as its process does.
+        let others = self.tasks.get(pid).map(|process| &process.tasks);
+        let heir = others.and_then(|tasks| tasks.iter().copied().find(|other| *other != task));
+        if let Some(heir) = heir {
+            self.waits.bequeath(task, heir);
         }
+        self.drop_calls(task);
         if self.tasks.get(pid).is_some_and(|it| it.tasks.len() > 1) {
             self.trace_ended(task, pid, status);
         }
         let now = self.host.monotonic();
         self.leave_apart(task);
         self.waits.fire(WaitKey::Fence);
+        self.forget_rings(task);
         self.forget_fault(task);
         self.perf_ended(task);
         if self.tasks.remove_task(task, now) {
@@ -827,12 +854,9 @@ impl Sys<'_> {
         let now = self.host.monotonic();
         self.vfs.forget_process(pid);
         for task in tasks {
-            for parked in self.waits.cancel_task(task) {
-                for (_, pinned) in parked.state.pins {
-                    self.release(pinned);
-                }
-            }
+            self.drop_calls(task);
             self.trace_ended(task, pid, status);
+            self.forget_rings(task);
             self.leave_apart(task);
             self.perf_ended(task);
             self.tasks.remove_task(task, now);
