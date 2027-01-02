@@ -48,6 +48,8 @@ fn code(err: &Error) -> i32 {
         Error::NotEmpty => -39,
         Error::Corrupt(_) => -1000,
         Error::Version { .. } => -1001,
+        // Only a store served over FUSE answers so, which this is not.
+        Error::Server(errno) => -errno,
     }
 }
 
