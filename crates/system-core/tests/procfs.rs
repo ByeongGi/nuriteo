@@ -702,7 +702,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
     }
     assert_eq!(
         names(session.list("/proc/sys")),
-        ["fs", "kernel", "net", "user", "vm"]
+        ["dev", "fs", "kernel", "net", "user", "vm"]
     );
     assert_eq!(names(session.list("/proc/sys/net")), ["core", "ipv4"]);
     assert_eq!(
