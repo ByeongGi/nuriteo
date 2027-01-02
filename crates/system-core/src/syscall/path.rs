@@ -50,8 +50,13 @@ impl Cx<'_> {
             let now = self.now();
             let id = Vnode::Inode(self.vfs.tmpfile(dir, perm, &cred, linkable, now)?);
             let opened = self
-                .landlock_open(id, Some(above), flags)
+                .landlock_open(id, Some(above), flags, true)
                 .and_then(|()| self.open_node(id, flags, true));
+            if let Ok(fd) = opened
+                && self.landlock_denied(id, Some(above), access::TRUNCATE) != 0
+            {
+                self.file_raw(Fd::from_raw(fd))?.no_truncate.set(true);
+            }
             self.vfs.release(id);
             return opened;
         }
@@ -116,7 +121,7 @@ impl Cx<'_> {
                 }
             }
         };
-        self.landlock_open(node, found_in, flags)?;
+        self.landlock_open(node, found_in, flags, created)?;
         if created {
             if self.vfs.watches.fan.asks() {
                 let permits = self.state.permits.get_or_insert_default();
@@ -638,6 +643,9 @@ impl Cx<'_> {
         if kind == FileType::Directory {
             return Err(Errno::EISDIR);
         }
+        if let Vnode::Anon(AnonNode::Ns(..)) = node {
+            return Err(Errno::EPERM);
+        }
         if kind != FileType::Regular {
             return Err(Errno::EINVAL);
         }
@@ -745,14 +753,9 @@ impl Cx<'_> {
             0 | mode::S_IFREG => Kind::File,
             mode::S_IFIFO => Kind::Fifo,
             mode::S_IFSOCK => Kind::Socket,
-            // Anyone may make what overlayfs reads as a name that is gone.
-            mode::S_IFCHR if a.dev == 0 || cred.can(cap::MKNOD) => {
-                Kind::CharDev(DevNumber::decode(u64::from(a.dev)))
-            }
-            mode::S_IFBLK if cred.can(cap::MKNOD) => {
-                Kind::BlockDev(DevNumber::decode(u64::from(a.dev)))
-            }
-            mode::S_IFCHR | mode::S_IFBLK | mode::S_IFDIR => return Err(Errno::EPERM),
+            mode::S_IFCHR => Kind::CharDev(DevNumber::decode(u64::from(a.dev))),
+            mode::S_IFBLK => Kind::BlockDev(DevNumber::decode(u64::from(a.dev))),
+            mode::S_IFDIR => return Err(Errno::EPERM),
             _ => return Err(Errno::EINVAL),
         };
         let parent = self.walk_at(a.dirfd, a.path.as_bytes(), &mut 0)?;
@@ -773,6 +776,14 @@ impl Cx<'_> {
         };
         self.landlock(parent.dir, None, made)?;
         walker.require_dir_writable(parent.dir)?;
+        // Anyone may make what overlayfs reads as a name that is gone.
+        let device = match kind {
+            Kind::CharDev(device) => device != DevNumber::NONE,
+            _ => matches!(kind, Kind::BlockDev(_)),
+        };
+        if device && !cred.can(cap::MKNOD) {
+            return Err(Errno::EPERM);
+        }
         match kind {
             // The character device 0:0 is how overlayfs says that a file is gone.
             Kind::CharDev(DevNumber::NONE) => {}
@@ -801,6 +812,7 @@ impl Cx<'_> {
             (Last::Root, true) => return Err(Errno::EBUSY),
             (Last::Dot | Last::DotDot | Last::Root, false) => return Err(Errno::EISDIR),
         };
+        self.vfs.require_writable_mount(parent.dir)?;
         let walker = self.walker();
         let victim = walker.entry(parent.dir, &name).ok_or(Errno::ENOENT)?;
         let is_dir = walker.attr(victim).is_dir();
@@ -822,7 +834,8 @@ impl Cx<'_> {
             return self.unlink_queue(ns, &name);
         }
         parent.dir.require_stored_dir()?;
-        let removed = if is_dir {
+        // Asked for what the call is to remove, whatever is there.
+        let removed = if removedir {
             access::REMOVE_DIR
         } else {
             access::REMOVE_FILE
@@ -864,6 +877,7 @@ impl Cx<'_> {
                 Errno::EBUSY
             });
         };
+        self.vfs.require_writable_mount(old.dir)?;
         let walker = self.walker();
         let source = walker.entry(old.dir, old_name).ok_or(Errno::ENOENT)?;
         let target = walker.entry(new.dir, new_name);
@@ -897,10 +911,10 @@ impl Cx<'_> {
                 Errno::ENOTEMPTY
             });
         }
-        if target == Some(source) {
-            return Ok(0);
+        let same = target == Some(source);
+        if !same {
+            old.dir.require_stored_dir()?;
         }
-        old.dir.require_stored_dir()?;
         if self.landlocked() {
             let moved = walker.attr(source).kind;
             let replaced = target.map(|target| walker.attr(target).kind);
@@ -923,6 +937,9 @@ impl Cx<'_> {
                 }
                 self.landlock_refer(&moves, &[(old.dir, leave), (new.dir, enter)])?;
             }
+        }
+        if same {
+            return Ok(0);
         }
         walker.require_may_delete(old.dir, source)?;
         match target {
@@ -1055,6 +1072,7 @@ impl Cx<'_> {
         if self.vfs.mount_of(source) != self.vfs.mount_of(parent.dir) {
             return Err(Errno::EXDEV);
         }
+        self.vfs.require_writable_mount(parent.dir)?;
         self.may_link(source)?;
         let walker = self.walker();
         let attr = walker.attr(source);

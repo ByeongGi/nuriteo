@@ -683,7 +683,10 @@ impl Cx<'_> {
             if !walker.permits(node, MAY_EXEC) {
                 return Err(Errno::EACCES);
             }
-            self.landlock(node, found_in, crate::task::landlock::access::EXECUTE)?;
+            // Who runs a file opens it to read it.
+            let asks =
+                crate::task::landlock::access::EXECUTE | crate::task::landlock::access::READ_FILE;
+            self.landlock(node, found_in, asks)?;
             let mount_flags = self.vfs.mount_entry(attr.mount).flags;
             if mount_flags & crate::abi::statfs::ST_NOEXEC != 0 {
                 return Err(Errno::EACCES);

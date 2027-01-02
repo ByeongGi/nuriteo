@@ -44,7 +44,7 @@ impl Cx<'_> {
                 let of = task.map_or(Pid::new(id), |task| task.pid);
                 let process = self.tasks.live(of).ok_or(Errno::ESRCH)?;
                 if of != self.pid {
-                    self.may_access(&process.cred)?;
+                    self.may_access(of, &process.cred)?;
                 }
                 task.map_or(0, |task| task.robust_list)
             }
@@ -73,8 +73,8 @@ impl Cx<'_> {
             pid.and_then(|pid| self.tasks.live(pid)).ok_or(Errno::ESRCH)
         };
         let (one, other) = (process(a.pid1)?, process(a.pid2)?);
-        self.may_access(&one.cred)?;
-        self.may_access(&other.cred)?;
+        self.may_access(one.pid, &one.cred)?;
+        self.may_access(other.pid, &other.cred)?;
         let (one, other) = match a.r#type {
             KCMP_FILE => {
                 let file = |process: &Process, index: i32| {

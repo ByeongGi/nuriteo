@@ -2358,6 +2358,10 @@ fn a_control_group_is_frozen_and_ended_as_a_whole() {
     mkdir(kernel, root, "/sys/fs/cgroup/box/inner");
     let pid = raw(kernel, root, nr::NURITEO_FORK, &[0, 0, 17]);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    // Its runner has the memory of the parent then.
+    let mut mask = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+    mask.arg(0, 2).input(1, &[0; 8]).arg(2, 0).arg(3, 8);
+    assert_eq!(call(kernel, child, &mask).0, 0);
     let ask = |kernel: &mut Kernel| {
         let frame = FrameBuilder::new(nr::GETPPID, 1);
         kernel.submit(child, Slot::Sync, frame.build())
@@ -2603,7 +2607,10 @@ fn a_loop_device_shows_a_file_as_a_block_device_to_mount() {
         .input(1, &cstr("/root/loop1"))
         .arg(2, 0o060_600)
         .arg(3, (7 << 8) | 1);
+    assert_eq!(call(kernel, user, &mknod).0, errno(Errno::EACCES));
+    mknod.input(1, &cstr("/tmp/loop1"));
     assert_eq!(call(kernel, user, &mknod).0, errno(Errno::EPERM));
+    mknod.input(1, &cstr("/root/loop1"));
     assert_eq!(call(kernel, root, &mknod).0, 0);
     let made = stat(kernel, root, "/root/loop1");
     assert_eq!((made.st_mode, made.st_rdev), (0o060_600, (7 << 8) | 1));

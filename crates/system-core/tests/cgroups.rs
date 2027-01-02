@@ -825,3 +825,35 @@ fn a_group_keeps_attributes_and_has_a_handle() {
     assert_eq!(m.rmdir("g"), 0);
     assert_eq!(call(&mut m.kernel, root, &by).0, errno(Errno::ESTALE));
 }
+
+#[test]
+fn a_frozen_program_ends_by_a_signal_and_a_new_one_gets_its_memory_first() {
+    const CLONE_INTO_CGROUP: i64 = 0x2_0000_0000;
+    let mut m = Machine::new();
+    let root = m.root;
+    m.mkdir("a");
+    let job = m.program("a");
+    m.set("a/cgroup.freeze", "1");
+    assert!(!m.answers(job));
+    let pid = i64::from(job.as_u32());
+    // What leaves a core is put off until it goes on, and what ends it at once is not.
+    assert_eq!(m.raw(root, nr::KILL, &[pid, 3]), 0);
+    assert!(m.runs(job));
+    assert_eq!(m.raw(root, nr::KILL, &[pid, 15]), 0);
+    assert!(!m.runs(job), "SIGTERM ends it");
+
+    // The runner of a child that is made in a frozen group reads what its parent sends it,
+    // which ends with the mask of the thread, and is held then.
+    let group = call(&mut m.kernel, root, &openat(&at("a"), open::O_RDONLY, 0)).0;
+    let args = [0, CLONE_INTO_CGROUP, 17, group];
+    let child = m.raw(root, nr::NURITEO_FORK, &args);
+    assert!(child > 0, "{child}");
+    let child = TaskId::main(Pid::from_raw(u32::try_from(child).expect("a pid")));
+    assert!(m.answers(child), "its parent waits for it");
+    let mut mask = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+    mask.arg(0, 2).input(1, &[0; 8]).arg(2, 0).arg(3, 8);
+    assert_eq!(call(&mut m.kernel, child, &mask).0, 0);
+    assert!(!m.answers(child), "it is frozen");
+    m.set("a/cgroup.freeze", "0");
+    assert!(m.answers(child));
+}

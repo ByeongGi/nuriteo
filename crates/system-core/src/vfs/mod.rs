@@ -576,6 +576,10 @@ pub(crate) struct Vfs {
     mounts: Vec<Mount>,
     /// The nodes mounts are on, and the mount covering each.
     covered: BTreeMap<Vnode, MountId>,
+    /// The same by the mount that is covered: what is on each, with the node it is on.
+    seated: BTreeMap<MountId, BTreeMap<MountId, Vnode>>,
+    /// The mounts that are in a namespace or a tree of their own.
+    standing: BTreeSet<MountId>,
     /// The trees of mounts, by the number of the mount namespace.
     trees: BTreeMap<u64, mounts::Tree>,
     /// The number the next tree of its own gets.
@@ -675,6 +679,8 @@ impl Vfs {
         let mut vfs = Self {
             mounts: Vec::new(),
             covered: BTreeMap::new(),
+            seated: BTreeMap::new(),
+            standing: BTreeSet::new(),
             trees: BTreeMap::new(),
             next_apart: mounts::FIRST_APART,
             booted: false,

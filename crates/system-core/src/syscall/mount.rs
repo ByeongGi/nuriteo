@@ -12,6 +12,7 @@ use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
 use crate::task::cgroup::ROOT;
 use crate::task::ns::NsFile;
+use crate::task::settings::Setting;
 use crate::task::userns::UserNsRef;
 use crate::vfs::AnonNode;
 use crate::vfs::{
@@ -254,6 +255,7 @@ impl Cx<'_> {
             a.flags
         };
         let target = self.resolve_at(DirFd::Cwd, a.target.as_bytes(), Follow::Yes)?;
+        self.landlock_mounts()?;
         let data = a.data.as_ref().map_or(&b""[..], |data| data.as_bytes());
         if flags & MS_REMOUNT != 0 {
             return self.remount(target, flags, data);
@@ -307,6 +309,18 @@ impl Cx<'_> {
         if self.vfs.is_mount_root(target) && self.vfs.owner(made) == there {
             self.vfs.discard(made);
             return Err(Errno::EBUSY);
+        }
+        self.attach_mount(made, target)
+    }
+
+    /// Puts `made`, which is in no place, on `target` and wherever that spreads to, or takes
+    /// it away where that would be more mounts than a namespace has.
+    fn attach_mount(&mut self, made: MountId, target: Vnode) -> SysResult {
+        let most = self.setting(Setting::MountMax);
+        let size = self.vfs.tree(made).len();
+        if let Err(errno) = self.vfs.require_room(size, target, false, most) {
+            self.vfs.discard(made);
+            return Err(errno);
         }
         self.vfs.attach(made, target);
         Ok(0)
@@ -650,8 +664,7 @@ impl Cx<'_> {
             }
             _ => self.vfs.bound(source, below)?,
         };
-        self.vfs.attach(made, target);
-        Ok(0)
+        self.attach_mount(made, target)
     }
 
     /// A directory goes on a directory, and a file of any kind on one that is none.
@@ -682,6 +695,10 @@ impl Cx<'_> {
         }
         self.require_alike(source, target)?;
         Self::require_place(target)?;
+        let most = self.setting(Setting::MountMax);
+        let size = self.vfs.tree(self.vfs.mount_of(source)).len();
+        let moved = self.vfs.apart(source).is_none();
+        self.vfs.require_room(size, target, moved, most)?;
         self.vfs.move_mount(source, target)?;
         Ok(0)
     }
@@ -730,6 +747,7 @@ impl Cx<'_> {
             return Err(Errno::EAGAIN);
         }
         self.require_here(root)?;
+        self.landlock_mounts()?;
         let lazy = flags & MNT_DETACH != 0;
         // The root of the caller stays; what Linux does is to make it read-only.
         if root == self.root() && self.vfs.is_mount_root(root) && !lazy {

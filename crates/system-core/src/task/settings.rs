@@ -17,6 +17,8 @@ pub(crate) enum Setting {
     ThreadsMax,
     /// The most open files, of everyone but root.
     FileMax,
+    /// The most mounts a mount namespace has.
+    MountMax,
     /// The highest `RLIMIT_NOFILE`, and the end of every descriptor table.
     NrOpen,
     /// The largest pipe of a user who is not root.
@@ -105,6 +107,7 @@ impl Setting {
             // Linux takes the first from the memory there is: this is that of 4 GiB.
             Self::ThreadsMax => (32_768, 20, 0x3fff_ffff),
             Self::FileMax => (i64::MAX.cast_unsigned(), 0, i64::MAX.cast_unsigned()),
+            Self::MountMax => (100_000, 1, INT),
             Self::NrOpen => (1_048_576, 64, INT - 63),
             Self::PipeMaxSize => (1_048_576, 4096, 1 << 31),
             Self::PipePagesSoft => (16_384, 0, INT),

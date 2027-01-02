@@ -91,6 +91,14 @@ impl Domain {
         self.0.is_empty()
     }
 
+    /// Whether who has this domain may look into who has `other`: one that has every layer of
+    /// this, and is so restricted at least as much.
+    pub(crate) fn reaches(&self, other: &Self) -> bool {
+        (self.0.last()).is_none_or(|last| {
+            (other.0.get(self.0.len() - 1)).is_some_and(|theirs| Rc::ptr_eq(last, theirs))
+        })
+    }
+
     /// This domain under one more layer; `None` past [`MAX_LAYERS`].
     pub(crate) fn under(&self, layer: Ruleset) -> Option<Self> {
         if self.0.len() >= MAX_LAYERS {
@@ -163,6 +171,20 @@ mod tests {
             deep = deep.under(Ruleset::new(access::EXECUTE)).expect("a layer");
         }
         assert!(deep.under(Ruleset::new(access::EXECUTE)).is_none());
+    }
+
+    #[test]
+    fn a_domain_reaches_what_is_under_it() {
+        let under = |domain: &Domain| {
+            let layer = Ruleset::new(access::EXECUTE);
+            domain.under(layer).expect("a layer")
+        };
+        let free = Domain::default();
+        let (one, other) = (under(&free), under(&free));
+        let deep = under(&one);
+        assert!(free.reaches(&free) && free.reaches(&deep));
+        assert!(one.reaches(&one) && one.reaches(&deep));
+        assert!(!one.reaches(&free) && !one.reaches(&other) && !deep.reaches(&one));
     }
 
     #[test]

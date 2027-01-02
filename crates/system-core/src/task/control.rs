@@ -227,8 +227,17 @@ impl Sys<'_> {
                 return;
             };
             // Its threads come in for its core, and no other signal but `SIGKILL` matters.
-            let held = process.life == Life::Stopped || process.frozen;
-            if held || process.dump.is_some() {
+            if process.is_held() || process.dump.is_some() {
+                // A signal that ends a process without a core ends a frozen one at once.
+                if process.life == Life::Running
+                    && process.dump.is_none()
+                    && let Some((task, signal)) = self.next_end(pid)
+                {
+                    let sent = self.dequeue(task, signal);
+                    let sent = sent.unwrap_or_else(|| info(signal, 0, 0, 0));
+                    self.die(pid, task, signal, sent);
+                    return;
+                }
                 self.flag_stopped(pid);
                 return;
             }
@@ -336,11 +345,23 @@ impl Sys<'_> {
     /// The first deliverable signal of `pid` whose action is not a handler, with the task
     /// that takes it. A traced task stops for its tracer first.
     fn next_default(&self, pid: Pid) -> Option<(TaskId, Signal)> {
+        self.next_uncaught(pid, |_| true)
+    }
+
+    /// The next signal that ends the process, and leaves no core.
+    fn next_end(&self, pid: Pid) -> Option<(TaskId, Signal)> {
+        self.next_uncaught(pid, |signal| {
+            signal.default_action() == DefaultAction::Terminate && !self.shielded(pid, signal)
+        })
+    }
+
+    fn next_uncaught(&self, pid: Pid, wanted: impl Fn(Signal) -> bool) -> Option<(TaskId, Signal)> {
         let process = self.tasks.get(pid)?;
         let own = |task: &&TaskId| !self.tasks.trace.is_traced(**task);
         process.tasks.iter().filter(own).find_map(|task| {
             self.deliverable(*task)
-                .find(|signal| !matches!(process.actions.get(*signal).handler, Handler::Catch(_)))
+                .filter(|signal| !matches!(process.actions.get(*signal).handler, Handler::Catch(_)))
+                .find(|signal| wanted(*signal))
                 .map(|signal| (*task, signal))
         })
     }

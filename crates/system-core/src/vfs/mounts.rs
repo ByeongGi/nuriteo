@@ -11,7 +11,7 @@
 //! what happens there and gives nothing back. See Linux `Documentation/filesystems/
 //! sharedsubtree.rst`, whose rules these are.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use system_storage::{FileStore, Held, Ino, Limits, MemStore, SetAttr};
@@ -185,7 +185,7 @@ impl Vfs {
     pub(super) fn mount_root(&mut self, root: Box<dyn FileStore>) {
         let top = self.stored_fs(Fs::Memfs(Backing::Storage), root);
         let ns = crate::vfs::NsKind::Mnt.boot_ino();
-        self.mount_mut(top).ns = Some(ns);
+        self.stand(top, Some(ns));
         let owner = UserNsRef::BOOT;
         self.trees.insert(ns, Tree { top, owner });
     }
@@ -468,7 +468,52 @@ impl Vfs {
 
     /// The mounts that are in a namespace or a tree of their own.
     fn standing(&self) -> impl Iterator<Item = (MountId, &Mount)> {
-        self.mounts().filter(|(_, mount)| mount.ns.is_some())
+        (self.standing.iter()).map(|id| (*id, self.mount_ref(*id)))
+    }
+
+    /// Makes the mount `id` one of the namespace or the tree `ns`, or of none.
+    fn stand(&mut self, id: MountId, ns: Option<u64>) {
+        if ns.is_some() {
+            self.standing.insert(id);
+        } else {
+            self.standing.remove(&id);
+        }
+        self.mount_mut(id).ns = ns;
+    }
+
+    /// Requires that no mount namespace gets more than `most` mounts when `size` of them are
+    /// put on the node `at`, and wherever that spreads to; with `moved` they are there already.
+    ///
+    /// # Errors
+    /// `ENOSPC`.
+    pub(crate) fn require_room(
+        &self,
+        size: usize,
+        at: Vnode,
+        moved: bool,
+        most: u64,
+    ) -> Result<(), Errno> {
+        let parent = self.mount_of(at);
+        let mut more = BTreeMap::new();
+        if !moved {
+            more.insert(self.mount_ref(parent).ns, size);
+        }
+        if let Some(group) = self.mount_ref(parent).group {
+            for id in self.receivers(group) {
+                if id != parent && self.node_in(at, id).is_some() {
+                    *more.entry(self.mount_ref(id).ns).or_insert(0) += size;
+                }
+            }
+        }
+        for (_, mount) in self.standing() {
+            if let Some(count) = more.get_mut(&mount.ns) {
+                *count += 1;
+            }
+        }
+        if more.values().any(|count| *count as u64 > most) {
+            return Err(Errno::ENOSPC);
+        }
+        Ok(())
     }
 
     pub(crate) fn mount_entry(&self, id: MountId) -> &Mount {
@@ -608,19 +653,16 @@ impl Vfs {
     /// The mounts on the nodes of the mount `id`, in the order they were made, each with the
     /// node it is on.
     fn on(&self, id: MountId) -> Vec<(Vnode, MountId)> {
-        let covered = self.covered.iter();
-        let mut on: Vec<(Vnode, MountId)> = covered
-            .filter(|(point, _)| self.mount_of(**point) == id)
-            .map(|(point, mount)| (*point, *mount))
-            .collect();
-        on.sort_by_key(|(_, mount)| *mount);
-        on
+        let on = self.seated.get(&id).into_iter().flatten();
+        on.map(|(mount, point)| (*point, *mount)).collect()
     }
 
     /// Puts a mount that is on nothing on the node `at`, which nothing covers.
     fn connect(&mut self, id: MountId, at: Vnode) {
         self.acquire(at);
         self.covered.insert(at, id);
+        let under = self.mount_of(at);
+        self.seated.entry(under).or_default().insert(id, at);
         self.mount_mut(id).mountpoint = Some(at);
     }
 
@@ -628,6 +670,13 @@ impl Vfs {
     fn disconnect(&mut self, id: MountId) -> Option<Vnode> {
         let at = self.mount_mut(id).mountpoint.take()?;
         self.covered.remove(&at);
+        let under = self.mount_of(at);
+        if let Some(on) = self.seated.get_mut(&under) {
+            on.remove(&id);
+            if on.is_empty() {
+                self.seated.remove(&under);
+            }
+        }
         self.release(at);
         Some(at)
     }
@@ -789,9 +838,9 @@ impl Vfs {
         }
         self.connect(top, at);
         for id in self.tree(top) {
-            let mount = self.mount_mut(id);
-            mount.ns = ns;
+            self.stand(id, ns);
             if lesser {
+                let mount = self.mount_mut(id);
                 mount.foreign = true;
                 mount.locked = id != top;
             }
@@ -810,7 +859,7 @@ impl Vfs {
         self.next_apart += 1;
         self.trees.insert(number, Tree { top, owner });
         for id in self.tree(top) {
-            self.mount_mut(id).ns = Some(number);
+            self.stand(id, Some(number));
         }
         number
     }
@@ -959,11 +1008,12 @@ impl Vfs {
     fn receivers(&self, group: u32) -> Vec<MountId> {
         let mut groups = vec![group];
         let mut found = Vec::new();
+        let mut known = BTreeSet::new();
         let mut at = 0;
         while at < groups.len() {
             for (id, mount) in self.standing() {
                 let of = Some(groups[at]);
-                if (mount.group == of || mount.master == of) && !found.contains(&id) {
+                if (mount.group == of || mount.master == of) && known.insert(id) {
                     found.push(id);
                     groups.extend(mount.group.filter(|own| !groups.contains(own)));
                 }
@@ -975,21 +1025,27 @@ impl Vfs {
 
     /// The mounts that go with `gone`: those where taking away the mounts of `gone` spreads to,
     /// but for one with something else mounted in it, and one that has to stay.
-    fn going_with(&self, gone: &[MountId]) -> Vec<MountId> {
-        let mut going = Vec::new();
+    fn going_with(&self, list: &[MountId]) -> Vec<MountId> {
+        let mut going: Vec<MountId> = Vec::new();
+        let mut goes: BTreeSet<MountId> = list.iter().copied().collect();
+        // The places of one group that are the same file are looked at once.
+        let mut seen = BTreeSet::new();
         // What is a copy of the mount that is taken away itself goes though it was to stay: who
         // mounted it there takes it from everywhere.
         let mut unlocked = 0;
-        for (at, id) in gone.iter().enumerate() {
+        for (at, id) in list.iter().enumerate() {
             let Some(point) = self.mount_ref(*id).mountpoint else {
                 continue;
             };
             let Some(group) = self.mount_ref(self.mount_of(point)).group else {
                 continue;
             };
+            if !seen.insert((group, self.canon_node(point))) {
+                continue;
+            }
             for receiver in self.receivers(group) {
                 let child = self.covered.get(&point.in_mount(receiver)).copied();
-                going.extend(child.filter(|id| !gone.contains(id) && !going.contains(id)));
+                going.extend(child.filter(|id| goes.insert(*id)));
             }
             if at == 0 {
                 unlocked = going.len();
@@ -997,22 +1053,21 @@ impl Vfs {
         }
         let unlocked = going[..unlocked].to_vec();
         loop {
-            let goes = |id: &MountId| gone.contains(id) || going.contains(id);
+            let goes_too = |id: &MountId| goes.contains(id);
             let stays = |id: &MountId| {
                 let mount = self.mount_ref(*id);
                 let parent = mount.mountpoint.map(|point| self.mount_of(point));
-                let parent_goes = parent.is_some_and(|parent| goes(&parent));
+                let parent_goes = parent.is_some_and(|parent| goes_too(&parent));
                 // What is on its root goes where it was, unless that goes too.
-                let holds = self
-                    .on(*id)
-                    .iter()
-                    .any(|(point, child)| !goes(child) && (*point != mount.root || parent_goes));
+                let holds = self.on(*id).iter().any(|(point, child)| {
+                    !goes_too(child) && (*point != mount.root || parent_goes)
+                });
                 holds || !mount.added || (mount.locked && !parent_goes && !unlocked.contains(id))
             };
             let Some(at) = going.iter().position(stays) else {
                 return going;
             };
-            going.remove(at);
+            goes.remove(&going.remove(at));
         }
     }
 
@@ -1082,7 +1137,8 @@ impl Vfs {
             let mount = self.mount_mut(id);
             mount.locked = false;
             mount.keeps = None;
-            let ns = mount.ns.take();
+            let ns = mount.ns;
+            self.stand(id, None);
             self.table_changed(ns);
             self.release(root);
         }
@@ -1107,9 +1163,9 @@ impl Vfs {
         let top = copies[0].1;
         self.trees.insert(ns, Tree { top, owner });
         for (_, copy) in &copies {
-            let mount = self.mount_mut(*copy);
-            mount.ns = Some(ns);
+            self.stand(*copy, Some(ns));
             if lesser {
+                let mount = self.mount_mut(*copy);
                 mount.foreign = true;
                 mount.locked = *copy != top;
             }
@@ -1201,10 +1257,13 @@ impl Vfs {
     /// nothing of it is in use.
     pub(super) fn reclaim(&mut self, owner: MountId) {
         let used = |mount: &Mount| mount.ns.is_some() || mount.held > 0;
-        let mut others = self.mounts.iter();
-        let bound = others.any(|other| other.shares == Some(owner) && used(other));
         let mount = self.mount_ref(owner);
-        if !mount.added || used(mount) || bound {
+        if !mount.added || used(mount) {
+            return;
+        }
+        // One that is in a place is found sooner than one that is only in use.
+        let shares = |other: &Mount| other.shares == Some(owner) && used(other);
+        if self.standing().any(|(_, other)| shares(other)) || self.mounts.iter().any(shares) {
             return;
         }
         if let Some(overlay) = self.mount_mut(owner).overlay.take() {

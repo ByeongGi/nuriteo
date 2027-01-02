@@ -199,6 +199,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::InotifyEvents])),
     ),
     (
+        "/proc/sys/fs/mount-max",
+        Some(FixedFile::Settings(&[Setting::MountMax])),
+    ),
+    (
         "/proc/sys/fs/nr_open",
         Some(FixedFile::Settings(&[Setting::NrOpen])),
     ),
@@ -1036,10 +1040,11 @@ impl ProcNode {
     pub(crate) fn is_immutable(self) -> bool {
         matches!(
             self,
-            Self::Pid(
-                _,
-                PidNode::Dir | PidNode::Task(_, TaskFile::Dir | TaskFile::Whole)
-            )
+            Self::Ns(..)
+                | Self::Pid(
+                    _,
+                    PidNode::Dir | PidNode::Task(_, TaskFile::Dir | TaskFile::Whole)
+                )
         )
     }
 
@@ -1358,6 +1363,13 @@ impl Walker<'_> {
     fn may_look_into(&self, process: &Process) -> bool {
         if process.pid == self.pid {
             return true;
+        }
+        // A Landlock domain keeps its threads from what is not under it.
+        let domains = (self.tasks.domain(self.pid), self.tasks.domain(process.pid));
+        if let (Some(mine), Some(theirs)) = domains
+            && !mine.reaches(theirs)
+        {
+            return false;
         }
         let (me, them) = (&self.cred, &process.cred);
         let same = [them.uid, them.suid, them.ruid] == [me.fsuid; 3]

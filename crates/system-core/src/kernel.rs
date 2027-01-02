@@ -24,7 +24,9 @@ use crate::socket::{Link, Pending, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
-use crate::task::{Birth, Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
+use crate::task::{
+    Birth, Child, Cred, ExitStatus, Life, Pid, Process, ProcessImage, TaskId, Tasks,
+};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
 use crate::vfs::{Follow, Kind, Memory, NsKind, SeedError, Update, Vfs, Vnode, Walker};
 use crate::wait::WaitKey;
@@ -812,7 +814,7 @@ impl Kernel {
             .tasks
             .pid_of(task)
             .and_then(|pid| self.tasks.get(pid))
-            .is_some_and(|process| process.life == Life::Stopped || process.frozen);
+            .is_some_and(Process::is_held);
         // A traced thread stops where its tracer sees it, and not in a call.
         if stopped && !self.tasks.trace.is_traced(task) && !self.sys().owes(task) {
             self.park(task, slot, frame, state, Vec::new());

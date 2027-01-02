@@ -969,3 +969,36 @@ fn a_namespace_whose_file_is_mounted_stays_without_anyone_in_it() {
         errno(Errno::EINVAL)
     );
 }
+
+#[test]
+fn a_namespace_has_so_many_mounts_and_no_more() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/tmp/a", "/tmp/b"]);
+    m.mount("a", "/tmp/a", "tmpfs", 0);
+    m.mount("none", "/tmp/a", "", MS_SHARED);
+    m.dirs(&["/tmp/a/x"]);
+    let table = m.read(root, "/proc/self/mounts");
+    let most = table.lines().count() + 1024;
+    m.put(root, "/proc/sys/fs/mount-max", &most.to_string());
+    // Each makes as many as there are of the directory.
+    m.mount("/tmp/a/x", "/tmp/a/x", "", MS_BIND);
+    for _ in 0..9 {
+        m.mount("/tmp/a/x", "/tmp/a/x", "", MS_BIND);
+    }
+    let bind = |m: &mut Machine, at| m.mount_as(root, "/tmp/a/x", at, "", MS_BIND);
+    assert_eq!(bind(&mut m, "/tmp/a/x"), errno(Errno::ENOSPC));
+    let table = m.read(root, "/proc/self/mounts");
+    assert_eq!(table.lines().count(), most - 1, "what failed left nothing");
+    assert_eq!(bind(&mut m, "/tmp/b"), 0);
+    assert_eq!(
+        m.mount_as(root, "t", "/tmp/b", "tmpfs", 0),
+        errno(Errno::ENOSPC)
+    );
+    // What is there moves, and what goes makes room.
+    m.umount("/tmp/b");
+    assert_eq!(m.umount_as(root, "/tmp/a", MNT_DETACH), 0);
+    m.mount("t", "/tmp/b", "tmpfs", 0);
+    let table = m.read(root, "/proc/self/mounts");
+    assert_eq!(table.lines().count(), most - 1024);
+}

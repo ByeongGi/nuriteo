@@ -572,6 +572,12 @@ pub(crate) struct Apart {
 }
 
 impl Process {
+    /// Whether its threads wait, and do not go on with their calls. A new process is not held
+    /// before it has the memory its parent sends it, as its parent waits for it.
+    pub(crate) fn is_held(&self) -> bool {
+        (self.life == Life::Stopped || self.frozen) && !self.resuming
+    }
+
     pub(crate) fn cwd(&self) -> Vnode {
         self.place.cwd.get()
     }
@@ -1549,6 +1555,12 @@ impl Tasks {
     /// The pid or task id allocated last.
     pub(crate) fn last_id(&self) -> u32 {
         self.next - 1
+    }
+
+    /// The Landlock layers of the process `pid`: those of its first thread that is there.
+    pub(crate) fn domain(&self, pid: Pid) -> Option<&landlock::Domain> {
+        let first = *self.get(pid)?.tasks.first()?;
+        Some(&self.task(first)?.landlock)
     }
 
     /// How many threads run a program now: not parked, of a process that is neither stopped
