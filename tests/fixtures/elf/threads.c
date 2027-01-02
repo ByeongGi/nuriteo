@@ -1415,8 +1415,6 @@ static int socket_rules(void) {
 
   /* One datagram that goes another way than the socket's options say. */
   int receiver = bound(SOCK_DGRAM, &at);
-  setsockopt(receiver, IPPROTO_IP, IP_RECVTTL, &on, sizeof on);
-  setsockopt(receiver, IPPROTO_IP, IP_RECVTOS, &on, sizeof on);
   union {
     struct cmsghdr align;
     char room[128];
@@ -1439,6 +1437,9 @@ static int socket_rules(void) {
   sender = socket(AF_INET, SOCK_DGRAM, 0);
   sent = sendmsg(sender, &way, 0);
   printf("a datagram with its own way: %s", number(sent));
+  /* What is asked for after it came is told all the same. */
+  setsockopt(receiver, IPPROTO_IP, IP_RECVTTL, &on, sizeof on);
+  setsockopt(receiver, IPPROTO_IP, IP_RECVTOS, &on, sizeof on);
   way.msg_name = &source;
   way.msg_controllen = sizeof control.room;
   recvmsg(receiver, &way, 0);

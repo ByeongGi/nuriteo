@@ -219,6 +219,9 @@ struct Frame {
     /// Of what comes from the namespace itself: its connection and its mark.
     tracked: Option<Tracked>,
     mark: u32,
+    /// Whether the way it was sent by ends here: it is not looked for again by the address in
+    /// the header, which is another where a program wrote the header itself.
+    here: bool,
 }
 
 /// What is on its way, in every namespace.
@@ -269,6 +272,7 @@ impl Wire {
             bytes,
             tracked: None,
             mark: 0,
+            here: false,
         });
     }
 }
@@ -287,6 +291,8 @@ pub(crate) struct Sent {
     pub(crate) owner: Option<(u32, u32)>,
     /// Who is here in the multicast group gets it too: `IP_MULTICAST_LOOP`.
     pub(crate) looped: bool,
+    /// What is sent is as a program wrote it: its checksum too.
+    pub(crate) written: bool,
 }
 
 impl Sent {
@@ -302,6 +308,7 @@ impl Sent {
             device: None,
             owner: None,
             looped: true,
+            written: false,
         }
     }
 
@@ -323,6 +330,8 @@ impl Sent {
             device: sock.opts.device,
             owner: Some((sock.cred.uid, sock.cred.gid)),
             looped: opts.multicast[usize::from(to.is_ipv6())].here,
+            // Only of ICMPv6, whose checksum depends on the addresses, the kernel does it.
+            written: sock.kind == Kind::Raw && proto != ICMPV6,
             ..Self::own(from, to, proto)
         }
     }
@@ -425,7 +434,12 @@ impl Stack<'_> {
         if body.len() > 65_535 - packet::V4 {
             return Err(Errno::EMSGSIZE);
         }
-        let bytes = packet::packet(from, sent.to, sent.proto, sent.ttl, sent.tos, body);
+        let whole = if sent.written {
+            packet::around
+        } else {
+            packet::packet
+        };
+        let bytes = whole(from, sent.to, sent.proto, sent.ttl, sent.tos, body);
         self.send_whole(ns, bytes, sent, way)
     }
 
@@ -539,6 +553,7 @@ impl Stack<'_> {
                 bytes: parcel.bytes.clone(),
                 tracked: parcel.tracked,
                 mark: parcel.mark,
+                here: way.here(),
             });
             if way.here() {
                 return Ok(());
@@ -618,6 +633,7 @@ impl Stack<'_> {
                         bytes: frame.clone(),
                         tracked: None,
                         mark: 0,
+                        here: false,
                     });
                     true
                 }
@@ -676,6 +692,7 @@ impl Stack<'_> {
                 bytes: frame.to_vec(),
                 tracked: None,
                 mark: 0,
+                here: false,
             });
         }
         if own {
@@ -909,7 +926,7 @@ impl Stack<'_> {
                 return;
             };
             (parcel.tracked, parcel.mark) = (frame.tracked, frame.mark);
-            return self.enter(&ns, &device, parcel);
+            return self.enter(&ns, &device, parcel, frame.here);
         }
         if let Some(bridge) = device.master.and_then(|master| ns.device(master)) {
             return self.switch(&ns, &bridge, Some(device.index), &frame.bytes);
@@ -937,7 +954,7 @@ impl Stack<'_> {
                 }
                 // A short frame is filled up.
                 if let Some(parcel) = Parcel::of(body[..ip.end].to_vec()) {
-                    self.enter(&ns, &device, parcel);
+                    self.enter(&ns, &device, parcel, false);
                 }
             }
             _ => {}
@@ -963,8 +980,8 @@ impl Stack<'_> {
         })
     }
 
-    /// A packet has come in by an interface.
-    fn enter(&mut self, ns: &Rc<NetNs>, device: &Interface, mut parcel: Parcel) {
+    /// A packet has come in by an interface; `sent_here` is whether one sent to this namespace.
+    fn enter(&mut self, ns: &Rc<NetNs>, device: &Interface, mut parcel: Parcel, sent_here: bool) {
         let ip = &parcel.ip;
         let localnet = device.loopback()
             || ip.src.is_ipv4() && (device.conf.route_localnet || ns.conf_all.get().route_localnet);
@@ -989,6 +1006,7 @@ impl Stack<'_> {
                 ..whole
             };
         }
+        let before = parcel.ip.dst;
         match self.judge(ns, Hook::PreRouting, &mut parcel, Some(device), None) {
             Judged::Goes => {}
             Judged::Dropped => return,
@@ -1000,7 +1018,7 @@ impl Stack<'_> {
             return;
         }
         let here = to.is_multicast() || to == IpAddr::V4(Ipv4Addr::BROADCAST);
-        if here {
+        if here || sent_here && to == before {
             return self.arrive(ns, device, parcel);
         }
         let way = ns.way(&Flow {
@@ -1132,9 +1150,8 @@ impl Stack<'_> {
         let scoped = scoped(from, device);
         for sock in sockets {
             let mut s = sock.borrow_mut();
-            let told = s.told_of(to, device.index, ip.ttl, ip.tos, self.host.now());
             let mut record = Record::new(data.to_vec(), Some(SockAddr::Inet(scoped)), Vec::new());
-            record.told = told;
+            record.came = Some(ip.came(to, device));
             record.at = Some(self.host.now());
             let header = udp_header(from.port(), to.port(), data.len());
             self.give(&mut s, device, &header, record);

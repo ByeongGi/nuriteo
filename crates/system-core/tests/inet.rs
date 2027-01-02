@@ -557,3 +557,66 @@ fn who_listens_for_the_events_of_devices_hears_of_interfaces() {
     assert_eq!((ret, &heard[..10]), (10, &b"dealt with"[..]));
     assert_eq!(net.receive(one, second, 64).0, errno(Errno::EAGAIN));
 }
+
+/// A datagram of UDP with its header, without a checksum.
+fn datagram(to: u16, body: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(8 + body.len()).expect("short");
+    let mut out = Vec::new();
+    for field in [4000, to, length, 0] {
+        out.extend_from_slice(&field.to_be_bytes());
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+#[test]
+fn a_raw_socket_hears_what_udp_sockets_say_to_each_other() {
+    let mut net = Net::new();
+    let task = net.place();
+    let taker = net.socket(task, so::AF_INET, so::SOCK_DGRAM, 0);
+    assert_eq!(net.named(task, nr::BIND, taker, "127.0.0.1", 9000), 0);
+    let giver = net.socket(task, so::AF_INET, so::SOCK_DGRAM, 0);
+    let raw = net.socket(task, so::AF_INET, so::SOCK_RAW, 17);
+    let to = Some(("127.0.0.1", 9000));
+    assert_eq!(net.send(task, giver, b"hello", to), 5);
+    assert_eq!(net.receive(task, taker, 64), (5, b"hello".to_vec()));
+    let (count, got) = net.receive(task, raw, 64);
+    assert_eq!(count, 20 + 8 + 5);
+    assert_eq!(&got[28..], b"hello");
+}
+
+#[test]
+fn a_header_a_program_wrote_arrives_where_the_packet_was_sent() {
+    let mut net = Net::new();
+    let task = net.place();
+    let taker = net.socket(task, so::AF_INET, so::SOCK_RAW, 17);
+    let giver = net.socket(task, so::AF_INET, so::SOCK_RAW, 255);
+    let body = datagram(9000, b"toto");
+    let mut packet = vec![0x45, 0, 0, 0, 0, 0, 0, 0, 64, 17, 0, 0];
+    // From an address the kernel fills in, to one nobody has.
+    packet.extend_from_slice(&[0, 0, 0, 0, 192, 0, 2, 1]);
+    packet.extend_from_slice(&body);
+    let whole = len(packet.len());
+    assert_eq!(
+        net.send(task, giver, &packet, Some(("127.0.0.1", 0))),
+        whole
+    );
+    let (count, got) = net.receive(task, taker, 64);
+    assert_eq!(count, whole);
+    assert_eq!(got[12..20], [127, 0, 0, 1, 192, 0, 2, 1]);
+    assert_eq!(&got[28..], b"toto");
+}
+
+#[test]
+fn a_raw_socket_sends_what_it_is_given() {
+    let mut net = Net::new();
+    let task = net.place();
+    let raw = net.socket(task, so::AF_INET, so::SOCK_RAW, 17);
+    // No datagram of UDP, and where its checksum would be there are letters.
+    let body = b"malformed UDP";
+    let sent = net.send(task, raw, body, Some(("127.0.0.1", 0)));
+    assert_eq!(sent, len(body.len()));
+    let (count, data) = net.receive(task, raw, 64);
+    assert_eq!(count, 20 + sent);
+    assert_eq!(&data[20..], body);
+}

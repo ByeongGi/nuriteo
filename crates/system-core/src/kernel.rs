@@ -19,7 +19,7 @@ use crate::inet::{Stack, packet};
 use crate::socket::addr::{SockAddr, canonical};
 use crate::socket::net::{Net, Proto};
 use crate::socket::netif::{RELAY_INDEX, RELAY_V4, RELAY_V6};
-use crate::socket::queue::Record;
+use crate::socket::queue::{Came, Record};
 use crate::socket::{Link, Pending, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
@@ -476,7 +476,12 @@ impl Kernel {
             let mut record = Record::new(data[..kept].to_vec(), from, Vec::new());
             let to = SocketAddr::new(local, port);
             record.at = Some(self.host.now());
-            record.told = r.told_of(to, RELAY_INDEX, 64, 0, self.host.now());
+            record.came = Some(Came {
+                to,
+                index: RELAY_INDEX,
+                ttl: 64,
+                tos: 0,
+            });
             r.rx.push(record);
             r.queues.wake_readers(&mut woken);
         }

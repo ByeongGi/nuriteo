@@ -255,13 +255,7 @@ impl Stack<'_> {
             }
             let mut record = Record::new(body.to_vec(), Some(SockAddr::Inet(from)), Vec::new());
             record.at = Some(self.host.now());
-            record.told = s.told_of(
-                SocketAddr::new(ip.dst, 0),
-                device.index,
-                ip.ttl,
-                ip.tos,
-                self.host.now(),
-            );
+            record.came = Some(ip.came(SocketAddr::new(ip.dst, 0), device));
             self.give(&mut s, device, &[], record);
         }
     }
@@ -300,13 +294,7 @@ impl Stack<'_> {
             };
             let mut record = Record::new(data, Some(SockAddr::Inet(from)), Vec::new());
             record.at = Some(self.host.now());
-            record.told = s.told_of(
-                SocketAddr::new(ip.dst, 0),
-                device.index,
-                ip.ttl,
-                ip.tos,
-                self.host.now(),
-            );
+            record.came = Some(ip.came(SocketAddr::new(ip.dst, 0), device));
             self.give(&mut s, device, &[], record);
         }
         any

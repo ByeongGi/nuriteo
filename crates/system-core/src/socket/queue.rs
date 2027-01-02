@@ -10,6 +10,16 @@ use super::{Socket, Ucred};
 use crate::abi::Timespec;
 use crate::file::OpenFile;
 
+/// Where a packet went, and what was in its header.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Came {
+    pub(crate) to: std::net::SocketAddr,
+    /// The interface it came in by.
+    pub(crate) index: u32,
+    pub(crate) ttl: u8,
+    pub(crate) tos: u8,
+}
+
 /// What one send delivered.
 #[derive(Debug)]
 pub(crate) struct Record {
@@ -20,9 +30,12 @@ pub(crate) struct Record {
     pub(crate) fds: Vec<Rc<OpenFile>>,
     /// Who sent it, by the numbers of the kernel: of a Unix socket.
     pub(crate) by: Option<Ucred>,
-    /// What else the receiver asked to be told of it.
+    /// What its receiver is told of it whatever it asked for: how something went wrong.
     pub(crate) told: Vec<super::Told>,
-    /// When it came, where a packet brought it.
+    /// How it came, where a packet brought it. What a receiver asked to be told of that is
+    /// looked at when it reads, so it may ask for it after the packet came.
+    pub(crate) came: Option<Came>,
+    /// When it came.
     pub(crate) at: Option<Timespec>,
     /// What its sender's buffer holds of it until it is read.
     pub(crate) charge: Option<Charge>,
@@ -82,6 +95,7 @@ impl Record {
             fds,
             by: None,
             told: Vec::new(),
+            came: None,
             at: None,
             charge: None,
         }
@@ -102,6 +116,7 @@ pub(crate) struct Taken {
     pub(crate) fds: Vec<Rc<OpenFile>>,
     pub(crate) by: Option<Ucred>,
     pub(crate) told: Vec<super::Told>,
+    pub(crate) came: Option<Came>,
     pub(crate) at: Option<Timespec>,
     pub(crate) charge: Option<Charge>,
 }
@@ -275,6 +290,7 @@ impl RecvQueue {
             fds: Vec::new(),
             by: record.by,
             told: record.told.clone(),
+            came: record.came,
             at: record.at,
             charge: None,
         };

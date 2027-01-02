@@ -1174,16 +1174,28 @@ impl Vfs {
     /// the root of one: that goes where the mount was.
     fn detach(&mut self, gone: Vec<MountId>) {
         // The deepest first, so that each is in use by nothing when its turn comes.
-        let depth = |id: &MountId| {
-            let mut point = self.mount_ref(*id).mountpoint;
-            let mut depth = 0_usize;
-            while let Some(at) = point {
-                point = self.mount_ref(self.mount_of(at)).mountpoint;
-                depth += 1;
-            }
-            depth
-        };
-        let mut gone: Vec<(usize, MountId)> = gone.into_iter().map(|id| (depth(&id), id)).collect();
+        // Mounts may lie on each other by the thousand, so a depth is counted once.
+        let mut depths: BTreeMap<MountId, usize> = BTreeMap::new();
+        let mut gone: Vec<(usize, MountId)> = (gone.into_iter())
+            .map(|id| {
+                let mut path = Vec::new();
+                let mut next = Some(id);
+                let mut depth = 0;
+                while let Some(at) = next {
+                    if let Some(known) = depths.get(&at) {
+                        depth = known + 1;
+                        break;
+                    }
+                    path.push(at);
+                    next = (self.mount_ref(at).mountpoint).map(|point| self.mount_of(point));
+                }
+                for at in path.into_iter().rev() {
+                    depths.insert(at, depth);
+                    depth += 1;
+                }
+                (depths[&id], id)
+            })
+            .collect();
         gone.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
         for (_, id) in gone {
             let root = self.mount_ref(id).root;

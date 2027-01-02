@@ -25,7 +25,7 @@ use crate::abi::{Errno, Timespec, epoll, socket};
 use crate::wait::{FileId, Queues};
 use addr::SockAddr;
 use net::ConnId;
-use queue::RecvQueue;
+use queue::{Came, RecvQueue, Taken};
 
 /// `sk_shutdown` bits.
 pub(crate) const RCV_SHUTDOWN: u8 = 1;
@@ -462,16 +462,14 @@ impl Socket {
         }
     }
 
-    /// The control messages this socket asked for with what came to `to` by the interface
-    /// `index`.
-    pub(crate) fn told_of(
-        &self,
-        to: std::net::SocketAddr,
-        index: u32,
-        ttl: u8,
-        tos: u8,
-        now: Timespec,
-    ) -> Vec<Told> {
+    /// The control messages this socket asked for with what came so.
+    fn told_of(&self, came: Came) -> Vec<Told> {
+        let Came {
+            to,
+            index,
+            ttl,
+            tos,
+        } = came;
         let opts = &self.opts;
         let (ip, ipv6) = (socket::IPPROTO_IP, socket::IPPROTO_IPV6);
         let (v4, name) = (to.is_ipv4(), SockAddr::Inet(to).encode(to.is_ipv6()));
@@ -479,7 +477,6 @@ impl Socket {
         let tell = opts.tell[usize::from(!v4)];
         let word = |value: u8| i32::from(value).to_le_bytes().to_vec();
         let mut all = Vec::new();
-        all.extend(self.time_told(now));
         if let (std::net::IpAddr::V4(to), true) = (to, opts.tell[1].place) {
             // An IPv6 socket is told of IPv4 in its own terms, and in the other's if it asks.
             let to = to.to_ipv6_mapped().octets();
@@ -534,6 +531,14 @@ impl Socket {
     }
 
     /// When something came, for who asked by `SO_TIMESTAMP` or `SO_TIMESTAMPNS`.
+    /// The control messages for what was `taken` from the queue.
+    pub(crate) fn told_with(&self, taken: &mut Taken) -> Vec<Told> {
+        let mut all = std::mem::take(&mut taken.told);
+        all.extend(taken.at.and_then(|at| self.time_told(at)));
+        all.extend(taken.came.into_iter().flat_map(|came| self.told_of(came)));
+        all
+    }
+
     pub(crate) fn time_told(&self, at: Timespec) -> Option<Told> {
         let (kind, part) = if self.opts.tell_nanos {
             (SO_TIMESTAMPNS, at.tv_nsec)

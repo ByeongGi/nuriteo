@@ -22,7 +22,7 @@ use crate::socket::addr::{SockAddr, canonical, family_of, parse_v4, parse_v6};
 use crate::socket::conn::{self, v6};
 use crate::socket::net::{Proto, RELAY_BUFFER};
 use crate::socket::netif::{NetNs, Route};
-use crate::socket::queue::{Charge, Manner, Record};
+use crate::socket::queue::{Came, Charge, Manner, Record};
 use crate::socket::rtnl::{self, Named, Picture};
 use crate::socket::{
     Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef, TCP_INQ,
@@ -669,7 +669,12 @@ impl Cx<'_> {
                     let from = Some(SockAddr::Inet(from));
                     let mut record = Record::new(data.to_vec(), from, Vec::new());
                     record.at = Some(now);
-                    record.told = r.told_of(to, 1, ttl, tos, now);
+                    record.came = Some(Came {
+                        to,
+                        index: crate::inet::LOOPBACK,
+                        ttl,
+                        tos,
+                    });
                     r.take_record(record, woken);
                 };
                 if same {
@@ -1057,9 +1062,8 @@ impl Cx<'_> {
             with.kept_by(&sock.borrow(), &t)
         };
         let mut record = Record::new(data[..kept].to_vec(), from, with.files);
-        let now = self.host.now();
         record.by = by;
-        (record.at, record.told) = (Some(now), t.time_told(now).into_iter().collect());
+        record.at = Some(self.host.now());
         drop(t);
         record.charge = Some(Charge::new(sock, data.len()));
         let mut t = target.borrow_mut();
@@ -1359,7 +1363,8 @@ impl Cx<'_> {
             return Err(errno.into());
         }
         let ahead = s.opts.peek_off.unwrap_or(0);
-        if let Some(taken) = s.rx.read_message(bufs, peek.then_some(ahead)) {
+        if let Some(mut taken) = s.rx.read_message(bufs, peek.then_some(ahead)) {
+            let told = s.told_with(&mut taken);
             if !peek {
                 self.made_room(&mut s);
             }
@@ -1385,7 +1390,7 @@ impl Cx<'_> {
                 flags: if truncated { so::MSG_TRUNC } else { 0 },
                 fds: taken.fds,
                 by: taken.by,
-                told: taken.told,
+                told,
                 read: true,
             });
         }
