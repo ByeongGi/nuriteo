@@ -1,9 +1,9 @@
-//! F and D arithmetic in integers, for a hart that looks at `fcsr`: every result is rounded in
+//! F, D and Zfh arithmetic in integers, for a hart that looks at `fcsr`: every result is rounded in
 //! the mode asked for and comes with the IEEE 754 exception flags it raises.
 //!
 //! The arithmetic of `float` is the host's: round to nearest even, no flags. That is what a
 //! program gets until it writes `fcsr` or reads the flags; from then on its hart computes here
-//! (`Cpu::precise`). A result is first held exactly, as a sign, an integer and a power of two
+//! (`Cpu::precise`). Half precision, which the host does not have, is always computed here. A result is first held exactly, as a sign, an integer and a power of two
 //! with one bit for whatever was lost below, and then rounded once by [`Format::round`].
 //!
 //! NaNs are RISC-V's: every NaN result is the canonical quiet one, and a signaling operand
@@ -61,8 +61,8 @@ impl Round {
     }
 }
 
-/// A binary interchange format: binary32 or binary64.
-#[derive(Debug, Clone, Copy)]
+/// A binary interchange format: binary16, binary32 or binary64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Format {
     /// Bits of the fraction field.
     fraction: u32,
@@ -70,6 +70,11 @@ pub struct Format {
     exponent: u32,
 }
 
+/// binary16.
+pub const HALF: Format = Format {
+    fraction: 10,
+    exponent: 5,
+};
 /// binary32.
 pub const SINGLE: Format = Format {
     fraction: 23,
@@ -592,6 +597,173 @@ impl Format {
     pub fn signals(self, x: u64, y: u64) -> u64 {
         let signaling = |bits| matches!(self.unpack(bits), Value::Nan { signaling: true });
         if signaling(x) || signaling(y) { NV } else { 0 }
+    }
+
+    /// The value a register holds: a narrower one is boxed in ones, and reads as the canonical
+    /// NaN when it is not.
+    pub fn read(self, reg: u64) -> u64 {
+        let width = self.fraction + self.exponent + 1;
+        if width == 64 {
+            reg
+        } else if reg >> width == u64::MAX >> width {
+            reg & ((1 << width) - 1)
+        } else {
+            self.nan()
+        }
+    }
+
+    /// The register that holds `bits`, boxed when narrower.
+    pub fn boxed(self, bits: u64) -> u64 {
+        let width = self.fraction + self.exponent + 1;
+        if width == 64 {
+            bits
+        } else {
+            bits | (u64::MAX << width)
+        }
+    }
+
+    /// `fsgnj`, `fsgnjn` and `fsgnjx` by the instruction's funct3.
+    pub fn with_sign(self, x: u64, y: u64, funct3: u32) -> Option<u64> {
+        let sign = match funct3 {
+            0 => y,
+            1 => !y,
+            2 => x ^ y,
+            _ => return None,
+        };
+        Some((x & !self.sign_bit()) | (sign & self.sign_bit()))
+    }
+
+    /// The smaller of two numbers, or the `greater`; -0 is below +0. With a NaN among them it
+    /// is the other one (`fmin`, `fmax`), or when `strict` the NaN (`fminm`, `fmaxm`).
+    pub fn extreme(self, x: u64, y: u64, greater: bool, strict: bool) -> (u64, u64) {
+        let flags = self.signals(x, y);
+        let nan = |bits| matches!(self.unpack(bits), Value::Nan { .. });
+        let value = match (nan(x), nan(y)) {
+            (false, false) => {
+                let key = |bits: u64| {
+                    let magnitude = (bits & (self.sign_bit() - 1)) as i64;
+                    if bits & self.sign_bit() == 0 {
+                        magnitude
+                    } else {
+                        -magnitude - 1
+                    }
+                };
+                if (key(x) < key(y)) == greater { y } else { x }
+            }
+            (true, false) if !strict => y,
+            (false, true) if !strict => x,
+            _ => self.nan(),
+        };
+        (value, flags)
+    }
+
+    /// `x` rounded to an integral value of the same format (`froundnx`; `fround` has all of the
+    /// flags but the inexact one).
+    pub fn integral(self, x: u64, mode: Round) -> (u64, u64) {
+        match self.unpack(x) {
+            Value::Nan { signaling } => (self.nan(), if signaling { NV } else { 0 }),
+            Value::Finite {
+                negative,
+                significand,
+                exponent,
+            } if exponent < 0 => {
+                let (kept, rest) =
+                    shift_right(u128::from(significand), exponent.unsigned_abs() - 1);
+                let (whole, half) = (kept >> 1, kept & 1 != 0);
+                let whole = whole + u128::from(mode.up(negative, whole & 1 != 0, half, rest));
+                let value = if whole == 0 {
+                    self.zero(negative)
+                } else {
+                    // Exact: it has no more bits than the significand had.
+                    self.round(negative, whole, 0, false, mode).0
+                };
+                (value, if half || rest { NX } else { 0 })
+            }
+            _ => (x, 0),
+        }
+    }
+
+    /// `fcvtmod.w.d`: toward zero and modulo 2^32, with the flags of `fcvt.w.d`.
+    pub fn to_word_modulo(self, x: u64) -> (u64, u64) {
+        let (_, flags) = self.to_integer(x, 0, Round::Zero);
+        let low = match self.unpack(x) {
+            Value::Finite {
+                negative,
+                significand,
+                exponent,
+            } => {
+                let magnitude = if exponent >= 32 {
+                    0
+                } else if exponent >= 0 {
+                    significand << exponent
+                } else {
+                    shift_right(u128::from(significand), exponent.unsigned_abs()).0 as u64
+                };
+                if negative {
+                    magnitude.wrapping_neg()
+                } else {
+                    magnitude
+                }
+            }
+            _ => 0,
+        };
+        (low as i32 as i64 as u64, flags)
+    }
+
+    /// The `fclass` mask.
+    pub fn class(self, x: u64) -> u64 {
+        let normal = (x >> self.fraction) & self.exponent_mask() != 0;
+        let (negative, rank) = match self.unpack(x) {
+            Value::Nan { signaling } => return if signaling { 1 << 8 } else { 1 << 9 },
+            Value::Infinite { negative } => (negative, 0),
+            Value::Finite { negative, .. } => (negative, if normal { 1 } else { 2 }),
+            Value::Zero { negative } => (negative, 3),
+        };
+        1 << if negative { rank } else { 7 - rank }
+    }
+
+    /// The constant `fli` loads by the number in its rs1 field.
+    pub fn constant(self, index: usize) -> u64 {
+        // From 2 on; 30 and 31 are infinity and the canonical NaN.
+        const VALUES: [f64; 28] = [
+            1.0 / 65536.0,
+            1.0 / 32768.0,
+            1.0 / 256.0,
+            1.0 / 128.0,
+            0.0625,
+            0.125,
+            0.25,
+            0.3125,
+            0.375,
+            0.4375,
+            0.5,
+            0.625,
+            0.75,
+            0.875,
+            1.0,
+            1.25,
+            1.5,
+            1.75,
+            2.0,
+            2.5,
+            3.0,
+            4.0,
+            8.0,
+            16.0,
+            128.0,
+            256.0,
+            32768.0,
+            65536.0,
+        ];
+        let of = |value: f64| DOUBLE.convert(value.to_bits(), self, Round::NearestEven).0;
+        match index {
+            0 => of(-1.0),
+            // The smallest normal number.
+            1 => 1 << self.fraction,
+            30 => self.infinity(false),
+            31 => self.nan(),
+            _ => of(VALUES[index - 2]),
+        }
     }
 }
 

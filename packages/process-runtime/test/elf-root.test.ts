@@ -41,6 +41,7 @@ import {
   TRACE_PACKAGES,
   TUNNEL_PACKAGES,
   URING_PACKAGES,
+  SCREEN_PACKAGES,
   VIM_PACKAGES,
   WATCH_PACKAGES
 } from "../../../tooling/elf/toolchain.ts";
@@ -651,6 +652,250 @@ int main(void) { hot(); warm(); return 0; }
 `;
 
 const fixtures = requireElfFixtures();
+/** Types into programs that draw whole screens and prints what tmux shows of them. */
+const SCREENS = `mkdir -p /tmp/scr && cd /tmp/scr && export HOME=/tmp/scr TERM=xterm PS1='$ '
+seq 1 200 | sed 's/^/line /' > long
+t() { tmux -f /dev/null "$@"; }
+upto() { i=0; until eval "$1"; do i=$((i + 1)); [ $i -gt 1200 ] && echo "never: $1" && break; sleep 0.05; done; }
+see() { want=$1; upto 't capture-pane -p | grep -qF -- "$want"'; }
+prompt() { upto '[ "$(t capture-pane -p | grep . | tail -1)" = "$ " ] || [ "$(t capture-pane -p | grep . | tail -1)" = "$" ]'; }
+alone() { upto '[ "$(t list-windows | wc -l)" -eq 1 ]'; t list-windows -F '#{window_panes}'; }
+still() { was=; now=$(t capture-pane -p); until [ "$was" = "$now" ]; do was=$now; sleep 0.3; now=$(t capture-pane -p); done; }
+shot() { see "$2"; still; echo "== $1"; t capture-pane -p | sed 's/ *$//' | uniq; }
+t new-session -d -x 60 -y 12 'less long; echo over; cat'
+shot 'less' 'line 11'
+t send-keys /line\\ 57 Enter; shot 'searched' 'line 60'
+t send-keys G; shot 'its end' '(END)'
+t resize-window -x 40 -y 7; shot 'made smaller' 'line 195'
+t send-keys g; shot 'its start' 'line 6'
+t send-keys q; shot 'left' 'over'
+t kill-server
+t new-session -d -x 60 -y 14 'nano -I note; echo over; cat'
+see 'New File'; t send-keys 'hello from nano' Enter 'two words' Left Left Left; shot 'nano' 'two words'
+t send-keys C-k C-u C-u; shot 'cut and pasted' 'two words'
+t send-keys C-o; see 'File Name to Write'; t send-keys Enter; shot 'written' 'Wrote 3 lines'
+t send-keys C-x; see over; t kill-server; cat note
+t new-session -d -x 60 -y 12 'vim -u NONE -N long; echo over; cat'
+shot 'vim' 'line 1'
+t send-keys 5Gdd:split Enter; see 'line 6'; t send-keys C-w j :set\\ number Enter G; shot 'split' '200'
+t send-keys C-w k ix C-v C-a BSpace BSpace Escape :%s/line/LINE/ Enter; shot 'replaced' 'substitutions'
+t send-keys :q! Enter :q! Enter; see over; t kill-server
+t new-session -d -x 60 -y 12 'bash --norc --noprofile'
+prompt; t send-keys 'echo one two three' C-a M-f M-f C-w 'TWO ' C-e ' four' Enter; shot 'readline' 'three four'
+t send-keys C-r one; shot 'searched back' 'reverse'; t send-keys C-g C-l; prompt
+t send-keys 'echo begun; sleep 100' Enter; upto 't capture-pane -p | grep -q "^begun"'; sleep 1; t send-keys C-z; see Stopped; prompt
+t send-keys 'bg; jobs; fg' Enter; see Running; sleep 1; t send-keys C-c; prompt; t send-keys 'echo "gone: $?"' Enter; shot 'jobs' 'gone: 130'
+t send-keys C-l; prompt; t send-keys 'stty -a | head -7' Enter; shot 'its terminal' 'werase'
+t send-keys C-l; prompt; t send-keys 'read -r -p "in: " a; echo begun; cat -v; echo ended' Enter; upto 't capture-pane -p | grep -q "^in:"'
+t send-keys 'abc' BSpace 'd e' C-w C-v C-c Enter; upto 't capture-pane -p | grep -q "^begun"'; t send-keys x C-d; sleep 1; t send-keys y Enter; upto '[ "$(t capture-pane -p | grep -c "^xy")" -eq 2 ]'
+t send-keys C-d; upto 't capture-pane -p | grep -q "^ended"'; prompt; t send-keys 'echo "$a" | cat -v' Enter; shot 'read and cat' 'abd ^C'
+t kill-server
+t new-session -d -x 60 -y 12 'sh'
+t split-window -h 'echo right; cat'; t split-window -v 'stty size; tty | sed s/[0-9]*$//; cat'
+prompt_of() { upto '[ -n "$(t capture-pane -p -t '$1' | grep .)" ]'; }; prompt_of 0; prompt_of 1; prompt_of 2; upto '[ "$(t list-panes -F "#{pane_current_command}" | grep -c cat)" -eq 2 ]'; t list-panes -F '#{pane_width}x#{pane_height} #{pane_current_command}'
+sleep 1; t select-pane -t 0; t send-keys 'stty size' Enter; shot 'split' '12 30'
+t new-window 'htop -d 5'; see F2Setup; echo '== htop'; t capture-pane -p | tail -1; t send-keys F10; alone
+t new-window 'top -d 1'; see 'Mem:'; t send-keys q; alone
+t kill-server; upto '! t ls >/dev/null 2>&1'; t ls 2>&1 | head -1 | cut -c1-20
+screen -dmS s sh; upto 'screen -ls | grep -q Detached'
+look() { rm -f hard; screen -S s -X hardcopy /tmp/scr/hard; sleep 0.1; grep -q -- "$1" hard 2>/dev/null; }
+upto 'look "^[$]"'; screen -S s -X stuff 'stty size; echo in $TERM^M'; upto 'look "^in " && [ "$(grep -c "^[$]" hard)" -eq 2 ]'
+echo '== screen'; sed 's/ *$//' hard | uniq
+screen -ls | grep -o '(Detached)'; screen -S s -X quit; upto 'screen -ls | grep -q "No Sockets"'; screen -ls | grep -o 'No Sockets'
+`;
+
+/** What Alpine 3.20 on Linux 7.2 printed for `SCREENS`. */
+const SCREENS_SHOWN = `== less
+line 1
+line 2
+line 3
+line 4
+line 5
+line 6
+line 7
+line 8
+line 9
+line 10
+line 11
+long
+== searched
+line 57
+line 58
+line 59
+line 60
+line 61
+line 62
+line 63
+line 64
+line 65
+line 66
+line 67
+:
+== its end
+line 190
+line 191
+line 192
+line 193
+line 194
+line 195
+line 196
+line 197
+line 198
+line 199
+line 200
+(END)
+== made smaller
+line 190
+line 191
+line 192
+line 193
+line 194
+line 195
+:
+== its start
+line 1
+line 2
+line 3
+line 4
+line 5
+line 6
+:
+== left
+over
+
+== nano
+  GNU nano 8.0                note                Modified
+hello from nano
+two words
+
+^G Help     ^O Write Out^F Where Is ^K Cut      ^T Execute
+^X Exit     ^R Read File^\\ Replace  ^U Paste    ^J Justify
+== cut and pasted
+  GNU nano 8.0                note                Modified
+hello from nano
+two words
+
+^G Help     ^O Write Out^F Where Is ^K Cut      ^T Execute
+^X Exit     ^R Read File^\\ Replace  ^U Paste    ^J Justify
+== written
+  GNU nano 8.0                note
+hello from nano
+two words
+
+                     [ Wrote 3 lines ]
+^G Help     ^O Write Out^F Where Is ^K Cut      ^T Execute
+^X Exit     ^R Read File^\\ Replace  ^U Paste    ^J Justify
+hello from nano
+two words
+two words
+== vim
+line 1
+line 2
+line 3
+line 4
+line 5
+line 6
+line 7
+line 8
+line 9
+line 10
+line 11
+"long" 200L, 1692B
+== split
+line 3
+line 4
+line 6
+line 7
+line 8
+long [+]
+196 line 197
+197 line 198
+198 line 199
+199 line 200
+long [+]
+:set number
+== replaced
+LINE 196
+LINE 197
+LINE 198
+LINE 199
+LINE 200
+long [+]
+196 LINE 197
+197 LINE 198
+198 LINE 199
+199 LINE 200
+long [+]
+199 substitutions on 199 lines
+== readline
+$ echo TWO  two three four
+TWO two three four
+$
+
+== searched back
+$ echo TWO  two three four
+TWO two three four
+(failed reverse-i-search)\`one': echo TWO  two three four
+
+== jobs
+$ echo begun; sleep 100
+begun
+^Z
+[1]+  Stopped                 sleep 100
+$ bg; jobs; fg
+[1]+ sleep 100 &
+[1]+  Running                 sleep 100 &
+sleep 100
+^C
+$ echo "gone: $?"
+gone: 130
+$
+== its terminal
+speed 38400 baud; rows 12; columns 60; line = 0;
+intr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol =
+ <undef>;
+eol2 = <undef>; swtch = <undef>; start = ^Q; stop = ^S; susp
+ = ^Z; rprnt = ^R;
+werase = ^W; lnext = ^V; flush = ^O; min = 1; time = 0;
+-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -cr
+tscts
+-ignbrk -brkint -ignpar -parmrk -inpck -istrip -inlcr -igncr
+ icrnl ixon -ixoff
+-iuclc -ixany -imaxbel iutf8
+$
+== read and cat
+$ read -r -p "in: " a; echo begun; cat -v; echo ended
+in: abd ^C
+begun
+xy
+ended
+$ echo "$a" | cat -v
+abd ^C
+$
+
+30x12 sh
+29x6 cat
+29x5 cat
+== split
+$ stty size
+12 30
+$
+
+== htop
+F1Help  F2Setup F3SearchF4FilterF5Tree  F6SortByF7Nice -F8Ni
+3
+3
+no server running on
+== screen
+$ stty size; echo in unknown
+24 80
+in unknown
+$
+
+(Detached)
+No Sockets
+`;
+
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 // No built-in programs: every program of this machine is the distribution's.
 const machine = await bootMachine(undefined, [], { rv64 });
@@ -669,6 +914,7 @@ try {
     ...GCC_ROOT,
     ...GIT_PACKAGES,
     ...VIM_PACKAGES,
+    ...SCREEN_PACKAGES,
     ...E2FS_PACKAGES,
     ...OPENRC_PACKAGES,
     ...URING_PACKAGES,
@@ -721,7 +967,7 @@ try {
       ["sh", "-c", "id -u; ls /bin | wc -l; echo three two one | tr ' ' '\\n' | sort | head -n 1; readlink /bin/sh"],
       "/bin/sh"
     ),
-    "1000\n84\none\n/bin/busybox\n"
+    "1000\n85\none\n/bin/busybox\n"
   );
   console.log("  ok busybox made its links as root; a user's shell runs a pipeline of them");
 
@@ -804,6 +1050,13 @@ try {
   assert.equal(await run(machine, ["cat", "/workspace/note.txt"], "/bin/cat"), "hello from the editor\n");
   console.log(
     `  ok vim draws a full screen on a terminal, edits what is typed and writes the file (${Math.round(performance.now() - started)} ms)`
+  );
+
+  // Programs that draw whole screens, each in a tmux, whose own screen is what they made of it.
+  started = performance.now();
+  assert.equal(await run(root, ["sh", "-c", SCREENS], "/bin/sh"), SCREENS_SHOWN);
+  console.log(
+    `  ok less, nano, vim, bash with readline, tmux, htop, top and screen show what they do on Linux (${Math.round(performance.now() - started)} ms)`
   );
 
   // busybox's mount and umount: a tmpfs covers a directory, shows in /proc/mounts, stays while a

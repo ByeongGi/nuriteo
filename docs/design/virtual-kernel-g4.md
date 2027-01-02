@@ -42,11 +42,29 @@ ELF 파일 ─ 커널: 형식 판정, 이미지(kind: elf) ─ 실행기 워커
                                                   └ elf/fork.ts     fork: 메모리를 자식에게 보낸다
 ```
 
-- **해석기(`crates/rv64-emu`).** RV64IMAFDC와 Zicsr를 해석한다. `wasm32-unknown-unknown`으로 빌드하면 33KB쯤이고, 내보내는 함수는 셋이다(`rv_init`, `rv_cpu`, `rv_run`). 게스트 메모리는 에뮬레이터가 가져오는 wasm 선형 메모리 안의 한 구간이고, 게스트 주소에 밑(base)을 더해 접근한다. 주소 0부터 4KB는 비워 두어 널 포인터가 폴트가 된다. 압축 명령(C)은 65,536칸 표로 미리 펴 둔다. `rv_run(budget)`은 `ecall`, `ebreak`, 잘못된 명령, 메모리 폴트, 예산 소진 중 하나로 돌아온다.
+- **해석기(`crates/rv64-emu`).** RV64GC와, RVA22와 RVA23 프로필이 프로그램에 더하는 확장 가운데 벡터가 아닌 것을 해석한다(아래 "확장 명령"). `wasm32-unknown-unknown`으로 빌드하면 68KB쯤이고, 내보내는 함수는 셋이다(`rv_init`, `rv_cpu`, `rv_run`). 게스트 메모리는 에뮬레이터가 가져오는 wasm 선형 메모리 안의 한 구간이고, 게스트 주소에 밑(base)을 더해 접근한다. 주소 0부터 4KB는 비워 두어 널 포인터가 폴트가 된다. 압축 명령(C)은 65,536칸 표로 미리 펴 둔다. `rv_run(budget)`은 `ecall`, `ebreak`, 잘못된 명령, 메모리 폴트, 예산 소진 중 하나로 돌아온다.
 - **기계(`elf/machine.ts`).** 에뮬레이터 모듈은 호스트가 한 번 컴파일해 모든 실행기에 `shared.rv64`로 나눠 준다(`packages/browser-host/src/kernel/cpu-emulator.ts`). 이 모듈이 없는 호스트는 ELF 이미지를 `ENOEXEC`로 거부한다(`packages/browser-host/src/kernel/worker-runner.ts`). 메모리는 프로세스마다 하나인 공유 `WebAssembly.Memory`다.
 - **주소 공간(`elf-runner.ts`, `elf/space.ts`).** 4080MiB까지 자란다([주소 공간](address-space.md)). 프로그램 뒤에 `brk` 구간 256MiB, 그 뒤에 스택 8MiB, 그 뒤가 `mmap` 구간이다. `mmap`, `munmap`, `mremap`, `brk`는 커널에 가지 않고 실행기가 한다. 파일 매핑은 읽어서 복사한다. 쓰기 가능한 공유 파일 매핑은 `ENODEV`다.
 - **로더(`elf/image.ts`).** ELF64 리틀 엔디언, `EM_RISCV`, `ET_EXEC`와 `ET_DYN`(PIE)을 받는다. `PT_INTERP`가 있으면 그 파일(동적 링커)도 올리고 거기서 시작한다. 공유 라이브러리를 찾아 올리는 일은 동적 링커가 `openat`과 `mmap`으로 스스로 한다. 스택에는 `argv`, `envp`, 보조 벡터(`AT_PHDR`, `AT_BASE`, `AT_ENTRY`, `AT_RANDOM`, `AT_HWCAP` 등)를 Linux와 같은 모양으로 놓는다.
 - **시스템 콜(`elf/host.ts`).** `ecall`이 나오면 `a7`의 번호로 표를 찾는다. 표의 항목 대부분은 인자의 종류(정수, 경로, 입력 버퍼, 출력 버퍼, `iovec`)만 적은 한 줄이고, 실행기가 게스트 메모리에서 꺼내 커널 프레임으로 옮긴다. 없는 번호는 `ENOSYS`다.
+
+### 확장 명령
+
+RV64GC에 더한 것은 다음과 같다.
+
+| 묶음 | 확장 | 번역기 |
+| --- | --- | --- |
+| 정수 | Zba, Zbb, Zbs, Zbc, Zbkb, Zbkc, Zicond | 모두 번역한다 |
+| 부동소수점 | Zfa, Zfh, Zfhmin | 배정도의 Zfa와 `fli.s`만 번역하고 나머지는 해석기가 한다 |
+| 압축 | Zca, Zcd, Zcb, Zcmop | 펴진 명령을 번역한다 |
+| 캐시 | Zicbom, Zicbop, Zicboz | `cbo.zero`는 블록(64바이트)을 0으로 채운다. 나머지는 접근할 수 있는지만 보거나 아무 일도 하지 않는다 |
+| 힌트와 대기 | Zihintpause, Zihintntl, Zimop, Zawrs | 아무 일도 하지 않는다. `wrs.nto`와 `wrs.sto`는 바로 돌아온다(명세가 허용한다) |
+
+반정도 연산과 `fround`, `fminm` 같은 Zfa 연산은 `soft.rs`의 정수 산술로 계산한다.
+
+프로그램은 이것을 `riscv_hwprobe`(`elf/host.ts`의 `HWPROBE_EXTENSIONS`)와 `/proc/cpuinfo`의 `isa`, `hart isa` 줄(`identity.rs`의 `RISCV64_ISA`)에서 안다. 키와 비트와 이름의 순서는 리눅스 6.18의 것이다. `AT_HWCAP`에는 한 글자 확장만 있으므로 그대로다. 있는 것만 말한다. `time`이 시각이 아니라 명령 수인 Zicntr과, 피연산자에 따라 걸리는 시간이 달라지지 않는다고 약속하는 Zkt는 말하지 않는다. `cbo.inval`은 리눅스처럼 잘못된 명령이다. `prctl(PR_RISCV_SET_ICACHE_FLUSH_CTX)`는 받아들이고, 할 일은 없다. `fence.i`가 이미 번역을 버린다.
+
+벡터 확장(V)은 없다. 그래서 RVA23을 기준으로 빌드한 배포판은 돌지 않는다(한계).
 
 ## 4. 프로세스: fork와 exec
 
@@ -132,6 +150,7 @@ G3는 `fork`를 `vfork` 식으로 흉내 냈다. 고치지 않은 바이너리�
 - **동적 링킹.** 같은 프로그램을 공유 libc에 링크하고 Alpine의 `ld-musl-riscv64.so.1`로 올려 스레드를 포함한 다섯 사례가 같다. Node 쪽 시험은 로더를 root로 `/lib`에 놓고 프로그램을 고치지 않는다. 브라우저 쪽 시험은 터미널에 root가 되는 길이 없어 로더 경로를 `/tmp`로 고친 프로그램을 쓴다.
 - **남이 빌드한 바이너리.** Alpine 3.20의 `busybox-static` 패키지에서 꺼낸 `busybox.static`이 셸 스크립트를 돌린다: `find`, `grep`, `awk`, `trap`과 `kill`, 백그라운드 작업과 `wait`, 명령 치환, heredoc, `seq | md5sum`, `gzip | gunzip`, `tar`. 셸이 내장 프로그램(`/bin/uname`)도 띄운다.
 - **해석기.** ISA가 결과를 정해 둔 가장자리(0으로 나누기, 범위를 넘는 변환, NaN 상자, `lr`/`sc`, 원자 연산, 폴트)와, 네 하트가 스레드 넷에서 한 워드에 `amoadd`를 20만 번 하는 것을 `crates/rv64-emu/tests/instructions.rs`가 본다.
+- **확장 명령.** `packages/process-runtime/test/elf-extensions.test.ts`가 `tests/fixtures/elf/extensions.c`를 해석기와 번역기에서 돌려 QEMU 10.0의 결과(`extensions.expected.txt`)와 비교한다. 명령마다 가장자리 값과 무작위 값을 넣은 결과와 예외 플래그, 그리고 명령 공간을 훑어 어느 부호가 명령이고 어느 것이 아닌지를 본다. `riscv_hwprobe`가 말하는 확장마다 그 명령 하나가 정말 돌고 말하지 않는 확장의 것은 돌지 않는지도 본다. 같은 시험 프로그램을 확장을 모두 켜고 빌드한 것이 보통 빌드와 같은 출력을 내는지도 본다.
 - **번역기.** 무작위 프로그램 400개를 해석기와 번역기로 같은 레지스터와 메모리에서 돌려 끝난 이유, 레지스터, 메모리가 같은지 본다(`packages/process-runtime/test/elf-jit.test.ts`). 절반은 잇기 두 번에 한 번을 표본으로 삼는 번역기로 돌려 단위를 합치는 길을 지난다. 정수와 M 연산의 가장자리 값, 적재와 저장, 배정도 연산, 분기, 레지스터를 통한 호출, 해석기만 아는 명령, 번역된 뒤에 나는 폴트와 주소 공간 끝에 걸친 접근이 들어 있다. 프로그램마다 앞의 것을 덮어쓰므로 번역을 버리는 길도 지난다.
 - **제품.** 웹 앱의 커널 자산에 에뮬레이터가 들어간다(`rv64-emu.wasm`, `apps/web/tooling/build-kernel-runtime-assets.ts`). Studio 터미널에서 busybox가 셸과 파이프를 돌리고, 스레드 프로그램과 동적 링크된 프로그램이 돌고, `^C`가 에뮬레이터 안의 셸과 그 자식을 130으로 끝낸다(`apps/web/test/runtime/kernel-wasm-browser.test.ts`).
 
@@ -161,6 +180,7 @@ G3는 `fork`를 `vfork` 식으로 흉내 냈다. 고치지 않은 바이너리�
 
 - **스레드의 남은 것.** 스레드 생성은 워커 하나를 띄우는 값이다. 스레드가 여럿인 프로세스의 `fork`는 부른 스레드만 가진 자식을 만들지만, 다른 스레드의 하트 덩이가 자식에 매핑된 채 남는다.
 - **페이지 보호는 표로 한다.** 읽기, 쓰기, 실행이 페이지마다 따로이고 Linux처럼 `SIGSEGV`와 `SIGBUS`, `EFAULT`가 된다. 방법과 값과 다른 점은 [주소 공간](address-space.md) 8절에 있다.
+- **벡터 확장(V)이 없다.** RVA23을 기준으로 빌드한 배포판의 프로그램은 돌지 않는다. Ubuntu는 25.10부터 RVA23을 요구한다. Ubuntu 26.04의 base 묶음을 풀어 보면 동적 링커부터 벡터 명령이 있어 `/usr/bin/true`도 `SIGILL`로 끝난다. RV64GC로 빌드한 Ubuntu 24.04, Debian 13, Alpine은 돈다.
 - **부동소수점.** `fcsr`을 건드리지 않는 프로그램의 산술은 호스트의 것이다. 가장 가까운 짝수로 반올림하고 예외 플래그를 세우지 않는다. 프로그램이 `fcsr`을 쓰거나 `fflags`를 읽으면(`feclearexcept`, `fetestexcept`, `fesetround`) 그 하트는 그때부터 정수로 계산하는 IEEE 754 산술(`crates/rv64-emu/src/soft.rs`)로 돈다. 다섯 반올림 모드를 따르고 다섯 플래그를 세운다. 이 하트는 번역된 코드를 쓰지 않고 해석기로만 돌아서 느리다. `fork`한 자식과 새 스레드가 이 상태를 물려받는다. 리눅스와 다른 점은 하나다. 플래그를 처음 읽기 전의 연산이 세웠을 플래그는 없다. 명령에 다른 반올림 모드가 적힌 연산은 어느 하트에서나 그 모드로 계산한다.
 - **속도.** wasm의 해석기는 개발 기계의 Node에서 150~200 MIPS다(네이티브로 빌드하면 470 MIPS쯤). 번역기가 오래 도는 계산을 5~18배 올린다(6절). 호출이 없는 루프는 네이티브와 비슷하고, 호출이 많은 코드는 네이티브의 몇 분의 일이다. 남은 값은 세 가지다. 합친 단위가 잘 컴파일되기까지 0.1~0.5초가 걸려 짧은 실행은 이득을 다 못 본다. `fork`와 `exec`로 생긴 프로세스는 번역을 처음부터 다시 한다. 부동소수점 레지스터는 메모리에 둔다. 브라우저에서의 수치는 재지 않았다.
 - **번역기는 꼬리 호출이 있는 엔진에서 제 속도가 난다.** 없으면 단위를 오갈 때마다 호스트를 거치고 단위를 합치지도 않는다. 합친 단위를 언제 바꿀지는 시계로 정하므로(6절) 시계가 거친 환경에서는 정해 둔 시간(블록 하나에 1ms)을 다 기다린 뒤에 바꾼다. 스레드마다 표로 주소 공간 576KB를 쓴다.

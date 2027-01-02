@@ -2,8 +2,16 @@
 //!
 //! [`Cpu::run`] executes instructions against a [`Memory`] until one needs the host: `ecall`
 //! (a system call, which the caller answers through the registers), `ebreak`, an instruction
-//! outside RV64IMAFDC with Zicsr and Zifencei, or an access to a page the program may not
-//! read, write or run. There is no privileged state.
+//! outside those below, or an access to a page the program may not read, write or run. There is
+//! no privileged state.
+//!
+//! The instructions are those of RV64IMAFDC with Zicsr (of `fcsr` and the user counters) and
+//! Zifencei; of what the RVA22 and RVA23 profiles add for programs, all but the vectors: Zba,
+//! Zbb, Zbs, Zicond, Zfa, Zfhmin (and Zfh), Zcb, Zicbom, Zicbop, Zicboz, Zimop, Zcmop, Zawrs,
+//! Zihintntl and Zihintpause; and Zbc and Zbkb. `cbo.inval`, which Linux does not let programs
+//! have, is none of them. What of these is not in this file is in `bits`, `compressed` and `extra`.
+//! A host tells programs of them: `riscv_hwprobe` in packages/process-runtime/src/elf/host.ts,
+//! and `/proc/cpuinfo` in crates/system-core/src/identity.rs.
 //!
 //! A [`Cpu`] is one hart. Several may run at once over the same [`Memory`], each on a thread of
 //! its own: the A extension's instructions are atomic on the host, and an `sc` succeeds when the
@@ -11,7 +19,9 @@
 //!
 //! Built for `wasm32-unknown-unknown`, the crate exports a machine per memory (see `wasm`).
 
+mod bits;
 mod compressed;
+mod extra;
 mod float;
 mod memory;
 mod soft;
@@ -19,13 +29,15 @@ mod soft;
 mod wasm;
 
 pub use compressed::expand;
-pub use memory::{Fault, Memory, OWN_PAGES, PAGE, WINDOW, WINDOW_PAGES, WINDOW_SIZE, access};
+pub use memory::{
+    BLOCK, Fault, Memory, OWN_PAGES, PAGE, WINDOW, WINDOW_PAGES, WINDOW_SIZE, access,
+};
 
 use core::sync::atomic::Ordering::SeqCst;
 use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, fence};
 
 use float::{bits_double, box_bits, box_single, double, single};
-use soft::{DOUBLE, Round, SINGLE};
+use soft::{DOUBLE, HALF, Round, SINGLE};
 
 /// Set in [`Cpu::fcsr`] above the register's eight bits once the program has written it or
 /// read the flags: from then on the hart's arithmetic is that of `soft`, which raises them.
@@ -120,6 +132,8 @@ enum Step {
 }
 
 const NO_RESERVATION: u64 = u64::MAX;
+/// Zihintpause's hint that this is a loop waiting for another hart.
+const PAUSE: u32 = 0x0100_000f;
 /// The `funct5` of `lr`, the one instruction of the A extension that stores nothing. The others
 /// fault where the program may not write, also an `sc` that would not store.
 const LR: u32 = 2;
@@ -290,7 +304,10 @@ impl Cpu {
                     5 if f7 >> 1 == 0x10 => ((a as i64) >> shamt) as u64,
                     6 => a | imm_i,
                     7 => a & imm_i,
-                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                    _ => match bits::op_imm(insn >> 20, f3, a) {
+                        Some(value) => value,
+                        None => return Ok(Step::Leave(Exit::Illegal)),
+                    },
                 };
                 self.set(rd, value);
             }
@@ -302,7 +319,14 @@ impl Cpu {
                     (1, 0) => word << shamt,
                     (5, 0) => word >> shamt,
                     (5, 0x20) => ((word as i32) >> shamt) as u32,
-                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                    _ => {
+                        let Some(value) = bits::op_imm_32(insn >> 20, f3, a) else {
+                            return Ok(Step::Leave(Exit::Illegal));
+                        };
+                        self.set(rd, value);
+                        self.pc = next;
+                        return Ok(Step::Next);
+                    }
                 };
                 self.set(rd, i64::from(value as i32) as u64);
             }
@@ -332,11 +356,15 @@ impl Cpu {
                         divisor => (a as i64).wrapping_rem(divisor) as u64,
                     },
                     (1, 7) => a.checked_rem(b).unwrap_or(a),
-                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                    _ => match bits::op(f7, f3, a, b) {
+                        Some(value) => value,
+                        None => return Ok(Step::Leave(Exit::Illegal)),
+                    },
                 };
                 self.set(rd, value);
             }
             0x3b => {
+                let (long, other) = (a, b);
                 let (a, b) = (a as u32, b as u32);
                 let value = match (f7, f3) {
                     (0, 0) => a.wrapping_add(b),
@@ -355,7 +383,14 @@ impl Cpu {
                         divisor => (a as i32).wrapping_rem(divisor) as u32,
                     },
                     (1, 7) => a.checked_rem(b).unwrap_or(a),
-                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                    _ => {
+                        let Some(value) = bits::op_32(f7, f3, long, other) else {
+                            return Ok(Step::Leave(Exit::Illegal));
+                        };
+                        self.set(rd, value);
+                        self.pc = next;
+                        return Ok(Step::Next);
+                    }
                 };
                 self.set(rd, i64::from(value as i32) as u64);
             }
@@ -365,14 +400,32 @@ impl Cpu {
                 return Ok(Step::Leave(Exit::Flush));
             }
             // fence: the accesses are the host's plain ones, which it may let others see in
-            // another order.
-            0x0f => fence(SeqCst),
+            // another order. `pause` is encoded as one that orders nothing.
+            0x0f if f3 == 0 => {
+                if insn != PAUSE {
+                    fence(SeqCst);
+                }
+            }
+            0x0f => match (f3, insn >> 20, rd) {
+                // cbo.clean and cbo.flush, cbo.zero
+                (2, 1 | 2, 0) => memory.manage_block(a)?,
+                (2, 4, 0) => memory.zero_block(a)?,
+                _ => return Ok(Step::Leave(Exit::Illegal)),
+            },
             0x73 => match (insn, f3) {
                 (0x73, _) => {
                     self.pc = next;
                     return Ok(Step::Leave(Exit::Ecall));
                 }
                 (0x0010_0073, _) => return Ok(Step::Leave(Exit::Break)),
+                // wrs.nto and wrs.sto may end their wait at any time, and here do at once.
+                (0x00d0_0073 | 0x01d0_0073, _) => {}
+                // Zimop's mop.r.n and mop.rr.n write zero.
+                (_, 4)
+                    if insn & 0xb3c0_0000 == 0x81c0_0000 || insn & 0xb200_0000 == 0x8200_0000 =>
+                {
+                    self.set(rd, 0);
+                }
                 (_, 0 | 4) => return Ok(Step::Leave(Exit::Illegal)),
                 _ => {
                     let Some(value) = self.csr(insn, rd, rs1, f3) else {
@@ -390,6 +443,7 @@ impl Cpu {
             0x07 => {
                 let addr = a.wrapping_add(imm_i);
                 self.f[rd] = match f3 {
+                    1 => HALF.boxed(u64::from(memory.read16(addr)?)),
                     2 => box_bits(memory.read32(addr)?),
                     3 => memory.read64(addr)?,
                     _ => return Ok(Step::Leave(Exit::Illegal)),
@@ -400,6 +454,7 @@ impl Cpu {
                     i64::from((((insn as i32) >> 25) << 5) | ((insn >> 7) & 31) as i32) as u64;
                 let addr = a.wrapping_add(imm);
                 match f3 {
+                    1 => memory.write16(addr, self.f[rs2] as u16)?,
                     2 => memory.write32(addr, self.f[rs2] as u32)?,
                     3 => memory.write64(addr, self.f[rs2])?,
                     _ => return Ok(Step::Leave(Exit::Illegal)),
@@ -414,6 +469,13 @@ impl Cpu {
                     0x4b => (true, false),
                     _ => (true, true),
                 };
+                if f7 & 3 == 2 {
+                    if !self.fused_half(insn, negate_product, negate_addend) {
+                        return Ok(Step::Leave(Exit::Illegal));
+                    }
+                    self.pc = next;
+                    return Ok(Step::Next);
+                }
                 if self.fcsr >> 5 != 0 || (f3 != 0 && f3 != 7) {
                     let wide = match f7 & 3 {
                         0 => false,
@@ -466,7 +528,7 @@ impl Cpu {
                 };
             }
             0x53 => {
-                if !self.float(insn, rd, rs1, rs2, f3, f7) {
+                if !self.float(insn, rd, rs1, rs2, f3, f7) && !self.float_extra(insn) {
                     return Ok(Step::Leave(Exit::Illegal));
                 }
             }
@@ -703,7 +765,7 @@ impl Cpu {
                     0x04 => format.add(x, y, true, mode),
                     0x08 => format.multiply(x, y, mode),
                     0x0c => format.divide(x, y, mode),
-                    0x2c => format.square_root(x, mode),
+                    0x2c if kind == 0 => format.square_root(x, mode),
                     // fcvt.s.d and fcvt.d.s
                     0x20 if !wide && kind == 1 => DOUBLE.convert(self.f[rs1], SINGLE, mode),
                     0x20 if wide && kind == 0 => {
@@ -768,12 +830,12 @@ impl Cpu {
             0x04 => self.f[rd] = box_single(single(x) - single(y)),
             0x08 => self.f[rd] = box_single(single(x) * single(y)),
             0x0c => self.f[rd] = box_single(single(x) / single(y)),
-            0x2c => self.f[rd] = box_single(single(x).sqrt()),
+            0x2c if kind == 0 => self.f[rd] = box_single(single(x).sqrt()),
             0x01 => self.f[rd] = bits_double(double(x) + double(y)),
             0x05 => self.f[rd] = bits_double(double(x) - double(y)),
             0x09 => self.f[rd] = bits_double(double(x) * double(y)),
             0x0d => self.f[rd] = bits_double(double(x) / double(y)),
-            0x2d => self.f[rd] = bits_double(double(x).sqrt()),
+            0x2d if kind == 0 => self.f[rd] = bits_double(double(x).sqrt()),
             0x10 => {
                 let (x, y) = (single(x).to_bits(), single(y).to_bits());
                 const SIGN: u32 = 1 << 31;
@@ -847,18 +909,18 @@ impl Cpu {
                 };
                 self.f[rd] = bits_double(value);
             }
-            0x70 => match f3 {
+            0x70 if kind == 0 => match f3 {
                 0 => self.set(rd, i64::from(x as u32 as i32) as u64),
                 1 => self.set(rd, float::class32(single(x))),
                 _ => return false,
             },
-            0x71 => match f3 {
+            0x71 if kind == 0 => match f3 {
                 0 => self.set(rd, x),
                 1 => self.set(rd, float::class64(double(x))),
                 _ => return false,
             },
-            0x78 if f3 == 0 => self.f[rd] = box_bits(self.x[rs1] as u32),
-            0x79 if f3 == 0 => self.f[rd] = self.x[rs1],
+            0x78 if f3 == 0 && kind == 0 => self.f[rd] = box_bits(self.x[rs1] as u32),
+            0x79 if f3 == 0 && kind == 0 => self.f[rd] = self.x[rs1],
             _ => return false,
         }
         true

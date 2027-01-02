@@ -485,6 +485,21 @@ class Unit {
     this.op(0x88).op(0x56).br(out, true);
   }
 
+  /**
+   * `cbo.zero` of the block the address in register `base` is in, which is on one page. One of
+   * shared memory is the interpreter's, as is one the program may not write.
+   */
+  zeroBlock(insn: { readonly pc: number }, base: number): this {
+    this.block().x(base).const64(-BLOCK).op(0x83).set(L.addr);
+    this.#may(this.tables.own, true, 1);
+    this.leaveAt(insn.pc, LEFT.interpret).end();
+    for (let offset = 0; offset < BLOCK; offset += 8)
+      this.at()
+        .const64(0)
+        .memory(0x37, this.base + offset);
+    return this;
+  }
+
   /** Pushes the address of the access for the process's own memory: `memory` adds `offset`. */
   near(): { readonly offset: number } {
     const access = this.#access;
@@ -557,10 +572,307 @@ const OP_SIMPLE: Readonly<Record<number, readonly number[]>> = {
   0x007: [0x83],
   0x010: [0x7e]
 };
+/** And those of Zba, Zbb and Zbs, written after both operands. A shift or rotation takes its count modulo 64 by itself. */
+const OP_BITS: Readonly<Record<number, readonly number[]>> = {
+  // xnor: not (a ^ b)
+  0x204: [0x85, 0x42, 0x7f, 0x85],
+  // orn and andn: with the other way around of b
+  0x206: [0x42, 0x7f, 0x85, 0x84],
+  0x207: [0x42, 0x7f, 0x85, 0x83],
+  // rol, ror
+  0x301: [0x89],
+  0x305: [0x8a],
+  // bext
+  0x245: [0x88, 0x42, 0x01, 0x83]
+};
+/** `min`, `minu`, `max` and `maxu` by `funct3`: the comparison after which the first operand is the result. */
+const EXTREME: Readonly<Record<number, number>> = { 4: 0x53, 5: 0x54, 6: 0x55, 7: 0x56 };
+const WORD = 0xffff_ffff;
+/** Every fourth bit of a doubleword, from bit 0, 1, 2 and 3 on. */
+const QUARTERS = [1n, 2n, 4n, 8n].map((bit) => bit * 0x1111_1111_1111_1111n);
+/** The steps that turn the order of the bits of a byte around: a mask and how far what it has moves. */
+const TURNS = [
+  [0x5555_5555_5555_5555n, 1],
+  [0x3333_3333_3333_3333n, 2],
+  [0x0f0f_0f0f_0f0f_0f0fn, 4]
+] as const;
+/** And that of the bytes of a doubleword. */
+const BYTE_TURNS = [
+  [0x00ff_00ff_00ff_00ffn, 8],
+  [0x0000_ffff_0000_ffffn, 16]
+] as const;
+/** The bytes `cbo.zero` zeroes, `BLOCK` of crates/rv64-emu. */
+const BLOCK = 64;
 const DOUBLE_ARITHMETIC: Readonly<Record<number, number>> = { 0x01: 0xa0, 0x05: 0xa1, 0x09: 0xa2, 0x0d: 0xa3 };
 const DOUBLE_COMPARE = [0x65, 0x63, 0x61] as const;
+/** `fround.d` by the rounding mode: nearest even, toward zero, down, up. */
+const DOUBLE_ROUND = [0x9e, 0x9d, 0x9c, 0x9b] as const;
+/** The constants of `fli` from the third on, but the last two, an infinity and the canonical NaN. */
+const CONSTANTS = [
+  ...[2 ** -16, 2 ** -15, 2 ** -8, 2 ** -7, 0.0625, 0.125, 0.25, 0.3125, 0.375, 0.4375, 0.5, 0.625, 0.75, 0.875],
+  ...[1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 8, 16, 128, 256, 32768, 65536]
+] as const;
 /** What `fcvt` of a NaN gives, by the kind of integer. */
 const LARGEST = [0x7fff_ffffn, -1n, 0x7fff_ffff_ffff_ffffn, -1n] as const;
+
+/** Turns around the order of the bits within each byte of what is pushed, or with `bytes` also that of the bytes. */
+function turn(unit: Unit, bits: boolean, bytes: boolean): Unit {
+  for (const [mask, by] of [...(bits ? TURNS : []), ...(bytes ? BYTE_TURNS : [])]) {
+    unit.tee(L.pc).const64(by).op(0x88).const64(mask).op(0x83);
+    unit.get(L.pc).const64(mask).op(0x83).const64(by).op(0x86).op(0x84);
+  }
+  return bytes ? unit.const64(32).op(0x89) : unit;
+}
+
+/**
+ * Pushes the low half of the product without carries of the locals `t1` and `addr`, of which it
+ * keeps none. A factor is taken apart into four with three zeros after every bit: a product of
+ * two such has at most 16 ones to add in one place, whose carries stay within the three above it
+ * or leave the doubleword, and are masked out.
+ */
+function carryless(unit: Unit): void {
+  const parts = [L.t2, L.t3, L.t4, L.pc];
+  parts.forEach((part, index) =>
+    unit
+      .get(L.t1)
+      .const64(QUARTERS[index] ?? 0n)
+      .op(0x83)
+      .set(part)
+  );
+  QUARTERS.forEach((mask, place) => {
+    parts.forEach((part, index) => {
+      unit
+        .get(part)
+        .get(L.addr)
+        .const64(QUARTERS[(place - index + 4) % 4] ?? 0n)
+        .op(0x83, 0x7e);
+      if (index > 0) unit.op(0x85);
+    });
+    unit.const64(mask).op(0x83);
+    if (place > 0) unit.op(0x84);
+  });
+}
+
+/** OP of Zba, Zbb, Zbc, Zbs, Zbkb and Zicond, as `plain` is of them all; `key` is `funct7 << 4 | funct3`. */
+function bitsOp(unit: Unit | undefined, key: number, d: number, a: number, b: number): boolean {
+  const ops = OP_BITS[key];
+  if (ops !== undefined) {
+    unit
+      ?.x(a)
+      .x(b)
+      .op(...ops)
+      .setX(d);
+    return true;
+  }
+  switch (key) {
+    // sh1add, sh2add, sh3add
+    case 0x102:
+    case 0x104:
+    case 0x106:
+      unit
+        ?.x(a)
+        .const64((key & 7) >> 1)
+        .op(0x86)
+        .x(b)
+        .op(0x7c)
+        .setX(d);
+      return true;
+    case 0x054:
+    case 0x055:
+    case 0x056:
+    case 0x057:
+      unit
+        ?.x(a)
+        .x(b)
+        .x(a)
+        .x(b)
+        .op(EXTREME[key & 7] ?? 0x53, 0x1b)
+        .setX(d);
+      return true;
+    // bset, binv, bclr
+    case 0x141:
+    case 0x341:
+      unit
+        ?.x(a)
+        .const64(1)
+        .x(b)
+        .op(0x86, key === 0x141 ? 0x84 : 0x85)
+        .setX(d);
+      return true;
+    case 0x241:
+      unit?.x(a).const64(-2).x(b).op(0x89, 0x83).setX(d);
+      return true;
+    // czero.eqz, czero.nez
+    case 0x075:
+      unit?.const64(0).x(a).x(b).op(0x50, 0x1b).setX(d);
+      return true;
+    case 0x077:
+      unit?.x(a).const64(0).x(b).op(0x50, 0x1b).setX(d);
+      return true;
+    // pack, packh
+    case 0x044:
+      unit?.x(a).const64(WORD).op(0x83).x(b).const64(32).op(0x86, 0x84).setX(d);
+      return true;
+    case 0x047:
+      unit?.x(a).const64(0xff).op(0x83).x(b).const64(0xff).op(0x83).const64(8).op(0x86, 0x84).setX(d);
+      return true;
+    // clmul, and clmulr and clmulh, which are that of the factors turned around, turned around.
+    case 0x051:
+      if (unit === undefined) return true;
+      unit.x(a).set(L.t1).x(b).set(L.addr);
+      carryless(unit);
+      unit.setX(d);
+      return true;
+    case 0x052:
+    case 0x053:
+      if (unit === undefined) return true;
+      turn(unit.x(a), true, true).set(L.t1);
+      turn(unit.x(b), true, true).set(L.addr);
+      carryless(unit);
+      turn(unit, true, true);
+      if (key === 0x053) unit.const64(1).op(0x88);
+      unit.setX(d);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** OP-32 of the same. */
+function bitsOp32(unit: Unit | undefined, key: number, d: number, a: number, b: number): boolean {
+  switch (key) {
+    // add.uw, sh1add.uw, sh2add.uw, sh3add.uw
+    case 0x040:
+    case 0x102:
+    case 0x104:
+    case 0x106: {
+      if (unit === undefined) return true;
+      unit.x(a).const64(WORD).op(0x83);
+      if (key !== 0x040) unit.const64((key & 7) >> 1).op(0x86);
+      unit.x(b).op(0x7c).setX(d);
+      return true;
+    }
+    // packw, and zext.h, which is that with no second half
+    case 0x044:
+      if (unit === undefined) return true;
+      unit.x(a).const64(0xffff).op(0x83);
+      if (b !== 0) unit.x(b).const64(16).op(0x86, 0x84, 0xc4);
+      unit.setX(d);
+      return true;
+    case 0x301:
+    case 0x305:
+      unit
+        ?.x(a)
+        .op(0xa7)
+        .x(b)
+        .op(0xa7, key === 0x301 ? 0x77 : 0x78, 0xac)
+        .setX(d);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** OP-IMM of the same, by the twelve bits of the immediate. */
+function bitsImm(unit: Unit | undefined, imm: number, kind: number, d: number, a: number): boolean {
+  const shift = imm & 63;
+  switch ((kind << 12) | (imm & 0xfc0)) {
+    // bseti, binvi, bclri
+    case 0x1280:
+    case 0x1680:
+      unit
+        ?.x(a)
+        .const64(1n << BigInt(shift))
+        .op(imm >> 6 === 0x0a ? 0x84 : 0x85)
+        .setX(d);
+      return true;
+    case 0x1480:
+      unit
+        ?.x(a)
+        .const64(~(1n << BigInt(shift)))
+        .op(0x83)
+        .setX(d);
+      return true;
+    // bexti, rori
+    case 0x5480:
+      unit?.x(a).const64(shift).op(0x88).const64(1).op(0x83).setX(d);
+      return true;
+    case 0x5600:
+      unit?.x(a).const64(shift).op(0x8a).setX(d);
+      return true;
+    default:
+      break;
+  }
+  switch ((kind << 12) | imm) {
+    // clz, ctz, cpop
+    case 0x1600:
+    case 0x1601:
+    case 0x1602:
+      unit
+        ?.x(a)
+        .op(0x79 + (imm & 3))
+        .setX(d);
+      return true;
+    // sext.b, sext.h
+    case 0x1604:
+    case 0x1605:
+      unit
+        ?.x(a)
+        .op(imm === 0x604 ? 0xc2 : 0xc3)
+        .setX(d);
+      return true;
+    // orc.b: the top bit of each byte that is not zero, and then down to the whole byte.
+    case 0x5287: {
+      if (unit === undefined) return true;
+      const low = 0x7f7f_7f7f_7f7f_7f7fn;
+      unit.x(a).const64(low).op(0x83).const64(low).op(0x7c).x(a).op(0x84).const64(~low).op(0x83).tee(L.t1);
+      unit.const64(1).op(0x86).get(L.t1).const64(7).op(0x88, 0x7d).setX(d);
+      return true;
+    }
+    // rev8, brev8
+    case 0x56b8:
+    case 0x5687:
+      if (unit === undefined) return true;
+      turn(unit.x(a), imm === 0x687, imm === 0x6b8).setX(d);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** OP-IMM-32 of the same. */
+function bitsImm32(unit: Unit | undefined, imm: number, kind: number, d: number, a: number): boolean {
+  // slli.uw
+  if (kind === 1 && imm >> 6 === 2) {
+    unit
+      ?.x(a)
+      .const64(WORD)
+      .op(0x83)
+      .const64(imm & 63)
+      .op(0x86)
+      .setX(d);
+    return true;
+  }
+  // clzw, ctzw, cpopw
+  if (kind === 1 && imm >= 0x600 && imm <= 0x602) {
+    unit
+      ?.x(a)
+      .op(0xa7, 0x67 + (imm & 3), 0xad)
+      .setX(d);
+    return true;
+  }
+  // roriw
+  if (kind === 5 && imm >> 5 === 0x30) {
+    unit
+      ?.x(a)
+      .op(0xa7)
+      .const32(imm & 31)
+      .op(0x78, 0xac)
+      .setX(d);
+    return true;
+  }
+  return false;
+}
 
 /**
  * Writes the instruction's translation to `unit` and returns true; returns false, having
@@ -608,8 +920,8 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     case 0x13: {
       const imm = immI(insn);
       const shift = (insn >>> 20) & 63;
-      if (kind === 1 && high >> 1 !== 0) return false;
-      if (kind === 5 && high >> 1 !== 0 && high >> 1 !== 0x10) return false;
+      if ((kind === 1 && high >> 1 !== 0) || (kind === 5 && high >> 1 !== 0 && high >> 1 !== 0x10))
+        return bitsImm(unit, insn >>> 20, kind, d, a);
       if (unit === undefined) return true;
       unit.x(a);
       if (kind === 0) unit.const64(imm).op(0x7c);
@@ -625,7 +937,8 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     }
     case 0x1b: {
       const shift = (insn >>> 20) & 31;
-      if (kind !== 0 && !(kind === 1 && high === 0) && !(kind === 5 && (high === 0 || high === 0x20))) return false;
+      if (kind !== 0 && !(kind === 1 && high === 0) && !(kind === 5 && (high === 0 || high === 0x20)))
+        return bitsImm32(unit, insn >>> 20, kind, d, a);
       if (unit === undefined) return true;
       unit.x(a);
       if (kind === 0) unit.const64(immI(insn)).op(0x7c);
@@ -645,7 +958,7 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
           .setX(d);
         return true;
       }
-      if (high !== 1) return false;
+      if (high !== 1) return bitsOp(unit, (high << 4) | kind, d, a, b);
       if (unit === undefined) return true;
       if (kind <= 3) {
         // The high half of the unsigned product from four 32-bit ones, then the signs' share.
@@ -707,7 +1020,7 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
           .setX(d);
         return true;
       }
-      if (high !== 1 || kind < 4) return false;
+      if (high !== 1 || kind < 4) return bitsOp32(unit, key, d, a, b);
       if (unit === undefined) return true;
       unit.x(a).op(0xa7).set(L.wa).x(b).op(0xa7).set(L.wb);
       unit.get(L.wb).op(0x45).if(I32);
@@ -727,7 +1040,13 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     }
     // fence.i is the interpreter's, which reports it.
     case 0x0f:
-      if (kind === 1) return false;
+      if (kind === 2 && insn >>> 20 === 4 && d === 0) {
+        unit?.zeroBlock(at, a);
+        return true;
+      }
+      if (kind !== 0) return false;
+      // Zihintpause's hint is encoded as a fence that orders nothing.
+      if (insn === 0x0100_000f) return true;
       // The engine leaves plain accesses to the machine, and one like ARM's lets others see them in another order.
       unit?.op(0xfe, 0x03, 0x00);
       return true;
@@ -770,6 +1089,12 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     case 0x53:
       return float(unit, d, a, b, kind, high);
     case 0x73: {
+      // wrs.nto and wrs.sto, which may end their wait at once, and Zimop's, which write zero.
+      if (insn === 0x00d0_0073 || insn === 0x01d0_0073) return true;
+      if (kind === 4 && ((insn & 0xb3c0_0000) >>> 0 === 0x81c0_0000 || (insn & 0xb200_0000) >>> 0 === 0x8200_0000)) {
+        unit?.const64(0).setX(d);
+        return true;
+      }
       // csrrs and csrrc with a zero operand only read. Only the rounding mode is read here:
       // a read of the flags is the interpreter's, which computes them from then on.
       if ((kind & 3) < 2 || a !== 0 || insn >>> 20 !== 2) return false;
@@ -779,6 +1104,19 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     default:
       return false;
   }
+}
+
+/** What `fli` leaves in the register for a number of its table, in double precision or boxed single. */
+function constant(index: number, wide: boolean): bigint {
+  const view = new DataView(new ArrayBuffer(8));
+  const smallest = wide ? 2 ** -1022 : 2 ** -126;
+  const last = index === 30 ? Number.POSITIVE_INFINITY : Number.NaN;
+  const value = index === 0 ? -1 : index === 1 ? smallest : (CONSTANTS[index - 2] ?? last);
+  if (wide) view.setFloat64(0, value);
+  else view.setFloat32(4, value);
+  // Whatever NaN the engine wrote, the canonical one.
+  if (index === 31) return wide ? 0x7ff8_0000_0000_0000n : BOX | 0x7fc0_0000n;
+  return wide ? view.getBigUint64(0) : BOX | view.getBigUint64(0);
 }
 
 /**
@@ -797,7 +1135,7 @@ function float(unit: Unit | undefined, d: number, a: number, b: number, kind: nu
   }
   switch (high) {
     case 0x2d:
-      if (!nearest) return false;
+      if (!nearest || b !== 0) return false;
       unit?.double(a).op(0x9f).setDouble(d);
       return true;
     case 0x11: {
@@ -814,12 +1152,29 @@ function float(unit: Unit | undefined, d: number, a: number, b: number, kind: nu
       unit.memory(0x37, CPU.f + d * 8);
       return true;
     }
-    case 0x51:
-      if (kind > 2) return false;
+    // fminm and fmaxm, which are WebAssembly's own.
+    case 0x15:
+      if (kind !== 2 && kind !== 3) return false;
       unit
         ?.double(a)
         .double(b)
-        .op(DOUBLE_COMPARE[kind] ?? 0x61, 0xad)
+        .op(kind === 2 ? 0xa4 : 0xa5)
+        .setDouble(d);
+      return true;
+    // fround
+    case 0x21: {
+      const round = DOUBLE_ROUND[kind === 7 ? 0 : kind];
+      if (b !== 4 || round === undefined) return false;
+      unit?.double(a).op(round).setDouble(d);
+      return true;
+    }
+    // And fleq and fltq, which differ in a flag alone.
+    case 0x51:
+      if (kind > 2 && kind !== 4 && kind !== 5) return false;
+      unit
+        ?.double(a)
+        .double(b)
+        .op(DOUBLE_COMPARE[kind & 3] ?? 0x61, 0xad)
         .setX(d);
       return true;
     case 0x69: {
@@ -847,22 +1202,36 @@ function float(unit: Unit | undefined, d: number, a: number, b: number, kind: nu
       return true;
     }
     case 0x71:
-      if (kind !== 0) return false;
+      if (kind !== 0 || b !== 0) return false;
       unit?.f(a).setX(d);
       return true;
     case 0x79:
-      if (kind !== 0) return false;
+      if (kind === 0 && b === 1) {
+        unit
+          ?.get(L.cpu)
+          .const64(constant(a, true))
+          .memory(0x37, CPU.f + d * 8);
+        return true;
+      }
+      if (kind !== 0 || b !== 0) return false;
       unit
         ?.get(L.cpu)
         .x(a)
         .memory(0x37, CPU.f + d * 8);
       return true;
     case 0x70:
-      if (kind !== 0) return false;
+      if (kind !== 0 || b !== 0) return false;
       unit?.f(a).op(0xc4).setX(d);
       return true;
     case 0x78:
-      if (kind !== 0) return false;
+      if (kind === 0 && b === 1) {
+        unit
+          ?.get(L.cpu)
+          .const64(constant(a, false))
+          .memory(0x37, CPU.f + d * 8);
+        return true;
+      }
+      if (kind !== 0 || b !== 0) return false;
       unit
         ?.get(L.cpu)
         .x(a)

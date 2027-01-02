@@ -686,6 +686,47 @@ export const Termios: StructCodec<Termios> = {
   }
 };
 
+export type Termios2 = {
+  readonly c_iflag: number;
+  readonly c_oflag: number;
+  readonly c_cflag: number;
+  readonly c_lflag: number;
+  readonly c_line: number;
+  readonly c_cc: Uint8Array;
+  readonly c_ispeed: number;
+  readonly c_ospeed: number;
+};
+
+export const Termios2: StructCodec<Termios2> = {
+  size: 44,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      c_iflag: view.getUint32(0, true),
+      c_oflag: view.getUint32(4, true),
+      c_cflag: view.getUint32(8, true),
+      c_lflag: view.getUint32(12, true),
+      c_line: view.getUint8(16),
+      c_cc: bytes.slice(17, 36),
+      c_ispeed: view.getUint32(36, true),
+      c_ospeed: view.getUint32(40, true)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(44);
+    const view = fields(bytes);
+    view.setUint32(0, value.c_iflag, true);
+    view.setUint32(4, value.c_oflag, true);
+    view.setUint32(8, value.c_cflag, true);
+    view.setUint32(12, value.c_lflag, true);
+    view.setUint8(16, value.c_line);
+    bytes.set(value.c_cc.subarray(0, 19), 17);
+    view.setUint32(36, value.c_ispeed, true);
+    view.setUint32(40, value.c_ospeed, true);
+    return bytes;
+  }
+};
+
 export type Winsize = {
   readonly ws_row: number;
   readonly ws_col: number;
@@ -1132,7 +1173,7 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }
 
 /** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_PERIOD", arg: Uint8Array] | ["PERF_EVENT_IOC_SET_OUTPUT", value: number] | ["PERF_EVENT_IOC_PAUSE_OUTPUT", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"] | ["NS_GET_MNTNS_ID"] | ["USERFAULTFD_IOC_NEW", value: number] | ["TUNSETIFF", arg: Uint8Array] | ["TUNGETIFF"] | ["TUNGETFEATURES"] | ["TUNSETPERSIST", value: number] | ["TUNSETOWNER", value: number] | ["TUNSETGROUP", value: number] | ["TUNSETOFFLOAD", value: number] | ["SIOCADDRT", arg: Uint8Array] | ["SIOCDELRT", arg: Uint8Array] | ["SIOCSIFHWADDR", arg: Uint8Array];
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TCGETS2"] | ["TCSETS2", arg: Uint8Array] | ["TCSETSW2", arg: Uint8Array] | ["TCSETSF2", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCSBRKP", value: number] | ["TIOCSBRK"] | ["TIOCCBRK"] | ["TIOCEXCL"] | ["TIOCNXCL"] | ["TIOCGEXCL"] | ["TIOCSTI", arg: Uint8Array] | ["TIOCPKT", arg: Uint8Array] | ["TIOCGPKT"] | ["TIOCGPTLCK"] | ["TIOCSIG", value: number] | ["TIOCGETD"] | ["TIOCSETD", arg: Uint8Array] | ["TIOCGDEV"] | ["TIOCVHANGUP"] | ["TIOCCONS"] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_PERIOD", arg: Uint8Array] | ["PERF_EVENT_IOC_SET_OUTPUT", value: number] | ["PERF_EVENT_IOC_PAUSE_OUTPUT", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"] | ["NS_GET_MNTNS_ID"] | ["USERFAULTFD_IOC_NEW", value: number] | ["TUNSETIFF", arg: Uint8Array] | ["TUNGETIFF"] | ["TUNGETFEATURES"] | ["TUNSETPERSIST", value: number] | ["TUNSETOWNER", value: number] | ["TUNSETGROUP", value: number] | ["TUNSETOFFLOAD", value: number] | ["SIOCADDRT", arg: Uint8Array] | ["SIOCDELRT", arg: Uint8Array] | ["SIOCSIFHWADDR", arg: Uint8Array];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -1145,6 +1186,10 @@ const IOCTL = {
   TCSETS: { request: 0x5402, dir: "in", size: 36 },
   TCSETSW: { request: 0x5403, dir: "in", size: 36 },
   TCSETSF: { request: 0x5404, dir: "in", size: 36 },
+  TCGETS2: { request: 0x802c542a, dir: "out", size: 44 },
+  TCSETS2: { request: 0x402c542b, dir: "in", size: 44 },
+  TCSETSW2: { request: 0x402c542c, dir: "in", size: 44 },
+  TCSETSF2: { request: 0x402c542d, dir: "in", size: 44 },
   TIOCGWINSZ: { request: 0x5413, dir: "out", size: 8 },
   TIOCSWINSZ: { request: 0x5414, dir: "in", size: 8 },
   TIOCGPGRP: { request: 0x540f, dir: "out", size: 4 },
@@ -1156,6 +1201,22 @@ const IOCTL = {
   TIOCSCTTY: { request: 0x540e, dir: "value", size: 0 },
   TIOCNOTTY: { request: 0x5422, dir: "none", size: 0 },
   TIOCGPTPEER: { request: 0x5441, dir: "value", size: 0 },
+  TCSBRKP: { request: 0x5425, dir: "value", size: 0 },
+  TIOCSBRK: { request: 0x5427, dir: "none", size: 0 },
+  TIOCCBRK: { request: 0x5428, dir: "none", size: 0 },
+  TIOCEXCL: { request: 0x540c, dir: "none", size: 0 },
+  TIOCNXCL: { request: 0x540d, dir: "none", size: 0 },
+  TIOCGEXCL: { request: 0x80045440, dir: "out", size: 4 },
+  TIOCSTI: { request: 0x5412, dir: "in", size: 1 },
+  TIOCPKT: { request: 0x5420, dir: "in", size: 4 },
+  TIOCGPKT: { request: 0x80045438, dir: "out", size: 4 },
+  TIOCGPTLCK: { request: 0x80045439, dir: "out", size: 4 },
+  TIOCSIG: { request: 0x40045436, dir: "value", size: 0 },
+  TIOCGETD: { request: 0x5424, dir: "out", size: 4 },
+  TIOCSETD: { request: 0x5423, dir: "in", size: 4 },
+  TIOCGDEV: { request: 0x80045432, dir: "out", size: 4 },
+  TIOCVHANGUP: { request: 0x5437, dir: "none", size: 0 },
+  TIOCCONS: { request: 0x541d, dir: "none", size: 0 },
   TCFLSH: { request: 0x540b, dir: "value", size: 0 },
   TCSBRK: { request: 0x5409, dir: "value", size: 0 },
   TCXONC: { request: 0x540a, dir: "value", size: 0 },

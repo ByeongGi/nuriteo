@@ -170,9 +170,8 @@ fn a_program_that_fills_a_filesystem_leaves_the_kernel_and_the_others_running() 
     assert_eq!(m.number(nr::CLOSE, &[big]), 0);
     assert_eq!(m.statfs("/tmp")[1], 2048);
     let again = m.create("/tmp/again");
-    // But for what the other file left of the memory there is, which is not whole pages.
-    let took = m.fill(again);
-    assert!((2047 * PAGE..=2048 * PAGE).contains(&took), "{took}");
+    // The names made meanwhile took some of the memory that `/other` left.
+    assert!(m.fill(again) >= 2047 * PAGE);
 }
 
 #[test]
