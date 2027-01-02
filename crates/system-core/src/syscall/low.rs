@@ -189,6 +189,13 @@ fn serves_a_program(call: &Syscall<'_>) -> bool {
             | Syscall::NuriteoPerfTake(_)
             | Syscall::NuriteoPerfMapped(_)
             | Syscall::NuriteoPerfSample(_)
+            // A child holds little for its parent, whose memory is wrong without it.
+            | Syscall::NuriteoVforkGive(_)
+            | Syscall::NuriteoVforkWait(_)
+            | Syscall::NuriteoPipeRoom(_)
+            | Syscall::NuriteoPacketMap(_)
+            | Syscall::NuriteoPacketWork(_)
+            | Syscall::NuriteoPacketTake(_)
     )
 }
 
