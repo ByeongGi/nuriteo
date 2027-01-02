@@ -2,9 +2,12 @@
  * An image as registries have them, run by the programs that run containers: an OCI image
  * layout of two layers, made here from Alpine's packages, unpacked onto an overlay for crun and
  * for runc, and given to podman, which pulls, runs, enters, stops and builds. As root, and as a
- * user who has nothing but a range of subordinate ids. No registry is asked for anything.
+ * user who has nothing but a range of subordinate ids. Docker is given it too, and runs, builds
+ * and composes. No registry is asked for anything.
  *
- * Needs `pnpm build:elf-fixtures`. podman takes some minutes: `--without-podman` leaves it out.
+ * Needs `pnpm build:elf-fixtures`. podman and Docker take some minutes each:
+ * `--without-podman` leaves both out, and `--only=` has one of `docker`, `buildah` and `systemd`
+ * run alone. The last, systemd of Debian in podman, needs the `xz` program.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -14,7 +17,9 @@ import zlib from "node:zlib";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import {
   alpineRoot,
+  BUILDAH_PACKAGES,
   DEFAULT_NETWORK_PACKAGES,
+  DOCKER_PACKAGES,
   NFT_PACKAGES,
   PODMAN_PACKAGES,
   RUNTIMES_ROOT,
@@ -23,9 +28,13 @@ import {
 } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import { asRoot, bootMachine, drain, explain, installRoot, shutdown, spawn, wait, type Machine } from "./harness.ts";
+import { PREPARE_SYSTEMD, systemdEntries } from "./systemd-image.ts";
 
 const encoder = new TextEncoder();
-const withPodman = !process.argv.includes("--without-podman");
+const withAll = !process.argv.includes("--without-podman");
+const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice("--only=".length);
+/** Whether a part is to run that takes minutes. */
+const runs = (part: string): boolean => withAll && (only === undefined || only === part);
 const ENV = ["PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR=/var/tmp"];
 /** The user of the tests, with a directory of its own that lets its programs gain what they ask for. */
 const USER_ENV = [...ENV, "HOME=/home/user", "XDG_RUNTIME_DIR=/run/user/1000"];
@@ -62,7 +71,9 @@ function tar(entries: readonly RootEntry[]): Uint8Array {
 /** The files of an image layout (`oci-layout`, `index.json` and the blobs) of these layers, lowest first. */
 function imageLayout(at: string, layers: readonly Uint8Array[], config: object): RootEntry[] {
   const blobs: RootEntry[] = [];
-  const blob = (mediaType: string, bytes: Uint8Array): object => {
+  type Blob = { readonly mediaType: string; readonly digest: string; readonly size: number };
+  const blobPath = ({ digest }: Blob): string => `blobs/${digest.replace(":", "/")}`;
+  const blob = (mediaType: string, bytes: Uint8Array): Blob => {
     const digest = createHash("sha256").update(bytes).digest("hex");
     blobs.push({ kind: "file", path: `${at}/blobs/sha256/${digest}`, mode: 0o644, bytes });
     return { mediaType, digest: `sha256:${digest}`, size: bytes.byteLength };
@@ -84,6 +95,15 @@ function imageLayout(at: string, layers: readonly Uint8Array[], config: object):
     ...[at, `${at}/blobs`, `${at}/blobs/sha256`].map((path) => ({ kind: "dir", path, mode: 0o755 }) as const),
     { kind: "file", path: `${at}/oci-layout`, mode: 0o644, bytes: json({ imageLayoutVersion: "1.0.0" }) },
     { kind: "file", path: `${at}/index.json`, mode: 0o644, bytes: json(index) },
+    // For `docker load`, which goes by the list `docker save` writes.
+    {
+      kind: "file",
+      path: `${at}/manifest.json`,
+      mode: 0o644,
+      bytes: json([
+        { Config: blobPath(manifest.config), RepoTags: ["box:latest"], Layers: manifest.layers.map(blobPath) }
+      ])
+    },
     ...blobs
   ];
 }
@@ -196,10 +216,10 @@ by 0
 0
 `;
 
-/** A server that says its name, and a client that asks until it is there. */
+/** A server that says its name, and a client that asks until it is there: what stands for it, as Docker's proxy, may be there first and say nothing. */
 const SERVER = `exec 2>&1
 mkdir -p $HOME/work; cd $HOME/work
-SERVE='while :; do echo "by $(hostname)" | nc -l -p 80; done'; ASK='ask() { for t in 1 2 3 4 5 6 7 8 9; do nc -w 2 "$@" < /dev/null 2> /dev/null && return; sleep 0.3; done; echo nobody; }'; eval "$ASK"
+SERVE='while :; do echo "by $(hostname)" | nc -l -p 80; done'; ASK='ask() { for t in 1 2 3 4 5 6 7 8 9; do heard=$(nc -w 2 "$@" < /dev/null 2> /dev/null); test "$heard" && echo "$heard" && return; sleep 0.3; done; echo nobody; }'; eval "$ASK"
 `;
 
 /**
@@ -246,6 +266,125 @@ podman exec web ip -4 -o addr show tap0 | tr -s " " | cut -d " " -f 4; ask 127.0
 `;
 const PODMAN_TUNNEL_OUTPUT = "10.0.2.100/24\nby web\nweb\n";
 
+const BUILDAH = `set -e; exec 2>&1; mkdir -p /root/buildah; cd /root/buildah
+c=$(buildah from -q oci:/var/image); echo "by hand" > $(buildah mount $c)/opt/hand; buildah umount $c > id
+buildah run --network none $c sh -c 'cat /opt/hand; echo "as $$" > /opt/made'
+buildah run $c ip -o -4 addr show eth0 | tr -s ' ' | cut -d ' ' -f 4 | cut -d . -f 1,2
+buildah config --cmd 'cat /opt/made' $c; buildah commit -q $c hand > id; buildah rm $c > id
+printf '%s\\n' 'FROM hand AS one' 'RUN cat /opt/hand /opt/made > /both' 'FROM hand' 'COPY --from=one /both /both' 'CMD ["cat", "/both"]' > Containerfile
+buildah build -q --pull=never --network none -t stages . > id
+c=$(buildah from --pull=never stages); buildah run --network none $c cat /both; buildah inspect -f '{{.OCIv1.Config.Cmd}}' $c; echo; buildah rm $c > id
+buildah push -q stages oci:/root/buildah/out; ls out
+`;
+const BUILDAH_OUTPUT = `by hand
+10.88
+by hand
+as 1
+[cat /both]
+blobs
+index.json
+oci-layout
+`;
+
+/**
+ * systemd in a container of podman. A unit with a user of its own needs a mount namespace, and
+ * podman leaves out the right to make one: without it systemd has that unit fail.
+ */
+const PODMAN_SYSTEMD = `exec 2>&1
+podman import -q /var/debian.tar debian > /dev/null
+podman run -d --name sys --network=none --systemd=always --cap-add SYS_ADMIN --stop-signal RTMIN+3 -v /var/prepare:/prepare debian sh -c 'sh /prepare; exec /usr/lib/systemd/systemd' > /dev/null
+inside() { podman exec sys "$@"; }
+for t in $(seq 90); do inside test -S /run/systemd/private && break; sleep 1; done
+inside systemctl is-system-running --wait; inside systemctl list-units --failed --no-legend --plain
+inside systemctl is-active multi-user.target dbus systemd-journald systemd-logind hello | sort | uniq -c | tr -s ' '
+inside journalctl _TRANSPORT=stdout -u hello -o cat --no-pager; inside systemd-run --quiet --wait --pipe /bin/echo from systemd-run
+podman stop -t 90 sys; podman inspect -f '{{.State.Status}} {{.State.ExitCode}}' sys; podman rm sys
+`;
+const PODMAN_SYSTEMD_OUTPUT = `running
+ 5 active
+hello from a unit
+from systemd-run
+sys
+exited 0
+sys
+`;
+
+/**
+ * Docker as root, by its defaults: containerd and runc, overlay2, a bridge with iptables and
+ * Docker's own names. The daemon is there from the first script until the last ends it.
+ * It gives containerd 15 seconds to start, which a busy machine may not do in time, so it is
+ * started again then.
+ */
+const DOCKER_START = `${SERVER}mkdir -p /run /var/run /var/log
+(until dockerd; do sleep 1; done) > /var/log/dockerd 2>&1 &
+for t in $(seq 120); do docker version > /dev/null 2>&1 && break; sleep 1; done
+docker info -f '{{.Driver}} {{.CgroupDriver}} {{.CgroupVersion}} {{.DefaultRuntime}}' 2> /dev/null
+tar -C /var/image -c . | docker load
+`;
+const DOCKER_START_OUTPUT = `overlay2 cgroupfs 2 runc
+Loaded image: box:latest
+`;
+const DOCKER_RUN = `${SERVER}docker run --rm --network none box
+docker run --rm --network none -u guest box sh -c 'id; ls /opt'; docker run --rm --network none box sh -c 'exit 4'; echo ends with $?
+docker run --rm box ip -o -4 addr show eth0 | tr -s ' ' | cut -d ' ' -f 4
+docker run -d --name kept --hostname inside --pids-limit 20 box sh -c 'trap "echo told; exit 5" TERM; echo up; while :; do sleep 0.2; done' > id
+docker exec kept sh -c 'hostname; cat /proc/1/comm; echo more > /opt/more'; docker diff kept | sort
+docker ps --format '{{.Names}} {{.Image}} {{.State}}'; docker pause kept; docker inspect -f '{{.State.Status}}' kept; docker unpause kept
+docker stop kept; docker logs kept; docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' kept; docker rm kept; docker ps -aq | wc -l
+docker run -d --name web --hostname web -p 8080:80 box sh -c "$SERVE" > id; ask 127.0.0.1 8080; ask 10.0.2.15 8080; docker rm -f web
+`;
+const DOCKER_RUN_OUTPUT = `two
+the image's
+uid=405(guest) gid=100(users) groups=100(users)
+new
+ends with 4
+172.17.0.2/16
+inside
+sh
+A /opt/more
+C /opt
+kept box running
+kept
+paused
+kept
+kept
+up
+told
+exited 5
+kept
+0
+by web
+by web
+web
+`;
+const DOCKER_BUILD = `${SERVER}echo "from outside" > given
+printf '%s\\n' 'FROM box' 'COPY given /opt/given' 'RUN cat /opt/given && echo "by $(id -u)" > /opt/made' 'CMD ["cat", "/opt/given", "/opt/made"]' > Dockerfile
+DOCKER_BUILDKIT=0 docker build -q -t classic . 2> /dev/null | wc -c; docker run --rm --network none classic
+docker build -q -t made . | wc -c; docker run --rm --network none made
+mkdir -p two; cd two; echo "$SERVE" > serve; echo "$ASK; ask db 80; sleep 1000" > asks
+cat > compose.yaml <<'Y'
+services:
+  db: { image: box, hostname: db, command: [sh, /work/serve], volumes: [".:/work:ro"] }
+  app: { image: box, depends_on: [db], command: [sh, /work/asks], volumes: [".:/work:ro"] }
+Y
+docker compose up -d 2> up || cat up; for t in $(seq 30); do docker compose logs app | grep -q by && break; sleep 1; done
+docker compose logs --no-log-prefix app; docker compose ps --format '{{.Service}} {{.State}}' | sort
+docker compose down -t 1 2> down || cat down; docker network ls --format '{{.Name}}' | sort | xargs
+pkill -x dockerd; for t in $(seq 60); do pgrep dockerd > /dev/null || break; sleep 0.5; done; pgrep dockerd; pgrep containerd; echo ended
+`;
+const DOCKER_BUILD_OUTPUT = `72
+from outside
+by 0
+72
+from outside
+by 0
+by db
+app running
+db running
+bridge host none
+ended
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, [], { rv64 });
@@ -268,19 +407,27 @@ try {
   const root = await asRoot(machine);
   await installRoot(root.shell, [
     ...alpineRoot(
-      withPodman
+      withAll
         ? [
             ...new Set([
               ...RUNTIMES_ROOT,
               ...PODMAN_PACKAGES,
               ...NFT_PACKAGES,
               ...DEFAULT_NETWORK_PACKAGES,
-              ...TUNNEL_PACKAGES
+              ...TUNNEL_PACKAGES,
+              ...DOCKER_PACKAGES,
+              ...BUILDAH_PACKAGES
             ])
           ]
         : RUNTIMES_ROOT
     ),
-    ...IMAGE
+    ...IMAGE,
+    ...(runs("systemd")
+      ? [
+          { kind: "file", path: "var/debian.tar", mode: 0o644, bytes: tar(systemdEntries()) } as const,
+          text("var/prepare", PREPARE_SYSTEMD)
+        ]
+      : [])
   ]);
   const install = await spawn(root, ["/bin/busybox", "--install", "-s"], { path: "/bin/busybox", env: ENV });
   await wait(root, install.pid);
@@ -292,7 +439,7 @@ chmod 700 /run/user/1000; mount --make-rshared /`;
   await run(root, ACCOUNTS, ENV);
   done("root unpacked: Alpine's programs that run containers, and an image of two layers");
 
-  for (const runtime of ["crun", "runc"]) {
+  for (const runtime of only !== undefined ? [] : ["crun", "runc"]) {
     const script = `B=/var/${runtime}; C=${runtime}; SPACE=trusted; SPEC=; MORE=\n${UNPACK}${RUN}umount rootfs`;
     assert.equal(await run(root, script, ENV), RUN_OUTPUT);
     done(`${runtime} runs the image on an overlay, for root`);
@@ -302,7 +449,7 @@ chmod 700 /run/user/1000; mount --make-rshared /`;
     done(`${runtime} runs the image on an overlay, for a user`);
   }
 
-  if (withPodman) {
+  if (runs("podman")) {
     assert.equal(await run(root, PODMAN, [...ENV, "HOME=/root"]), podmanOutput("20\npaused\n"));
     done("podman pulls the image, runs, enters, pauses, stops and builds, for root");
     assert.equal(await run(machine, PODMAN, USER_ENV), podmanOutput(""));
@@ -313,6 +460,23 @@ chmod 700 /run/user/1000; mount --make-rshared /`;
     done("and through pasta, for a user");
     assert.equal(await run(machine, PODMAN_TUNNEL, USER_ENV), PODMAN_TUNNEL_OUTPUT);
     done("and through slirp4netns, for a user");
+  }
+  if (runs("buildah")) {
+    assert.equal(await run(root, BUILDAH, [...ENV, "HOME=/root"]), BUILDAH_OUTPUT);
+    done("buildah changes a container by hand and builds in two stages, without podman");
+  }
+  if (runs("systemd")) {
+    assert.equal(await run(root, PODMAN_SYSTEMD, [...ENV, "HOME=/root"]), PODMAN_SYSTEMD_OUTPUT);
+    done("podman runs systemd of Debian, which has every unit up and ends when it is told to");
+  }
+  if (runs("docker")) {
+    const env = [...ENV, "HOME=/root"];
+    assert.equal(await run(root, DOCKER_START, env), DOCKER_START_OUTPUT);
+    done("dockerd starts with its defaults, and is given the image");
+    assert.equal(await run(root, DOCKER_RUN, env), DOCKER_RUN_OUTPUT);
+    done("docker runs, enters, pauses, stops and removes containers, and publishes a port");
+    assert.equal(await run(root, DOCKER_BUILD, env), DOCKER_BUILD_OUTPUT);
+    done("docker builds by both of its builders, and compose has two services talk by name");
   }
 } catch (failure) {
   throw await explain(machine, failure);

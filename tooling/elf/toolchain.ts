@@ -501,6 +501,41 @@ const ROOT_PACKAGES = {
     file: "net-tools-2.10-r3.apk",
     sha256: "52bdfdf8498247f3bebaaf5c78a0def8e85b456c303d65ac65f71210078ced04"
   },
+  buildah: {
+    community: true,
+    file: "buildah-1.37.5-r0.apk",
+    sha256: "6272bf2de6521224e01986627f84bea94e768be3d1cc6a5ffa9063e391a8de30"
+  },
+  containerd: {
+    community: true,
+    file: "containerd-1.7.17-r2.apk",
+    sha256: "221ae1e7f92fceba937e23f6ca95da86a67957d2bfff733119b9666ee7712c3e"
+  },
+  "tini-static": {
+    community: true,
+    file: "tini-static-0.19.0-r3.apk",
+    sha256: "fffbca9dcdba6ca678b0257dcc2ee0b69d4a7a9a4641385c444c76ee13b560f3"
+  },
+  "docker-engine": {
+    community: true,
+    file: "docker-engine-26.1.5-r0.apk",
+    sha256: "e08ade10fa004bcad9ace75bafecc4b6852c411b2d5e86c0fc3ddd063ed76784"
+  },
+  "docker-cli": {
+    community: true,
+    file: "docker-cli-26.1.5-r0.apk",
+    sha256: "7de9f3b4b166f414223400dac6caa658cf753f6e3ca0ff2f099979e43e910ad0"
+  },
+  "docker-cli-buildx": {
+    community: true,
+    file: "docker-cli-buildx-0.14.0-r3.apk",
+    sha256: "47ea0c297dcc83e7380b13d768bca73e7ee5c45c3c0b8d44141c08ddb422bc81"
+  },
+  "docker-cli-compose": {
+    community: true,
+    file: "docker-cli-compose-2.27.0-r3.apk",
+    sha256: "b1fb5bc1a24be7a964d0fda1e25cdb4051faf947f4d4fe166ced93a4cf65eb6a"
+  },
   slirp4netns: {
     file: "slirp4netns-1.2.3-r0.apk",
     sha256: "e8c8444f14c7b205a5bfd9b85a6976394f853dc6a2aa0cd43b082620687fc5f5",
@@ -1191,6 +1226,19 @@ export const NFT_PACKAGES: readonly RootPackage[] = [
 
 /** What podman has for its networks when nobody chose: `iptables`, which makes rules of nftables, and aardvark-dns, which knows containers by name. */
 export const DEFAULT_NETWORK_PACKAGES: readonly RootPackage[] = ["libxtables", "iptables", "aardvark-dns"];
+
+/** buildah on top of `PODMAN_PACKAGES`, whose libraries, settings and networks it has. */
+export const BUILDAH_PACKAGES: readonly RootPackage[] = ["buildah"];
+
+/** Docker on top of `RUNTIMES_ROOT`: the daemon with containerd, the client with its builder and compose. It also needs iptables. */
+export const DOCKER_PACKAGES: readonly RootPackage[] = [
+  "containerd",
+  "tini-static",
+  "docker-engine",
+  "docker-cli",
+  "docker-cli-buildx",
+  "docker-cli-compose"
+];
 
 /** What looks at a link, and `iptables`, which makes rules of nftables. They also need `libmnl` and `libnftnl` of `NFT_PACKAGES`. */
 export const LINK_PACKAGES: readonly RootPackage[] = ["libpcap", "tcpdump", "libxtables", "iptables"];
