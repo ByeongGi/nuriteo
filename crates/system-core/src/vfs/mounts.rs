@@ -342,7 +342,8 @@ impl Vfs {
             ..SetAttr::default()
         };
         let ino = Ino::ROOT;
-        self.set_attr(InodeId { mount, ino }, owner, now);
+        // The store is in memory and new.
+        let _ = self.set_attr(InodeId { mount, ino }, owner, now);
         mount
     }
 
@@ -424,7 +425,7 @@ impl Vfs {
                         mtime: stamp,
                         ..SetAttr::default()
                     };
-                    self.set_attr(root, set, now);
+                    let _ = self.set_attr(root, set, now);
                 }
                 mount
             }
@@ -548,7 +549,8 @@ impl Vfs {
             atime: Some(stored_time(now)),
             ..SetAttr::default()
         };
-        self.set_attr(id, read, attr.ctime);
+        // A read is as good where its time cannot be kept.
+        let _ = self.set_attr(id, read, attr.ctime);
     }
 
     /// Whether `node` is the root of a mount.

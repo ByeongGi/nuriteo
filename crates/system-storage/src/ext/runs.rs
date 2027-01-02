@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::{
-    Error, ExtImage, FLAG_ELSEWHERE, FLAG_EXTENTS, Inode, KEPT, corrupt, crc32, u16_at, u32_at,
+    Error, ExtImage, FLAG_ELSEWHERE, FLAG_EXTENTS, Inode, KEPT, KEPT_RUNS, corrupt, crc32, u16_at,
+    u32_at,
 };
 
 const EXTENT_MAGIC: u16 = 0xf30a;
@@ -21,6 +22,9 @@ const IN_INODE: usize = 4;
 const ENTRY: usize = 12;
 /// The blocks that the inode names itself in a block map.
 const DIRECT: u64 = 12;
+/// The most runs the blocks of one file may be in. They are held in memory, where each takes
+/// eight times what it does in a block map.
+const MOST_RUNS: usize = 1 << 21;
 
 /// Blocks of a file that follow each other on disk too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,12 +152,14 @@ impl Runs {
 
     /// Adds what follows all there is, while the blocks of a file are read.
     fn push(&mut self, run: Run) -> Result<(), Error> {
+        let full = self.list.len() >= MOST_RUNS;
         match self.list.last_mut() {
             Some(last) if last.end() > run.at => Err(corrupt("blocks of a file out of order")),
             Some(last) if last.goes_on_as(&run) => {
                 last.len += run.len;
                 Ok(())
             }
+            _ if full => Err(corrupt("a file in more pieces than are read")),
             _ => {
                 self.list.push(run);
                 Ok(())
@@ -252,6 +258,7 @@ impl ExtImage {
                 at += span;
             }
         }
+        runs.list.shrink_to_fit();
         let runs = Rc::new(runs);
         self.keep_runs(number, &runs);
         Ok(runs)
@@ -260,7 +267,10 @@ impl ExtImage {
     /// Remembers the blocks of a file that is read or was changed.
     pub(super) fn keep_runs(&self, number: u64, runs: &Rc<Runs>) {
         let mut maps = self.maps.borrow_mut();
-        if maps.len() >= KEPT && !maps.contains_key(&number) {
+        let size = |runs: &Rc<Runs>| runs.list.len() + runs.nodes.len();
+        let others = maps.iter().filter(|(held, _)| **held != number);
+        let held: usize = others.map(|(_, runs)| size(runs)).sum();
+        if held + size(runs) > KEPT_RUNS || (maps.len() >= KEPT && !maps.contains_key(&number)) {
             maps.clear();
         }
         maps.insert(number, Rc::clone(runs));
@@ -336,8 +346,9 @@ impl ExtImage {
                 },
                 written,
             };
-            if run.len == 0 {
-                return Err(corrupt("an extent of no blocks"));
+            // No block of a file has a number of more than 32 bits.
+            if run.len == 0 || run.end() > 1 << 32 {
+                return Err(corrupt("an extent of no blocks or too many"));
             }
             self.check_range(run.block, run.len)?;
             runs.push(run)?;
@@ -550,6 +561,8 @@ impl ExtImage {
             runs.nodes.push(node);
             u32::try_from(node).map_err(|_| Error::TooLarge)?
         } else {
+            // It was looked at when the file was read, and another file may have it too.
+            self.check_range(u64::from(node), 1)?;
             node
         };
         let place = u64::from(node) * self.disk.block + rest / span * 4;

@@ -20,7 +20,7 @@ const UFFD_USER_MODE_ONLY: u32 = 1;
 
 /// What `nuriteo_userfault` does.
 const API: u32 = 0;
-const REGISTER: u32 = 1;
+pub(super) const REGISTER: u32 = 1;
 const UNREGISTER: u32 = 2;
 const CHECK: u32 = 3;
 const WAKE: u32 = 4;
@@ -145,7 +145,7 @@ impl Cx<'_> {
                 if taken {
                     return Err(Errno::EBUSY.into());
                 }
-                file.borrow_mut().register(start, end, arg);
+                file.borrow_mut().register(start, end, arg)?;
                 // The features, which the modes go by.
                 let features = file.borrow().features.unwrap_or(0);
                 return Ok(features.cast_signed());

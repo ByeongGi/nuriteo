@@ -20,6 +20,8 @@ const TAIL_TYPE: u8 = 0xde;
 /// The largest directory that is read. Its names are held in memory, and an image may say
 /// that one has more of them than there is room for.
 const LARGEST: u64 = 64 << 20;
+/// The most names of one that is read: each takes more memory than it does in the image.
+const MOST_NAMES: usize = 1 << 20;
 
 /// An entry of a directory.
 #[derive(Debug, Clone, Copy)]
@@ -48,6 +50,13 @@ struct Slot {
     ino: u32,
     name_len: usize,
     kind: u8,
+}
+
+impl Slot {
+    fn is(&self, block: &[u8], name: &[u8]) -> bool {
+        let start = self.at + HEAD;
+        self.ino != 0 && block.get(start..start + self.name_len) == Some(name)
+    }
 }
 
 fn space_of(name: usize) -> usize {
@@ -186,6 +195,9 @@ impl ExtImage {
                 if name.contains(&b'/') || name.contains(&0) {
                     continue;
                 }
+                if names.by.len() >= MOST_NAMES {
+                    return Err(corrupt("a directory with too many names"));
+                }
                 names.by.entry(name.to_vec()).or_insert(Entry {
                     ino,
                     kind: slot.kind,
@@ -196,6 +208,23 @@ impl ExtImage {
         let names = Rc::new(names);
         self.keep_names(number, &names);
         Ok(names)
+    }
+
+    /// What `..` is in the directory `number`, of which only the first block is read.
+    pub(super) fn up_of(&self, number: u64, inode: &Inode) -> Result<u64, Error> {
+        if let Some(names) = self.dirs.borrow().get(&number) {
+            return Ok(names.up);
+        }
+        let first = self.runs(number, inode)?.find(0).0;
+        let bytes = self.block_bytes(first.ok_or_else(|| corrupt("a hole in a directory"))?)?;
+        let slots = if is_index(inode, 0, bytes) {
+            return self.up_of_index(bytes);
+        } else {
+            self.slots(bytes)?
+        };
+        let up = slots.iter().find(|slot| slot.is(bytes, b".."));
+        up.map(|slot| u64::from(slot.ino))
+            .ok_or_else(|| corrupt("a directory with no parent"))
     }
 
     /// What `..` is in the first block of a directory with an index, which has the index after
@@ -339,7 +368,7 @@ impl ExtImage {
         }
         let at = blocks.len() as u64;
         let size = inode.size + self.disk.block;
-        if size > LARGEST {
+        if size > LARGEST || self.names_of(number)?.by.len() >= MOST_NAMES {
             return Err(Error::NoSpace);
         }
         let block = self.grow_dir(number, inode, at)?;
@@ -374,15 +403,15 @@ impl ExtImage {
             .get(name)
             .ok_or(Error::NotFound)?
             .block;
-        let block = self.dir_blocks(number, inode)?[index_of(at)];
+        let blocks = self.dir_blocks(number, inode)?;
+        let block = *blocks
+            .get(index_of(at))
+            .ok_or_else(|| corrupt("a directory that is shorter than it was"))?;
         let bytes = self.block_bytes(block)?;
         let slots = self.slots(bytes)?;
         let place = slots
             .iter()
-            .position(|slot| {
-                let start = slot.at + HEAD;
-                slot.ino != 0 && &bytes[start..start + slot.name_len] == name
-            })
+            .position(|slot| slot.is(bytes, name))
             .ok_or_else(|| corrupt("a name that went from a directory"))?;
         Ok((at, block, slots, place))
     }

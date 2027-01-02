@@ -383,20 +383,24 @@ impl Session {
         let (n, out) = self.run(&getdents);
         assert!(n > 0, "getdents {path}: {n}");
         self.close(fd);
-        let mut names = Vec::new();
-        let mut rest = &out[..usize::try_from(n).expect("positive")];
-        while !rest.is_empty() {
-            let reclen = usize::from(u16::from_le_bytes([rest[16], rest[17]]));
-            let name = &rest[19..reclen];
-            let end = name
-                .iter()
-                .position(|byte| *byte == 0)
-                .unwrap_or(name.len());
-            names.push((String::from_utf8_lossy(&name[..end]).into_owned(), rest[18]));
-            rest = &rest[reclen..];
-        }
-        names
+        dirents(&out[..usize::try_from(n).expect("positive")])
     }
+}
+
+/// The names of the entries `getdents64` gave, and what kind each is.
+pub fn dirents(mut rest: &[u8]) -> Vec<(String, u8)> {
+    let mut names = Vec::new();
+    while !rest.is_empty() {
+        let reclen = usize::from(u16::from_le_bytes([rest[16], rest[17]]));
+        let name = &rest[19..reclen];
+        let end = name
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(name.len());
+        names.push((String::from_utf8_lossy(&name[..end]).into_owned(), rest[18]));
+        rest = &rest[reclen..];
+    }
+    names
 }
 
 pub fn len(n: usize) -> i64 {
@@ -428,6 +432,7 @@ pub fn bounded(seconds: u64, test: impl FnOnce() + Send + 'static) {
 }
 
 /// Numbers that look random and are the same for the same seed.
+#[derive(Clone)]
 pub struct Dice(u64);
 
 impl Dice {

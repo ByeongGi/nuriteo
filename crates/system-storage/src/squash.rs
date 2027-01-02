@@ -10,6 +10,7 @@
 //! refused when it is opened.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
@@ -38,6 +39,21 @@ const KEPT_DATA: usize = 8;
 const DOTS: u64 = 3;
 /// More bytes of extended attributes than this Linux does not take.
 const XATTR_MAX: usize = 65536;
+/// The most attributes of one inode, and the most bytes all of them have: a few bytes of an
+/// image can name one large value many times.
+const XATTRS: u32 = 8192;
+const XATTRS_BYTES: usize = 1 << 20;
+/// The largest directory that is read, and the most names one may have. Metadata is compressed,
+/// so a small image can say that it has a directory no memory has room for.
+const LARGEST_DIR: u64 = 32 << 20;
+const MOST_NAMES: usize = 1 << 20;
+/// The most blocks before the end of a read, whose sizes are read one by one to find where the
+/// last is: files go on to 512 GiB with the usual blocks of 128 KiB.
+const MOST_BLOCKS: u64 = 4 << 20;
+/// How many inodes that were only listed are remembered before all are forgotten, and how many
+/// that were looked up, which are not forgotten: what was found is used by its number.
+const LISTED: usize = 65536;
+const FOUND: usize = 1 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Compressor {
@@ -63,9 +79,12 @@ impl Compressor {
                 usize::try_from(zlib.total_out()).map_err(|_| bad())?
             }
             Self::Lz4 => lz4(from, &mut to).ok_or_else(bad)?,
-            Self::Zstd => ruzstd::decoding::FrameDecoder::new()
-                .decode_all(from, &mut to)
-                .map_err(|_| bad())?,
+            Self::Zstd => {
+                let mut frame = ruzstd::decoding::FrameDecoder::new();
+                // The window is allocated whatever comes of it, and none is larger than a block.
+                frame.set_max_window_size(u64::from(BLOCK_MAX));
+                frame.decode_all(from, &mut to).map_err(|_| bad())?
+            }
         };
         to.truncate(length);
         Ok(to)
@@ -220,7 +239,136 @@ struct Inode {
 struct Found {
     reference: u64,
     parent: u32,
+    name: Box<[u8]>,
+}
+
+/// Reads a chain of metadata from a place on, and holds the block it is in.
+#[derive(Debug)]
+struct Chain<'a> {
+    image: &'a SquashImage,
+    at: Place,
+    /// The block at `at`, and where the next one is.
+    here: Option<(Rc<[u8]>, u64)>,
+}
+
+impl<'a> Chain<'a> {
+    fn new(image: &'a SquashImage, at: Place) -> Self {
+        let here = None;
+        Self { image, at, here }
+    }
+
+    fn read(&mut self, into: &mut [u8]) -> Result<(), Error> {
+        let mut done = 0;
+        while done < into.len() {
+            let (block, next) = match &self.here {
+                Some((block, next)) => (Rc::clone(block), *next),
+                None => self.image.metadata(self.at.block)?,
+            };
+            let rest = block
+                .get(self.at.offset..)
+                .ok_or_else(|| corrupt("a place outside of its block"))?;
+            if rest.is_empty() {
+                // Only a full block goes on in the next.
+                if block.len() < METADATA {
+                    return Err(corrupt("a chain that ends early"));
+                }
+                self.at = Place {
+                    block: next,
+                    offset: 0,
+                };
+                self.here = None;
+                continue;
+            }
+            let part = rest.len().min(into.len() - done);
+            into[done..done + part].copy_from_slice(&rest[..part]);
+            done += part;
+            self.at.offset += part;
+            self.here = Some((block, next));
+        }
+        Ok(())
+    }
+}
+
+/// An entry of a directory, beside its name.
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    number: u32,
+    kind: FileKind,
+    reference: u64,
+}
+
+/// Reads the entries of a directory one by one: none is held but the last.
+#[derive(Debug)]
+struct Entries<'a> {
+    chain: Chain<'a>,
+    /// The bytes of the directory that were not read.
+    left: u64,
+    /// How many entries still have the header that was read last, and what that said.
+    row: u32,
+    block: u64,
+    base: u32,
     name: Vec<u8>,
+}
+
+impl Entries<'_> {
+    fn read(&mut self, into: &mut [u8]) -> Result<(), Error> {
+        self.left = self
+            .left
+            .checked_sub(into.len() as u64)
+            .ok_or_else(|| corrupt("a directory that ends early"))?;
+        self.chain.read(into)
+    }
+
+    /// The next entry, whose name is then in `name`.
+    fn next(&mut self) -> Result<Option<Entry>, Error> {
+        if self.row == 0 {
+            if self.left == 0 {
+                return Ok(None);
+            }
+            // Entries whose inodes are in one block have a header in common.
+            let mut head = [0; 12];
+            self.read(&mut head)?;
+            let count = u32_at(&head, 0);
+            if count >= 256 {
+                return Err(corrupt("a directory with too many entries in a row"));
+            }
+            self.row = count + 1;
+            (self.block, self.base) = (u64::from(u32_at(&head, 4)), u32_at(&head, 8));
+        }
+        self.row -= 1;
+        let mut head = [0; 8];
+        self.read(&mut head)?;
+        let delta = i16::from_le_bytes([head[2], head[3]]);
+        let mut name = vec![0; usize::from(u16_at(&head, 6)) + 1];
+        if name.len() > 255 {
+            return Err(corrupt("the name of an entry"));
+        }
+        self.read(&mut name)?;
+        if name.contains(&b'/') || name.contains(&0) {
+            return Err(corrupt("the name of an entry"));
+        }
+        // They are in the order of their names, which is how one is found. It also means that
+        // a directory cannot be long by having one block of entries many times.
+        if name <= self.name {
+            return Err(corrupt("a directory whose names are out of order"));
+        }
+        self.name = name;
+        let kind = match u16_at(&head, 4) {
+            1 => FileKind::Directory,
+            2 => FileKind::Regular,
+            3 => FileKind::Symlink,
+            4 => FileKind::BlockDev,
+            5 => FileKind::CharDev,
+            6 => FileKind::Fifo,
+            7 => FileKind::Socket,
+            _ => return Err(corrupt("an entry of no kind")),
+        };
+        Ok(Some(Entry {
+            number: self.base.wrapping_add_signed(i32::from(delta)),
+            kind,
+            reference: self.block << 16 | u64::from(u16_at(&head, 0)),
+        }))
+    }
 }
 
 /// A squashfs image, as a store of files that only reads.
@@ -238,7 +386,9 @@ pub struct SquashImage {
     xattr_table: u64,
     root: u32,
     used: Usage,
+    /// The inodes that were looked up, and some of those that were only listed.
     found: RefCell<BTreeMap<u32, Found>>,
+    listed: RefCell<BTreeMap<u32, Found>>,
     metadata: RefCell<Kept>,
     blocks: RefCell<Kept>,
 }
@@ -286,6 +436,7 @@ impl SquashImage {
             },
             data,
             found: RefCell::default(),
+            listed: RefCell::default(),
             metadata: RefCell::default(),
             blocks: RefCell::default(),
         };
@@ -297,7 +448,12 @@ impl SquashImage {
         let mut at = place(image.inode_table, root_ref)?;
         let head = image.take(&mut at, 16)?;
         image.root = u32_at(&head, 12);
-        image.remember(image.root, root_ref, image.root, b"");
+        let root = Found {
+            reference: root_ref,
+            parent: image.root,
+            name: Box::default(),
+        };
+        image.found.get_mut().insert(image.root, root);
         if image.attr(Ino::ROOT)?.kind != FileKind::Directory {
             return Err(corrupt("a root that is no directory"));
         }
@@ -323,13 +479,42 @@ impl SquashImage {
         }
     }
 
-    fn remember(&self, number: u32, reference: u64, parent: u32, name: &[u8]) {
-        let found = || Found {
-            reference,
+    /// Notes where an inode is that a directory lists.
+    fn note_listed(&self, entry: Entry, parent: u32, name: &[u8]) {
+        let mut listed = self.listed.borrow_mut();
+        if listed.len() >= LISTED {
+            listed.clear();
+        }
+        listed.entry(entry.number).or_insert_with(|| Found {
+            reference: entry.reference,
             parent,
-            name: name.to_vec(),
+            name: name.into(),
+        });
+    }
+
+    /// Notes where an inode is that was looked up, for as long as the image is open.
+    fn note_found(&self, entry: Entry, parent: u32, name: &[u8]) -> Result<(), Error> {
+        let mut found = self.found.borrow_mut();
+        if found.contains_key(&entry.number) {
+            return Ok(());
+        }
+        if found.len() >= FOUND {
+            return Err(Error::NoSpace);
+        }
+        let new = Found {
+            reference: entry.reference,
+            parent,
+            name: name.into(),
         };
-        self.found.borrow_mut().entry(number).or_insert_with(found);
+        found.insert(entry.number, new);
+        Ok(())
+    }
+
+    fn known(&self, number: u32) -> Result<Found, Error> {
+        let found = self.found.borrow().get(&number).cloned();
+        found
+            .or_else(|| self.listed.borrow().get(&number).cloned())
+            .ok_or(Error::NotFound)
     }
 
     /// `length` bytes of the image at `at`.
@@ -358,29 +543,13 @@ impl SquashImage {
         })
     }
 
-    /// Takes `length` bytes of a chain of metadata from `at`, which goes on behind them.
+    /// Takes `length` bytes of a chain of metadata from `at`, which goes on behind them. No
+    /// caller asks for more than [`XATTR_MAX`].
     fn take(&self, at: &mut Place, length: usize) -> Result<Vec<u8>, Error> {
-        let mut taken = Vec::new();
-        while taken.len() < length {
-            let (block, next) = self.metadata(at.block)?;
-            let rest = block
-                .get(at.offset..)
-                .ok_or_else(|| corrupt("a place outside of its block"))?;
-            if rest.is_empty() {
-                // Only a full block goes on in the next.
-                if block.len() < METADATA {
-                    return Err(corrupt("a chain that ends early"));
-                }
-                *at = Place {
-                    block: next,
-                    offset: 0,
-                };
-                continue;
-            }
-            let part = rest.len().min(length - taken.len());
-            taken.extend_from_slice(&rest[..part]);
-            at.offset += part;
-        }
+        let mut taken = vec![0; length];
+        let mut chain = Chain::new(self, *at);
+        chain.read(&mut taken)?;
+        *at = chain.at;
         Ok(taken)
     }
 
@@ -397,8 +566,12 @@ impl SquashImage {
     }
 
     fn inode(&self, number: u32) -> Result<Inode, Error> {
-        let reference = self.found.borrow().get(&number).map(|it| it.reference);
-        let mut at = place(self.inode_table, reference.ok_or(Error::NotFound)?)?;
+        self.inode_by(number, self.known(number)?.reference)
+    }
+
+    /// The inode `number`, which is at `reference`.
+    fn inode_by(&self, number: u32, reference: u64) -> Result<Inode, Error> {
+        let mut at = place(self.inode_table, reference)?;
         let head = self.take(&mut at, 16)?;
         if u32_at(&head, 12) != number {
             return Err(corrupt("an entry for another inode"));
@@ -480,6 +653,10 @@ impl SquashImage {
             }
             _ => return Err(corrupt("an inode of no kind")),
         };
+        // What the kernel tells of a size is signed.
+        if size > i64::MAX.cast_unsigned() {
+            return Err(corrupt("the size of a file"));
+        }
         Ok(Inode {
             kind: file,
             perm: u16_at(&head, 2),
@@ -498,59 +675,28 @@ impl SquashImage {
         id.copied().ok_or_else(|| corrupt("an id not in the table"))
     }
 
-    /// The entries of the directory `number`, each with its inode's number and kind.
-    fn entries(&self, number: u32) -> Result<Vec<(u32, FileKind, Vec<u8>)>, Error> {
+    /// The entries of the directory `number`, from the first on.
+    fn entries(&self, number: u32) -> Result<Entries<'_>, Error> {
         let inode = self.inode(number)?;
         let Body::Directory { start, offset } = inode.body else {
             return Err(Error::NotDir);
         };
-        let mut at = Place {
+        let left = inode.size.saturating_sub(DOTS);
+        if left > LARGEST_DIR {
+            return Err(corrupt("the size of a directory"));
+        }
+        let at = Place {
             block: start,
             offset: usize::from(offset),
         };
-        let mut left = inode.size.saturating_sub(DOTS);
-        let mut entries = Vec::new();
-        let mut take = |length: usize| {
-            left = left
-                .checked_sub(length as u64)
-                .ok_or_else(|| corrupt("a directory that ends early"))?;
-            let bytes = self.take(&mut at, length)?;
-            Ok::<_, Error>((bytes, left))
-        };
-        let mut more = inode.size > DOTS;
-        while more {
-            // Entries whose inodes are in one block have a header in common.
-            let (head, _) = take(12)?;
-            let count = u32_at(&head, 0);
-            if count >= 256 {
-                return Err(corrupt("a directory with too many entries in a row"));
-            }
-            let (block, base) = (u64::from(u32_at(&head, 4)), u32_at(&head, 8));
-            for _ in 0..=count {
-                let (head, _) = take(8)?;
-                let delta = i16::from_le_bytes(head[2..4].try_into().expect("two bytes"));
-                let ino = base.wrapping_add_signed(i32::from(delta));
-                let (name, rest) = take(usize::from(u16_at(&head, 6)) + 1)?;
-                if name.len() > 255 || name.contains(&b'/') || name.contains(&0) {
-                    return Err(corrupt("the name of an entry"));
-                }
-                let kind = match u16_at(&head, 4) {
-                    1 => FileKind::Directory,
-                    2 => FileKind::Regular,
-                    3 => FileKind::Symlink,
-                    4 => FileKind::BlockDev,
-                    5 => FileKind::CharDev,
-                    6 => FileKind::Fifo,
-                    7 => FileKind::Socket,
-                    _ => return Err(corrupt("an entry of no kind")),
-                };
-                let reference = block << 16 | u64::from(u16_at(&head, 0));
-                self.remember(ino, reference, number, &name);
-                entries.push((ino, kind, name));
-                more = rest > 0;
-            }
-        }
-        Ok(entries)
+        Ok(Entries {
+            chain: Chain::new(self, at),
+            left,
+            row: 0,
+            block: 0,
+            base: 0,
+            name: Vec::new(),
+        })
     }
 
     /// The block of data at `at` that is `size` bytes in the image, with the flag that it is
@@ -608,14 +754,17 @@ impl SquashImage {
             inode.size / block
         };
         let end = (off + length as u64).div_ceil(block).min(blocks);
+        if end > MOST_BLOCKS {
+            return Err(Error::TooLarge);
+        }
         // Where a block is follows from the sizes of those before it.
-        let mut listed = sizes;
-        let wanted = usize::try_from(end * 4).map_err(|_| corrupt("a file that is too long"))?;
-        let sizes = self.take(&mut listed, wanted)?;
+        let mut sizes = Chain::new(self, sizes);
         let mut at = start;
         let mut done = 0;
-        for (index, size) in (0..end).zip(sizes.as_chunks::<4>().0) {
-            let size = u32::from_le_bytes(*size);
+        for index in 0..end {
+            let mut size = [0; 4];
+            sizes.read(&mut size)?;
+            let size = u32::from_le_bytes(size);
             let from = index * block;
             if from + block > off {
                 let within = usize::try_from((off + done as u64) - from).expect("in a block");
@@ -637,9 +786,12 @@ impl SquashImage {
         }
         if done < length {
             let tail = self.fragment(fragment)?;
+            // The offset is any number the image says, which with the rest may not fit in one.
             let within = (off + done as u64) - blocks * block + u64::from(offset);
-            let within = usize::try_from(within).expect("in a block");
-            let found = tail.get(within..within + length - done);
+            let found = usize::try_from(within).ok().and_then(|within| {
+                let end = within.checked_add(length - done)?;
+                tail.get(within..end)
+            });
             buf[done..length]
                 .copy_from_slice(found.ok_or_else(|| corrupt("a fragment cut short"))?);
         }
@@ -678,12 +830,24 @@ impl FileStore for SquashImage {
     }
 
     fn lookup(&self, dir: Ino, name: &[u8]) -> Result<Ino, Error> {
-        let entries = self.entries(self.disk(dir)?)?;
-        let found = entries.into_iter().find(|(.., entry)| entry == name);
-        let (number, ..) = found.ok_or(Error::NotFound)?;
-        // What is found has attributes from then on: an inode that cannot be read is no file.
-        self.attr(self.stored(number))?;
-        Ok(self.stored(number))
+        let dir = self.disk(dir)?;
+        let mut entries = self.entries(dir)?;
+        while let Some(entry) = entries.next()? {
+            match entries.name.as_slice().cmp(name) {
+                Ordering::Less => {}
+                Ordering::Greater => break,
+                Ordering::Equal => {
+                    // What is found has attributes from then on: an inode that cannot be read
+                    // is no file, and is not remembered.
+                    let inode = self.inode_by(entry.number, entry.reference)?;
+                    self.id(inode.uid)?;
+                    self.id(inode.gid)?;
+                    self.note_found(entry, dir, name)?;
+                    return Ok(self.stored(entry.number));
+                }
+            }
+        }
+        Err(Error::NotFound)
     }
 
     fn parent(&self, dir: Ino) -> Result<Ino, Error> {
@@ -695,22 +859,30 @@ impl FileStore for SquashImage {
         if self.inode(number)?.kind != FileKind::Directory {
             return Err(Error::NotDir);
         }
-        let found = self.found.borrow();
-        Ok(self.stored(found.get(&number).ok_or(Error::NotFound)?.parent))
+        Ok(self.stored(self.known(number)?.parent))
     }
 
     fn read_dir(&self, dir: Ino, after: Option<&[u8]>, max: usize) -> Result<Vec<DirEntry>, Error> {
-        // They are in the order of their names.
-        let entries = self.entries(self.disk(dir)?)?.into_iter();
-        let listed = entries
-            .filter(|(.., name)| after.is_none_or(|after| name.as_slice() > after))
-            .take(max)
-            .map(|(number, kind, name)| DirEntry {
-                name,
-                ino: self.stored(number),
-                kind,
+        let number = self.disk(dir)?;
+        let mut entries = self.entries(number)?;
+        let mut listed = Vec::new();
+        while listed.len() < max
+            && let Some(entry) = entries.next()?
+        {
+            if after.is_some_and(|after| entries.name.as_slice() <= after) {
+                continue;
+            }
+            if listed.len() >= MOST_NAMES {
+                return Err(corrupt("a directory with too many names"));
+            }
+            self.note_listed(entry, number, &entries.name);
+            listed.push(DirEntry {
+                name: entries.name.clone(),
+                ino: self.stored(entry.number),
+                kind: entry.kind,
             });
-        Ok(listed.collect())
+        }
+        Ok(listed)
     }
 
     /// The name it was reached by, which for a file is one of its names.
@@ -719,9 +891,8 @@ impl FileStore for SquashImage {
         if number == self.root {
             return Ok(Vec::new());
         }
-        let found = self.found.borrow().get(&number).cloned();
-        let found = found.ok_or(Error::NotFound)?;
-        Ok(vec![(self.stored(found.parent), found.name)])
+        let found = self.known(number)?;
+        Ok(vec![(self.stored(found.parent), found.name.into_vec())])
     }
 
     fn readlink(&self, ino: Ino) -> Result<Vec<u8>, Error> {
@@ -750,7 +921,12 @@ impl FileStore for SquashImage {
         let mut at = place(names, u64_at(&entry, 0))?;
         let long = || corrupt("extended attributes that are too long");
         let mut all = Xattrs::new();
-        for _ in 0..u32_at(&entry, 8) {
+        let count = u32_at(&entry, 8);
+        if count > XATTRS {
+            return Err(long());
+        }
+        let mut bytes = 0;
+        for _ in 0..count {
             let head = self.take(&mut at, 4)?;
             let kind = u16_at(&head, 0);
             let prefix: &[u8] = match kind & 0xff {
@@ -773,10 +949,11 @@ impl FileStore for SquashImage {
                 }
                 found = value(&mut place(names, u64_at(&found, 0))?)?;
             }
-            all.insert([prefix, &name].concat(), found);
-            if all.len() > XATTR_MAX / 8 {
+            bytes += name.len() + found.len();
+            if bytes > XATTRS_BYTES {
                 return Err(long());
             }
+            all.insert([prefix, &name].concat(), found);
         }
         Ok(all)
     }

@@ -1260,10 +1260,18 @@ Node 계층을 완전히 뚫은 게스트가 얻는 것은 런타임 출처 하�
 - **io_uring.** 링 하나에 끝나지 않은 항목과 가져가지 않은 완료를 합해 65,536개, 128 MiB까지, 모든 링에 524,288개, 512 MiB까지다. 넘는 항목은 제출 링에 남고 `io_uring_enter`는 받은 수만 돌려준다. 하나도 못 받으면 `EAGAIN`, 완료를 가져가야 자리가 나면 `EBUSY`다.
 - **오버레이의 작업 디렉터리.** 전에 쓰던 `work`는 마운트하는 이의 권한으로 지운다. Linux의 `ovl_workdir_cleanup`처럼 두 단계까지만 지우고, 지우지 못하면 마운트가 실패한다. Linux는 이때 읽기 전용으로 마운트한다.
 
-이 규칙은 `crates/system-core/tests/hostile.rs`가 지킨다. 시험마다 1 MiB 스택과 시간의 상한이 있어, 되살아난 고리는 시험 전체를 멈추지 않고 실패한다. 오버레이와 그 계층, 바인드 마운트, io_uring 항목은 정해진 씨앗의 난수로도 돌린다. 더 오래 돌리려면 경우의 수를 준다.
+- **이미지.** ext와 squashfs 이미지의 모든 값은 이미지를 만든 이가 정한 값이다. 크기와 개수는 메모리를 잡기 전에 한도와 비교하고, 더하기와 곱하기는 넘침을 확인하며, 저장소의 오류는 errno로 돌아간다. 이름 하나를 찾을 때는 디렉터리를 펼치지 않고 찾을 때까지만 읽는다. ext에서는 이름이 가리키는 디렉터리의 `..`이 자기 부모여야 하고, 파일 하나의 조각은 2,097,152개까지다. squashfs에서는 디렉터리 하나가 32 MiB, 이름 1,048,576개까지고 이름은 정렬되어 있어야 한다. zstd의 창은 1 MiB까지다.
+- **파일에 든 파일.** 소켓의 큐에 든 디스크립터가 또 소켓이고 그 안에 또 소켓이 있을 수 있다. 닫을 때 안으로 들어가지 않고 하나씩 차례로 놓는다.
+- **기억하는 것.** 오버레이는 찾아 본 파일을 기억하고, 16,384개를 넘으면 아무도 쓰지 않는 것을 잊는다. 답하지 않는 FUSE 서버에 쌓인 `FUSE_RELEASE`가 65,536개면 파일을 더 열지 않고 `ENOMEM`이다. userfaultfd 하나의 범위는 65,530개까지다.
+- **커널 안의 계산.** `KEYCTL_DH_COMPUTE`는 2048비트 소수와 2048비트 지수만큼의 일까지 한다. 4096비트 소수에는 512비트 지수까지다. 넘으면 `EINVAL`이다. 소켓 필터가 한 번에 보는 netlink 속성은 262,144개까지고, 넘으면 패킷을 버린다.
+- **메모리가 모자랄 때.** 호출은 아무것도 더 잡지 않는다고 확인된 것만 계속된다(`syscall/low.rs`). 목록에 없는 호출은 `ENOMEM`이므로, 새로 더한 호출은 누가 살펴보기 전까지 거절된다.
+
+이 규칙은 `crates/system-core/tests/hostile.rs`와 `crates/system-storage/tests/hostile.rs`가 지킨다. 시험마다 1 MiB 스택과 시간의 상한이 있어, 되살아난 고리는 시험 전체를 멈추지 않고 실패한다. 오버레이와 그 계층, 바인드 마운트, io_uring 항목, 망가뜨린 이미지는 정해진 씨앗의 난수로도 돌린다. 더 오래 돌리려면 경우의 수를 준다.
 
 ```sh
 NURITEO_FUZZ_CASES=10000 cargo test --release -p system-core --all-features --test hostile fuzz
+NURITEO_FUZZ_CASES=60000 cargo test --release -p system-storage --test ext_write damaged
+NURITEO_FUZZ_CASES=12000 cargo test --release -p system-storage --test squash damage
 ```
 
 ## 12. 성능과 메모리

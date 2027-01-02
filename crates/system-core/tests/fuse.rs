@@ -125,6 +125,8 @@ struct Server {
     silent: Vec<u32>,
     instead: Option<Instead>,
     handles: u64,
+    /// The most bytes it takes in one write.
+    most: u32,
 }
 
 impl Server {
@@ -150,6 +152,7 @@ impl Server {
             silent: Vec::new(),
             instead: None,
             handles: 0,
+            most: 65536,
         }
     }
 
@@ -303,7 +306,7 @@ impl Server {
         Ok(match asked.op {
             INIT => {
                 let mut out = Vec::new();
-                for value in [7, self.minor, 65536, self.flags, 0, 65536, 0, 32] {
+                for value in [7, self.minor, 65536, self.flags, 0, self.most, 0, 32] {
                     out.extend(value.to_le_bytes());
                 }
                 out.resize(64, 0);
@@ -517,7 +520,8 @@ impl Machine {
     /// The next request.
     fn take(&mut self) -> Result<Asked, i64> {
         let mut frame = FrameBuilder::new(nr::READ, 1);
-        frame.arg(0, self.device).output(1, ROOM).arg(2, len(ROOM));
+        let room = ROOM.min(self.server.most as usize * 2);
+        frame.arg(0, self.device).output(1, room).arg(2, len(room));
         let (count, out) = call(&mut self.kernel, self.daemon, &frame);
         let count = usize::try_from(count).map_err(|_| count)?;
         assert_eq!(int(&out, 0) as usize, count, "the length in the header");
@@ -861,6 +865,13 @@ fn a_waiting_caller_stops_nobody_and_a_signal_is_told() {
         .iter()
         .find(|asked| asked.op == INTERRUPT);
     assert_eq!(long(&told.unwrap().body, 0), unique);
+    // It may say that it did not see the request yet, and is told once more: once, however
+    // often it says so.
+    for _ in 0..50 {
+        assert_eq!(machine.say(&message(-11, unique | 1, &[])), 16);
+    }
+    machine.serve();
+    assert_eq!(machine.server.count(INTERRUPT), 2);
     machine.say(&message(-4, unique, &[]));
     machine.serve();
     assert_eq!(machine.finished(waiting).unwrap().0, errno(Errno::EINTR));
@@ -1141,4 +1152,36 @@ fn damaged_answers_harm_nobody() {
             }
         }
     }
+}
+
+/// A server that answers no `FUSE_RELEASE` has one waiting for each file that was closed. Past a
+/// number of them no more are opened; when it answers it goes on.
+#[test]
+fn a_server_that_answers_no_release_gets_no_more_files() {
+    let mut server = simple();
+    (server.silent, server.most) = (vec![RELEASE], 4096);
+    (server.lacks, server.known_for) = (vec![FLUSH], 1 << 30);
+    let mut machine = Machine::new(server);
+    let mut opened = 0;
+    let refused = loop {
+        let fd = machine.open("/tmp/m/hello", open::O_RDONLY);
+        if fd < 0 {
+            break fd;
+        }
+        assert_eq!(machine.close(fd), 0);
+        machine.serve();
+        opened += 1;
+        assert!(opened <= 1 << 16, "there is no end to it");
+    };
+    assert_eq!(refused, errno(Errno::ENOMEM));
+    let waiting: Vec<u64> = (machine.server.asked.iter())
+        .filter(|asked| asked.op == RELEASE)
+        .map(|asked| asked.unique)
+        .collect();
+    assert_eq!(waiting.len(), opened);
+    for unique in waiting {
+        let answer = message(0, unique, &[]);
+        assert_eq!(machine.say(&answer), len(answer.len()));
+    }
+    assert!(machine.open("/tmp/m/hello", open::O_RDONLY) >= 0);
 }

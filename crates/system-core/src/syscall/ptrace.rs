@@ -267,7 +267,7 @@ impl Cx<'_> {
         Ok(())
     }
 
-    fn may_access_process(&self, pid: Pid) -> Result<(), Errno> {
+    pub(super) fn may_access_process(&self, pid: Pid) -> Result<(), Errno> {
         let target = self.tasks.live(pid).ok_or(Errno::ESRCH)?;
         let (me, them) = (self.cred(), &target.cred);
         // As Linux `cap_ptrace_access_check` has it, one's own user is not enough for a process

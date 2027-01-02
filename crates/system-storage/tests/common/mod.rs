@@ -341,3 +341,59 @@ pub fn first_difference(a: &str, b: &str) -> String {
         b.lines().count()
     )
 }
+
+/// The image `name` of the fixtures, which hold the 4 KiB chunks that are not all zeros.
+pub fn ext_fixture(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/tests/fixtures/{name}.chunks",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let stored = std::fs::read(path).expect("the fixture is there");
+    let chunks = u32::from_le_bytes(stored[..4].try_into().expect("a count")) as usize;
+    let mut data = vec![0; chunks * 4096];
+    for record in stored[4..].chunks(4 + 4096) {
+        let index = u32::from_le_bytes(record[..4].try_into().expect("an index")) as usize;
+        data[index * 4096..(index + 1) * 4096].copy_from_slice(&record[4..]);
+    }
+    data
+}
+
+/// Runs `test` on a stack as small as that of the kernel in a browser, and fails when it takes
+/// more than `seconds`, so that what would hang fails and does not take the other tests with it.
+pub fn bounded(seconds: u64, test: impl FnOnce() + Send + 'static) {
+    const STACK: usize = 1 << 20;
+    let (done, over) = std::sync::mpsc::channel();
+    let run = move || {
+        test();
+        let _ = done.send(());
+    };
+    let thread = std::thread::Builder::new().stack_size(STACK).spawn(run);
+    let thread = thread.expect("a thread starts");
+    match over.recv_timeout(std::time::Duration::from_secs(seconds)) {
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("it takes more than {seconds} seconds")
+        }
+        _ => {
+            if let Err(panic) = thread.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    }
+}
+
+/// How many cases a fuzz test does: `few`, or what `NURITEO_FUZZ_CASES` says.
+pub fn cases(few: u64) -> u64 {
+    let asked = std::env::var("NURITEO_FUZZ_CASES").ok();
+    asked.map_or(few, |asked| asked.parse().expect("a number"))
+}
+
+/// Says which case of a fuzz test it was that failed.
+pub struct Case(pub &'static str, pub u64);
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("it was the case {} of {}", self.1, self.0);
+        }
+    }
+}

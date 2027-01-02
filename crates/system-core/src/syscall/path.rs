@@ -1269,7 +1269,7 @@ impl Cx<'_> {
             ..crate::storage::SetAttr::default()
         };
         self.vfs.copy_up(id, now)?;
-        self.vfs.set_attr(id, set, now);
+        self.vfs.set_attr(id, set, now)?;
         self.vfs.fuse.settled()?;
         let mask = match (atime.is_some(), mtime.is_some()) {
             (true, true) => inotify::IN_ATTRIB,

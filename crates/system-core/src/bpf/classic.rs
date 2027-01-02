@@ -17,6 +17,9 @@ const KNOWN: u32 = (-0x1000_i32).cast_unsigned();
 /// from its network header. What a socket gets here has neither.
 const HEADERS: u32 = (-0x20_0000_i32).cast_unsigned();
 
+/// The most attributes of netlink one run of a program looks at: sixteen times those the
+/// longest packet has.
+const MOST_ATTRIBUTES: u32 = 1 << 18;
 /// `SKF_AD_*`.
 mod known {
     pub(super) const PROTOCOL: u32 = 0;
@@ -182,6 +185,7 @@ impl Classic {
         let mut slots = [0_u32; SLOTS];
         let length = u32::try_from(packet.len()).unwrap_or(u32::MAX);
         let mut pc = 0;
+        let mut attributes = MOST_ATTRIBUTES;
         // No instruction is come to twice.
         loop {
             let insn = *self.insns.get(pc)?;
@@ -195,7 +199,13 @@ impl Classic {
                 Step::Length(false) => a = length,
                 Step::Length(true) => x = length,
                 Step::Packet { indirect, .. } if !indirect && insn.k >= KNOWN => {
-                    a = told(insn.k - KNOWN, a, x, packet, about)?;
+                    let what = insn.k - KNOWN;
+                    a = if matches!(what, known::NETLINK | known::NETLINK_NEXT) {
+                        // An attribute of netlink at A whose type is X: its place, or 0.
+                        attribute(packet, what, a, x, &mut attributes)?
+                    } else {
+                        told(what, a, x, about)?
+                    };
                 }
                 Step::Packet { size, indirect } => {
                     let by = if indirect { x } else { 0 };
@@ -253,14 +263,12 @@ fn load(packet: &[u8], at: u32, size: usize) -> Option<u32> {
 }
 
 /// What is known of the packet at the place `what` after `SKF_AD_OFF`.
-fn told(what: u32, a: u32, x: u32, packet: &[u8], about: &About) -> Option<u32> {
+fn told(what: u32, a: u32, x: u32, about: &About) -> Option<u32> {
     Some(match what {
         known::PROTOCOL => about.protocol,
         known::CPU => about.cpu,
         known::RANDOM => about.random,
         known::ALU_XOR_X => a ^ x,
-        // An attribute of netlink at A whose type is X: its place, or 0.
-        known::NETLINK | known::NETLINK_NEXT => attribute(packet, what, a, x),
         // Of a packet that came by none the program ends, as Linux has it.
         known::INTERFACE => about.interface?.0,
         known::DEVICE_TYPE => about.interface?.1,
@@ -269,7 +277,9 @@ fn told(what: u32, a: u32, x: u32, packet: &[u8], about: &About) -> Option<u32> 
     })
 }
 
-fn attribute(packet: &[u8], what: u32, a: u32, x: u32) -> u32 {
+/// The place of the attribute of type `x`, or 0. One instruction may look at every attribute of
+/// a packet, so how many the program has looked at is counted: past `left` it ends.
+fn attribute(packet: &[u8], what: u32, a: u32, x: u32, left: &mut u32) -> Option<u32> {
     let header = |at: usize| {
         let bytes = packet.get(at..at.checked_add(4)?)?;
         let length = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
@@ -278,7 +288,7 @@ fn attribute(packet: &[u8], what: u32, a: u32, x: u32) -> u32 {
     };
     let start = a as usize;
     let Some((length, _)) = header(start) else {
-        return 0;
+        return Some(0);
     };
     let (mut at, end) = if what == known::NETLINK_NEXT {
         (start + 4, start + length)
@@ -289,12 +299,13 @@ fn attribute(packet: &[u8], what: u32, a: u32, x: u32) -> u32 {
         let Some((length, kind)) = header(at) else {
             break;
         };
+        *left = left.checked_sub(1)?;
         if kind == x {
-            return u32::try_from(at).unwrap_or(0);
+            return Some(u32::try_from(at).unwrap_or(0));
         }
         at += length.next_multiple_of(4);
     }
-    0
+    Some(0)
 }
 
 /// `bpf_check_classic`; `None` for a program that is not let in.

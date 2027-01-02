@@ -689,8 +689,13 @@ impl Cx<'_> {
         self.vfs.set_loop(made, device);
         if !asked.read_only {
             let now = self.now();
-            self.vfs.begin_image(made, now)?;
-            self.vfs.write_images()?;
+            let begun = self.vfs.begin_image(made, now);
+            let begun = begun.and_then(|()| self.vfs.write_images());
+            if let Err(errno) = begun {
+                // The mount goes, and with it the loop device and the memory it has.
+                self.vfs.discard(made);
+                return Err(errno);
+            }
         }
         Ok(made)
     }

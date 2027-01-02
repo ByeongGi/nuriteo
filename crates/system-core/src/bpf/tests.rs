@@ -1020,6 +1020,25 @@ fn a_classic_filter_reads_a_packet() {
     assert_eq!(run(&[old(0x3c, 0, 0, 0), ret(1)], &packet), 0);
 }
 
+/// One instruction looks at every attribute of a packet, and a filter may have thousands.
+#[test]
+fn a_classic_filter_looks_at_so_many_attributes_and_no_more() {
+    // 16 Ki attributes without a value, of type 0.
+    let packet = [4, 0, 0, 0].repeat(1 << 14);
+    let run = |times: usize| {
+        // The place of the first of type 7 from 0 on, which is not there.
+        let look = [old(0x00, 0, 0, 0), old(0x20, 0, 0, 0xffff_f00c)];
+        let mut insns = vec![old(0x01, 0, 0, 7)];
+        insns.extend(look.repeat(times));
+        insns.push(old(0x06, 0, 0, 1));
+        let filter = Classic::new(&insns.concat()).expect("a filter");
+        filter.run(&packet, &ABOUT)
+    };
+    assert_eq!(run(16), 1);
+    assert_eq!(run(17), 0);
+    assert_eq!(run(2000), 0);
+}
+
 #[test]
 fn a_classic_filter_linux_would_not_take_is_refused() {
     let ret = old(0x06, 0, 0, 1);

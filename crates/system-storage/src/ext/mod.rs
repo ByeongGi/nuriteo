@@ -24,7 +24,7 @@ mod room;
 mod runs;
 mod sums;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -289,8 +289,13 @@ pub struct ExtImage {
     orphans: BTreeMap<u64, bool>,
     /// The newest time that was given, for what is stamped without one.
     now: Timespec,
-    /// The entries an inode was found by, for the path of a file that is not a directory.
+    /// The directory each removed directory that is held was in, which is held for it. What
+    /// its own `..` says is not asked: an image may say there what it likes.
+    was_in: BTreeMap<u64, u64>,
+    /// The entries an inode was found by, for the path of a file that is not a directory, and
+    /// how many they are.
     names: RefCell<BTreeMap<u64, Found>>,
+    named: Cell<usize>,
     /// Directories and the blocks of files as they were last read.
     dirs: RefCell<BTreeMap<u64, Rc<Names>>>,
     maps: RefCell<BTreeMap<u64, Rc<Runs>>>,
@@ -299,9 +304,13 @@ pub struct ExtImage {
 /// The names an inode was found by, each with its directory.
 type Found = BTreeSet<(u64, Vec<u8>)>;
 
-/// How many directories, files and names are remembered, before all are forgotten.
+/// How many directories, files and names are remembered, before all are forgotten, and how
+/// many runs of blocks of all those files: an image can say that many files have one map.
 const KEPT: usize = 256;
 const KEPT_NAMES: usize = 65536;
+const KEPT_RUNS: usize = 1 << 18;
+/// The blocks a number of 48 bits names, which is what an extent has room for.
+const MOST_BLOCKS: u64 = 1 << 48;
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(bytes[at..at + 2].try_into().expect("two bytes"))
@@ -372,7 +381,9 @@ impl ExtImage {
             held: BTreeMap::new(),
             orphans: BTreeMap::new(),
             now: Timespec::default(),
+            was_in: BTreeMap::new(),
             names: RefCell::new(BTreeMap::new()),
+            named: Cell::new(0),
             dirs: RefCell::new(BTreeMap::new()),
             maps: RefCell::new(BTreeMap::new()),
         };
@@ -413,10 +424,7 @@ impl ExtImage {
             inodes_per_group: u64::from(u32_at(sb, 40)),
             inode_size,
             first_inode,
-            desc_size: match u64::from(u16_at(sb, 254)) {
-                size if wide && size >= 32 => size,
-                _ => 32,
-            },
+            desc_size: if wide { u64::from(u16_at(sb, 254)) } else { 32 },
             compat: u32_at(sb, 92),
             incompat,
             ro_compat: u32_at(sb, 100),
@@ -432,7 +440,11 @@ impl ExtImage {
         if !(1..=bits).contains(&disk.per_group)
             || !(1..=bits).contains(&disk.inodes_per_group)
             || !(128..=block).contains(&disk.inode_size)
-            || disk.desc_size > block
+            || !disk.inode_size.is_power_of_two()
+            || (wide && !(64..=block).contains(&disk.desc_size))
+            || !disk.desc_size.is_power_of_two()
+            || disk.blocks > MOST_BLOCKS
+            || disk.first_data > 1
         {
             return Err(corrupt("the superblock"));
         }
@@ -727,16 +739,30 @@ impl ExtImage {
 
     fn remember(&self, ino: u64, dir: u64, name: &[u8]) {
         let mut names = self.names.borrow_mut();
-        if names.len() >= KEPT_NAMES {
+        if self.named.get() >= KEPT_NAMES {
             names.clear();
+            self.named.set(0);
         }
-        names.entry(ino).or_default().insert((dir, name.to_vec()));
+        if names.entry(ino).or_default().insert((dir, name.to_vec())) {
+            self.named.set(self.named.get() + 1);
+        }
+    }
+
+    /// Forgets all that is remembered of an inode, which is another file from now on.
+    fn forget_inode(&mut self, ino: u64) {
+        self.maps.get_mut().remove(&ino);
+        self.dirs.get_mut().remove(&ino);
+        if let Some(known) = self.names.get_mut().remove(&ino) {
+            self.named.set(self.named.get().saturating_sub(known.len()));
+        }
     }
 
     fn forget(&self, ino: u64, dir: u64, name: &[u8]) {
         let mut names = self.names.borrow_mut();
         if let Some(known) = names.get_mut(&ino) {
-            known.remove(&(dir, name.to_vec()));
+            if known.remove(&(dir, name.to_vec())) {
+                self.named.set(self.named.get().saturating_sub(1));
+            }
             if known.is_empty() {
                 names.remove(&ino);
             }
@@ -783,8 +809,13 @@ impl FileStore for ExtImage {
             b".." => names.up,
             _ => names.by.get(name).ok_or(Error::NotFound)?.ino,
         };
-        self.inode(found)?;
+        let inode = self.inode(found)?;
         if name != b"." && name != b".." {
+            // A directory is in one place, which it knows itself. One that says another would
+            // be its own parent somewhere up, or be counted in a directory it is not in.
+            if inode.kind()? == FileKind::Directory && self.up_of(found, &inode)? != dir {
+                return Err(corrupt("a directory that says it is in another"));
+            }
             self.remember(found, dir, name);
         }
         Ok(Self::stored_as(found))

@@ -1,5 +1,6 @@
 //! What changes an image: files and directories made, named, moved, written and freed.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::runs::{Run, Runs};
@@ -88,7 +89,7 @@ impl ExtImage {
             .blocks
             .checked_mul(self.disk.block)
             .is_some_and(|size| size <= self.data.len() as u64);
-        if !held || self.disk.first_inode < EXT_ROOT || self.disk.first_data > 1 {
+        if !held || self.disk.first_inode < EXT_ROOT {
             return Err(corrupt("the superblock"));
         }
         if !self.groups_are_whole() {
@@ -355,7 +356,7 @@ impl ExtImage {
         let number = self.take_inode(near, is_dir)?;
         let made = self.fill(number, near, node);
         if made.is_err() {
-            self.maps.get_mut().remove(&number);
+            self.forget_inode(number);
             let at = self.inode_at(number)?;
             self.bytes_mut(at, self.disk.inode_size)?.fill(0);
             self.give_inode(number, is_dir)?;
@@ -462,7 +463,11 @@ impl ExtImage {
         inode: &mut Inode,
         at: u64,
     ) -> Result<u64, Error> {
-        let mut runs = (*self.runs_to_change(number, inode)?).clone();
+        let mut runs = (*self.runs(number, inode)?).clone();
+        // One may have more blocks than its size says, which are not its next ones.
+        if !runs.gaps(at, at + 1).contains(&(at, 1)) {
+            return Err(corrupt("a directory that is shorter than its blocks"));
+        }
         let goal = self.goal_after(number, &runs, at);
         let (block, _) = self.take_blocks(goal, 1)?;
         let run = Run {
@@ -473,15 +478,6 @@ impl ExtImage {
         };
         self.add_runs(number, inode, &mut runs, vec![run])?;
         Ok(block)
-    }
-
-    /// The blocks of an inode that is changed: a link that is still made may look like one
-    /// whose target is in the inode.
-    fn runs_to_change(&self, number: u64, inode: &Inode) -> Result<Rc<Runs>, Error> {
-        if inode.sectors == 0 {
-            return Ok(Rc::new(Runs::default()));
-        }
-        self.runs(number, inode)
     }
 
     /// Where the block `at` of a file is best: after the one before it.
@@ -532,7 +528,7 @@ impl ExtImage {
         from: u64,
         end: u64,
     ) -> Result<(), Error> {
-        let mut runs = (*self.runs_to_change(number, inode)?).clone();
+        let mut runs = (*self.runs(number, inode)?).clone();
         let cut = runs.cut(from, end);
         if cut.is_empty() {
             return Ok(());
@@ -694,7 +690,9 @@ impl ExtImage {
             self.orphans.insert(number, false);
             if is_dir {
                 // Its `..` is still asked for.
-                *self.held.entry(parent).or_default() += 1;
+                if self.was_in.insert(number, parent).is_none() {
+                    *self.held.entry(parent).or_default() += 1;
+                }
             }
             return Ok(Vec::new());
         }
@@ -711,9 +709,7 @@ impl ExtImage {
         }
         self.drop_attribute_block(&mut inode)?;
         self.orphans.remove(&number);
-        self.maps.get_mut().remove(&number);
-        self.dirs.get_mut().remove(&number);
-        self.names.get_mut().remove(&number);
+        self.forget_inode(number);
         inode.size = 0;
         inode.links = 0;
         inode.deleted = self.seconds().max(1);
@@ -735,13 +731,7 @@ impl ExtImage {
                 break;
             }
             // A removed directory holds the one it was in.
-            if self
-                .inode(number)
-                .is_ok_and(|inode| inode.mode & 0xf000 == 0x4000)
-                && let Ok(names) = self.names_of(number)
-            {
-                next = self.held.contains_key(&names.up).then_some(names.up);
-            }
+            next = self.was_in.remove(&number);
             // Blocks that are not as they should be stay taken, for `e2fsck` to find.
             let _ = self.free(number);
             self.orphans.remove(&number);
@@ -752,7 +742,8 @@ impl ExtImage {
 
     /// Whether `number` is `above` or below it.
     fn is_within(&self, mut number: u64, above: u64) -> Result<bool, Error> {
-        for _ in 0..=self.disk.inodes {
+        let mut seen = BTreeSet::new();
+        while seen.insert(number) {
             if number == above {
                 return Ok(true);
             }
@@ -936,7 +927,7 @@ impl ExtImage {
         (from, end): (u64, u64),
         written: bool,
     ) -> Result<(), Error> {
-        let mut runs = (*self.runs_to_change(number, inode)?).clone();
+        let mut runs = (*self.runs(number, inode)?).clone();
         let mut added: Vec<Run> = Vec::new();
         for (mut at, mut len) in runs.gaps(from, end) {
             while len > 0 {
@@ -982,7 +973,7 @@ impl ExtImage {
         from: u64,
         end: u64,
     ) -> Result<(), Error> {
-        let before = self.runs_to_change(number, inode)?;
+        let before = self.runs(number, inode)?;
         let first = before.list.partition_point(|run| run.at + run.len <= from);
         let some = before.list[first..]
             .iter()
@@ -1063,7 +1054,7 @@ impl ExtImage {
         let size = self.disk.block;
         let cut = self.cut_runs(number, &mut inode, len.div_ceil(size), u64::MAX);
         if cut.is_ok() {
-            let runs = self.runs_to_change(number, &inode)?;
+            let runs = self.runs(number, &inode)?;
             let edge = inode.size.min(len);
             self.zero(&runs, edge, edge.next_multiple_of(size))?;
             inode.size = len;
@@ -1080,7 +1071,7 @@ impl ExtImage {
         let end = off.saturating_add(len);
         // What is past the end of the file goes too, and the rest of its last block with it.
         let (first, last) = (off.div_ceil(size), end / size);
-        let runs = self.runs_to_change(number, &inode)?;
+        let runs = self.runs(number, &inode)?;
         self.zero(&runs, off, end.min(off.next_multiple_of(size)))?;
         if last >= first {
             self.zero(&runs, (last * size).max(off), end)?;
@@ -1115,7 +1106,7 @@ impl ExtImage {
             return Err(Error::TooLarge);
         }
         let end = end.min(most);
-        let runs = self.runs_to_change(number, &inode)?;
+        let runs = self.runs(number, &inode)?;
         let gaps = runs.gaps(off / size, end.div_ceil(size));
         let missing: u64 = gaps.iter().map(|(_, len)| len).sum();
         let needed = missing + self.nodes_needed(&inode, &runs, missing);

@@ -351,6 +351,7 @@ impl Fuse {
 
     /// Opens a file or a directory.
     pub(crate) fn open(&self, ino: Ino, flags: u32, dir: bool) -> Result<Rc<Handle>, Errno> {
+        self.conn.borrow().may_open()?;
         let flags = self.told_flags(flags);
         let (op, optional) = if dir {
             (op::OPENDIR, init::NO_OPENDIR_SUPPORT)
@@ -401,6 +402,7 @@ impl Fuse {
         flags: u32,
         perm: u32,
     ) -> Result<Option<Opened>, Errno> {
+        self.conn.borrow().may_open()?;
         let told = flags & !(open::O_NOCTTY | open::O_CLOEXEC);
         let body = Body::new()
             .int(told)

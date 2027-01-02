@@ -1,6 +1,9 @@
 //! Images that `mksquashfs` of squashfs-tools 4.6 made from one tree of files, with each
 //! compression that is read, and read back.
 
+mod common;
+
+use common::{Case, Rng, bounded, cases};
 use system_storage::squash::SquashImage;
 use system_storage::{Error, FileKind, FileStore, Ino, NewInode, NodeKind, Timespec};
 
@@ -139,6 +142,44 @@ fn a_damaged_image_is_an_error_at_worst() {
     }
 }
 
+/// Several things wrong at once, most of them in what says where the rest is, which is behind
+/// the data. `NURITEO_FUZZ_CASES` says how many cases there are of each compression.
+#[test]
+fn damage_at_random_is_an_error_at_worst() {
+    bounded(3600, || {
+        for kind in KINDS {
+            let whole = bytes(kind);
+            let end = whole.len();
+            // The tables: inodes, directories, fragments, ids, extended attributes.
+            let tables = u64::from_le_bytes(whole[64..72].try_into().expect("eight bytes"));
+            let tables = usize::try_from(tables).expect("in the image");
+            for case in 0..cases(300) {
+                let _case = Case(kind, case);
+                let mut random = Rng::new(case);
+                let mut damaged = whole.clone();
+                for _ in 0..=random.below(6) {
+                    let at = match random.below(8) {
+                        0 => 8 + random.below(88),
+                        1 => random.below(end),
+                        _ => tables + random.below(end - tables),
+                    };
+                    let value = [
+                        0,
+                        1,
+                        u64::MAX,
+                        0x7fff_ffff,
+                        random.next(),
+                        random.below(end) as u64,
+                    ][random.below(6)];
+                    let width = [1, 2, 4, 8][random.below(4)].min(end - at);
+                    damaged[at..at + width].copy_from_slice(&value.to_le_bytes()[..width]);
+                }
+                walk(damaged);
+            }
+        }
+    });
+}
+
 /// Reads what there is, as far as it goes.
 fn walk(data: Vec<u8>) {
     let Ok(mut image) = SquashImage::open(data) else {
@@ -162,6 +203,10 @@ fn walk(data: Vec<u8>) {
             let _ = image.xattrs(ino);
             let _ = image.readlink(ino);
             let _ = image.read(ino, 4090, &mut buffer);
+            let size = image.attr(ino).map_or(0, |attr| attr.size);
+            let _ = image.read(ino, size.saturating_sub(100), &mut buffer);
+            let _ = image.links(ino);
+            let _ = image.parent(ino);
         }
     }
 }

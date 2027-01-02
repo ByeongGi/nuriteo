@@ -429,9 +429,10 @@ impl Attr {
             st_uid: self.uid,
             st_gid: self.gid,
             st_rdev: self.rdev.encode(),
-            st_size: i64::try_from(self.size).expect("file sizes fit in i64"),
-            st_blksize: i32::try_from(self.blksize).expect("block sizes fit in i32"),
-            st_blocks: i64::try_from(self.blocks).expect("block counts fit in i64"),
+            // Images and servers say these, and may say anything.
+            st_size: i64::try_from(self.size).unwrap_or(i64::MAX),
+            st_blksize: i32::try_from(self.blksize).unwrap_or(i32::MAX),
+            st_blocks: i64::try_from(self.blocks).unwrap_or(i64::MAX),
             st_atime: self.atime.tv_sec,
             st_atime_nsec: self.atime.tv_nsec,
             st_mtime: self.mtime.tv_sec,
@@ -643,6 +644,8 @@ pub(crate) struct Vfs {
     /// The directories that have no name any more and are still held: what becomes of them is
     /// told as of a directory.
     gone_dirs: BTreeSet<InodeId>,
+    /// An overlay has more nodes than are kept.
+    crowded: Cell<bool>,
     /// The names `memfd_create` was given for the files it made.
     pub(crate) memfds: BTreeMap<InodeId, Vec<u8>>,
     /// POSIX record locks, by inode.
@@ -736,6 +739,7 @@ impl Vfs {
             rings: crate::file::uring::Tally::of_all(),
             last_link: BTreeMap::new(),
             gone_dirs: BTreeSet::new(),
+            crowded: Cell::new(false),
             memfds: BTreeMap::new(),
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
@@ -888,9 +892,10 @@ impl Vfs {
         }
     }
 
+    /// The attributes of an inode that was found. Those of a file that is not there after all,
+    /// which a damaged image or a server can have come of, are of one that was deleted.
     pub(crate) fn inode_attr(&self, id: InodeId) -> Attr {
-        self.attr_of(id)
-            .unwrap_or_else(|| panic!("inode {id:?} is referenced but missing"))
+        self.attr_of(id).unwrap_or_else(|| Attr::gone(id))
     }
 
     /// The attributes of an inode there may not be.
@@ -949,9 +954,9 @@ impl Vfs {
                 if let Some(overlay) = self.overlay(id.mount) {
                     self.overlay_acquire(&overlay, id);
                 } else {
-                    self.store_mut(id.mount)
-                        .retain(id.ino)
-                        .expect("a held inode exists");
+                    // An image that is damaged may not have what it listed: then nothing is
+                    // held, and nothing comes of giving that back.
+                    let _ = self.store_mut(id.mount).retain(id.ino);
                 }
                 self.mounts[id.mount].held += 1;
             }
@@ -969,11 +974,8 @@ impl Vfs {
                     self.let_go(id.mount);
                     return;
                 }
-                let freed = self
-                    .store_mut(id.mount)
-                    .release(id.ino)
-                    .expect("a released inode was held");
-                self.reap(id.mount, freed);
+                let freed = self.store_mut(id.mount).release(id.ino);
+                self.reap(id.mount, freed.unwrap_or_default());
                 self.let_go(id.mount);
             }
             Vnode::Anon(anon) => self.release_anon(anon),
@@ -1680,24 +1682,30 @@ impl Vfs {
 
     /// Changes the attributes `set` names and stamps `ctime`. A file of an overlay was copied
     /// up before ([`Vfs::copy_up`]), which may fail.
-    pub(crate) fn set_attr(&mut self, id: InodeId, set: SetAttr, now: Timespec) {
+    ///
+    /// # Errors
+    /// What the store failed with: an image may be damaged.
+    pub(crate) fn set_attr(
+        &mut self,
+        id: InodeId,
+        set: SetAttr,
+        now: Timespec,
+    ) -> Result<(), Errno> {
         if let Some(overlay) = self.overlay(id.mount) {
-            if let Ok(real) = self.raise(&overlay, id.ino, now) {
-                self.set_attr(real, set, now);
-            }
-            return;
+            let real = self.raise(&overlay, id.ino, now)?;
+            return self.set_attr(real, set, now);
         }
         // The call is told so by [`fuse::Hub::leave`].
         if self.fuse.settled().is_err() {
-            return;
+            return Ok(());
         }
         let set = (self.store_mut(id.mount)).set_attr(id.ino, set, stored_time(now));
         if let Err(system_storage::Error::Server(errno)) = set {
             let errno = Errno::from_raw(errno).unwrap_or(Errno::EIO);
             self.fuse.fail(errno);
-            return;
+            return Ok(());
         }
-        set.expect("setting attributes of a live inode is in memory");
+        set.map_err(store_errno)
     }
 
     /// Bytes stored in regular files and symlinks of one mount.
@@ -1775,9 +1783,8 @@ impl Vfs {
     }
 
     fn free_xattrs(&mut self, id: InodeId, bytes: u64) {
-        self.store_mut(id.mount)
-            .note_xattrs(bytes, 0)
-            .expect("there is always room for less");
+        // There is always room for less.
+        let _ = self.store_mut(id.mount).note_xattrs(bytes, 0);
     }
 
     /// The file `id` is gone, and its extended attributes with it.

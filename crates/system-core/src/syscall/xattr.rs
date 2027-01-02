@@ -104,7 +104,7 @@ impl Cx<'_> {
             Vnode::Inode(id) => {
                 let now = self.now();
                 self.vfs.set_xattr(id, name, value, now)?;
-                self.xattr_changed(id);
+                self.xattr_changed(id)?;
             }
             Vnode::Proc(_, ProcNode::Cgroup(group, file)) => {
                 let group = self.tasks.cgroups.get_mut(group).ok_or(Errno::ENODEV)?;
@@ -187,10 +187,11 @@ impl Cx<'_> {
         }
     }
 
-    fn xattr_changed(&mut self, id: InodeId) {
+    fn xattr_changed(&mut self, id: InodeId) -> Result<(), Errno> {
         let now = self.now();
-        self.vfs.set_attr(id, SetAttr::default(), now);
+        self.vfs.set_attr(id, SetAttr::default(), now)?;
         self.vfs.notify_path(Vnode::Inode(id), inotify::IN_ATTRIB);
+        Ok(())
     }
 
     fn set_xattr(&mut self, node: Vnode, name: &[u8], value: &[u8], flags: i32) -> SysResult {

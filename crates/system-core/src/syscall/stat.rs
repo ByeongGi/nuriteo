@@ -267,7 +267,7 @@ impl Cx<'_> {
             mode.bits()
         };
         self.copy_up(node)?;
-        self.set_meta(node, perm, None, None, now);
+        self.set_meta(node, perm, None, None, now)?;
         self.vfs.fuse.settled()?;
         self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)
@@ -309,7 +309,7 @@ impl Cx<'_> {
         if !meta.dir {
             self.drop_file_caps(node);
         }
-        self.set_meta(node, perm, owner, group, now);
+        self.set_meta(node, perm, owner, group, now)?;
         self.vfs.fuse.settled()?;
         if owner.is_some() || group.is_some() {
             self.vfs.notify_path(node, inotify::IN_ATTRIB);
@@ -396,7 +396,8 @@ impl Cx<'_> {
             return;
         }
         let now = self.now();
-        self.set_meta(Vnode::Inode(file), kept, None, None, now);
+        // An image whose inode cannot be written was not written to either.
+        let _ = self.set_meta(Vnode::Inode(file), kept, None, None, now);
     }
 
     /// Sets the mode bits and, when given, the group of a node [`Cx::meta`] accepted, and
@@ -408,7 +409,7 @@ impl Cx<'_> {
         uid: Option<u32>,
         gid: Option<u32>,
         now: Timespec,
-    ) {
+    ) -> Result<(), Errno> {
         match node {
             Vnode::Inode(id) => {
                 // A server is told of what changes, and of nothing else.
@@ -421,7 +422,7 @@ impl Cx<'_> {
                     gid,
                     ..crate::storage::SetAttr::default()
                 };
-                self.vfs.set_attr(id, set, now);
+                self.vfs.set_attr(id, set, now)?;
             }
             Vnode::Anon(AnonNode::Pipe(ino)) => {
                 let inode = self.vfs.pipe_inode_mut(ino);
@@ -453,6 +454,7 @@ impl Cx<'_> {
                 unreachable!("meta refuses these nodes")
             }
         }
+        Ok(())
     }
 }
 

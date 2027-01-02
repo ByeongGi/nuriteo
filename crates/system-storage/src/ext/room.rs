@@ -210,19 +210,13 @@ impl ExtImage {
         }
         let (start, len) = (self.group_start(group), self.group_len(group));
         let head = self.head_blocks(group).min(len);
-        let table = self.table_len();
         let mut taken = vec![(0, head)];
-        for other in &self.groups {
-            for (at, blocks) in [
-                (other.blocks_map, 1),
-                (other.inodes_map, 1),
-                (other.table, table),
-            ] {
-                let end = at.saturating_add(blocks).min(start + len);
-                if end > start && at < start + len {
-                    taken.push((at.max(start) - start, end - start));
-                }
-            }
+        // Only those in the group are looked at: an image can have a great many of them. They
+        // are in order and apart, or the image would not be written.
+        let first = self.zones.partition_point(|zone| zone.1 <= start);
+        let zones = self.zones[first..].iter();
+        for (at, end) in zones.take_while(|zone| zone.0 < start + len) {
+            taken.push((at.max(&start) - start, end.min(&(start + len)) - start));
         }
         let bits = self.disk.block * 8;
         let map = self.block_mut(self.groups[group].blocks_map)?;
@@ -329,6 +323,8 @@ impl ExtImage {
             let Some(bit) = first_clear(self.block_bytes(map)?, from, end) else {
                 continue;
             };
+            self.check_unused(group, base + bit + 1, bit)?;
+            self.forget_inode(base + bit + 1);
             set_bits(self.block_mut(map)?, bit, bit + 1, true);
             self.change_count(group, desc::FREE_INODES, -1);
             if dir {
@@ -345,6 +341,26 @@ impl ExtImage {
             return Ok(base + bit + 1);
         }
         Err(Error::NoSpace)
+    }
+
+    /// Whether an inode the bitmap has as free is no file that is there.
+    fn check_unused(&self, group: usize, number: u64, bit: u64) -> Result<(), Error> {
+        // What was never used may hold anything: `mke2fs` leaves it to be cleared later.
+        let unused = if self.disk.sums_groups() {
+            u64::from(self.count(group, desc::UNUSED))
+        } else {
+            0
+        };
+        let was_used = bit < self.disk.inodes_per_group.saturating_sub(unused);
+        let links = u16_at(self.bytes(self.inode_at(number)? + 26, 2)?, 0);
+        if self.held.contains_key(&number)
+            || self.orphans.contains_key(&number)
+            || self.dirs.borrow().contains_key(&number)
+            || (was_used && links != 0)
+        {
+            return Err(corrupt("a bitmap that has a file as free"));
+        }
+        Ok(())
     }
 
     pub(super) fn give_inode(&mut self, number: u64, dir: bool) -> Result<(), Error> {

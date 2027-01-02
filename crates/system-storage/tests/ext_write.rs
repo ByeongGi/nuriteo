@@ -5,28 +5,16 @@
 //! `EXT_IMAGE` names an image to use in place of those here, and `EXT_RESULT` where to put what
 //! came of it, for `e2fsck` to look at.
 
+mod common;
+
 use std::collections::BTreeMap;
 
+use common::{Case, bounded, cases, ext_fixture as fixture};
 use system_storage::ext::ExtImage;
 use system_storage::{
     Attr, Error, FileKind, FileStore, Ino, MemStore, NewInode, NodeKind, RenameMode, Seek, SetAttr,
     Timespec, Xattrs,
 };
-
-fn fixture(name: &str) -> Vec<u8> {
-    let path = format!(
-        "{}/tests/fixtures/{name}.chunks",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let stored = std::fs::read(path).expect("the fixture is there");
-    let chunks = u32::from_le_bytes(stored[..4].try_into().expect("a count")) as usize;
-    let mut data = vec![0; chunks * 4096];
-    for record in stored[4..].chunks(4 + 4096) {
-        let index = u32::from_le_bytes(record[..4].try_into().expect("an index")) as usize;
-        data[index * 4096..(index + 1) * 4096].copy_from_slice(&record[4..]);
-    }
-    data
-}
 
 /// A time some seconds after one that is later than the number of inodes: `e2fsck` takes an
 /// earlier one an inode was deleted at for the number of another to delete.
@@ -624,9 +612,15 @@ fn use_damaged(device: &[u8], random: &mut Random) -> bool {
     true
 }
 
+/// `NURITEO_FUZZ_CASES` says how many cases there are of each image: 60 000 take some minutes in
+/// a release build.
 #[test]
 fn a_damaged_image_stops_nothing() {
-    let mut random = Random(99);
+    bounded(3600, damage_images);
+}
+
+fn damage_images() {
+    let cases = cases(400);
     let mut used = 0;
     for (name, block) in [
         ("ext2-1k", 1024),
@@ -644,7 +638,9 @@ fn a_damaged_image_stops_nothing() {
                     && bytes.iter().filter(|byte| byte.is_ascii_digit()).count() < block / 2
             })
             .collect();
-        for _ in 0..400 {
+        for case in 0..cases {
+            let _case = Case(name, case);
+            let mut random = Random((case + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
             let mut device = whole.clone();
             for _ in 0..random.below(12) + 1 {
                 let start = metadata[random.index(metadata.len())] * block;
@@ -668,7 +664,10 @@ fn a_damaged_image_stops_nothing() {
             used += u32::from(use_damaged(&device, &mut random));
         }
     }
-    assert!(used > 300, "only {used} of the images could be mounted");
+    assert!(
+        u64::from(used) > cases * 3 / 4,
+        "only {used} of the images could be mounted"
+    );
 }
 
 #[test]

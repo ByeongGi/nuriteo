@@ -122,9 +122,9 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         // A rule is on the file, by whichever mount of its filesystem it is reached.
-        ruleset
-            .borrow_mut()
-            .allow(self.vfs.canon_node(node), allowed);
+        let node = self.vfs.canon_node(node);
+        self.vfs.keep_known(node);
+        ruleset.borrow_mut().allow(node, allowed);
         Ok(0)
     }
 
