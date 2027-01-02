@@ -648,11 +648,14 @@ request_key: Required key not available
 : --alswrv  1000  1000 user: other:four
 `;
 
-/** A program that is three times as long in one function as in another. */
+/**
+ * What perf takes samples of: in one function three times as long as in the other. They take
+ * turns, for a machine that is busy for a while to slow down both.
+ */
 const SAMPLED = `volatile unsigned long x;
-__attribute__((noinline)) void hot(void) { for (long i = 0; i < 90000000; i++) x += i; }
-__attribute__((noinline)) void warm(void) { for (long i = 0; i < 30000000; i++) x += i; }
-int main(void) { hot(); warm(); return 0; }
+__attribute__((noinline)) void hot(void) { for (long i = 0; i < 900000; i++) x += i; }
+__attribute__((noinline)) void warm(void) { for (long i = 0; i < 300000; i++) x += i; }
+int main(void) { for (int turn = 0; turn < 100; turn++) { hot(); warm(); } return 0; }
 `;
 
 const fixtures = requireElfFixtures();
@@ -1292,6 +1295,8 @@ gdb -nx -q -batch -p $! -ex 'print spins > 0' -ex 'set var argc=1' -ex detach 2>
     );
     const shareOf = (name: string): number =>
       Number(new RegExp(`^ +([\\d.]+)% +sampled +sampled +\\[\\.\\] ${name}`, "mu").exec(reported)?.[1]);
+    // Three times as much, by 150 samples or more: that it would seem half of it is more than
+    // four standard deviations of such a count away.
     assert.ok(shareOf("hot") > 1.5 * shareOf("warm") && shareOf("warm") > 5, reported);
   }
   // With its frame pointers a program says who called what: `hot` and `warm` are below `main`.
