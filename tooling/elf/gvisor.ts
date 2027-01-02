@@ -217,10 +217,16 @@ async function pool<T>(items: readonly T[], job: (item: T) => Promise<void>): Pr
 
 const objectOf = (file: string): string => path.join(OUT, "objects", file.replace(/\.cc$/u, ".o"));
 
+/** Whether `made` is there and no older than any of `from`. */
+function current(made: string, from: readonly string[]): boolean {
+  const time = (file: string): number => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return fs.existsSync(made) && from.every((file) => time(file) <= time(made));
+}
+
 /** Compiles `file`, a path under the sources, unless it is compiled already. */
 async function compile(file: string): Promise<string | undefined> {
   const object = objectOf(file);
-  if (fs.existsSync(object)) return undefined;
+  if (current(object, [path.join(SOURCE, file)])) return undefined;
   fs.mkdirSync(path.dirname(object), { recursive: true });
   // Under another name until it is whole: a build that is stopped leaves no half of a file.
   const errors = await zigCxx([...CXXFLAGS, "-c", path.join(SOURCE, file), "-o", `${object}.part.o`]);
@@ -264,7 +270,10 @@ export async function buildGvisor(): Promise<ReadonlyMap<string, string>> {
   const programs = [...known.values()]
     .filter((rule) => rule.kind === "cc_binary" && rule.sources.length > 0 && !NOT_BUILT.has(rule.name))
     .map((rule) => ({ name: rule.name, sources: sourcesOf(rule, known) }))
-    .filter(({ name }) => !fs.existsSync(path.join(GVISOR_BIN, name)));
+    .filter(({ name, sources }) => {
+      const from = sources.flatMap((file) => [path.join(SOURCE, file), objectOf(file)]);
+      return !current(path.join(GVISOR_BIN, name), from);
+    });
   const failed = new Map<string, string>();
   await pool([...new Set(programs.flatMap(({ sources }) => sources))], async (file) => {
     const errors = await compile(file);

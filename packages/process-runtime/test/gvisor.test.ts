@@ -35,14 +35,18 @@ const SHUTDOWN_MS = 5_000;
 /** How often the cases of one program are started again after one that ended it. */
 const RESTARTS = 60;
 const RLIMIT_NOFILE = 7;
+const AT_FDCWD = -100;
 const RUNFILES = "runfiles/_main/test/syscalls/linux";
 const FLAGS = "/tmp/flags";
+/** Is there while googletest runs: a case that ends its program on purpose removes it. */
+const RUNNING = "/tmp/running";
 const ENV = [
   "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
   "HOME=/root",
   "TEST_TMPDIR=/tmp",
   "TEST_SRCDIR=/runfiles",
   "GTEST_COLOR=no",
+  `TEST_PREMATURE_EXIT_FILE=${RUNNING}`,
   // What gVisor's runner says of the processor when it runs the tests on Linux itself.
   "GVISOR_PLATFORM_SUPPORT=32BIT:FALSE ALIGNMENT_CHECK:FALSE MULTIPROCESS:TRUE INT3:FALSE VSYSCALL:FALSE POINTER_AUTH:FALSE"
 ];
@@ -218,7 +222,14 @@ async function run(program: string): Promise<Result[]> {
     try {
       how = await withMachine(program, async (root) => {
         rest ??= await casesOf(root, program);
-        return rest.length === 0 ? "exit 0" : execute(root, program, [`--gtest_filter=${rest.join(":")}`], seen);
+        if (rest.length === 0) return "exit 0";
+        const ended = await execute(root, program, [`--gtest_filter=${rest.join(":")}`], seen);
+        if (ended !== "exit 0" || current === undefined) return ended;
+        const left = await root.shell.faccessat(AT_FDCWD, RUNNING, 0).then(
+          () => true,
+          () => false
+        );
+        return left ? "exit 0 in the middle" : ended;
       });
     } catch (error) {
       how = String(error);
@@ -228,7 +239,9 @@ async function run(program: string): Promise<Result[]> {
       break;
     }
     // What was running when the program ended is what ended it.
-    if (current !== undefined) add(current, "fail", how, performance.now() - started, output + pending);
+    const meant = how === "exit 0";
+    if (current !== undefined)
+      add(current, meant ? "pass" : "fail", how, performance.now() - started, output + pending);
     const left: string[] = rest.filter((name) => !results.has(name));
     if (left.length === rest.length) {
       for (const name of left) add(name, "fail", `not run: ${how}`, 0, pending);
