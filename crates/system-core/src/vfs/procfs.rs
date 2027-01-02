@@ -1,6 +1,7 @@
 //! `/proc`: nodes synthesized from the process table and host facts on every lookup. `/sys`
 //! is made of the same nodes: the few of its files that say how many CPUs there are.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
@@ -8,8 +9,9 @@ use super::cgroupfs::CgFile;
 use super::loopdev::LOOPS;
 use super::sysblock::{BlockFile, disk_name, disk_named, disk_number, disk_numbered};
 use super::{
-    Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, Mount, MountId, Vnode, Walker,
+    Attr, Backing, Climb, DevNumber, DirEntry, FileType, Fs, Link, Mount, MountId, Vnode, Walker,
 };
+use crate::abi::limits::PATH_MAX;
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::file::bell::BellKey;
 use crate::identity;
@@ -186,6 +188,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::FileMax])),
     ),
     ("/proc/sys/fs/file-nr", Some(FixedFile::FileNr)),
+    (
+        "/proc/sys/fs/mount-max",
+        Some(FixedFile::Settings(&[Setting::MountMax])),
+    ),
     ("/proc/sys/fs/fanotify", None),
     (
         "/proc/sys/fs/fanotify/max_queued_events",
@@ -2874,11 +2880,14 @@ impl Walker<'_> {
             ..self.clone()
         };
         let ns = self.tasks.mnt_of(process, thread).ino;
-        let here = |mount: &Mount| mount.ns == Some(ns);
-        let mounts = self.vfs.mounts().filter(|(_, mount)| here(mount));
-        mounts
-            .filter_map(|(id, mount)| {
-                let target = from.place_of(mount)?;
+        let here = self.vfs.mounts().filter(|(_, mount)| mount.ns == Some(ns));
+        let places = from.places_of(here.map(|(id, _)| id));
+        // Many may be slaves of one group, far below the one that is asked for.
+        let mut above: BTreeMap<u32, Option<u32>> = BTreeMap::new();
+        places
+            .iter()
+            .map(|(id, target)| {
+                let (id, mount) = (*id, self.vfs.mount_entry(*id));
                 let parent = mount
                     .mountpoint
                     .map_or(1, |at| super::Vfs::mount_number(self.vfs.mount_of(at)));
@@ -2897,7 +2906,9 @@ impl Walker<'_> {
                 }
                 if let Some(master) = mount.master {
                     write!(spreads, " master:{master}").expect("write to string");
-                    let from = from.takes_from(id, ns);
+                    let from = above.entry(master).or_insert_with(|| {
+                        self.vfs.dominating(master, |id| places.contains_key(&id))
+                    });
                     if let Some(from) = from.filter(|from| *from != master) {
                         write!(spreads, " propagate_from:{from}").expect("write to string");
                     }
@@ -2906,18 +2917,18 @@ impl Walker<'_> {
                     spreads.push_str(" unbindable");
                 }
                 let sealed = access(self.vfs.is_sealed(id));
-                Some(MountLine {
+                MountLine {
                     number: super::Vfs::mount_number(id),
                     parent,
                     dev: mount.dev,
                     root: escaped(&self.root_of(mount)),
-                    target: escaped(&target),
+                    target: escaped(target),
                     options,
                     spreads,
                     fstype: self.vfs.fstype_of(id),
                     source: escaped(&mount.source),
                     of_all: sealed.to_owned() + &self.proc_options(id) + &self.tmpfs_options(id),
-                })
+                }
             })
             .collect()
     }
@@ -2925,8 +2936,11 @@ impl Walker<'_> {
     /// The nearest group above the mount `id`, a slave, that has a mount of the namespace `ns`
     /// under the root of the reader.
     pub(crate) fn takes_from(&self, id: MountId, ns: u64) -> Option<u32> {
-        let reached = |mount: &Mount| mount.ns == Some(ns) && self.place_of(mount).is_some();
-        self.vfs.dominating(id, reached)
+        let reached = |id| {
+            let mount = self.vfs.mount_entry(id);
+            mount.ns == Some(ns) && self.place_of(mount).is_some()
+        };
+        (self.vfs).dominating(self.vfs.mount_entry(id).master?, reached)
     }
 
     /// Where the reader finds a mount: the path of the node it is on, or `/` for the mount its
@@ -2935,8 +2949,78 @@ impl Walker<'_> {
         if mount.root == self.root {
             return Some(b"/".to_vec());
         }
-        let at = mount.mountpoint.filter(|at| self.is_inside(*at))?;
-        self.path_of(at).ok()
+        self.short_path_inside(mount.mountpoint?)
+    }
+
+    /// What [`Walker::place_of`] is for each of `ids` that has one. The way through the mounts
+    /// that many are on is gone once.
+    fn places_of(&self, ids: impl Iterator<Item = MountId>) -> BTreeMap<MountId, Vec<u8>> {
+        let mut known: BTreeMap<MountId, Option<Vec<u8>>> = BTreeMap::new();
+        let mut places = BTreeMap::new();
+        for id in ids {
+            let mut way = Vec::new();
+            let mut at = id;
+            let mut place = loop {
+                if let Some(known) = known.get(&at) {
+                    break known.clone();
+                }
+                let mount = self.vfs.mount_entry(at);
+                if mount.root == self.root {
+                    break Some(Vec::new());
+                }
+                let inner = mount
+                    .mountpoint
+                    .and_then(|point| Some((point, self.path_in_mount(point)?)));
+                let Some((point, (path, whole))) = inner else {
+                    break None;
+                };
+                way.push((at, path));
+                if whole {
+                    break Some(Vec::new());
+                }
+                at = self.vfs.mount_of(point);
+            };
+            for (id, path) in way.into_iter().rev() {
+                place = place
+                    .map(|above| [above, path].concat())
+                    .filter(|place| place.len() <= PATH_MAX);
+                known.insert(id, place.clone());
+            }
+            if let Some(place) = place {
+                let top = place.is_empty();
+                places.insert(id, if top { b"/".to_vec() } else { place });
+            }
+        }
+        places
+    }
+
+    /// The path of `node` from the top of its mount, or from the root of this walk where that is
+    /// passed first, and which it is from.
+    fn path_in_mount(&self, node: Vnode) -> Option<(Vec<u8>, bool)> {
+        let top = self.vfs.mount_entry(self.vfs.mount_of(node)).root;
+        let mut parts = Vec::new();
+        let mut length = 0;
+        let mut at = node;
+        let mut climb = Climb::from(node);
+        while at != self.root && at != top {
+            let (up, name) = match at {
+                Vnode::Inode(id) => {
+                    let (parent, name) = self.vfs.links(id).into_iter().next()?;
+                    (Vnode::Inode(parent), name)
+                }
+                Vnode::Proc(mount, proc) => (self.node_above(at), self.proc_name(mount, proc)),
+                Vnode::Anon(_) => return None,
+            };
+            length += name.len() + 1;
+            if length > PATH_MAX || !climb.goes(up) {
+                return None;
+            }
+            parts.push(name);
+            at = up;
+        }
+        let parts = parts.iter().rev();
+        let path = parts.flat_map(|part| [b"/".as_slice(), part]).flatten();
+        Some((path.copied().collect(), at == self.root))
     }
 
     /// The path of the root of a mount in its filesystem.
@@ -2945,9 +3029,14 @@ impl Walker<'_> {
         match mount.root {
             Vnode::Inode(root) => {
                 let mut at = root;
+                let mut climb = Climb::from(at);
+                let mut length = 0;
                 while at.ino != system_storage::Ino::ROOT
                     && let Some((parent, name)) = self.vfs.links(at).into_iter().next()
+                    && climb.goes(parent)
+                    && length < PATH_MAX
                 {
+                    length += name.len() + 1;
                     names.push(name);
                     at = parent;
                 }

@@ -11,7 +11,8 @@ use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
     Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, NuriteoWritefileArgs,
     OpenFlags, Openat2Args, OpenatArgs, ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs,
-    Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
+    Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify, limits, mode, open, rlimit,
+    utime,
 };
 use crate::bpf::attached::access::MKNOD;
 use crate::file::fanotify::OPEN_EXEC;
@@ -1098,6 +1099,9 @@ impl Cx<'_> {
             Link::Path(target) => target,
             Link::Jump(node) => walker.shown_path(node),
         };
+        if target.len() >= limits::PATH_MAX {
+            return Err(Errno::ENAMETOOLONG);
+        }
         let n = target.len().min(a.buf.len());
         a.buf[..n].copy_from_slice(&target[..n]);
         Ok(count(n))

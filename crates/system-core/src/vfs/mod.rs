@@ -15,6 +15,7 @@ pub(crate) mod overlay;
 mod procfs;
 mod seed;
 pub(crate) mod sysblock;
+mod table;
 pub(crate) mod watch;
 
 use std::cell::{Cell, RefCell};
@@ -606,15 +607,13 @@ pub(crate) struct Owner {
 
 #[derive(Debug)]
 pub(crate) struct Vfs {
-    mounts: Vec<Mount>,
+    mounts: table::Table,
+    /// How many mounts are in each mount namespace, and in each tree of its own.
+    mounts_in: BTreeMap<u64, usize>,
+    /// The peer groups the mounts are in.
+    groups: table::Groups,
     /// The nodes mounts are on, and the mount covering each.
     covered: BTreeMap<Vnode, MountId>,
-    /// The same by the mount that is covered: what is on each, with the node it is on.
-    seated: BTreeMap<MountId, BTreeMap<MountId, Vnode>>,
-    /// The mounts that are in a namespace or a tree of their own.
-    standing: BTreeSet<MountId>,
-    /// How mounts spread to each other.
-    kin: mounts::Kinship,
     /// The trees of mounts, by the number of the mount namespace.
     trees: BTreeMap<u64, mounts::Tree>,
     /// The number the next tree of its own gets.
@@ -642,6 +641,8 @@ pub(crate) struct Vfs {
     pub(crate) watches: Watches,
     /// What io_uring calls left to do once they returned.
     pub(crate) uring: crate::file::uring::Deferred,
+    /// What the kernel keeps for all of them.
+    pub(crate) rings: Rc<crate::file::uring::Tally>,
     /// The entry each inode that lost its last name while held had last; events on it still
     /// name that entry, as a Linux dentry keeps its parent after unlink.
     last_link: BTreeMap<InodeId, (InodeId, Vec<u8>)>,
@@ -717,11 +718,10 @@ impl Vfs {
         memory: Memory,
     ) -> Result<Self, SeedError> {
         let mut vfs = Self {
-            mounts: Vec::new(),
+            mounts: table::Table::new(),
+            mounts_in: BTreeMap::new(),
+            groups: table::Groups::default(),
             covered: BTreeMap::new(),
-            seated: BTreeMap::new(),
-            standing: BTreeSet::new(),
-            kin: mounts::Kinship::default(),
             trees: BTreeMap::new(),
             next_apart: mounts::FIRST_APART,
             booted: false,
@@ -739,6 +739,7 @@ impl Vfs {
             console_output: None,
             watches: Watches::default(),
             uring: crate::file::uring::Deferred::default(),
+            rings: crate::file::uring::Tally::of_all(),
             last_link: BTreeMap::new(),
             gone_dirs: BTreeSet::new(),
             memfds: BTreeMap::new(),
@@ -854,7 +855,7 @@ impl Vfs {
 
     fn store(&self, mount: MountId) -> &dyn FileStore {
         let mount = self.owner(mount);
-        self.mounts[index(mount)]
+        self.mounts[mount]
             .store
             .as_ref()
             .map(|store| store.0.as_ref())
@@ -863,7 +864,7 @@ impl Vfs {
 
     fn store_mut(&mut self, mount: MountId) -> &mut dyn FileStore {
         let mount = self.owner(mount);
-        self.mounts[index(mount)]
+        self.mounts[mount]
             .store
             .as_mut()
             .map(|store| store.0.as_mut())
@@ -943,10 +944,10 @@ impl Vfs {
                         .retain(id.ino)
                         .expect("a held inode exists");
                 }
-                self.mounts[index(id.mount)].held += 1;
+                self.mounts[id.mount].held += 1;
             }
             Vnode::Anon(anon) => self.acquire_anon(anon),
-            Vnode::Proc(mount, _) => self.mounts[index(mount)].held += 1,
+            Vnode::Proc(mount, _) => self.mounts[mount].held += 1,
         }
     }
 
@@ -974,10 +975,10 @@ impl Vfs {
     /// A node of the mount `id` is held by one less: the last of a mount that was taken away
     /// frees what its filesystem has.
     fn let_go(&mut self, id: MountId) {
-        let mount = &mut self.mounts[index(id)];
+        let mount = &mut self.mounts[id];
         mount.held = mount.held.saturating_sub(1);
         if mount.held == 0 && mount.ns.is_none() {
-            self.reclaim(self.owner(id));
+            self.reclaim(id);
         }
     }
 
@@ -1056,8 +1057,10 @@ impl Vfs {
             .collect()
     }
 
-    /// Returns whether `ancestor` is `dir` or one of its parents within one filesystem.
+    /// Returns whether `ancestor` is `dir` or one of its parents within one filesystem. Where
+    /// the parents go in a circle everything is: who asks is about to move one into the other.
     pub(crate) fn is_ancestor(&self, ancestor: InodeId, mut dir: InodeId) -> bool {
+        let mut climb = Climb::from(dir);
         loop {
             if dir == ancestor {
                 return true;
@@ -1065,6 +1068,9 @@ impl Vfs {
             let parent = self.mem_parent(dir);
             if parent == dir {
                 return false;
+            }
+            if !climb.goes(parent) {
+                return true;
             }
             dir = parent;
         }
@@ -1222,7 +1228,7 @@ impl Vfs {
             .tmpfile(dir.ino, node, linkable, stored_time(now))
             .map_err(store_errno)?;
         // The store made it held once, as `acquire` would have.
-        self.mounts[index(dir.mount)].held += 1;
+        self.mounts[dir.mount].held += 1;
         Ok(InodeId {
             mount: dir.mount,
             ino,
@@ -1837,8 +1843,39 @@ fn xattr_bytes(name: &[u8], value: &[u8]) -> u64 {
     (PLACE + name.len() + value.len()) as u64
 }
 
-fn index(id: MountId) -> usize {
-    usize::try_from(id.0).expect("u32 fits in usize")
+/// Watches a walk toward the root for going in a circle. No walk of a filesystem should, but
+/// the directories of an overlay are moved beneath it, and those of an image are where the image
+/// says. How deep a file is has no limit, so that a count of steps would not do: one step is
+/// remembered, a later one each time the walk has got twice as far, and who comes by it again
+/// goes round (Brent's algorithm).
+#[derive(Debug)]
+pub(crate) struct Climb<T> {
+    passed: T,
+    steps: u64,
+    until: u64,
+}
+
+impl<T: Copy + PartialEq> Climb<T> {
+    /// A walk that starts at `at`.
+    pub(crate) fn from(at: T) -> Self {
+        Self {
+            passed: at,
+            steps: 0,
+            until: 1,
+        }
+    }
+
+    /// Notes the step to `next`: whether the walk is to go on from there.
+    pub(crate) fn goes(&mut self, next: T) -> bool {
+        if next == self.passed {
+            return false;
+        }
+        self.steps += 1;
+        if self.steps == self.until {
+            (self.passed, self.steps, self.until) = (next, 0, self.until * 2);
+        }
+        true
+    }
 }
 
 /// Read-only view for resolving paths as one process: the namespace plus the process table
@@ -1980,6 +2017,7 @@ impl Walker<'_> {
     /// Whether `node` is at or below the root of this walk.
     pub(crate) fn is_inside(&self, node: Vnode) -> bool {
         let mut at = node;
+        let mut climb = Climb::from(node);
         loop {
             if at == self.root {
                 return true;
@@ -1987,19 +2025,44 @@ impl Walker<'_> {
             if at == self.vfs.root() {
                 return false;
             }
-            if let Some(mountpoint) = self.vfs.covers(at) {
-                at = mountpoint;
-                continue;
-            }
-            if self.vfs.is_top(at) {
+            let up = match self.vfs.covers(at) {
+                Some(mountpoint) => mountpoint,
+                None if self.vfs.is_top(at) => return false,
+                None => self.node_above(at),
+            };
+            if up == at || !climb.goes(up) {
                 return false;
             }
-            let parent = self.node_above(at);
-            if parent == at {
-                return false;
-            }
-            at = parent;
+            at = up;
         }
+    }
+
+    /// Those of `nodes` that are at or below the root of this walk. What they have above them in
+    /// common is gone through only once.
+    pub(crate) fn all_inside(&self, nodes: impl Iterator<Item = Vnode>) -> BTreeSet<Vnode> {
+        let mut known = BTreeMap::from([(self.vfs.root(), false), (self.root, true)]);
+        let mut inside = BTreeSet::new();
+        for node in nodes {
+            let mut way = Vec::new();
+            let mut at = node;
+            let found = loop {
+                if let Some(known) = known.get(&at) {
+                    break *known;
+                }
+                known.insert(at, false);
+                way.push(at);
+                at = match self.vfs.covers(at) {
+                    Some(mountpoint) => mountpoint,
+                    None if self.vfs.is_top(at) => break false,
+                    None => self.node_above(at),
+                };
+            };
+            known.extend(way.into_iter().map(|at| (at, found)));
+            if found {
+                inside.insert(node);
+            }
+        }
+        inside
     }
 
     /// The directory above `node` in its mount.
@@ -2013,16 +2076,16 @@ impl Walker<'_> {
 
     /// The parent directory, crossing up out of a mount root; the process's root is its own.
     pub(crate) fn parent_of(&self, dir: Vnode) -> Vnode {
-        if dir == self.root {
-            return dir;
+        let mut dir = dir;
+        // As many mounts as there are may be on each other.
+        while dir != self.root {
+            match self.vfs.covers(dir) {
+                Some(mountpoint) => dir = mountpoint,
+                None if self.vfs.is_top(dir) => break,
+                None => return self.node_above(dir),
+            }
         }
-        if let Some(mountpoint) = self.vfs.covers(dir) {
-            return self.parent_of(mountpoint);
-        }
-        if self.vfs.is_top(dir) {
-            return dir;
-        }
-        self.node_above(dir)
+        dir
     }
 
     pub(crate) fn link(&self, node: Vnode) -> Option<Result<Link, Errno>> {
@@ -2283,7 +2346,18 @@ impl Walker<'_> {
 
     /// The absolute path of a node, crossing mounts upwards.
     pub(crate) fn path_of(&self, node: Vnode) -> Result<Vec<u8>, Errno> {
-        self.path_by(node, |id| self.vfs.links(id).into_iter().next())
+        self.path_by(node, usize::MAX, |id| self.vfs.links(id).into_iter().next())
+    }
+
+    /// The path of a node that is under the root of this walk, when it is no longer than a
+    /// program can name.
+    pub(crate) fn short_path_inside(&self, node: Vnode) -> Option<Vec<u8>> {
+        let (path, whole) = self
+            .climb_by(node, limits::PATH_MAX, |id| {
+                self.vfs.links(id).into_iter().next()
+            })
+            .ok()?;
+        whole.then_some(path)
     }
 
     /// What a link of `/proc` to `node` reads as: its path, and for what was deleted the one
@@ -2304,7 +2378,7 @@ impl Walker<'_> {
             Some(name) => [b"/memfd:", &name[..]].concat(),
             // One that never had a name goes by its number.
             None => self
-                .path_by(node, last)
+                .path_by(node, usize::MAX, last)
                 .unwrap_or_else(|_| format!("/#{}", id.map_or(0, |id| id.ino.0)).into_bytes()),
         };
         path.extend_from_slice(b" (deleted)");
@@ -2314,45 +2388,63 @@ impl Walker<'_> {
     fn path_by(
         &self,
         node: Vnode,
+        most: usize,
         link: impl Fn(InodeId) -> Option<(InodeId, Vec<u8>)>,
     ) -> Result<Vec<u8>, Errno> {
+        self.climb_by(node, most, link).map(|(path, _)| path)
+    }
+
+    /// The path of `node`, and whether it starts at the root of this walk, and not where a
+    /// namespace or what was taken from one does.
+    ///
+    /// # Errors
+    /// `ENOENT` for what `link` has no name for, `ENAMETOOLONG` for a path of more than `most`
+    /// bytes, `ELOOP` where the directories are in a circle.
+    fn climb_by(
+        &self,
+        node: Vnode,
+        most: usize,
+        link: impl Fn(InodeId) -> Option<(InodeId, Vec<u8>)>,
+    ) -> Result<(Vec<u8>, bool), Errno> {
         if let Vnode::Anon(anon) = node {
-            return Ok(anon.name());
+            return Ok((anon.name(), false));
         }
         let mut parts: Vec<Vec<u8>> = Vec::new();
+        let mut length = 0;
         let mut current = node;
+        let mut climb = Climb::from(node);
         // A node outside the process's root is named from the root of the namespace.
         while current != self.root && current != self.vfs.root() {
-            if let Some(mountpoint) = self.vfs.covers(current) {
-                current = mountpoint;
-                continue;
-            }
-            if self.vfs.is_top(current) {
-                break;
-            }
-            match current {
-                Vnode::Inode(id) => {
+            let (up, name) = match (self.vfs.covers(current), current) {
+                (Some(mountpoint), _) => (mountpoint, None),
+                _ if self.vfs.is_top(current) => break,
+                (None, Vnode::Inode(id)) => {
                     let (parent, name) = link(id).ok_or(Errno::ENOENT)?;
-                    parts.push(name);
-                    current = Vnode::Inode(parent);
+                    (Vnode::Inode(parent), Some(name))
                 }
-                Vnode::Proc(mount, proc) => {
-                    parts.push(self.proc_name(mount, proc));
-                    current = self.node_above(current);
+                (None, Vnode::Proc(mount, proc)) => {
+                    let name = self.proc_name(mount, proc);
+                    (self.node_above(current), Some(name))
                 }
-                Vnode::Anon(_) => unreachable!("anon nodes return early"),
+                (None, Vnode::Anon(_)) => break,
+            };
+            length += name.as_ref().map_or(0, |name| name.len() + 1);
+            if length > most {
+                return Err(Errno::ENAMETOOLONG);
             }
+            if !climb.goes(up) {
+                return Err(Errno::ELOOP);
+            }
+            parts.extend(name);
+            current = up;
         }
+        let whole = current == self.root;
         if parts.is_empty() {
-            return Ok(b"/".to_vec());
+            return Ok((b"/".to_vec(), whole));
         }
-        Ok(parts
-            .iter()
-            .rev()
-            .flat_map(|part| [b"/".as_slice(), part])
-            .flatten()
-            .copied()
-            .collect())
+        let parts = parts.iter().rev();
+        let path = parts.flat_map(|part| [b"/".as_slice(), part]).flatten();
+        Ok((path.copied().collect(), whole))
     }
 }
 

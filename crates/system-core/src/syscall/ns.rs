@@ -11,7 +11,7 @@ use crate::task::caps::cap;
 use crate::task::ns::NsFile;
 use crate::task::settings::Setting;
 use crate::task::{Apart, Cred, Pid, Place};
-use crate::vfs::{Follow, NsKind, Vfs, Vnode};
+use crate::vfs::{Climb, Follow, NsKind, Vfs, Vnode};
 
 const CLONE_VM: u32 = 0x100;
 const CLONE_FS: u32 = 0x200;
@@ -391,7 +391,7 @@ impl Cx<'_> {
         let made = self.tasks.new_mnt(cred, old)?;
         let copies = self
             .vfs
-            .copy_namespace(from.ino, made.ino, cred.user_ns.clone());
+            .copy_namespace(from.ino, made.ino, cred.user_ns.clone())?;
         let copy_of = |vfs: &Vfs, node: Vnode| {
             let mount = vfs.mount_of(node);
             let copy = copies.iter().find(|(from, _)| *from == mount);
@@ -439,9 +439,10 @@ impl Cx<'_> {
         // directory, as `pivot_root(".", ".")` names them, it is stacked on the new one:
         // whoever is in it takes it away with `umount2(".")`.
         let mut at = put;
+        let mut climb = Climb::from(put);
         while at != new {
             let up = walker.parent_of(at);
-            if up == at {
+            if up == at || !climb.goes(up) {
                 return Err(Errno::EINVAL);
             }
             at = up;

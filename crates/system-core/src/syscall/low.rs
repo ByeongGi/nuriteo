@@ -20,6 +20,8 @@ pub(crate) fn grows(kernel: &Kernel, task: TaskId, call: &Syscall<'_>) -> bool {
         Syscall::Fcntl(a) => matches!(a.cmd, FcntlCmd::DupFd { .. }),
         // What is open for reading only takes a descriptor, which one that deletes files needs.
         Syscall::Openat(a) => a.flags.has(open::O_CREAT) || a.flags.access().writable(),
+        // One that submits nothing collects, which makes room.
+        Syscall::IoUringEnter(a) => !a.given.is_empty(),
         Syscall::Pwrite64(_)
         | Syscall::Pwritev(_)
         | Syscall::NuriteoWritefile(_)

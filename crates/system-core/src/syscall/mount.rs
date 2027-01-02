@@ -5,6 +5,8 @@
 //! filesystem. Filesystems in memory, `/proc`, `/sys`, the control groups, the message queues,
 //! the devices, and those in an image are mounted.
 
+use std::collections::BTreeSet;
+
 use super::{Cx, SysResult};
 use crate::abi::{Access, DirFd, Errno, MountArgs, statfs};
 use crate::file::fscontext::Asked;
@@ -321,20 +323,23 @@ impl Cx<'_> {
             self.vfs.discard(made);
             return Err(Errno::EBUSY);
         }
-        self.attach_mount(made, target)
+        self.put_on(made, target)
     }
 
-    /// Puts `made`, which is in no place, on `target` and wherever that spreads to, or takes
-    /// it away where that would be more mounts than a namespace has.
-    fn attach_mount(&mut self, made: MountId, target: Vnode) -> SysResult {
-        let most = self.setting(Setting::MountMax);
-        let size = self.vfs.tree(made).len();
-        if let Err(errno) = self.vfs.require_room(size, target, false, most) {
+    /// Puts the tree `made`, which is in no place, on `target`, where there is room for it in
+    /// the namespace (`fs.mount-max`).
+    fn put_on(&mut self, made: MountId, target: Vnode) -> SysResult {
+        let put = self.vfs.attach(made, target, self.most_mounts());
+        if let Err(errno) = put {
             self.vfs.discard(made);
             return Err(errno);
         }
-        self.vfs.attach(made, target);
         Ok(0)
+    }
+
+    /// The most mounts of a mount namespace.
+    fn most_mounts(&self) -> usize {
+        usize::try_from(self.setting(Setting::MountMax)).unwrap_or(usize::MAX)
     }
 
     /// `ENOENT` for what nothing is mounted on: an entry of `/proc/<pid>/fd`, which another
@@ -478,6 +483,7 @@ impl Cx<'_> {
     /// no place yet.
     pub(super) fn make_filesystem(&mut self, asked: &Asked, flags: i64) -> Result<MountId, Errno> {
         self.may_mount(&asked.fstype)?;
+        self.vfs.may_add_mounts(1)?;
         let proc = self.proc();
         let made = match &asked.fstype[..] {
             b"tmpfs" | b"ramfs" => {
@@ -731,11 +737,12 @@ impl Cx<'_> {
                 if matches!(&ns, NsFile::Mnt(ns) if self.mnt().ino >= ns.ino) {
                     return Err(Errno::EINVAL);
                 }
+                self.vfs.may_add_mounts(1)?;
                 self.vfs.mount_ns(ns)
             }
             _ => self.vfs.bound(source, below)?,
         };
-        self.attach_mount(made, target)
+        self.put_on(made, target)
     }
 
     /// A directory goes on a directory, and a file of any kind on one that is none.
@@ -766,34 +773,36 @@ impl Cx<'_> {
         }
         self.require_alike(source, target)?;
         Self::require_place(target)?;
-        let most = self.setting(Setting::MountMax);
-        let size = self.vfs.tree(self.vfs.mount_of(source)).len();
-        let moved = self.vfs.apart(source).is_none();
-        self.vfs.require_room(size, target, moved, most)?;
-        self.vfs.move_mount(source, target)?;
+        let most = self.most_mounts();
+        self.vfs.move_mount(source, target, most)?;
         Ok(0)
     }
 
     /// Whether a file reached through the mount `id` is open for writing, which keeps it from
     /// becoming read-only; with `anywhere`, through any mount of its filesystem.
     pub(super) fn written_to(&self, id: MountId, anywhere: bool) -> bool {
-        let of = |mount| {
-            if anywhere {
-                self.vfs.owner(mount)
-            } else {
-                mount
-            }
-        };
-        self.tasks.processes().any(|process| {
-            process.fds.entries().iter().any(|(_, entry)| {
+        let written = self.written_mounts();
+        if anywhere {
+            let owner = self.vfs.owner(id);
+            return written.iter().any(|id| self.vfs.owner(*id) == owner);
+        }
+        written.contains(&id)
+    }
+
+    /// The mounts a file is open for writing through.
+    pub(super) fn written_mounts(&self) -> BTreeSet<MountId> {
+        let mut written = BTreeSet::new();
+        for process in self.tasks.processes() {
+            for (_, entry) in process.fds.entries() {
                 let writes = matches!(entry.file.access(), Access::Write | Access::ReadWrite);
-                let there = match entry.file.kind {
-                    FileKind::Regular(file) => of(file.mount) == of(id),
-                    _ => false,
-                };
-                writes && there
-            })
-        })
+                if let FileKind::Regular(file) = entry.file.kind
+                    && writes
+                {
+                    written.insert(file.mount);
+                }
+            }
+        }
+        written
     }
 
     pub(super) fn umount(&mut self, target: &[u8], flags: i32) -> SysResult {

@@ -19,8 +19,8 @@ use system_storage::{FileStore, Held, Ino, Limits, MemStore, SetAttr};
 use super::NsKind;
 use super::fuse::Fuse;
 use super::{
-    Backing, CgFile, DevNumber, Fs, InodeId, MountId, ProcNode, Store, Vfs, Vnode, index, procfs,
-    stored_time,
+    AnonNode, Backing, CgFile, Climb, DevNumber, Fs, InodeId, MountId, ProcNode, Store, Vfs, Vnode,
+    procfs, stored_time,
 };
 use crate::abi::{Errno, Timespec, statfs};
 use crate::file::bell::BellKey;
@@ -65,6 +65,10 @@ pub(crate) struct Mount {
     /// How many times a node of it is held: by open files, working directories, and the mounts
     /// on its nodes.
     pub(super) held: u64,
+    /// The mounts on its nodes, each with the node it is on.
+    on: BTreeMap<MountId, Vnode>,
+    /// Of the owner: how many other mounts of its filesystem there are.
+    sharers: u32,
     /// Whether it was made after the kernel started; only such a mount is taken away.
     added: bool,
     /// It stays where it is: a copy made for less privileged eyes.
@@ -92,6 +96,52 @@ pub(crate) struct Mount {
     fuse: Option<Fuse>,
     /// Of the file of a namespace: the namespace, which is there as long as the mount.
     pub(crate) keeps: Option<NsFile>,
+}
+
+impl Mount {
+    /// What is left of a mount once it is out of the table: no files, and no place.
+    pub(super) fn gone() -> Self {
+        let empty = MemStore::with_root(0o755, system_storage::Timespec::default());
+        Self {
+            store: Some(Store(Box::new(empty))),
+            ..Self::new(
+                Fs::Memfs(Backing::Memory),
+                Vnode::Anon(AnonNode::Root),
+                DevNumber::NONE,
+            )
+        }
+    }
+
+    fn new(fs: Fs, root: Vnode, dev: DevNumber) -> Self {
+        Self {
+            fs,
+            root,
+            mountpoint: None,
+            dev,
+            store: None,
+            shares: None,
+            ns: None,
+            group: None,
+            master: None,
+            unbindable: false,
+            held: 0,
+            on: BTreeMap::new(),
+            sharers: 0,
+            added: true,
+            locked: false,
+            foreign: false,
+            flags: fs.statfs_kind().1,
+            source: fs.name().as_bytes().into(),
+            sealed: false,
+            device: None,
+            image: None,
+            made: None,
+            view: ProcView::default(),
+            overlay: None,
+            fuse: None,
+            keeps: None,
+        }
+    }
 }
 
 /// A tree of mounts: that of a mount namespace, or one on its own.
@@ -125,49 +175,32 @@ enum Kin {
     Apart,
 }
 
+/// The most mounts there are at a time, in all namespaces and in none. Each takes under a
+/// kilobyte, and a namespace has no more than `fs.mount-max` of them.
+const MOST_MOUNTS: usize = 1 << 16;
+
+/// A copy of a tree that mounting in a shared mount makes: of what, how it stands to that, and
+/// the node it goes on.
+struct Spread {
+    /// The copy made for an earlier one of these, or the tree that is mounted itself.
+    of: Option<usize>,
+    kin: Kin,
+    point: Vnode,
+}
+
 /// The numbers of the trees that are of no namespace, which is more than any namespace has.
 pub(super) const FIRST_APART: u64 = 1 << 40;
-
-/// Mounts by the number of a peer group.
-#[derive(Debug, Default)]
-struct ByGroup(BTreeMap<u32, BTreeSet<MountId>>);
-
-impl ByGroup {
-    fn change(&mut self, id: MountId, from: Option<u32>, to: Option<u32>) {
-        if let Some(from) = from
-            && let Some(all) = self.0.get_mut(&from)
-        {
-            all.remove(&id);
-            if all.is_empty() {
-                self.0.remove(&from);
-            }
-        }
-        if let Some(to) = to {
-            self.0.entry(to).or_default().insert(id);
-        }
-    }
-}
-
-/// Who is in which peer group, and who is a slave of one: [`Mount::group`] and
-/// [`Mount::master`] the other way round, for there may be thousands of each.
-#[derive(Debug, Default)]
-pub(super) struct Kinship {
-    peers: ByGroup,
-    slaves: ByGroup,
-    /// No number below this is free.
-    free: u32,
-}
 
 impl Vfs {
     /// The mount every path starts from.
     pub(crate) const ROOT_MOUNT: MountId = MountId(0);
 
     pub(super) fn mount_ref(&self, id: MountId) -> &Mount {
-        &self.mounts[index(id)]
+        &self.mounts[id]
     }
 
     fn mount_mut(&mut self, id: MountId) -> &mut Mount {
-        &mut self.mounts[index(id)]
+        &mut self.mounts[id]
     }
 
     pub(super) fn push_mount(
@@ -177,7 +210,7 @@ impl Vfs {
         store: Option<Store>,
         shares: Option<MountId>,
     ) -> MountId {
-        let id = MountId(u32::try_from(self.mounts.len()).expect("few mounts"));
+        let id = self.mounts.next();
         let root = root(id);
         // Every mount of a filesystem is of its device, which may be a real one.
         let dev = shares.map_or(
@@ -185,33 +218,16 @@ impl Vfs {
                 major: 0,
                 minor: id.0 + 1,
             },
-            |owner| self.mounts[index(owner)].dev,
+            |owner| self.mounts[owner].dev,
         );
+        if let Some(owner) = shares {
+            self.mount_mut(owner).sharers += 1;
+        }
         self.mounts.push(Mount {
-            fs,
-            root,
-            mountpoint: None,
-            dev,
             store,
             shares,
-            ns: None,
-            group: None,
-            master: None,
-            unbindable: false,
-            held: 0,
             added: self.booted,
-            locked: false,
-            foreign: false,
-            flags: fs.statfs_kind().1,
-            source: fs.name().as_bytes().into(),
-            sealed: false,
-            device: None,
-            image: None,
-            made: None,
-            view: ProcView::default(),
-            overlay: None,
-            fuse: None,
-            keeps: None,
+            ..Mount::new(fs, root, dev)
         });
         // Every mount holds its root; a pseudo filesystem has none to hold.
         if !matches!(root, Vnode::Anon(_)) {
@@ -224,7 +240,7 @@ impl Vfs {
     pub(super) fn mount_root(&mut self, root: Box<dyn FileStore>) {
         let top = self.stored_fs(Fs::Memfs(Backing::Storage), root);
         let ns = crate::vfs::NsKind::Mnt.boot_ino();
-        self.stand(top, Some(ns));
+        self.set_ns(top, Some(ns));
         let owner = UserNsRef::BOOT;
         self.trees.insert(ns, Tree { top, owner });
     }
@@ -362,7 +378,7 @@ impl Vfs {
 
     /// The namespace of `kind` numbered `ino`, if its file is mounted somewhere.
     pub(crate) fn mounted_ns(&self, kind: NsKind, ino: u64) -> Option<NsFile> {
-        let mut kept = self.mounts.iter().filter_map(|mount| mount.keeps.as_ref());
+        let mut kept = self.mounts().filter_map(|(_, mount)| mount.keeps.as_ref());
         kept.find(|ns| ns.kind() == kind.of() && ns.ino() == ino)
             .cloned()
     }
@@ -430,7 +446,8 @@ impl Vfs {
                 unreachable!("not there from boot")
             }
         };
-        self.attach(made, at);
+        self.attach(made, at, usize::MAX)
+            .expect("the kernel mounts few");
     }
 
     /// The filesystem of the new mount `id` is an image that takes `held`.
@@ -549,60 +566,12 @@ impl Vfs {
     }
 
     pub(crate) fn mounts(&self) -> impl Iterator<Item = (MountId, &Mount)> {
-        self.mounts
-            .iter()
-            .enumerate()
-            .map(|(index, mount)| (MountId(u32::try_from(index).expect("few mounts")), mount))
+        self.mounts.iter()
     }
 
     /// The mounts that are in a namespace or a tree of their own.
     fn standing(&self) -> impl Iterator<Item = (MountId, &Mount)> {
-        (self.standing.iter()).map(|id| (*id, self.mount_ref(*id)))
-    }
-
-    /// Makes the mount `id` one of the namespace or the tree `ns`, or of none.
-    fn stand(&mut self, id: MountId, ns: Option<u64>) {
-        if ns.is_some() {
-            self.standing.insert(id);
-        } else {
-            self.standing.remove(&id);
-        }
-        self.mount_mut(id).ns = ns;
-    }
-
-    /// Requires that no mount namespace gets more than `most` mounts when `size` of them are
-    /// put on the node `at`, and wherever that spreads to; with `moved` they are there already.
-    ///
-    /// # Errors
-    /// `ENOSPC`.
-    pub(crate) fn require_room(
-        &self,
-        size: usize,
-        at: Vnode,
-        moved: bool,
-        most: u64,
-    ) -> Result<(), Errno> {
-        let parent = self.mount_of(at);
-        let mut more = BTreeMap::new();
-        if !moved {
-            more.insert(self.mount_ref(parent).ns, size);
-        }
-        if let Some(group) = self.mount_ref(parent).group {
-            for id in self.receivers(group) {
-                if id != parent && self.node_in(at, id).is_some() {
-                    *more.entry(self.mount_ref(id).ns).or_insert(0) += size;
-                }
-            }
-        }
-        for (_, mount) in self.standing() {
-            if let Some(count) = more.get_mut(&mount.ns) {
-                *count += 1;
-            }
-        }
-        if more.values().any(|count| *count as u64 > most) {
-            return Err(Errno::ENOSPC);
-        }
-        Ok(())
+        self.mounts().filter(|(_, mount)| mount.ns.is_some())
     }
 
     pub(crate) fn mount_entry(&self, id: MountId) -> &Mount {
@@ -617,7 +586,6 @@ impl Vfs {
     }
 
     pub(crate) fn mount_of(&self, node: Vnode) -> MountId {
-        use super::AnonNode;
         match node {
             Vnode::Inode(id) => id.mount,
             Vnode::Proc(mount, _) => mount,
@@ -660,7 +628,7 @@ impl Vfs {
 
     /// The root of the filesystem of devices, and its `pts` directory.
     pub(crate) fn dev_dirs(&self) -> Option<(InodeId, Option<InodeId>)> {
-        let mount = self.mounts.iter().find(|mount| mount.fs == Fs::Devtmpfs)?;
+        let (_, mount) = self.mounts().find(|(_, mount)| mount.fs == Fs::Devtmpfs)?;
         let root = mount.root.inode()?;
         Some((root, self.entry(root, b"pts")))
     }
@@ -710,21 +678,69 @@ impl Vfs {
     pub(crate) fn is_under(&self, node: Vnode, ancestor: Vnode) -> bool {
         let root = self.mount_ref(self.mount_of(node)).root;
         let mut at = node;
+        let mut climb = Climb::from(node);
         loop {
             if at == ancestor {
                 return true;
             }
-            let up = match at {
-                _ if at == root => return false,
-                Vnode::Inode(id) => Vnode::Inode(self.mem_parent(id)),
-                Vnode::Proc(mount, node) => Vnode::Proc(mount, node.parent()),
-                Vnode::Anon(_) => return false,
-            };
-            if up == at {
+            if at == root {
                 return false;
             }
-            at = up;
+            match self.directly_above(at) {
+                Some(up) if climb.goes(up) => at = up,
+                _ => return false,
+            }
         }
+    }
+
+    /// The node above `at` in its filesystem; `None` for the top of it.
+    fn directly_above(&self, at: Vnode) -> Option<Vnode> {
+        let up = match at {
+            Vnode::Inode(id) => Vnode::Inode(self.mem_parent(id)),
+            Vnode::Proc(mount, node) => Vnode::Proc(mount, node.parent()),
+            Vnode::Anon(_) => return None,
+        };
+        (up != at).then_some(up)
+    }
+
+    /// `at` and all that is above it in its filesystem, as [`Vfs::canon_node`] has them: whether
+    /// another mount of it shows `at` is whether its root is among them.
+    fn line_of(&self, at: Vnode) -> BTreeSet<Vnode> {
+        let mut line = BTreeSet::new();
+        let mut next = Some(at);
+        while let Some(node) = next.filter(|node| line.insert(self.canon_node(*node))) {
+            next = self.directly_above(node);
+        }
+        line
+    }
+
+    /// Those of the nodes `points` of one mount that are `source` or below it. Many may be far
+    /// down the same way, which is gone only once.
+    fn all_under(&self, points: impl Iterator<Item = Vnode>, source: Vnode) -> BTreeSet<Vnode> {
+        let root = self.mount_ref(self.mount_of(source)).root;
+        let mut known = BTreeMap::from([(root, false), (source, true)]);
+        let mut under = BTreeSet::new();
+        for point in points {
+            let mut way = Vec::new();
+            let mut at = point;
+            let found = loop {
+                if let Some(known) = known.get(&at) {
+                    break *known;
+                }
+                // Where the way goes in a circle it comes to what it began with.
+                known.insert(at, false);
+                way.push(at);
+                match self.directly_above(at) {
+                    Some(up) => at = up,
+                    None => break false,
+                }
+            };
+            known.extend(way.into_iter().map(|node| (node, found)));
+            if found {
+                under.insert(point);
+            }
+        }
+        under
     }
 
     /// The mounts in the tree under the mount `top`: itself first, and each after the one it
@@ -742,7 +758,7 @@ impl Vfs {
     /// The mounts on the nodes of the mount `id`, in the order they were made, each with the
     /// node it is on.
     fn on(&self, id: MountId) -> Vec<(Vnode, MountId)> {
-        let on = self.seated.get(&id).into_iter().flatten();
+        let on = self.mount_ref(id).on.iter();
         on.map(|(mount, point)| (*point, *mount)).collect()
     }
 
@@ -750,9 +766,9 @@ impl Vfs {
     fn connect(&mut self, id: MountId, at: Vnode) {
         self.acquire(at);
         self.covered.insert(at, id);
-        let under = self.mount_of(at);
-        self.seated.entry(under).or_default().insert(id, at);
         self.mount_mut(id).mountpoint = Some(at);
+        let under = self.mount_of(at);
+        self.mount_mut(under).on.insert(id, at);
     }
 
     /// Takes a mount from the node it is on, and returns that.
@@ -760,12 +776,7 @@ impl Vfs {
         let at = self.mount_mut(id).mountpoint.take()?;
         self.covered.remove(&at);
         let under = self.mount_of(at);
-        if let Some(on) = self.seated.get_mut(&under) {
-            on.remove(&id);
-            if on.is_empty() {
-                self.seated.remove(&under);
-            }
-        }
+        self.mount_mut(under).on.remove(&id);
         self.release(at);
         Some(at)
     }
@@ -776,7 +787,7 @@ impl Vfs {
         let (fs, owner) = (self.mount_ref(from).fs, self.owner(from));
         let made = self.push_mount(fs, |id| root.in_mount(id), None, Some(owner));
         let group = match kin {
-            Kin::Slave { shared: true } => Some(self.new_group()),
+            Kin::Slave { shared: true } => Some(self.groups.number()),
             _ => None,
         };
         let old = self.mount_ref(from);
@@ -793,7 +804,7 @@ impl Vfs {
         mount.keeps = keeps;
         (mount.flags, mount.foreign) = (flags, foreign);
         (mount.locked, mount.unbindable, mount.source) = (locked, unbindable, source);
-        self.relate(made, group, master);
+        self.set_groups(made, group, master);
         made
     }
 
@@ -807,9 +818,14 @@ impl Vfs {
         let mut at = 0;
         while at < copies.len() {
             let (from, to) = copies[at];
-            for (point, id) in self.on(from) {
+            let on = self.on(from);
+            let under = match at {
+                0 => self.all_under(on.iter().map(|(point, _)| *point), source),
+                _ => BTreeSet::new(),
+            };
+            for (point, id) in on {
                 let mount = self.mount_ref(id);
-                let inside = at > 0 || self.is_under(point, source);
+                let inside = at > 0 || under.contains(&point);
                 if !inside || (mount.unbindable && !all) {
                     continue;
                 }
@@ -826,19 +842,22 @@ impl Vfs {
     /// under it too.
     ///
     /// # Errors
-    /// `EINVAL` for what is not to be bound, and for a part of a tree that hides another.
+    /// `EINVAL` for what is not to be bound, and for a part of a tree that hides another;
+    /// `ENOSPC` when there would be too many mounts.
     pub(crate) fn bound(&mut self, source: Vnode, below: bool) -> Result<MountId, Errno> {
         let from = self.mount_of(source);
         if self.mount_ref(from).unbindable {
             return Err(Errno::EINVAL);
         }
         if below {
+            self.may_add_mounts(self.tree(from).len())?;
             return Ok(self.copy_tree(source, Kin::Same, false)[0].1);
         }
-        let hidden = self.on(from).into_iter().any(|(point, id)| {
-            self.mount_ref(id).locked && point != source && self.is_under(point, source)
-        });
-        if hidden {
+        self.may_add_mounts(1)?;
+        let on = self.on(from).into_iter();
+        let locked = on.filter(|(point, id)| self.mount_ref(*id).locked && *point != source);
+        let locked = locked.map(|(point, _)| point);
+        if !self.all_under(locked, source).is_empty() {
             return Err(Errno::EINVAL);
         }
         let made = self.copy_mount(source, Kin::Same);
@@ -848,61 +867,157 @@ impl Vfs {
 
     /// Puts the tree whose top is `top`, which is on nothing, on the node `at`, and a copy of
     /// it wherever mounting there spreads to.
-    pub(crate) fn attach(&mut self, top: MountId, at: Vnode) {
+    ///
+    /// # Errors
+    /// `ENOSPC`, with nothing changed, where a namespace would have more than `most` mounts.
+    pub(crate) fn attach(&mut self, top: MountId, at: Vnode, most: usize) -> Result<(), Errno> {
         let parent = self.mount_of(at);
-        let mut copies = Vec::new();
-        if let Some(group) = self.mount_ref(parent).group {
+        let spreads = self.spreads(at);
+        self.require_room(top, at, &spreads, most)?;
+        if self.mount_ref(parent).group.is_some() {
             // What is mounted in a shared mount is shared.
             for id in self.tree(top) {
                 self.set_propagation(id, Propagation::Shared);
             }
-            let node = self.mount_ref(top).root;
-            for peer in self.members(group) {
-                if peer != parent
-                    && let Some(point) = self.node_in(at, peer)
-                {
-                    copies.push((self.copy_tree(node, Kin::Same, false)[0].1, point));
-                }
-            }
-            self.spread(group, at, top, &mut copies);
+        }
+        let mut copies: Vec<(MountId, Vnode)> = Vec::new();
+        for spread in &spreads {
+            let of = spread.of.map_or(top, |at| copies[at].0);
+            let root = self.mount_ref(of).root;
+            let copy = self.copy_tree(root, spread.kin, false)[0].1;
+            copies.push((copy, spread.point));
         }
         self.place(top, at, parent);
         for (copy, point) in copies {
             self.place(copy, point, parent);
         }
+        Ok(())
     }
 
-    /// Copies the tree `top` for the slaves of `group`, and for theirs.
-    fn spread(&mut self, group: u32, at: Vnode, top: MountId, copies: &mut Vec<(MountId, Vnode)>) {
-        let root = self.mount_ref(top).root;
-        let slaves = self.slaves(group);
-        let mut groups = BTreeSet::new();
-        for slave in slaves {
-            if let Some(own) = self.mount_ref(slave).group {
-                groups.insert(own);
-            } else if let Some(point) = self.node_in(at, slave) {
-                let copy = self.copy_tree(root, Kin::Slave { shared: false }, false)[0].1;
-                copies.push((copy, point));
+    /// The copies that mounting on `at` makes: one for each peer of the mount that is in, and
+    /// one for each slave of theirs, and for theirs.
+    fn spreads(&self, at: Vnode) -> Vec<Spread> {
+        let parent = self.mount_of(at);
+        let Some(group) = self.mount_ref(parent).group else {
+            return Vec::new();
+        };
+        let line = self.line_of(at);
+        let shown = |id: &MountId| {
+            let mount = self.mount_ref(*id);
+            let shows = mount.ns.is_some() && line.contains(&self.canon_node(mount.root));
+            shows.then(|| at.in_mount(*id))
+        };
+        let peers = self.groups.members(group).filter(|peer| *peer != parent);
+        let mut spreads: Vec<Spread> = peers
+            .filter_map(|peer| shown(&peer))
+            .map(|point| Spread {
+                of: None,
+                kin: Kin::Same,
+                point,
+            })
+            .collect();
+        // The groups of slaves that are left, each with the copy its own are copies of. They
+        // may be as deep below each other as there are mounts.
+        let mut seen = BTreeSet::from([group]);
+        let mut left = vec![(group, None)];
+        while let Some((group, mut of)) = left.pop() {
+            if seen.len() > 1 {
+                let mut first = None;
+                for point in self.groups.members(group).filter_map(|id| shown(&id)) {
+                    spreads.push(match first {
+                        Some(_) => Spread {
+                            of: first,
+                            kin: Kin::Same,
+                            point,
+                        },
+                        None => Spread {
+                            of,
+                            kin: Kin::Slave { shared: true },
+                            point,
+                        },
+                    });
+                    first.get_or_insert(spreads.len() - 1);
+                }
+                of = first;
             }
-        }
-        for own in groups {
-            let mut first = None;
-            for member in self.members(own) {
-                let Some(point) = self.node_in(at, member) else {
+            let mut groups = BTreeSet::new();
+            for slave in self.groups.slaves(group) {
+                let mount = self.mount_ref(slave);
+                if mount.ns.is_none() {
                     continue;
-                };
-                let copy = match first {
-                    Some(first) => {
-                        let root = self.mount_ref(first).root;
-                        self.copy_tree(root, Kin::Same, false)[0].1
-                    }
-                    None => self.copy_tree(root, Kin::Slave { shared: true }, false)[0].1,
-                };
-                first.get_or_insert(copy);
-                copies.push((copy, point));
+                }
+                if let Some(own) = mount.group {
+                    groups.insert(own);
+                } else if let Some(point) = shown(&slave) {
+                    let kin = Kin::Slave { shared: false };
+                    spreads.push(Spread { of, kin, point });
+                }
             }
-            self.spread(own, at, first.unwrap_or(top), copies);
+            let new = groups.into_iter().rev().filter(|own| seen.insert(*own));
+            left.extend(new.map(|own| (own, of)));
         }
+        spreads
+    }
+
+    /// `ENOSPC` where putting the tree `top` on `at`, and its copies where `spreads` has them,
+    /// makes more mounts than a namespace may have, or than there may be.
+    fn require_room(
+        &self,
+        top: MountId,
+        at: Vnode,
+        spreads: &[Spread],
+        most: usize,
+    ) -> Result<(), Errno> {
+        let size = self.tree(top).len();
+        self.may_add_mounts(size.saturating_mul(spreads.len()))?;
+        let ns_of = |point| self.mount_ref(self.mount_of(point)).ns;
+        // What moves inside a namespace is counted there.
+        let moves = self.mount_ref(top).ns.is_some() && self.mount_ref(top).ns == ns_of(at);
+        let own = (!moves).then_some(at);
+        let mut more: BTreeMap<Option<u64>, usize> = BTreeMap::new();
+        for point in own.into_iter().chain(spreads.iter().map(|to| to.point)) {
+            *more.entry(ns_of(point)).or_default() += size;
+        }
+        for (ns, more) in more {
+            let there = ns.and_then(|ns| self.mounts_in.get(&ns)).copied();
+            if there.unwrap_or(0).saturating_add(more) > most {
+                return Err(Errno::ENOSPC);
+            }
+        }
+        Ok(())
+    }
+
+    /// `ENOSPC` where there may not be `more` mounts than there are.
+    pub(crate) fn may_add_mounts(&self, more: usize) -> Result<(), Errno> {
+        let (there, numbers) = self.mounts.count();
+        if there.saturating_add(more) > MOST_MOUNTS || more > numbers {
+            return Err(Errno::ENOSPC);
+        }
+        Ok(())
+    }
+
+    /// Notes that the mount `id` is in the mount namespace, or the tree, `ns`.
+    fn set_ns(&mut self, id: MountId, ns: Option<u64>) {
+        let was = std::mem::replace(&mut self.mount_mut(id).ns, ns);
+        if let Some(ns) = ns {
+            *self.mounts_in.entry(ns).or_default() += 1;
+        }
+        if let Some(was) = was
+            && let Some(count) = self.mounts_in.get_mut(&was)
+        {
+            *count -= 1;
+            if *count == 0 {
+                self.mounts_in.remove(&was);
+            }
+        }
+    }
+
+    /// Puts the mount `id` in the peer group `group`, as a slave of `master`.
+    fn set_groups(&mut self, id: MountId, group: Option<u32>, master: Option<u32>) {
+        let mount = self.mount_mut(id);
+        let was = (mount.group, mount.master);
+        (mount.group, mount.master) = (group, master);
+        self.groups.moved(id, was, (group, master));
     }
 
     /// The node `at` as the mount `id` of its filesystem shows it, if it does.
@@ -927,9 +1042,9 @@ impl Vfs {
         }
         self.connect(top, at);
         for id in self.tree(top) {
-            self.stand(id, ns);
+            self.set_ns(id, ns);
+            let mount = self.mount_mut(id);
             if lesser {
-                let mount = self.mount_mut(id);
                 mount.foreign = true;
                 mount.locked = id != top;
             }
@@ -948,7 +1063,7 @@ impl Vfs {
         self.next_apart += 1;
         self.trees.insert(number, Tree { top, owner });
         for id in self.tree(top) {
-            self.stand(id, Some(number));
+            self.set_ns(id, Some(number));
         }
         number
     }
@@ -996,7 +1111,7 @@ impl Vfs {
             return Err(Errno::EINVAL);
         }
         let (group, master) = (a.group, a.master);
-        self.relate(target, group, master);
+        self.set_groups(target, group, master);
         self.mount_mut(target).unbindable = false;
         Ok(())
     }
@@ -1014,151 +1129,155 @@ impl Vfs {
         self.detach(self.tree(top));
     }
 
-    /// Puts the mount `id` in the peer group `group`, as a slave of `master`.
-    fn relate(&mut self, id: MountId, group: Option<u32>, master: Option<u32>) {
-        let mount = self.mount_mut(id);
-        let was = (mount.group, mount.master);
-        (mount.group, mount.master) = (group, master);
-        self.kin.peers.change(id, was.0, group);
-        self.kin.slaves.change(id, was.1, master);
-        // The number may be nobody's now.
-        for number in [was.0, was.1].into_iter().flatten() {
-            self.kin.free = self.kin.free.min(number);
-        }
-    }
-
-    /// The smallest number no peer group has.
-    fn new_group(&mut self) -> u32 {
-        let kin = &mut self.kin;
-        let used =
-            |number: &u32| kin.peers.0.contains_key(number) || kin.slaves.0.contains_key(number);
-        kin.free = (kin.free.max(1)..)
-            .find(|number| !used(number))
-            .expect("few groups");
-        kin.free
-    }
-
-    /// The mounts in the peer group `group`.
-    fn members(&self, group: u32) -> Vec<MountId> {
-        self.in_place(&self.kin.peers, group).collect()
-    }
-
-    /// The mounts that are slaves of `group`.
-    fn slaves(&self, group: u32) -> Vec<MountId> {
-        self.in_place(&self.kin.slaves, group).collect()
-    }
-
-    fn in_place<'a>(&'a self, of: &'a ByGroup, group: u32) -> impl Iterator<Item = MountId> + 'a {
-        let all = of.0.get(&group).into_iter().flatten().copied();
-        all.filter(|id| self.mount_ref(*id).ns.is_some())
-    }
-
     /// Changes how mounting spreads from and to the mount `id`.
     pub(crate) fn set_propagation(&mut self, id: MountId, kind: Propagation) {
+        let (group, mut master) = (self.mount_ref(id).group, self.mount_ref(id).master);
         if kind == Propagation::Shared {
-            let Mount { group, master, .. } = *self.mount_ref(id);
             if group.is_none() {
-                let group = self.new_group();
-                self.relate(id, Some(group), master);
+                let group = self.groups.number();
+                self.set_groups(id, Some(group), master);
             }
             self.mount_mut(id).unbindable = false;
             return;
         }
         // Out of its group, a mount is a slave of it. The last of a group leaves its slaves to
         // its own master, and is a slave of that only.
-        let Mount { group, master, .. } = *self.mount_ref(id);
         if let Some(group) = group {
-            self.relate(id, None, master);
-            if self.kin.peers.0.contains_key(&group) {
-                self.relate(id, None, Some(group));
+            if self.groups.members(group).any(|other| other != id) {
+                master = Some(group);
             } else {
-                for slave in self.kin.slaves.0.remove(&group).unwrap_or_default() {
+                let slaves: Vec<MountId> = self.groups.slaves(group).collect();
+                for slave in slaves {
                     let own = self.mount_ref(slave).group;
-                    self.relate(slave, own, master);
+                    self.set_groups(slave, own, master);
                 }
             }
         }
         if kind != Propagation::Slave {
-            self.relate(id, None, None);
+            master = None;
             self.mount_mut(id).unbindable = kind == Propagation::Unbindable;
         }
+        self.set_groups(id, None, master);
     }
 
-    /// The nearest group above the master of the mount `id` that has a mount `seen` takes: what
-    /// `propagate_from` names in `mountinfo`.
-    pub(super) fn dominating(&self, id: MountId, seen: impl Fn(&Mount) -> bool) -> Option<u32> {
-        let mut group = self.mount_ref(id).master?;
-        loop {
-            let mut members = self.in_place(&self.kin.peers, group);
-            if members.any(|id| seen(self.mount_ref(id))) {
+    /// The nearest of the group `group` and those above it that has a mount `seen` takes: of
+    /// the master of a mount, what `propagate_from` names in `mountinfo`.
+    pub(super) fn dominating(&self, group: u32, seen: impl Fn(MountId) -> bool) -> Option<u32> {
+        let mut group = group;
+        let mut passed = BTreeSet::new();
+        while passed.insert(group) {
+            let mut members = self.groups.members(group);
+            if members.any(|id| self.mount_ref(id).ns.is_some() && seen(id)) {
                 return Some(group);
             }
-            let member = self.kin.peers.0.get(&group)?.first()?;
-            group = self.mount_ref(*member).master?;
+            let member = self.groups.members(group).next()?;
+            group = self.mount_ref(member).master?;
         }
+        None
     }
 
     /// Every mount that what happens in `group` spreads to.
     fn receivers(&self, group: u32) -> Vec<MountId> {
         let mut groups = vec![group];
-        let mut seen = BTreeSet::from([group]);
-        let mut found = BTreeSet::new();
-        while let Some(group) = groups.pop() {
-            let peers = self.in_place(&self.kin.peers, group);
-            for id in peers.chain(self.in_place(&self.kin.slaves, group)) {
-                found.insert(id);
-                groups.extend(self.mount_ref(id).group.filter(|own| seen.insert(*own)));
+        let mut known = BTreeSet::from([group]);
+        let mut found = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut at = 0;
+        while at < groups.len() {
+            let (members, slaves) = (
+                self.groups.members(groups[at]),
+                self.groups.slaves(groups[at]),
+            );
+            let all: BTreeSet<MountId> = members.chain(slaves).collect();
+            for id in all {
+                let mount = self.mount_ref(id);
+                if mount.ns.is_some() && seen.insert(id) {
+                    found.push(id);
+                    groups.extend(mount.group.filter(|own| known.insert(*own)));
+                }
+            }
+            at += 1;
+        }
+        found
+    }
+
+    /// The mounts that are where those of `gone` are in the mounts that what happens to them
+    /// spreads to, and how many of them are there for the first of `gone`.
+    fn copies_of(&self, gone: &[MountId]) -> (Vec<MountId>, usize) {
+        let mut taken: BTreeSet<MountId> = gone.iter().copied().collect();
+        let mut found = Vec::new();
+        let place = |id: &MountId| {
+            let point = self.mount_ref(*id).mountpoint?;
+            Some((self.mount_ref(self.mount_of(point)).group?, point))
+        };
+        if let Some((group, point)) = gone.first().and_then(place) {
+            for receiver in self.receivers(group) {
+                let child = self.covered.get(&point.in_mount(receiver)).copied();
+                found.extend(child.filter(|child| taken.insert(*child)));
             }
         }
-        found.into_iter().collect()
+        let first = found.len();
+        // Of the others those in one group are looked for together: there may be many, and as
+        // many mounts to look in.
+        let mut groups: Vec<u32> = Vec::new();
+        let mut points: BTreeMap<u32, BTreeSet<Vnode>> = BTreeMap::new();
+        for (group, point) in gone.iter().skip(1).filter_map(place) {
+            let points = points.entry(group).or_insert_with(|| {
+                groups.push(group);
+                BTreeSet::new()
+            });
+            points.insert(self.canon_node(point));
+        }
+        for group in groups {
+            let points = &points[&group];
+            for receiver in self.receivers(group) {
+                let on = self.mount_ref(receiver).on.iter();
+                let there = on.filter(|(_, point)| points.contains(&self.canon_node(**point)));
+                found.extend(
+                    there
+                        .map(|(child, _)| *child)
+                        .filter(|id| taken.insert(*id)),
+                );
+            }
+        }
+        (found, first)
     }
 
     /// The mounts that go with `gone`: those where taking away the mounts of `gone` spreads to,
     /// but for one with something else mounted in it, and one that has to stay.
-    fn going_with(&self, list: &[MountId]) -> Vec<MountId> {
-        let mut going: Vec<MountId> = Vec::new();
-        let mut goes: BTreeSet<MountId> = list.iter().copied().collect();
-        // The places of one group that are the same file are looked at once.
-        let mut seen = BTreeSet::new();
+    fn going_with(&self, gone: &[MountId]) -> Vec<MountId> {
+        let (found, unlocked) = self.copies_of(gone);
         // What is a copy of the mount that is taken away itself goes though it was to stay: who
         // mounted it there takes it from everywhere.
-        let mut unlocked = 0;
-        for (at, id) in list.iter().enumerate() {
-            let Some(point) = self.mount_ref(*id).mountpoint else {
-                continue;
+        let places: BTreeMap<MountId, usize> =
+            (0..).zip(&found).map(|(at, id)| (*id, at)).collect();
+        let gone: BTreeSet<MountId> = gone.iter().copied().collect();
+        let mut going = vec![true; found.len()];
+        // The first that has to stay is looked for, and then the first again: one that stays
+        // changes that of what it is on, and of what is on it.
+        let mut left: BTreeSet<usize> = (0..found.len()).collect();
+        while let Some(at) = left.pop_first() {
+            let goes = |id: &MountId| {
+                gone.contains(id) || places.get(id).is_some_and(|place| going[*place])
             };
-            let Some(group) = self.mount_ref(self.mount_of(point)).group else {
-                continue;
-            };
-            if !seen.insert((group, self.canon_node(point))) {
-                continue;
-            }
-            for receiver in self.receivers(group) {
-                let child = self.covered.get(&point.in_mount(receiver)).copied();
-                going.extend(child.filter(|id| goes.insert(*id)));
-            }
-            if at == 0 {
-                unlocked = going.len();
+            let mount = self.mount_ref(found[at]);
+            let parent = mount.mountpoint.map(|point| self.mount_of(point));
+            let parent_goes = parent.is_some_and(|parent| goes(&parent));
+            // What is on its root goes where it was, unless that goes too.
+            let holds = mount
+                .on
+                .iter()
+                .any(|(child, point)| !goes(child) && (*point != mount.root || parent_goes));
+            let stays = holds || !mount.added || (mount.locked && !parent_goes && at >= unlocked);
+            if going[at] && stays {
+                going[at] = false;
+                let near = parent.iter().chain(mount.on.keys());
+                let near = near.filter_map(|id| places.get(id));
+                left.extend(near.filter(|place| going[**place]));
             }
         }
-        let unlocked = going[..unlocked].to_vec();
-        loop {
-            let goes_too = |id: &MountId| goes.contains(id);
-            let stays = |id: &MountId| {
-                let mount = self.mount_ref(*id);
-                let parent = mount.mountpoint.map(|point| self.mount_of(point));
-                let parent_goes = parent.is_some_and(|parent| goes_too(&parent));
-                // What is on its root goes where it was, unless that goes too.
-                let holds = self.on(*id).iter().any(|(point, child)| {
-                    !goes_too(child) && (*point != mount.root || parent_goes)
-                });
-                holds || !mount.added || (mount.locked && !parent_goes && !unlocked.contains(id))
-            };
-            let Some(at) = going.iter().position(stays) else {
-                return going;
-            };
-            goes.remove(&going.remove(at));
-        }
+        let all = found.into_iter().zip(going);
+        all.filter(|(_, goes)| *goes).map(|(id, _)| id).collect()
     }
 
     /// Whether something but the mount itself, and what is on its root, holds a node of it.
@@ -1205,28 +1324,20 @@ impl Vfs {
     /// the root of one: that goes where the mount was.
     fn detach(&mut self, gone: Vec<MountId>) {
         // The deepest first, so that each is in use by nothing when its turn comes.
-        // Mounts may lie on each other by the thousand, so a depth is counted once.
         let mut depths: BTreeMap<MountId, usize> = BTreeMap::new();
-        let mut gone: Vec<(usize, MountId)> = (gone.into_iter())
-            .map(|id| {
-                let mut path = Vec::new();
-                let mut next = Some(id);
-                let mut depth = 0;
-                while let Some(at) = next {
-                    if let Some(known) = depths.get(&at) {
-                        depth = known + 1;
-                        break;
-                    }
-                    path.push(at);
-                    next = (self.mount_ref(at).mountpoint).map(|point| self.mount_of(point));
-                }
-                for at in path.into_iter().rev() {
-                    depths.insert(at, depth);
-                    depth += 1;
-                }
-                (depths[&id], id)
-            })
-            .collect();
+        for id in &gone {
+            let mut way = Vec::new();
+            let mut at = Some(*id);
+            while let Some(id) = at.filter(|id| !depths.contains_key(id)) {
+                way.push(id);
+                let point = self.mount_ref(id).mountpoint;
+                at = point.map(|point| self.mount_of(point));
+            }
+            let above = at.map_or(0, |id| depths[&id] + 1);
+            depths.extend(way.into_iter().rev().zip(above..));
+        }
+        let mut gone: Vec<(usize, MountId)> =
+            gone.into_iter().map(|id| (depths[&id], id)).collect();
         gone.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
         for (_, id) in gone {
             let root = self.mount_ref(id).root;
@@ -1243,7 +1354,7 @@ impl Vfs {
             mount.locked = false;
             mount.keeps = None;
             let ns = mount.ns;
-            self.stand(id, None);
+            self.set_ns(id, None);
             self.table_changed(ns);
             self.release(root);
         }
@@ -1254,12 +1365,17 @@ impl Vfs {
     ///
     /// Where `owner` is another user namespace, one of less privilege, what is mounted stays
     /// where it is, as it may hide what is under it, and nothing spreads back.
+    ///
+    /// # Errors
+    /// `ENOSPC` when there would be too many mounts.
     pub(crate) fn copy_namespace(
         &mut self,
         from: u64,
         ns: u64,
         owner: UserNsRef,
-    ) -> Vec<(MountId, MountId)> {
+    ) -> Result<Vec<(MountId, MountId)>, Errno> {
+        let most = self.mounts_in.get(&from).copied();
+        self.may_add_mounts(most.unwrap_or(0))?;
         let old = self.trees.get(&from).expect("a process is in it");
         let (top, lesser) = (old.top, old.owner != owner);
         let root = self.mount_ref(top).root;
@@ -1268,14 +1384,14 @@ impl Vfs {
         let top = copies[0].1;
         self.trees.insert(ns, Tree { top, owner });
         for (_, copy) in &copies {
-            self.stand(*copy, Some(ns));
+            self.set_ns(*copy, Some(ns));
+            let mount = self.mount_mut(*copy);
             if lesser {
-                let mount = self.mount_mut(*copy);
                 mount.foreign = true;
                 mount.locked = *copy != top;
             }
         }
-        copies
+        Ok(copies)
     }
 
     /// Takes away every mount of the mount namespace `ns`, which no process is in any more, or
@@ -1328,8 +1444,8 @@ impl Vfs {
     /// # Errors
     /// `EINVAL` when `root` is not the root of a mount put there by `mount`, when it has to
     /// stay, is in a shared mount, or would be copied though it is not to be. `ELOOP` when `at`
-    /// is in what moves.
-    pub(crate) fn move_mount(&mut self, root: Vnode, at: Vnode) -> Result<(), Errno> {
+    /// is in what moves. `ENOSPC` as [`Vfs::attach`].
+    pub(crate) fn move_mount(&mut self, root: Vnode, at: Vnode, most: usize) -> Result<(), Errno> {
         let id = self.mount_of(root);
         let apart = self.apart(root);
         let mount = self.mount_ref(id);
@@ -1350,27 +1466,36 @@ impl Vfs {
         if self.mount_ref(onto).group.is_some() && unbindable {
             return Err(Errno::EINVAL);
         }
+        // Once it is taken from where it is there is nothing left to fail.
+        self.require_room(id, at, &self.spreads(at), most)?;
         if let Some(apart) = apart {
             self.trees.remove(&apart);
         }
         self.disconnect(id);
-        self.attach(id, at);
-        Ok(())
+        self.attach(id, at, most)
     }
 
-    /// Frees the files of the filesystem the mount `owner` has, when it is mounted nowhere and
-    /// nothing of it is in use.
-    pub(super) fn reclaim(&mut self, owner: MountId) {
+    /// The mount `id`, which is in no place and not in use, leaves the table, and its filesystem
+    /// goes with its last one.
+    pub(super) fn reclaim(&mut self, id: MountId) {
         let used = |mount: &Mount| mount.ns.is_some() || mount.held > 0;
+        let owner = self.owner(id);
+        if owner != id && !used(self.mount_ref(id)) {
+            self.set_groups(id, None, None);
+            self.mounts.remove(id);
+            self.mount_mut(owner).sharers -= 1;
+        }
         let mount = self.mount_ref(owner);
-        if !mount.added || used(mount) {
+        if !mount.added || used(mount) || mount.sharers > 0 {
             return;
         }
-        // One that is in a place is found sooner than one that is only in use.
-        let shares = |other: &Mount| other.shares == Some(owner) && used(other);
-        if self.standing().any(|(_, other)| shares(other)) || self.mounts.iter().any(shares) {
-            return;
-        }
+        self.reclaim_files(owner);
+        self.set_groups(owner, None, None);
+        self.mounts.remove(owner);
+    }
+
+    /// Frees the files of the filesystem the mount `owner` has.
+    fn reclaim_files(&mut self, owner: MountId) {
         if let Some(overlay) = self.mount_mut(owner).overlay.take() {
             self.drop_overlay(&overlay);
             return;
@@ -1379,10 +1504,7 @@ impl Vfs {
             self.unmounted(owner);
             // No one is left to be told that the file of its device could not be written.
             let _ = self.end_image(owner);
-            let empty = MemStore::with_root(0o755, stored_time(self.boot));
-            let mount = self.mount_mut(owner);
-            (mount.store, mount.image) = (Some(Store(Box::new(empty))), None);
-            if let Some(fuse) = mount.fuse.take() {
+            if let Some(fuse) = self.mount_mut(owner).fuse.take() {
                 fuse.end();
             }
             // What the kernel keeps beside the files went with them.
@@ -1400,8 +1522,7 @@ impl Vfs {
     /// The IPC namespace `ns` ended: its queues go, or where they are mounted stay to be seen
     /// until they are not, and no more are made.
     pub(crate) fn end_queues(&mut self, ns: u64) {
-        let mut mounts = self.mounts.iter();
-        let mounted = mounts.any(|mount| {
+        let mounted = self.mounts().any(|(_, mount)| {
             let root = matches!(mount.root, Vnode::Proc(_, ProcNode::Queues(of)) if of == ns);
             root && (mount.ns.is_some() || mount.held > 0)
         });

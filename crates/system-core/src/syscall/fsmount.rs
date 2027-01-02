@@ -6,6 +6,8 @@
 //! A mount that is in no namespace yet is a tree of its own (`Vfs::keep_apart`), which goes
 //! with the descriptor it was made with unless it was put somewhere before.
 
+use std::collections::BTreeSet;
+
 use super::mount::{MS_PRIVATE, MS_SHARED, MS_SLAVE, MS_UNBINDABLE};
 use super::{Cx, SysResult, count};
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, PathArg, at, open, statfs};
@@ -563,6 +565,11 @@ impl Cx<'_> {
         change: Change,
     ) -> Result<Vec<(MountId, i64)>, Errno> {
         let mounts = if below { self.vfs.tree(top) } else { vec![top] };
+        let written = if change.set & statfs::ST_RDONLY.cast_unsigned() != 0 {
+            self.written_mounts()
+        } else {
+            BTreeSet::new()
+        };
         let changed = mounts.into_iter().map(|id| {
             let entry = self.vfs.mount_entry(id);
             let was = attrs_of(entry.flags);
@@ -571,7 +578,7 @@ impl Cx<'_> {
                 return Err(Errno::EPERM);
             }
             let read_only = (statfs::ST_RDONLY).cast_unsigned();
-            if now & !was & read_only != 0 && self.written_to(id, false) {
+            if now & !was & read_only != 0 && written.contains(&id) {
                 return Err(Errno::EBUSY);
             }
             Ok((id, flags_of(now)?))
@@ -607,10 +614,8 @@ impl Cx<'_> {
     /// The mount with the id `id` in the namespace `ns`. One that is not reached from the
     /// root of the caller is only for who may change what is mounted.
     fn numbered(&self, id: u64, ns: u64) -> Result<MountId, Errno> {
-        let found = Vfs::mount_numbered(id).filter(|id| {
-            let mut mounts = self.vfs.mounts();
-            mounts.any(|(known, mount)| known == *id && mount.ns == Some(ns))
-        });
+        let found = Vfs::mount_numbered(id);
+        let found = found.filter(|id| self.vfs.mount_entry(*id).ns == Some(ns));
         let id = found.ok_or(Errno::ENOENT)?;
         let reached = self.walker().place_of(self.vfs.mount_entry(id)).is_some();
         let owner = self.vfs.owner_of_ns(ns).ok_or(Errno::ENOENT)?;
@@ -737,12 +742,10 @@ impl Cx<'_> {
             walker.root = root;
         }
         let back = flags & LISTMOUNT_REVERSE != 0;
-        let mut ids: Vec<u64> = self
-            .vfs
-            .mounts()
-            .filter(|(id, mount)| {
-                mount.ns == Some(ns) && Some(*id) != itself && walker.is_inside(mount.root)
-            })
+        let here = || self.vfs.mounts().filter(|(_, mount)| mount.ns == Some(ns));
+        let inside = walker.all_inside(here().map(|(_, mount)| mount.root));
+        let mut ids: Vec<u64> = here()
+            .filter(|(id, mount)| Some(*id) != itself && inside.contains(&mount.root))
             .map(|(id, _)| Vfs::UNIQUE + Vfs::mount_number(id))
             .filter(|id| match req.param {
                 0 => true,

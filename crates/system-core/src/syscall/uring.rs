@@ -82,6 +82,11 @@ const MAX_REGISTERED: usize = 16;
 /// In what `io_uring_enter` returns: completions wait to be taken, and operations still run.
 const WAITING: i64 = 1 << 32;
 const RUNNING: i64 = 1 << 33;
+/// There is no room for as much as a host gives at once: it is to take completions first, and
+/// to look again with no entries.
+const FULL: i64 = 1 << 34;
+/// As much: a frame of half a MiB, of the shortest entries.
+const AT_ONCE: (usize, usize) = (1 << 13, 16 << 20);
 
 impl Cx<'_> {
     /// `io_uring_setup`: a ring of `sq_entries` submissions and `cq_entries` completions,
@@ -110,7 +115,7 @@ impl Cx<'_> {
             setup,
             enabled: setup & DISABLED == 0,
             issuer: (single(setup) && setup & DISABLED == 0).then_some(self.task),
-            ..Ring::new(self.new_file_id())
+            ..Ring::new(self.new_file_id(), &self.vfs.rings)
         };
         self.install(
             FileKind::Ring(Rc::new(RefCell::new(ring))),
@@ -135,8 +140,10 @@ impl Cx<'_> {
     }
 
     /// The submitting half of `io_uring_enter`: takes the entries in `given`, which are
-    /// started before it returns. Returns their number, with [`WAITING`] and [`RUNNING`] for
-    /// what the ring holds then. `ESTALE` when the host's address for the rings is not this
+    /// started before it returns. Returns their number, with [`WAITING`], [`RUNNING`] and [`FULL`] for
+    /// what the ring holds then. It is less than was given where the kernel keeps no more for
+    /// the ring, and when it is none the call is `EBUSY` while there are completions to take,
+    /// which makes room, and else `EAGAIN`. `ESTALE` when the host's address for the rings is not this
     /// ring's: the descriptor is of another ring than the one it remembers.
     pub(super) fn io_uring_enter(&mut self, fd: Fd, ring_addr: i64, given: &[u8]) -> CallResult {
         let ring = self.ring(fd)?;
@@ -155,14 +162,26 @@ impl Cx<'_> {
                         restrictions.apply(entry);
                     }
                 }
-                let count = submitted.len();
-                if count > 0 {
+                if !submitted.is_empty() {
                     if ring
                         .borrow()
                         .issuer
                         .is_some_and(|issuer| issuer != self.task)
                     {
                         return Err(Errno::EEXIST.into());
+                    }
+                    let count = {
+                        let ring = ring.borrow();
+                        submitted.truncate(ring.room_for(&submitted));
+                        for entry in &mut submitted {
+                            ring.charge(entry);
+                        }
+                        submitted.len()
+                    };
+                    if count == 0 {
+                        let full = ring.borrow().done.is_empty();
+                        let errno = if full { Errno::EAGAIN } else { Errno::EBUSY };
+                        return Err(errno.into());
                     }
                     self.state.resume = Resume::Submitted { count };
                     let wait = ring.borrow().queues.id;
@@ -183,6 +202,9 @@ impl Cx<'_> {
         }
         if ring.busy() > 0 {
             ret |= RUNNING;
+        }
+        if !ring.tally.fits(AT_ONCE.0, AT_ONCE.1) {
+            ret |= FULL;
         }
         Ok(ret)
     }
@@ -285,6 +307,14 @@ impl Cx<'_> {
         }
         let low = (value & 0xffff_ffff) as u32;
         let high = (value >> 32) as u32;
+        // What was registered with a tag posts a completion when it goes.
+        let registers = matches!(
+            opcode,
+            REGISTER_FILES | REGISTER_FILES_UPDATE | REGISTER_BUFFERS | REGISTER_BUFFERS_UPDATE
+        );
+        if registers && !ring.borrow().has_room() {
+            return Err(Errno::ENOMEM.into());
+        }
         match opcode {
             REGISTER_EVENTFD | REGISTER_EVENTFD_ASYNC => {
                 let file = self.file(Fd::from_raw(value))?;
@@ -379,6 +409,11 @@ impl Cx<'_> {
                 return Ok(i64::from(fd.as_u32()));
             }
             REGISTER_BUFFERS => {
+                /// `IORING_MAX_REG_BUFFERS`.
+                const MOST: usize = 1 << 14;
+                if given.len() / FIXED > MOST {
+                    return Err(Errno::EINVAL.into());
+                }
                 let mut ring = ring.borrow_mut();
                 if ring.fixed.is_some() {
                     return Err(Errno::EBUSY.into());
@@ -446,14 +481,18 @@ impl Cx<'_> {
                     return Err(Errno::EINVAL.into());
                 }
                 let mut ring = ring.borrow_mut();
-                let group = ring.groups.entry(low).or_default();
-                if group.ring.is_some() || !group.buffers.is_empty() {
+                let there = ring.groups.get(&low);
+                if there.is_some_and(|group| group.ring.is_some() || !group.buffers.is_empty()) {
                     return Err(Errno::EEXIST.into());
                 }
-                *group = Group {
-                    ring: Some((u64_at(given, 0), u32_at(given, 8))),
-                    ..Group::default()
-                };
+                if low > u32::from(u16::MAX) {
+                    return Err(Errno::EINVAL.into());
+                }
+                ring.groups.remove(&low);
+                ring.provide(low, std::iter::empty())?;
+                if let Some(group) = ring.groups.get_mut(&low) {
+                    group.ring = Some((u64_at(given, 0), u32_at(given, 8)));
+                }
                 ring.version += 1;
             }
             UNREGISTER_PBUF_RING => {
@@ -476,7 +515,11 @@ impl Cx<'_> {
                 let tail;
                 {
                     let mut ring = ring.borrow_mut();
-                    let group = ring.groups.entry(low).or_default();
+                    if low > u32::from(u16::MAX) {
+                        return Err(Errno::EINVAL.into());
+                    }
+                    let none = Group::default();
+                    let group = ring.groups.get(&low).unwrap_or(&none);
                     // A group is a ring or a list, and only a ring is fed as one.
                     if group.ring.is_some() != (high & 1 != 0) {
                         return Err(Errno::EINVAL.into());
@@ -491,14 +534,14 @@ impl Cx<'_> {
                     if group.buffers.len() + given.len() / BUFFER > MAX_BUFFERS {
                         return Err(Errno::EOVERFLOW.into());
                     }
-                    group
-                        .buffers
-                        .extend(given.chunks_exact(BUFFER).map(|one| Buffer {
-                            addr: u64_at(one, 0),
-                            length: u32_at(one, 8),
-                            id: (u32_at(one, 12) & 0xffff) as u16,
-                        }));
-                    tail = if high & 1 != 0 { group.tail() } else { 0 };
+                    let buffers = given.chunks_exact(BUFFER).map(|one| Buffer {
+                        addr: u64_at(one, 0),
+                        length: u32_at(one, 8),
+                        id: (u32_at(one, 12) & 0xffff) as u16,
+                    });
+                    ring.provide(low, buffers)?;
+                    let group = ring.groups.get(&low).filter(|_| high & 1 != 0);
+                    tail = group.map_or(0, Group::tail);
                     ring.fed = true;
                 }
                 self.vfs.uring.fed.push(ring);
@@ -506,7 +549,7 @@ impl Cx<'_> {
             }
             WITHDRAW => {
                 let mut ring = ring.borrow_mut();
-                let group = ring.groups.get_mut(&low).ok_or(Errno::ENOENT)?;
+                let group = ring.groups.get(&low).ok_or(Errno::ENOENT)?;
                 if group.ring.is_some() {
                     return Err(Errno::EINVAL.into());
                 }
@@ -514,7 +557,7 @@ impl Cx<'_> {
                 if count == 0 {
                     return Err(Errno::ENOENT.into());
                 }
-                group.buffers.drain(..count);
+                ring.consume(low, count);
                 return Ok(super::count(count));
             }
             MESSAGE => return self.ring_message(&ring, given).map_err(Stop::from),
@@ -718,6 +761,10 @@ impl Cx<'_> {
         }
         if !other.borrow().enabled {
             return Err(Errno::EBADFD);
+        }
+        // Linux has it where the completion ring is full, and keeps none aside for messages.
+        if !other.borrow().has_room() {
+            return Err(Errno::EOVERFLOW);
         }
         let mut res = u32_at(given, 16).cast_signed();
         if command == SEND_FD {
