@@ -12,12 +12,12 @@ use super::{
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::file::bell::BellKey;
 use crate::identity;
+use crate::socket::netif::{Conf, ConfOf};
 use crate::task::cpu::CpuTime;
 use crate::task::ns::PidNs;
 use crate::task::settings::Setting;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
 use crate::task::userns::IdKind;
-use crate::socket::netif::{Conf, ConfOf};
 use crate::task::{Cred, Life, Pid, Process, Task, TaskId};
 use crate::time::add;
 
@@ -913,9 +913,7 @@ impl ProcNode {
             FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
             FixedFile::PingGroups => Some(Change::PingGroups),
-            FixedFile::IpForward => {
-                Some(Change::Conf(true, ConfOf::All, Conf::FORWARDING_V4))
-            }
+            FixedFile::IpForward => Some(Change::Conf(true, ConfOf::All, Conf::FORWARDING_V4)),
             FixedFile::DropCaches => Some(Change::DropCaches),
             _ => None,
         }
@@ -980,7 +978,9 @@ impl ProcNode {
             Self::Fixed(_) => FileType::Regular,
             Self::Cgroup(_, file) => file.kind(),
             Self::Interface(_, 0) | Self::Conf(_, _, 0) | Self::Queues(_) => FileType::Directory,
-            Self::Interface(..) | Self::Conf(..) | Self::Queue(..) | Self::Ns(..) => FileType::Regular,
+            Self::Interface(..) | Self::Conf(..) | Self::Queue(..) | Self::Ns(..) => {
+                FileType::Regular
+            }
             Self::SelfLink
             | Self::ThreadSelfLink
             | Self::MountsLink
@@ -1221,7 +1221,9 @@ impl Walker<'_> {
             return Vec::new();
         };
         let files = (1..).zip(INTERFACE_FILES);
-        files.filter(|(_, name)| device.attribute(name).is_some()).collect()
+        files
+            .filter(|(_, name)| device.attribute(name).is_some())
+            .collect()
     }
 
     /// The network namespace of the thread that reads, whose interfaces `/sys/class/net` and
@@ -1547,7 +1549,8 @@ impl Walker<'_> {
             }
             ProcNode::Conf(v4, of, 0) => {
                 let mut files = conf_files(v4);
-                files.find(|file| Conf::file(v4, *file).as_bytes() == name)
+                files
+                    .find(|file| Conf::file(v4, *file).as_bytes() == name)
                     .map(|file| ProcNode::Conf(v4, of, file))
             }
             ProcNode::Cgroup(..)
@@ -2792,7 +2795,11 @@ fn meminfo(info: &SystemInfo) -> Vec<u8> {
 /// `/proc/net/dev`: the interfaces and their counters, which the kernel does not keep.
 /// The numbers of the files there are about an interface.
 fn conf_files(v4: bool) -> impl Iterator<Item = u8> {
-    let files = if v4 { Conf::FILES_V4.len() } else { Conf::FILES_V6.len() };
+    let files = if v4 {
+        Conf::FILES_V4.len()
+    } else {
+        Conf::FILES_V6.len()
+    };
     1..=u8::try_from(files).expect("a few")
 }
 

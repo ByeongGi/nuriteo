@@ -116,6 +116,14 @@ impl Epoll {
         self.tail
     }
 
+    /// Whether it watches an io_uring.
+    pub(crate) fn has_ring(&self) -> bool {
+        self.items.iter().any(|item| {
+            let file = item.file.upgrade();
+            file.is_some_and(|file| matches!(file.kind, super::FileKind::Ring(_)))
+        })
+    }
+
     /// Whether the item at `index` was added with `EPOLLEXCLUSIVE`.
     pub(crate) fn exclusive(&self, index: usize) -> bool {
         self.items[index].events & epoll::EPOLLEXCLUSIVE != 0

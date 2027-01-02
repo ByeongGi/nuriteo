@@ -268,7 +268,13 @@ impl Tcb {
             self.timer = None;
             events.push(Event::Established);
         }
-        self.acknowledged(segment, data.is_empty() && !flag(FIN), out, now, &mut events);
+        self.acknowledged(
+            segment,
+            data.is_empty() && !flag(FIN),
+            out,
+            now,
+            &mut events,
+        );
         if self.state == State::TimeWait {
             self.owed |= length > 0;
             return events;
@@ -277,7 +283,11 @@ impl Tcb {
         let known = self.expected.wrapping_sub(segment.seq) as usize;
         if !self.fin_received && length > 0 {
             let fresh = data.get(known..).unwrap_or(&[]);
-            let taken = if self.orphan { fresh.len() } else { fresh.len().min(room) };
+            let taken = if self.orphan {
+                fresh.len()
+            } else {
+                fresh.len().min(room)
+            };
             if taken > 0 {
                 self.expected = self.expected.wrapping_add(bytes(taken));
                 if !self.orphan {
@@ -338,7 +348,8 @@ impl Tcb {
             if count > 0 {
                 events.push(Event::Room);
             }
-        } else if bare && segment.ack == self.una && self.una != self.next && window == self.window {
+        } else if bare && segment.ack == self.una && self.una != self.next && window == self.window
+        {
             self.duplicates += 1;
             if self.duplicates == DUPLICATES {
                 self.lost();
@@ -387,7 +398,11 @@ impl Tcb {
 
     fn segment(&self, seq: u32, flags: u8, room: usize) -> Segment {
         let syn = flags & SYN != 0;
-        let scale = if syn || self.scale.is_none() { 0 } else { SCALE };
+        let scale = if syn || self.scale.is_none() {
+            0
+        } else {
+            SCALE
+        };
         Segment {
             from: self.local.port(),
             to: self.remote.port(),
@@ -416,7 +431,11 @@ impl Tcb {
             State::SynSent | State::SynReceived => {
                 let again = std::mem::take(&mut self.owed);
                 if self.next == self.una || again {
-                    let flags = if self.state == State::SynSent { SYN } else { SYN | ACK };
+                    let flags = if self.state == State::SynSent {
+                        SYN
+                    } else {
+                        SYN | ACK
+                    };
                     segments.push(self.segment(self.una, flags, room).write(&[]));
                     self.next = self.una.wrapping_add(1);
                     self.most = self.next;
@@ -435,7 +454,11 @@ impl Tcb {
         }
         if self.state == State::Open {
             let probes = self.window == 0 && self.tries > 0;
-            let window = if probes { 1 } else { (self.window as usize).min(self.congestion) };
+            let window = if probes {
+                1
+            } else {
+                (self.window as usize).min(self.congestion)
+            };
             loop {
                 let sent = self.next.wrapping_sub(self.una) as usize;
                 if self.fin_sent || sent > out.len() {
@@ -619,7 +642,9 @@ mod tests {
     #[test]
     fn a_connection_is_made_carries_bytes_both_ways_and_ends() {
         let (mut client, mut server) = pair();
-        let data: Vec<u8> = (0..200_000_u32).map(|byte| (byte * 7) as u8).collect();
+        let data: Vec<u8> = (0..200_000_u32)
+            .map(|byte| (byte * 7).to_le_bytes()[0])
+            .collect();
         client.out.clone_from(&data);
         server.out = b"hello".to_vec();
         carry(&mut client, &mut server, at(0), &mut || false);
@@ -642,7 +667,9 @@ mod tests {
     #[test]
     fn what_is_lost_is_sent_again() {
         let (mut client, mut server) = pair();
-        let data: Vec<u8> = (0..300_000_u32).map(|byte| (byte * 13) as u8).collect();
+        let data: Vec<u8> = (0..300_000_u32)
+            .map(|byte| (byte * 13).to_le_bytes()[0])
+            .collect();
         client.out.clone_from(&data);
         client.fin = true;
         server.fin = true;

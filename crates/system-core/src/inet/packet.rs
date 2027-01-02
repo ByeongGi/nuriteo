@@ -280,7 +280,14 @@ pub(crate) fn seal(packet: &mut [u8]) {
 }
 
 /// An IP packet that carries `body`, with its checksums.
-pub(crate) fn packet(src: IpAddr, dst: IpAddr, proto: u8, ttl: u8, tos: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn packet(
+    src: IpAddr,
+    dst: IpAddr,
+    proto: u8,
+    ttl: u8,
+    tos: u8,
+    body: &[u8],
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(V6 + body.len());
     match (src, dst) {
         (IpAddr::V4(src), IpAddr::V4(dst)) => {
@@ -542,7 +549,7 @@ mod tests {
 
     #[test]
     fn fragments_fit_and_carry_all_of_it() {
-        let data: Vec<u8> = (0..4000_u32).map(|byte| byte as u8).collect();
+        let data: Vec<u8> = (0..4000_u32).map(|byte| byte.to_le_bytes()[0]).collect();
         let whole = packet(A, B, UDP, 64, 0, &udp(5, 6, &data));
         let parts = fragments(&whole, 1500, 9);
         assert_eq!(parts.len(), 3);

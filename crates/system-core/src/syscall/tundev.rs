@@ -215,11 +215,7 @@ impl Cx<'_> {
     /// `SIOCSIFHWADDR`, and `SIOCADDRT` and `SIOCDELRT`, of any socket. In the `struct rtentry`
     /// of the last two the index of the interface is where a program has the address of its
     /// name.
-    pub(super) fn netdevice_by(
-        &mut self,
-        fd: Fd,
-        what: Netdevice<'_>,
-    ) -> Result<(), Errno> {
+    pub(super) fn netdevice_by(&mut self, fd: Fd, what: Netdevice<'_>) -> Result<(), Errno> {
         let (_, sock) = self.socket_of(fd).map_err(|errno| match errno {
             Errno::ENOTSOCK => Errno::ENOTTY,
             other => other,

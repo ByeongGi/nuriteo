@@ -48,7 +48,10 @@ impl Prefix {
     /// The network `ip` is in, with the bits that do not count cleared.
     pub(crate) fn of(ip: IpAddr, length: u8) -> Self {
         let ip = match ip {
-            IpAddr::V4(ip) => IpAddr::V4(Ipv4Addr::from(u32::from(ip) & ones(length, 32) as u32)),
+            IpAddr::V4(ip) => {
+                let kept = u128::from(u32::from(ip)) & ones(length, 32);
+                IpAddr::V4(Ipv4Addr::from(u32::try_from(kept).expect("32 bits")))
+            }
             IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from(u128::from(ip) & ones(length, 128))),
         };
         Self { ip, length }
@@ -69,7 +72,11 @@ impl Prefix {
 /// A mask of `width` bits whose first `length` are set.
 fn ones(length: u8, width: u32) -> u128 {
     let free = width.saturating_sub(u32::from(length));
-    let all = if width == 128 { u128::MAX } else { (1 << width) - 1 };
+    let all = if width == 128 {
+        u128::MAX
+    } else {
+        (1 << width) - 1
+    };
     all & u128::MAX.checked_shl(free).unwrap_or(0)
 }
 
@@ -201,16 +208,19 @@ pub(crate) struct Fib {
 
 impl Default for Fib {
     fn default() -> Self {
-        let rules = [(0, TABLE_LOCAL), (32_766, TABLE_MAIN), (32_767, TABLE_DEFAULT)];
+        let rules = [
+            (0, TABLE_LOCAL),
+            (32_766, TABLE_MAIN),
+            (32_767, TABLE_DEFAULT),
+        ];
         let both = [(true, &rules[..]), (false, &rules[..2])];
         Self {
             routes: Vec::new(),
             rules: both
                 .into_iter()
                 .flat_map(|(v4, rules)| {
-                    let rule = move |(priority, table): &(u32, u32)| {
-                        Rule::new(v4, *priority, *table)
-                    };
+                    let rule =
+                        move |(priority, table): &(u32, u32)| Rule::new(v4, *priority, *table);
                     rules.iter().map(rule)
                 })
                 .collect(),
@@ -261,9 +271,9 @@ impl Fib {
         let leads = |route: &&Route| {
             route.table == table
                 && route.to.has(flow.to)
-                && flow.output.is_none_or(|(index, _)| {
-                    route.hop.is_some_and(|hop| hop.device == index)
-                })
+                && flow
+                    .output
+                    .is_none_or(|(index, _)| route.hop.is_some_and(|hop| hop.device == index))
         };
         let order = |route: &&Route| (route.to.length, std::cmp::Reverse(route.metric));
         // The first of those that are equal.
@@ -315,14 +325,17 @@ impl Fib {
         rule.priority = priority.unwrap_or_else(|| {
             let mut of_family = self.rules.iter().filter(|known| known.v4 == rule.v4);
             of_family.next();
-            of_family.next().map_or(0, |second| second.priority.saturating_sub(1))
+            of_family
+                .next()
+                .map_or(0, |second| second.priority.saturating_sub(1))
         });
         if exclusive && self.rules.contains(&rule) {
             return Err(Errno::EEXIST);
         }
-        let at = self.rules.iter().position(|known| {
-            (!known.v4, known.priority) > (!rule.v4, rule.priority)
-        });
+        let at = self
+            .rules
+            .iter()
+            .position(|known| (!known.v4, known.priority) > (!rule.v4, rule.priority));
         self.rules.insert(at.unwrap_or(self.rules.len()), rule);
         Ok(())
     }

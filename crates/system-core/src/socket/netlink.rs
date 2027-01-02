@@ -95,4 +95,3 @@ pub(crate) fn refusal(errno: Errno, request: &[u8], asked: Asked) -> Vec<u8> {
         &[&code.to_le_bytes()[..], request].concat(),
     )
 }
-

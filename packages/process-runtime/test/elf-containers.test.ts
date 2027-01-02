@@ -255,7 +255,20 @@ const done = (what: string): void => {
 try {
   const root = await asRoot(machine);
   await installRoot(root.shell, [
-    ...alpineRoot(withPodman ? [...new Set([...RUNTIMES_ROOT, ...PODMAN_PACKAGES, ...NFT_PACKAGES, "libncursesw", "readline", ...TUNNEL_PACKAGES])] : RUNTIMES_ROOT),
+    ...alpineRoot(
+      withPodman
+        ? [
+            ...new Set([
+              ...RUNTIMES_ROOT,
+              ...PODMAN_PACKAGES,
+              ...NFT_PACKAGES,
+              "libncursesw",
+              "readline",
+              ...TUNNEL_PACKAGES
+            ])
+          ]
+        : RUNTIMES_ROOT
+    ),
     ...IMAGE
   ]);
   const install = await spawn(root, ["/bin/busybox", "--install", "-s"], { path: "/bin/busybox", env: ENV });

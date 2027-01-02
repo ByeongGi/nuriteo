@@ -149,18 +149,26 @@ impl Stack<'_> {
             }
             self.forget(*there);
         }
-        let tcb = Tcb::connect(from, to, self.first_number(), Self::segment_size(ns, way.device, to));
-        Ok(self.keep(key, Conn {
-            ns: Rc::downgrade(ns),
-            tcb,
-            end: End::Socket(Rc::downgrade(sock)),
-            out: Vec::new(),
-            fin: false,
-            held: false,
-            broken: false,
-            full: false,
-            sent,
-        }))
+        let tcb = Tcb::connect(
+            from,
+            to,
+            self.first_number(),
+            Self::segment_size(ns, way.device, to),
+        );
+        Ok(self.keep(
+            key,
+            Conn {
+                ns: Rc::downgrade(ns),
+                tcb,
+                end: End::Socket(Rc::downgrade(sock)),
+                out: Vec::new(),
+                fin: false,
+                held: false,
+                broken: false,
+                full: false,
+                sent,
+            },
+        ))
     }
 
     fn first_number(&mut self) -> u32 {
@@ -171,7 +179,10 @@ impl Stack<'_> {
 
     /// The largest segment the interface `index` takes.
     fn segment_size(ns: &NetNs, index: u32, to: SocketAddr) -> usize {
-        let mtu = ns.device(index).map_or(1500, |device| device.mtu).min(65_535);
+        let mtu = ns
+            .device(index)
+            .map_or(1500, |device| device.mtu)
+            .min(65_535);
         let headers = if to.is_ipv4() { HEADERS_V4 } else { HEADERS_V6 };
         mtu.saturating_sub(headers).max(64) as usize
     }
@@ -203,8 +214,9 @@ impl Stack<'_> {
                 let s = sock.borrow();
                 (s.opts.rcvbuf as usize).saturating_sub(s.rx.taken())
             }),
-            End::Listener(listener) => (listener.upgrade())
-                .map_or(0, |listener| listener.borrow().opts.rcvbuf as usize),
+            End::Listener(listener) => {
+                (listener.upgrade()).map_or(0, |listener| listener.borrow().opts.rcvbuf as usize)
+            }
             End::Outside(host) => {
                 let waiting = net.relays.get(host).map_or(0, |relay| relay.out.len());
                 RELAY_BUFFER.saturating_sub(waiting)
@@ -236,7 +248,7 @@ impl Stack<'_> {
             if outside {
                 let from = sent.from.expect("it stands for one outside");
                 let bytes = packet::packet(from, sent.to, TCP, 64, 0, &segment);
-                self.from_outside(&ns, bytes);
+                self.arrives_outside(&ns, bytes);
             } else {
                 // What does not get out is lost, and sent again.
                 let _ = self.send(&ns, &sent, &segment);
@@ -289,17 +301,20 @@ impl Stack<'_> {
         let Ok(way) = self.way(ns, &sent) else { return };
         let size = Self::segment_size(ns, way.device, from);
         let tcb = Tcb::accept(to, from, self.first_number(), size, &segment);
-        self.keep((ns.ino, to, from), Conn {
-            ns: Rc::downgrade(ns),
-            tcb,
-            end: End::Listener(Rc::downgrade(&listener)),
-            out: Vec::new(),
-            fin: false,
-            held: false,
-            broken: false,
-            full: false,
-            sent,
-        });
+        self.keep(
+            (ns.ino, to, from),
+            Conn {
+                ns: Rc::downgrade(ns),
+                tcb,
+                end: End::Listener(Rc::downgrade(&listener)),
+                out: Vec::new(),
+                fin: false,
+                held: false,
+                broken: false,
+                full: false,
+                sent,
+            },
+        );
     }
 
     fn loose(&self) -> usize {
@@ -328,14 +343,13 @@ impl Stack<'_> {
             return;
         }
         // What comes for one who is gone is of no use, and who sends it is told so.
-        if conn.tcb.orphan && !data.is_empty() && conn.tcb.state == State::Open {
-            if conn.tcb.expects(segment, data.len()) {
-                self.forget(id);
-                if matches!(parcel.ip.proto, TCP) {
-                    self.refuse_segment(ns, parcel);
-                }
-                return;
+        let unwanted = conn.tcb.orphan && !data.is_empty() && conn.tcb.state == State::Open;
+        if unwanted && conn.tcb.expects(segment, data.len()) {
+            self.forget(id);
+            if matches!(parcel.ip.proto, TCP) {
+                self.refuse_segment(ns, parcel);
             }
+            return;
         }
         let room = Self::room(self.net, conn);
         let now = self.now;
@@ -523,7 +537,7 @@ impl Stack<'_> {
         if !begins {
             if let Some(answer) = refuse(&segment, body.len() - segment.data) {
                 let bytes = packet::packet(ip.dst, ip.src, TCP, 64, 0, &answer);
-                self.from_outside(ns, bytes);
+                self.arrives_outside(ns, bytes);
             }
             return;
         }
@@ -537,18 +551,21 @@ impl Stack<'_> {
         }
         let size = Self::segment_size(ns, RELAY_INDEX, to);
         let tcb = Tcb::accept(to, from, self.first_number(), size, &segment);
-        let id = self.keep((0, to, from), Conn {
-            ns: Rc::downgrade(ns),
-            tcb,
-            end: End::Outside(host),
-            // What asked, until it is answered.
-            out: parcel.bytes.clone(),
-            fin: false,
-            held: true,
-            broken: false,
-            full: false,
-            sent: Sent::own(Some(to.ip()), from.ip(), TCP),
-        });
+        let id = self.keep(
+            (0, to, from),
+            Conn {
+                ns: Rc::downgrade(ns),
+                tcb,
+                end: End::Outside(host),
+                // What asked, until it is answered.
+                out: parcel.bytes.clone(),
+                fin: false,
+                held: true,
+                broken: false,
+                full: false,
+                sent: Sent::own(Some(to.ip()), from.ip(), TCP),
+            },
+        );
         self.net.wire.outside.insert(host, id);
     }
 
@@ -562,14 +579,15 @@ impl Stack<'_> {
             Errno::ECONNREFUSED => {
                 let body = &asked[ip.body..ip.end];
                 let answer = Segment::read(body).and_then(|segment| refuse(&segment, 0));
-                let bytes = answer.map(|answer| packet::packet(ip.dst, ip.src, TCP, 64, 0, &answer));
-                return bytes.map_or((), |bytes| self.from_outside(ns, bytes));
+                let bytes =
+                    answer.map(|answer| packet::packet(ip.dst, ip.src, TCP, 64, 0, &answer));
+                return bytes.map_or((), |bytes| self.arrives_outside(ns, bytes));
             }
             Errno::EACCES | Errno::EPERM => Trouble::Prohibited,
             Errno::ENETUNREACH => Trouble::Net,
             _ => Trouble::Host,
         };
-        self.from_outside(ns, icmp::about(ip.dst, asked, trouble));
+        self.arrives_outside(ns, icmp::about(ip.dst, asked, trouble));
     }
 
     fn happen_outside(&mut self, id: ConnId, host: ConnId, event: Event) {

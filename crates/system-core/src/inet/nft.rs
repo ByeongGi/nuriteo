@@ -333,7 +333,11 @@ impl Set {
         let end = element.end.as_ref().unwrap_or(&element.key);
         let mut at = 0;
         let whole = [self.key_len];
-        let fields = if self.fields.is_empty() { &whole[..] } else { &self.fields };
+        let fields = if self.fields.is_empty() {
+            &whole[..]
+        } else {
+            &self.fields
+        };
         fields.iter().all(|size| {
             let part = at..(at + size).min(key.len());
             at += size.next_multiple_of(4);
@@ -424,12 +428,6 @@ enum Step {
 pub(crate) const DEPTH: usize = 16;
 
 impl Ruleset {
-    pub(crate) fn table(&self, family: u8, name: &str) -> Option<&Table> {
-        self.tables
-            .iter()
-            .find(|table| table.family == family && table.name == name)
-    }
-
     /// The chains called at `hook`, in the order they are.
     fn called(&self, hook: Hook, v4: bool) -> Vec<(&Table, &Chain, &Base)> {
         let tables = self.tables.iter();
@@ -449,28 +447,19 @@ impl Ruleset {
         !chains.any(|chain| chain.base.is_some())
     }
 
-    /// Whether anything is called at `hook`.
-    pub(crate) fn has(&self, hook: Hook, v4: bool) -> bool {
-        !self.called(hook, v4).is_empty()
-    }
-
     /// Asks the chains at `hook` in turn with `ask`: those before NAT, NAT, and those after.
     /// NAT itself is for the caller, who knows the connection: it is asked with the chains of
     /// it, once, where the order has the first of them, or at the place it has with none.
-    pub(crate) fn walk(
-        &self,
-        hook: Hook,
-        v4: bool,
-        ask: &mut dyn FnMut(Asked<'_>) -> bool,
-    ) {
+    pub(crate) fn walk(&self, hook: Hook, v4: bool, ask: &mut dyn FnMut(Asked<'_>) -> bool) {
         let called = self.called(hook, v4);
         let place = match hook.side() {
             Some(Side::Destination) => -100,
             Some(Side::Source) => 100,
             None => i32::MAX,
         };
-        let (nat, others): (Vec<_>, Vec<_>) =
-            called.into_iter().partition(|(_, _, base)| base.kind == Kind::Nat);
+        let (nat, others): (Vec<_>, Vec<_>) = called
+            .into_iter()
+            .partition(|(_, _, base)| base.kind == Kind::Nat);
         let split = others.partition_point(|(_, _, base)| base.priority <= place);
         for (table, chain, base) in &others[..split] {
             if !ask(Asked::Filter(table, chain, base)) {
@@ -495,7 +484,13 @@ pub(crate) enum Asked<'a> {
 }
 
 /// Runs a chain over a packet. `mark` is the packet's, which rules read and set.
-pub(crate) fn run(table: &Table, chain: &Chain, base: &Base, seen: &Seen<'_>, mark: &mut u32) -> Fate {
+pub(crate) fn run(
+    table: &Table,
+    chain: &Chain,
+    base: &Base,
+    seen: &Seen<'_>,
+    mark: &mut u32,
+) -> Fate {
     let mut stack: Vec<(&Chain, usize)> = Vec::new();
     let (mut chain, mut at) = (chain, 0);
     loop {
@@ -561,9 +556,8 @@ fn octets(ip: IpAddr) -> Vec<u8> {
 impl Does {
     fn run(&self, table: &Table, seen: &Seen<'_>, mark: &mut u32, r: &mut Registers) -> Step {
         let next = |goes: bool| if goes { Step::Next } else { Step::Break };
-        let word = |r: &Registers, at: Reg| {
-            u32::from_ne_bytes(r[at..at + 4].try_into().expect("a word"))
-        };
+        let word =
+            |r: &Registers, at: Reg| u32::from_ne_bytes(r[at..at + 4].try_into().expect("a word"));
         let port = |r: &Registers, at: Reg| u16::from_be_bytes([r[at], r[at + 1]]);
         let ports = |r: &Registers, regs: &Option<(Reg, Reg)>| {
             regs.map(|(first, last)| (port(r, first), port(r, last)))
@@ -602,7 +596,8 @@ impl Does {
                 });
                 let value = if *left { value << by } else { value >> by };
                 for at in 0..words {
-                    let one = (value >> (32 * (words - 1 - at))) as u32;
+                    let one = value >> (32 * (words - 1 - at)) & u128::from(u32::MAX);
+                    let one = u32::try_from(one).expect("32 bits");
                     put(r, to + at * 4, &one.to_ne_bytes());
                 }
             }
@@ -659,7 +654,11 @@ impl Does {
                 }
             }
             Self::Fib(to, result, flags) => {
-                let ip = if flags & 1 != 0 { seen.ip.src } else { seen.ip.dst };
+                let ip = if flags & 1 != 0 {
+                    seen.ip.src
+                } else {
+                    seen.ip.dst
+                };
                 let device = match flags {
                     _ if flags & 8 != 0 => seen.input,
                     _ if flags & 16 != 0 => seen.output,
@@ -667,7 +666,9 @@ impl Does {
                 };
                 let device = device.map(|(index, _)| index);
                 let value = match result {
-                    3 => u32::from((seen.address_type)(ip, device)).to_ne_bytes().to_vec(),
+                    3 => u32::from((seen.address_type)(ip, device))
+                        .to_ne_bytes()
+                        .to_vec(),
                     _ => {
                         let way = (seen.way)(ip);
                         let way = way.filter(|(index, _)| device.is_none_or(|one| one == *index));
@@ -751,13 +752,21 @@ fn meta(key: u32, seen: &Seen<'_>, mark: u32) -> Option<Vec<u8>> {
     let word = |value: u32| Some(value.to_ne_bytes().to_vec());
     let device = |device: Option<(u32, &str)>| device.map_or(0, |(index, _)| index);
     let hardware = |device: Option<(u32, &str)>| {
-        let kind: u16 = if device.is_some_and(|(_, name)| name == "lo") { 772 } else { 1 };
+        let kind: u16 = if device.is_some_and(|(_, name)| name == "lo") {
+            772
+        } else {
+            1
+        };
         Some(kind.to_ne_bytes().to_vec())
     };
     let v4 = seen.ip.src.is_ipv4();
     match key {
         0 => word(u32::try_from(seen.packet.len()).unwrap_or(u32::MAX)),
-        1 => Some(if v4 { vec![0x08, 0x00] } else { vec![0x86, 0xdd] }),
+        1 => Some(if v4 {
+            vec![0x08, 0x00]
+        } else {
+            vec![0x86, 0xdd]
+        }),
         2 => word(0),
         3 => word(mark),
         4 => word(device(seen.input)),
@@ -791,7 +800,11 @@ fn track(key: u32, reply: bool, seen: &Seen<'_>) -> Option<Vec<u8>> {
         return if key == 0 { word(1) } else { None };
     };
     let entry = &tracked.entry;
-    let tuple = if reply { entry.reply.get() } else { entry.original };
+    let tuple = if reply {
+        entry.reply.get()
+    } else {
+        entry.original
+    };
     match key {
         0 => word(tracked.state()),
         1 => Some(vec![u8::from(tracked.reply)]),
@@ -893,7 +906,11 @@ pub(crate) fn told(data: &Data) -> Vec<u8> {
 ///
 /// # Errors
 /// `ENOENT` for one there is not, `EOPNOTSUPP` for a part of one, and `EINVAL`.
-pub(crate) fn expression(raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Result<Expression, Errno> {
+pub(crate) fn expression(
+    raw: &[u8],
+    chains: Numbered<'_>,
+    sets: Numbered<'_>,
+) -> Result<Expression, Errno> {
     let outer = attributes(raw);
     let name = text(value_of(&outer, 1).ok_or(Errno::EINVAL)?)?;
     let raw = value_of(&outer, 2).unwrap_or(&[]);
@@ -950,7 +967,14 @@ fn read(name: &str, raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Res
         },
         "cmp" => {
             let value = value(3)?;
-            let order = [Order::Eq, Order::Ne, Order::Lt, Order::Le, Order::Gt, Order::Ge];
+            let order = [
+                Order::Eq,
+                Order::Ne,
+                Order::Lt,
+                Order::Le,
+                Order::Gt,
+                Order::Ge,
+            ];
             let order = *order.get(num(2)? as usize).ok_or(Errno::EINVAL)?;
             Does::Compare(reg(1, value.len())?, order, value)
         }
@@ -981,7 +1005,7 @@ fn read(name: &str, raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Res
                     let by = value(7)?;
                     let by = by.get(..4).ok_or(Errno::EINVAL)?;
                     let by = u32::from_ne_bytes(by.try_into().expect("four"));
-                    if by >= 32 || size % 4 != 0 || size > 16 {
+                    if by >= 32 || !size.is_multiple_of(4) || size > 16 {
                         return Err(Errno::EINVAL);
                     }
                     Does::Shift(from, to, size, shift == 1, by)
@@ -1053,7 +1077,11 @@ fn read(name: &str, raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Res
             (Some(_), _) => return Err(Errno::EOPNOTSUPP),
             (None, key @ (0..=3 | 7..=12 | 17 | 19..=23)) => {
                 let reply = value_of(&found, 3).is_some_and(|way| way.first() == Some(&1));
-                let size = if matches!(key, 8 | 9 | 21 | 22) { 16 } else { 4 };
+                let size = if matches!(key, 8 | 9 | 21 | 22) {
+                    16
+                } else {
+                    4
+                };
                 Does::Track(reg(1, size)?, key, reply)
             }
             (None, _) => return Err(Errno::EOPNOTSUPP),
@@ -1125,4 +1153,3 @@ fn read(name: &str, raw: &[u8], chains: Numbered<'_>, sets: Numbered<'_>) -> Res
         _ => return Err(Errno::ENOENT),
     })
 }
-

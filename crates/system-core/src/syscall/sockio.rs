@@ -10,14 +10,14 @@ use crate::abi::{
     Cloexec, Cmsghdr, Errno, Fd, MsgIn, MsgOut, SizedOut, Timespec, open, socket as so,
 };
 use crate::file::{FdEntry, FileKind, OpenFile};
+use crate::inet::packet::{self, UDP};
+use crate::inet::{Sent, portless};
 use crate::socket::addr::{SockAddr, canonical, family_of, parse_v4, parse_v6};
 use crate::socket::conn::{self, v6};
 use crate::socket::net::{Proto, RELAY_BUFFER};
-use crate::inet::packet::{self, UDP};
-use crate::inet::{Sent, portless};
 use crate::socket::netif::{NetNs, Route};
-use crate::socket::rtnl::{self, Named, Picture};
 use crate::socket::queue::Record;
+use crate::socket::rtnl::{self, Named, Picture};
 use crate::socket::{
     Domain, Kind, Link, MAX_DGRAM_QLEN, RCV_SHUTDOWN, SEND_SHUTDOWN, Socket, SocketRef, Told,
 };
@@ -84,9 +84,7 @@ impl Cx<'_> {
                 self.stream_send(&sock, &data, fds, flags, dest, nonblock, late)
             }
             Kind::Seqpacket => self.seqpacket_send(&sock, &data, fds, flags, nonblock),
-            Kind::Dgram | Kind::Raw => {
-                self.dgram_send(&sock, &data, fds, dest, nonblock, flags)
-            }
+            Kind::Dgram | Kind::Raw => self.dgram_send(&sock, &data, fds, dest, nonblock, flags),
         };
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
@@ -485,7 +483,9 @@ impl Cx<'_> {
         }
         let asked = wish(&sock.borrow(), dest);
         let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
-        let from = local.map(|local| local.ip()).filter(|ip| !ip.is_unspecified());
+        let from = local
+            .map(|local| local.ip())
+            .filter(|ip| !ip.is_unspecified());
         let mut sent = Sent::of(&sock.borrow(), from, to, proto);
         sent.device = asked.device;
         if kind == Kind::Raw && sock.borrow().opts.whole && domain == Domain::Inet {
@@ -709,7 +709,12 @@ impl Cx<'_> {
                         for word in words {
                             let raw = i32::from_le_bytes(word.try_into().expect("4 bytes"));
                             let fd = u32::try_from(raw).map_err(|_| Errno::EBADF)?;
-                            fds.push(self.file_raw(Fd::new(fd))?);
+                            let file = self.file_raw(Fd::new(fd))?;
+                            // It could hold the socket it is sent through.
+                            if matches!(file.kind, FileKind::Ring(_)) {
+                                return Err(Errno::EINVAL);
+                            }
+                            fds.push(file);
                         }
                     }
                     so::SCM_CREDENTIALS => self.check_credentials(body)?,
@@ -754,7 +759,11 @@ impl Cx<'_> {
             if s.failures.is_empty() {
                 s.error = None;
             }
-            let cut = if taken.message > taken.bytes { so::MSG_TRUNC } else { 0 };
+            let cut = if taken.message > taken.bytes {
+                so::MSG_TRUNC
+            } else {
+                0
+            };
             return Ok(Received {
                 ret: count(taken.bytes),
                 from: taken.from,

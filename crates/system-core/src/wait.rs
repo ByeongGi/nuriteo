@@ -262,10 +262,9 @@ impl WaitQueues {
         mut keys: Vec<WaitKey>,
     ) {
         state.parked = true;
-        // A signal interrupts what the task waits in, not what a ring does for it.
-        if !matches!(slot, Slot::Op(_)) {
-            keys.push(WaitKey::Signal(task));
-        }
+        // A signal interrupts what the task waits in. What a ring does for it only looks again,
+        // since a signalfd may be what it is for.
+        keys.push(WaitKey::Signal(task));
         let seq = self.next_seq;
         self.next_seq += 1;
         let ticket = (seq, task, slot);
@@ -322,28 +321,63 @@ impl WaitQueues {
         Slot::Op(self.next_op)
     }
 
-    /// The waiting operations of `ring`, in the order they were started; with `user_data`
-    /// only the ones submitted with it.
+    /// Has `heir` wait in the io_uring operations of `task`, which ends.
+    pub(crate) fn bequeath(&mut self, task: TaskId, heir: TaskId) {
+        let slots: Vec<Slot> = self
+            .parked
+            .range((task, Slot::Op(0))..=(task, Slot::Op(u64::MAX)))
+            .map(|((_, slot), _)| *slot)
+            .collect();
+        for slot in slots {
+            let Some(mut parked) = self.take(task, slot) else {
+                continue;
+            };
+            if let Some((owner, _)) = parked
+                .state
+                .op
+                .as_deref_mut()
+                .and_then(|op| op.partner.as_mut())
+            {
+                *owner = heir;
+            }
+            parked.keys.retain(|key| *key != WaitKey::Signal(task));
+            self.park(heir, slot, parked.frame, parked.state, parked.keys);
+        }
+    }
+
+    /// The waiting operations of `ring` that `wanted` picks, in the order they were started.
     pub(crate) fn ops_of(
         &self,
         ring: &Rc<RefCell<crate::file::uring::Ring>>,
-        user_data: Option<u64>,
+        wanted: impl Fn(&crate::file::uring::Op) -> bool,
     ) -> Vec<(TaskId, Slot)> {
         let mut found: Vec<(u64, TaskId, Slot)> = self
             .parked
             .iter()
             .filter(|(_, parked)| {
-                parked.state.op.as_ref().is_some_and(|op| {
-                    Rc::ptr_eq(&op.ring, ring) && user_data.is_none_or(|data| op.user_data == data)
-                })
+                let op = parked.state.op.as_ref();
+                op.is_some_and(|op| Rc::ptr_eq(&op.ring, ring) && wanted(op))
             })
-            .map(|((task, slot), parked)| (parked.seq, *task, *slot))
+            .map(|((task, slot), _)| match slot {
+                // A slot is numbered as it starts; a wait that went on has another number.
+                Slot::Op(number) => (*number, *task, *slot),
+                Slot::Sync | Slot::Park => (0, *task, *slot),
+            })
             .collect();
         found.sort_unstable();
         found
             .into_iter()
             .map(|(_, task, slot)| (task, slot))
             .collect()
+    }
+
+    /// The operation parked in `slot` of `task`.
+    pub(crate) fn op_mut(
+        &mut self,
+        task: TaskId,
+        slot: Slot,
+    ) -> Option<&mut crate::file::uring::Op> {
+        self.parked.get_mut(&(task, slot))?.state.op.as_deref_mut()
     }
 
     /// Whether a parked call holds the futex queue entry `token`.

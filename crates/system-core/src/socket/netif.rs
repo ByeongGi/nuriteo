@@ -413,9 +413,7 @@ impl Interface {
             (true, false) if !matches!(self.link, Link::Veth(..)) => OPER_DOWN,
             (true, false) => OPER_LOWER_DOWN,
             // Linux does not say of these that they are up.
-            (true, true)
-                if matches!(self.link, Link::Loopback | Link::Dummy | Link::Tun(_)) =>
-            {
+            (true, true) if matches!(self.link, Link::Loopback | Link::Dummy | Link::Tun(_)) => {
                 OPER_UNKNOWN
             }
             (true, true) => OPER_UP,
@@ -460,7 +458,8 @@ impl Interface {
     /// Brings it up or down. Up, the loopback has its addresses, as Linux gives it them, and
     /// what is on a link one of that.
     fn set_up(&mut self, up: bool) {
-        if up && !self.up
+        if up
+            && !self.up
             && let Some(own) = self.own_link_local()
             && !(self.addresses.iter()).any(|known| link_local(known.ip))
         {
@@ -739,8 +738,7 @@ impl NetNs {
             return;
         };
         fib.routes.retain(|route| {
-            route.protocol != fib::PROTO_KERNEL
-                || route.hop.is_none_or(|hop| hop.device != index)
+            route.protocol != fib::PROTO_KERNEL || route.hop.is_none_or(|hop| hop.device != index)
         });
         if device.loopback() {
             return;
@@ -755,7 +753,11 @@ impl NetNs {
                 to: Prefix::of(own.ip, own.prefix),
                 kind: fib::UNICAST,
                 protocol: fib::PROTO_KERNEL,
-                scope: if v4 { fib::SCOPE_LINK } else { fib::SCOPE_UNIVERSE },
+                scope: if v4 {
+                    fib::SCOPE_LINK
+                } else {
+                    fib::SCOPE_UNIVERSE
+                },
                 metric: if v4 { 0 } else { 256 },
                 hop: Some(Hop {
                     device: index,
@@ -778,7 +780,11 @@ impl NetNs {
             .map(read)
     }
 
-    pub(super) fn change<T>(&self, index: u32, change: impl FnOnce(&mut Interface) -> T) -> Result<T, Errno> {
+    pub(super) fn change<T>(
+        &self,
+        index: u32,
+        change: impl FnOnce(&mut Interface) -> T,
+    ) -> Result<T, Errno> {
         let mut devices = self.devices.borrow_mut();
         let device = devices.iter_mut().find(|device| device.index == index);
         device.map(change).ok_or(Errno::ENODEV)
@@ -908,7 +914,9 @@ impl NetNs {
             from: wish.from,
             mark: wish.mark,
             input: None,
-            output: name.as_ref().map(|device| (device.index, device.name.as_str())),
+            output: name
+                .as_ref()
+                .map(|device| (device.index, device.name.as_str())),
         })?;
         if way.here() {
             // What is sent to an address of one's own goes over the loopback.
@@ -987,10 +995,15 @@ impl NetNs {
             }
         }
         let master = master.filter(|master| *master != 0);
-        let was = self.change(index, |device| std::mem::replace(&mut device.master, master))?;
+        let was = self.change(index, |device| {
+            std::mem::replace(&mut device.master, master)
+        })?;
         for bridge in [was, master].into_iter().flatten() {
             if let Some(Link::Bridge(learned)) = self.with(bridge, |device| device.link.clone()) {
-                learned.known.borrow_mut().retain(|_, (port, _)| *port != index);
+                learned
+                    .known
+                    .borrow_mut()
+                    .retain(|_, (port, _)| *port != index);
                 self.set_mac(bridge, None)?;
             }
         }
@@ -1000,7 +1013,9 @@ impl NetNs {
     /// The number another namespace has here, if it has one.
     pub(super) fn known_id(&self, of: &Rc<Self>) -> Option<i32> {
         let ids = self.ids.borrow();
-        let found = ids.iter().find(|(_, known)| known.as_ptr() == Rc::as_ptr(of));
+        let found = ids
+            .iter()
+            .find(|(_, known)| known.as_ptr() == Rc::as_ptr(of));
         found.map(|(id, _)| *id)
     }
 
@@ -1011,7 +1026,9 @@ impl NetNs {
         }
         let mut ids = self.ids.borrow_mut();
         ids.retain(|_, known| known.strong_count() > 0);
-        let id = (0..).find(|id| !ids.contains_key(id)).expect("a free number");
+        let id = (0..)
+            .find(|id| !ids.contains_key(id))
+            .expect("a free number");
         ids.insert(id, Rc::downgrade(of));
         id
     }
@@ -1050,7 +1067,8 @@ impl NetNs {
         let without = |ns: &Self| -> Vec<(u32, bool)> {
             let devices = ns.devices.borrow();
             let all = devices.iter();
-            all.map(|device| (device.index, device.conf.disable_v6)).collect()
+            all.map(|device| (device.index, device.conf.disable_v6))
+                .collect()
         };
         let before = without(self);
         let cell = |cell: &Cell<Conf>| {

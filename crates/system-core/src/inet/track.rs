@@ -113,20 +113,6 @@ pub(crate) struct Table {
 }
 
 impl Table {
-    /// The connections there are, oldest first.
-    pub(crate) fn entries(&self, now: Timespec) -> Vec<Rc<Entry>> {
-        self.sweep(now);
-        let known = self.known.borrow();
-        let firsts = known.values().filter(|(_, reply)| !reply);
-        let mut all: Vec<Rc<Entry>> = firsts.map(|(entry, _)| Rc::clone(entry)).collect();
-        all.sort_by_key(|entry| entry.id);
-        all
-    }
-
-    pub(crate) fn clear(&self) {
-        self.known.borrow_mut().clear();
-    }
-
     fn sweep(&self, now: Timespec) {
         (self.known.borrow_mut()).retain(|_, (entry, _)| entry.until.get() > now);
         self.swept.set(Some(now));
@@ -240,9 +226,11 @@ impl Table {
             Side::Source => now.src,
             Side::Destination => now.dst,
         };
-        let ip = range.and_then(|range| range.ip).map_or(at.ip(), |(first, last)| {
-            pick(first, last, entry.original.src.ip())
-        });
+        let ip = range
+            .and_then(|range| range.ip)
+            .map_or(at.ip(), |(first, last)| {
+                pick(first, last, entry.original.src.ip())
+            });
         let changed = |port| {
             let to = SocketAddr::new(ip, port);
             let mut made = match side {
@@ -364,7 +352,7 @@ fn readdress(bytes: &mut [u8], ip: &Ip, to: Tuple) {
 
 /// Changes one address of a packet to what its connection says it is on its way: of the one
 /// who began, `side` itself, and of an answer, back, the other.
-pub(crate) fn mangle(bytes: &mut Vec<u8>, tracked: &Tracked, side: Side) {
+pub(crate) fn mangle(bytes: &mut [u8], tracked: &Tracked, side: Side) {
     let entry = &tracked.entry;
     let wanted = match (side, tracked.reply) {
         (Side::Source, false) | (Side::Destination, true) => SRC_NAT,
@@ -381,8 +369,14 @@ pub(crate) fn mangle(bytes: &mut Vec<u8>, tracked: &Tracked, side: Side) {
         entry.reply.get().reversed()
     };
     let turn = |now: Tuple, end: Tuple, side: Side| match side {
-        Side::Source => Tuple { src: end.src, ..now },
-        Side::Destination => Tuple { dst: end.dst, ..now },
+        Side::Source => Tuple {
+            src: end.src,
+            ..now
+        },
+        Side::Destination => Tuple {
+            dst: end.dst,
+            ..now
+        },
     };
     if tracked.related {
         // The error goes to who is told as the packets of its direction do, and what it is
@@ -494,7 +488,15 @@ mod tests {
             mangle(&mut answer, &tracked, Side::Destination);
             assert_eq!(ends(&answer), ("1.1.1.1:53".to_owned(), from.to_owned()));
         }
-        assert_eq!(table.entries(NOW).len(), 2);
+        assert_eq!(
+            table
+                .known
+                .borrow()
+                .values()
+                .filter(|(_, reply)| !reply)
+                .count(),
+            2
+        );
     }
 
     #[test]

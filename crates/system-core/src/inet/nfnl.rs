@@ -128,7 +128,11 @@ impl Teller {
         if chain.flags != 0 {
             word(&mut body, 10, chain.flags);
         }
-        word(&mut body, 6, u32::try_from(chain.rules.len()).unwrap_or(u32::MAX));
+        word(
+            &mut body,
+            6,
+            u32::try_from(chain.rules.len()).unwrap_or(u32::MAX),
+        );
         if let Some(data) = &chain.userdata {
             attribute(&mut body, 12, data);
         }
@@ -571,7 +575,11 @@ impl Batch {
         };
         let table = &mut self.rules.tables[table];
         let name = table.chains[chain].name.clone();
-        let others = table.chains.iter().enumerate().filter(|(at, _)| *at != chain);
+        let others = table
+            .chains
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| *at != chain);
         let rules = others.flat_map(|(_, chain)| &chain.rules);
         let called = rules
             .flat_map(|rule| &rule.expressions)
@@ -697,7 +705,10 @@ impl Batch {
         if wanted & !(SET_ANONYMOUS | 2 | SET_INTERVAL | SET_MAP | 0x80) != 0 {
             return Err(Errno::EOPNOTSUPP);
         }
-        if [11, 12, 15, 17, 18].iter().any(|kind| value_of(found, *kind).is_some()) {
+        if [11, 12, 15, 17, 18]
+            .iter()
+            .any(|kind| value_of(found, *kind).is_some())
+        {
             return Err(Errno::EOPNOTSUPP);
         }
         if key_len == 0 || key_len > 64 {
@@ -791,11 +802,7 @@ impl Batch {
     }
 
     /// The elements a message has, as the set it names keeps them.
-    fn elements(
-        &mut self,
-        family: u8,
-        found: &Found<'_>,
-    ) -> Result<Vec<Element>, Errno> {
+    fn elements(&mut self, family: u8, found: &Found<'_>) -> Result<Vec<Element>, Errno> {
         let ids = self.chains.clone();
         let chains = |id: u32| ids.get(&id).cloned();
         let set = self.set(family, found, 4)?;
@@ -806,7 +813,9 @@ impl Batch {
             let flags = value_of(&one, 3).map(number).transpose()?.unwrap_or(0);
             // An element with a time, an expression or an object is of a set that is not here.
             if flags & !(INTERVAL_END | CATCH_ALL) != 0
-                || [4, 7, 9, 11].iter().any(|kind| value_of(&one, *kind).is_some())
+                || [4, 7, 9, 11]
+                    .iter()
+                    .any(|kind| value_of(&one, *kind).is_some())
             {
                 return Err(Errno::EOPNOTSUPP);
             }
@@ -824,7 +833,9 @@ impl Batch {
                 None if flags & CATCH_ALL != 0 => Vec::new(),
                 None => return Err(Errno::EINVAL),
             };
-            let data = value_of(&one, 2).map(|raw| nft::data(raw, &chains)).transpose()?;
+            let data = value_of(&one, 2)
+                .map(|raw| nft::data(raw, &chains))
+                .transpose()?;
             if data.is_some() && !map {
                 return Err(Errno::EINVAL);
             }
@@ -1081,8 +1092,7 @@ pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Vec<
                         // A change is part of a batch.
                         None => Err(Errno::EINVAL),
                         Some(batch) => {
-                            let done =
-                                batch.change(kind & 0xff, flags, family, &found, &teller(0));
+                            let done = batch.change(kind & 0xff, flags, family, &found, &teller(0));
                             failed |= done.is_err();
                             done.map(|told| {
                                 if flags & NLM_F_ECHO != 0 {
@@ -1108,7 +1118,14 @@ pub(crate) fn answer(ns: &NetNs, mut sent: &[u8], port: u32, able: bool) -> Vec<
 
 fn is_read(kind: u16) -> bool {
     let reads = [
-        GETTABLE, GETCHAIN, GETRULE, GETSET, GETSETELEM, GETGEN, GETOBJ, GETFLOWTABLE,
+        GETTABLE,
+        GETCHAIN,
+        GETRULE,
+        GETSET,
+        GETSETELEM,
+        GETGEN,
+        GETOBJ,
+        GETFLOWTABLE,
     ];
     kind & 0xff00 == NFTABLES && reads.contains(&(kind & 0xff))
 }

@@ -9,12 +9,12 @@ use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, Timespec, open, socket as so};
 use crate::file::{FileKind, OpenFile};
 use crate::host::PortEvent;
+use crate::inet::packet::TCP;
+use crate::inet::{Sent, Stack, portless};
 use crate::socket::addr::{
     SockAddr, UnixAddr, UnixTarget, canonical, family_of, parse_unix, parse_v4, parse_v6,
 };
 use crate::socket::conn::{self, proto, v6};
-use crate::inet::packet::TCP;
-use crate::inet::{Sent, Stack, portless};
 use crate::socket::net::{BindRequest, ConnId, Proto};
 use crate::socket::netif::{self, NetNs, RELAY_V4, RELAY_V6, Route, Wish};
 use crate::socket::{
@@ -470,9 +470,7 @@ impl Cx<'_> {
         let result = match (domain, kind) {
             (Domain::Unix, Kind::Dgram) => self.connect_unix_dgram(&sock, addr).map_err(Stop::Fail),
             (Domain::Unix, _) => self.connect_unix_stream(&sock, addr, nonblock),
-            _ if portless(&sock.borrow()) => {
-                self.connect_portless(&sock, addr).map_err(Stop::Fail)
-            }
+            _ if portless(&sock.borrow()) => self.connect_portless(&sock, addr).map_err(Stop::Fail),
             (_, Kind::Dgram) => self.connect_udp(&sock, addr).map_err(Stop::Fail),
             (_, _) => self.connect_tcp(&sock, addr, nonblock),
         };
@@ -595,7 +593,9 @@ impl Cx<'_> {
             let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
             let local = local.map(canonical);
             let port = local.map_or(0, |local| local.port());
-            let ip = local.map(|local| local.ip()).filter(|ip| !ip.is_unspecified());
+            let ip = local
+                .map(|local| local.ip())
+                .filter(|ip| !ip.is_unspecified());
             let name = SocketAddr::new(ip.unwrap_or(source), port);
             let sent = Sent::of(&sock.borrow(), Some(name.ip()), to.ip(), TCP);
             self.stack().plain(&from, &sent, (name, to), here)

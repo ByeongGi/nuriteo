@@ -44,7 +44,11 @@ fn sockaddr(ip: &str, port: u16) -> Vec<u8> {
 }
 
 fn family(ip: &str) -> u32 {
-    if ip.contains(':') { so::AF_INET6 } else { so::AF_INET }
+    if ip.contains(':') {
+        so::AF_INET6
+    } else {
+        so::AF_INET
+    }
 }
 
 fn octets(ip: &str) -> Vec<u8> {
@@ -161,7 +165,12 @@ impl Net {
     }
 
     fn read(&mut self, task: TaskId, path: &str) -> String {
-        let fd = call(self.kernel(), task, &common::openat(path, open::O_RDONLY, 0)).0;
+        let fd = call(
+            self.kernel(),
+            task,
+            &common::openat(path, open::O_RDONLY, 0),
+        )
+        .0;
         assert!(fd >= 0, "{path}: {fd}");
         let mut frame = FrameBuilder::new(nr::READ, 1);
         frame.arg(0, fd).output(1, 4096).arg(2, 4096);
@@ -171,12 +180,20 @@ impl Net {
     }
 
     fn write(&mut self, task: TaskId, path: &str, data: &str) -> i64 {
-        let fd = call(self.kernel(), task, &common::openat(path, open::O_WRONLY, 0)).0;
+        let fd = call(
+            self.kernel(),
+            task,
+            &common::openat(path, open::O_WRONLY, 0),
+        )
+        .0;
         if fd < 0 {
             return fd;
         }
         let mut frame = FrameBuilder::new(nr::WRITE, 1);
-        frame.arg(0, fd).input(1, data.as_bytes()).arg(2, len(data.len()));
+        frame
+            .arg(0, fd)
+            .input(1, data.as_bytes())
+            .arg(2, len(data.len()));
         let ret = call(self.kernel(), task, &frame).0;
         self.raw(task, nr::CLOSE, &[fd]);
         ret
@@ -262,7 +279,11 @@ impl Net {
 
     fn reaches(&mut self, task: TaskId, ip: &str) {
         let got = self.ping(task, ip).expect(ip);
-        let body = if ip.contains(':') { &got[..] } else { &got[20..] };
+        let body = if ip.contains(':') {
+            &got[..]
+        } else {
+            &got[20..]
+        };
         assert_eq!(body[0], if ip.contains(':') { 129 } else { 0 }, "{ip}");
         assert_eq!(body[4..8], [0x12, 0x34, 0, 1]);
         assert_eq!(&body[8..], b"are you there");
@@ -403,10 +424,7 @@ fn a_connection_between_namespaces_carries_all_bytes_and_ends() {
     // Nobody listens there.
     let client = net.socket(one, so::AF_INET, so::SOCK_STREAM, 0);
     net.named(one, nr::CONNECT, client, "10.1.0.2", 81);
-    assert_eq!(
-        net.receive(one, client, 10).0,
-        errno(Errno::ECONNREFUSED)
-    );
+    assert_eq!(net.receive(one, client, 10).0, errno(Errno::ECONNREFUSED));
 }
 
 /// A namespace with a bridge, and two with an end at it.
@@ -419,7 +437,10 @@ fn bridged() -> (Net, TaskId, [TaskId; 2]) {
     let places = [2, 3].map(|last| {
         let place = net.place();
         let (port, end) = net.pair(host, place, &format!("veth{last}"));
-        assert_eq!(net.link(host, port, true, &[(10, &bridge.to_le_bytes())]), 0);
+        assert_eq!(
+            net.link(host, port, true, &[(10, &bridge.to_le_bytes())]),
+            0
+        );
         net.address(place, end, &format!("10.2.0.{last}"), 24);
         net.address(place, end, &format!("fd02::{last}"), 64);
         net.default_route(place, "10.2.0.1");
@@ -463,7 +484,10 @@ fn a_namespace_sends_on_what_is_for_others_when_it_is_to() {
     assert_eq!(net.write(host, "/proc/sys/net/ipv4/ip_forward", "1\n"), 2);
     let all = "/proc/sys/net/ipv6/conf/all/forwarding";
     assert_eq!(net.write(host, all, "1"), 1);
-    assert_eq!(net.read(host, "/proc/sys/net/ipv4/conf/br0/forwarding"), "1\n");
+    assert_eq!(
+        net.read(host, "/proc/sys/net/ipv4/conf/br0/forwarding"),
+        "1\n"
+    );
     net.reaches(one, "10.3.0.2");
     net.reaches(one, "fd03::2");
     net.reaches(far, "10.2.0.3");

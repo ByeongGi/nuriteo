@@ -30,9 +30,7 @@ use crate::abi::{Errno, Timespec};
 use crate::host::Host;
 use crate::socket::addr::{SockAddr, canonical};
 use crate::socket::net::{ConnId, Net, Proto};
-use crate::socket::netif::{
-    Interface, Link, NetNs, RELAY_INDEX, Way, count, link_local,
-};
+use crate::socket::netif::{Interface, Link, NetNs, RELAY_INDEX, Way, count, link_local};
 use crate::socket::queue::Record;
 use crate::socket::{Kind, Socket};
 use crate::time::add;
@@ -163,7 +161,7 @@ impl Reassembly {
             length: None,
         });
         let piece = &bytes[ip.body..ip.end];
-        if at + piece.len() > 65_535 || more && piece.len() % 8 != 0 {
+        if at + piece.len() > 65_535 || more && !piece.len().is_multiple_of(8) {
             self.0.remove(&key);
             return None;
         }
@@ -750,7 +748,15 @@ impl Stack<'_> {
 
     /// Notes who has an address, and sends what waited for it. With `make` also one nobody
     /// asked for.
-    fn found(&mut self, ns: &Rc<NetNs>, device: &Interface, ip: IpAddr, mac: Mac, sure: bool, make: bool) {
+    fn found(
+        &mut self,
+        ns: &Rc<NetNs>,
+        device: &Interface,
+        ip: IpAddr,
+        mac: Mac,
+        sure: bool,
+        make: bool,
+    ) {
         let key = (device.index, ip);
         let until = add(self.now, seconds(REACHABLE));
         let mut all = ns.neighbours.borrow_mut();
@@ -824,7 +830,10 @@ impl Stack<'_> {
 
     /// Tells everyone on the link of an interface of its addresses, where that was asked for.
     pub(crate) fn announce(&mut self, ns: &Rc<NetNs>, index: u32) {
-        let Some(device) = ns.device(index).filter(|device| device.up && device.ethernet()) else {
+        let Some(device) = ns
+            .device(index)
+            .filter(|device| device.up && device.ethernet())
+        else {
             return;
         };
         if !(device.conf.arp_notify || ns.conf_all.get().arp_notify) {
@@ -888,7 +897,9 @@ impl Stack<'_> {
         if to != device.mac && to[0] & 1 == 0 {
             // For a port of the bridge, or for nobody here.
             let ports = ns.interfaces();
-            let mut ports = ports.iter().filter(|port| port.master == Some(device.index));
+            let mut ports = ports
+                .iter()
+                .filter(|port| port.master == Some(device.index));
             if !ports.any(|port| port.mac == to) {
                 return;
             }
@@ -933,8 +944,7 @@ impl Stack<'_> {
     fn enter(&mut self, ns: &Rc<NetNs>, device: &Interface, mut parcel: Parcel) {
         let ip = &parcel.ip;
         let localnet = device.loopback()
-            || ip.src.is_ipv4()
-                && (device.conf.route_localnet || ns.conf_all.get().route_localnet);
+            || ip.src.is_ipv4() && (device.conf.route_localnet || ns.conf_all.get().route_localnet);
         // An address that means this machine, or many, is nobody's to send from.
         if ip.src.is_loopback() && !localnet
             || ip.src.is_multicast()
@@ -1055,7 +1065,7 @@ impl Stack<'_> {
         if let Some(tracked) = &parcel.tracked {
             ns.tracks.confirm(tracked);
         }
-        let raw = self.to_raw(ns, device, &parcel);
+        let raw = self.give_raw(ns, device, &parcel);
         match parcel.ip.proto {
             ICMP if parcel.ip.src.is_ipv4() => self.icmp(ns, device, &parcel),
             ICMPV6 if parcel.ip.src.is_ipv6() => self.icmp(ns, device, &parcel),
@@ -1085,7 +1095,10 @@ impl Stack<'_> {
         let sockets = if all {
             self.net.all(ns.ino, Proto::Udp, to, heard)
         } else {
-            self.net.find(ns.ino, Proto::Udp, to, heard).into_iter().collect()
+            self.net
+                .find(ns.ino, Proto::Udp, to, heard)
+                .into_iter()
+                .collect()
         };
         if sockets.is_empty() && !all {
             return self.trouble(ns, parcel, Trouble::Port);
@@ -1157,8 +1170,7 @@ impl Stack<'_> {
                         packet: &parcel.bytes,
                         ip: &parcel.ip,
                         input: input.as_ref().map(|(index, name)| (*index, name.as_str())),
-                        output: (output_name.as_ref())
-                            .map(|(index, name)| (*index, name.as_str())),
+                        output: (output_name.as_ref()).map(|(index, name)| (*index, name.as_str())),
                         tracked: parcel.tracked.as_ref(),
                         owner: parcel.owner,
                         now,
@@ -1329,13 +1341,13 @@ impl Stack<'_> {
                 let data = &parcel.bytes[(ip.body + 8).min(ip.end)..ip.end];
                 (self.host).net_datagram(from, SocketAddr::new(ip.dst, to), data);
             }
-            UDP => self.from_outside(ns, icmp::about(ip.dst, &parcel.bytes, Trouble::Net)),
+            UDP => self.arrives_outside(ns, icmp::about(ip.dst, &parcel.bytes, Trouble::Net)),
             _ => {}
         }
     }
 
     /// Something comes in from outside the machine.
-    pub(crate) fn from_outside(&mut self, ns: &Rc<NetNs>, bytes: Vec<u8>) {
+    pub(crate) fn arrives_outside(&mut self, ns: &Rc<NetNs>, bytes: Vec<u8>) {
         self.net.wire.written(ns, RELAY_INDEX, false, bytes);
     }
 }

@@ -316,7 +316,11 @@ impl Net {
             .collect();
         if wanted != 0 {
             let free = !taken.contains(&wanted);
-            return if free { Ok(wanted) } else { Err(Errno::EADDRINUSE) };
+            return if free {
+                Ok(wanted)
+            } else {
+                Err(Errno::EADDRINUSE)
+            };
         }
         for _ in 0..u16::MAX {
             self.last_number = self.last_number.wrapping_add(1).max(1);

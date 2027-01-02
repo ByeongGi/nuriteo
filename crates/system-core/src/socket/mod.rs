@@ -167,6 +167,8 @@ pub(crate) struct Options {
     pub(crate) keepidle: u32,
     pub(crate) keepintvl: u32,
     pub(crate) keepcnt: u32,
+    /// `TCP_USER_TIMEOUT` in milliseconds.
+    pub(crate) user_timeout: u32,
     pub(crate) v6only: bool,
     pub(crate) tos: u32,
     pub(crate) ttl: u32,
@@ -208,6 +210,7 @@ impl Options {
             keepidle: 7200,
             keepintvl: 75,
             keepcnt: 9,
+            user_timeout: 0,
             v6only: false,
             tos: 0,
             ttl: 64,
@@ -373,7 +376,11 @@ impl Socket {
             });
         }
         if opts.tell_ttl {
-            let (level, kind) = if v4 { (ip, IP_TTL) } else { (ipv6, IPV6_HOPLIMIT) };
+            let (level, kind) = if v4 {
+                (ip, IP_TTL)
+            } else {
+                (ipv6, IPV6_HOPLIMIT)
+            };
             all.push((level, kind, word(ttl)));
         }
         if opts.tell_tos {
@@ -387,7 +394,11 @@ impl Socket {
     }
 
     /// Takes a message if there is room for it; with none it is lost.
-    pub(crate) fn take_record(&mut self, mut record: queue::Record, woken: &mut Vec<crate::wait::WaitKey>) {
+    pub(crate) fn take_record(
+        &mut self,
+        mut record: queue::Record,
+        woken: &mut Vec<crate::wait::WaitKey>,
+    ) {
         if !self.wants(&mut record.data) {
             return;
         }

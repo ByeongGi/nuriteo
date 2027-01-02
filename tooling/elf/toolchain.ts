@@ -821,6 +821,15 @@ const ROOT_PACKAGES = {
     file: "entr-5.5-r0.apk",
     sha256: "727be17a8be30dad86f7f5a088fef85b87e810e623beb5e3309f24d6095990e6",
     community: true
+  },
+  numactl: {
+    file: "numactl-2.0.18-r0.apk",
+    sha256: "25aa90b1653b5e595fa4275cdc3cf1357435f2658c3bf1902366f19ec7e8d75c"
+  },
+  fio: {
+    file: "fio-3.36-r0.apk",
+    sha256: "cb4c832261b956ef3220d5bc2609fb33efcfa007ea51c635c6d90e7da5bb6568",
+    community: true
   }
 } as const;
 
@@ -934,6 +943,9 @@ export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];
 
 /** liburing with its headers, and the kernel's headers they include: what a program that uses io_uring is built against. */
 export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburing", "liburing-dev"];
+
+/** fio, which reads and writes files through io_uring or through Linux AIO, and what it loads. */
+export const FIO_PACKAGES: readonly RootPackage[] = ["libaio", "numactl", "fio"];
 
 /** What watches files: `inotifywait` and `fsnotifywait` of inotify-tools, and entr, which runs a command when one changes. */
 export const WATCH_PACKAGES: readonly RootPackage[] = ["inotify-tools-libs", "inotify-tools", "entr"];

@@ -1,8 +1,9 @@
 //! The kernel: one instance owns every process, file, and inode, and every parked call.
 
-use std::collections::{BTreeMap, VecDeque};
+mod ring;
 
-use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
 
@@ -11,7 +12,7 @@ use system_storage::{FileStore, MemStore};
 use crate::abi::{
     Errno, Fd, Request, Syscall, Timespec, decode_request, inotify, nr, set_frame_ret, signal,
 };
-use crate::file::uring::{Done, Entry, Op, Ring, Work};
+use crate::file::uring::Op;
 use crate::file::{FdTable, OpenFile};
 use crate::host::{ConnId, Host, HostEvent, Outbound, PortEvent};
 use crate::inet::{Stack, packet};
@@ -52,6 +53,8 @@ pub struct Kernel {
     /// When the timer commits `/` and runs a step of its store's upkeep; set once a change is
     /// uncommitted or upkeep remains.
     upkeep: Option<Timespec>,
+    /// What io_uring calls left is being done.
+    ringing: bool,
 }
 
 /// How long a change to `/` may stay uncommitted before the timer commits it.
@@ -140,6 +143,7 @@ impl Kernel {
             enosys: BTreeMap::new(),
             last_watch: 0,
             upkeep: None,
+            ringing: false,
         })
     }
 
@@ -429,11 +433,11 @@ impl Kernel {
             SocketAddr::V6(_) => IpAddr::V6(RELAY_V6),
         };
         // It may be the answer to what another namespace sent, which the rules know.
-        let boot = Rc::clone(&self.tasks.boot_net());
+        let boot = Rc::clone(self.tasks.boot_net());
         if !boot.rules.borrow().idle() {
             let body = packet::udp(from.port(), port, data);
             let bytes = packet::packet(from.ip(), local, packet::UDP, 64, 0, &body);
-            self.with_stack(|stack| stack.from_outside(&boot, bytes));
+            self.with_stack(|stack| stack.arrives_outside(&boot, bytes));
             self.settle();
             return;
         }
@@ -880,205 +884,13 @@ impl Kernel {
             }
             Err(Stop::Replaced) => unreachable!("a replaced caller left above"),
         };
-        let op = state.op.take();
+        let mut op = state.op.take();
+        if let Some(op) = &mut op {
+            op.pins = std::mem::take(&mut state.pins);
+        }
         self.finish_state(task, state, Some(ret));
         set_frame_ret(&mut frame, ret);
         Ran::Reply(Reply::new(task, slot, ret, frame), op)
-    }
-
-    /// Does what io_uring calls left to do: gives up the operations of rings that closed and
-    /// starts the entries that were submitted. Whether there was anything.
-    fn ring_work(&mut self) -> bool {
-        let mut any = false;
-        while !self.vfs.uring.is_empty() {
-            any = true;
-            let work = std::mem::take(&mut self.vfs.uring);
-            for ring in work.closed {
-                for (task, slot) in self.waits.ops_of(&ring, None) {
-                    if let Some(parked) = self.unpark(task, slot) {
-                        self.finish_state(task, parked.state, None);
-                    }
-                }
-            }
-            for (task, ring, entries) in work.starts {
-                self.ring_start(task, &ring, entries);
-            }
-        }
-        any
-    }
-
-    /// Starts `entries` in order. One linked to the next holds the next back until it
-    /// succeeded, and takes it down with it when it did not.
-    fn ring_start(&mut self, task: TaskId, ring: &RingRef, mut entries: VecDeque<Entry>) {
-        while let Some(mut entry) = entries.pop_front() {
-            let mut next = VecDeque::new();
-            let mut linked = entry.link;
-            while linked {
-                let Some(held) = entries.pop_front() else {
-                    break;
-                };
-                linked = held.link;
-                next.push_back(held);
-            }
-            let res = match entry.work {
-                Work::Done(res) => res,
-                Work::Cancel(target) => {
-                    let found = self.waits.ops_of(ring, Some(target));
-                    for (owner, slot) in &found {
-                        self.ring_cancel(*owner, *slot);
-                    }
-                    if found.is_empty() {
-                        -(Errno::ENOENT as i32)
-                    } else {
-                        0
-                    }
-                }
-                Work::Call | Work::Timeout | Work::Poll => {
-                    let frame = std::mem::take(&mut entry.frame);
-                    let mut state = CallState::fresh();
-                    state.op = Some(Box::new(Op::new(ring, &mut entry, next)));
-                    let slot = self.waits.op_slot();
-                    let mut ran = self.run(task, slot, frame, state);
-                    // An offset means nothing to a pipe or a socket, and io_uring reads and
-                    // writes those with whatever offset the entry has: the call without one
-                    // has the same arguments before it.
-                    if let Ran::Reply(reply, Some(op)) = ran {
-                        let plain = match crate::abi::raw_call(&reply.frame).0 {
-                            nr::PREAD64 => Some(nr::READ),
-                            nr::PWRITE64 => Some(nr::WRITE),
-                            nr::PREADV => Some(nr::READV),
-                            nr::PWRITEV => Some(nr::WRITEV),
-                            _ => None,
-                        };
-                        ran = match plain {
-                            Some(plain) if reply.ret == errno_ret(Errno::ESPIPE) => {
-                                let mut frame = reply.frame;
-                                crate::abi::set_frame_nr(&mut frame, plain);
-                                let mut state = CallState::fresh();
-                                state.op = Some(op);
-                                self.run(task, slot, frame, state)
-                            }
-                            _ => Ran::Reply(reply, Some(op)),
-                        };
-                    }
-                    if let Ran::Reply(reply, Some(op)) = ran {
-                        // Its links come back to the front: they are next.
-                        for held in self.ring_reply(&reply, *op).into_iter().rev() {
-                            entries.push_front(held);
-                        }
-                    }
-                    continue;
-                }
-            };
-            let done = Done {
-                user_data: entry.user_data,
-                res,
-                note: std::mem::take(&mut entry.note),
-                out: Vec::new(),
-            };
-            for held in self
-                .ring_done(ring, done, entry.quiet, next)
-                .into_iter()
-                .rev()
-            {
-                entries.push_front(held);
-            }
-        }
-    }
-
-    /// Ends a waiting operation as cancelled, with what was linked after it.
-    fn ring_cancel(&mut self, task: TaskId, slot: Slot) {
-        let Some(mut parked) = self.unpark(task, slot) else {
-            return;
-        };
-        let Some(mut op) = parked.state.op.take() else {
-            return;
-        };
-        self.finish_state(task, parked.state, None);
-        let done = Done {
-            user_data: op.user_data,
-            res: -(Errno::ECANCELED as i32),
-            note: std::mem::take(&mut op.note),
-            out: Vec::new(),
-        };
-        let next = std::mem::take(&mut op.next);
-        let ring = Rc::clone(&op.ring);
-        drop(op);
-        self.ring_done(&ring, done, false, next);
-    }
-
-    /// The completion of an operation whose call returned; gives back the entries linked
-    /// after it when they are to start.
-    fn ring_reply(&mut self, reply: &Reply, mut op: Op) -> VecDeque<Entry> {
-        let out = crate::abi::frame_output(&reply.frame);
-        let ret = i32::try_from(reply.ret).unwrap_or(-(Errno::EOVERFLOW as i32));
-        let res = match op.work {
-            // Sleeping to the end is how a timeout fires.
-            Work::Timeout if ret == 0 => -(Errno::ETIME as i32),
-            // The `revents` of the one `pollfd`.
-            Work::Poll if ret > 0 && out.len() >= 8 => {
-                i32::from(u16::from_le_bytes([out[6], out[7]]))
-            }
-            _ => ret,
-        };
-        let done = Done {
-            user_data: op.user_data,
-            res,
-            note: std::mem::take(&mut op.note),
-            out: if matches!(op.work, Work::Call) && ret >= 0 {
-                out.to_vec()
-            } else {
-                Vec::new()
-            },
-        };
-        let (next, quiet) = (std::mem::take(&mut op.next), op.quiet);
-        let ring = Rc::clone(&op.ring);
-        drop(op);
-        self.ring_done(&ring, done, quiet, next)
-    }
-
-    /// Queues a completion on `ring` and wakes who waits for one. `next` is what was linked
-    /// after the entry: returned to be started when it succeeded, cancelled when it did not.
-    fn ring_done(
-        &mut self,
-        ring: &RingRef,
-        done: Done,
-        quiet: bool,
-        next: VecDeque<Entry>,
-    ) -> VecDeque<Entry> {
-        let failed = done.res < 0;
-        let mut woken = Vec::new();
-        let mut post = |done: Done| {
-            let mut ring = ring.borrow_mut();
-            ring.done.push_back(done);
-            ring.queues.wake_readers(&mut woken);
-            if let Some(eventfd) = &ring.eventfd {
-                let mut eventfd = eventfd.borrow_mut();
-                eventfd.count = eventfd.count.saturating_add(1);
-                eventfd.queues.wake_readers(&mut woken);
-            }
-        };
-        if failed || !quiet {
-            post(done);
-        }
-        let mut left = next;
-        if failed {
-            for mut held in left.drain(..) {
-                post(Done {
-                    user_data: held.user_data,
-                    res: -(Errno::ECANCELED as i32),
-                    note: std::mem::take(&mut held.note),
-                    out: Vec::new(),
-                });
-            }
-        }
-        // A wait for the ring looks again even when nothing was queued: what it submitted
-        // has been started.
-        woken.push(WaitKey::Readable(ring.borrow().queues.id));
-        for key in woken {
-            self.sys().wake(key);
-        }
-        left
     }
 
     /// Parks a call; a call parked in the sync slot holds its runner, which stops using CPU.
@@ -1218,14 +1030,10 @@ impl Kernel {
                 continue;
             };
             let parked = self.unpark(task, slot).expect("runnable calls are parked");
-            match self.run(task, slot, parked.frame, parked.state) {
-                Ran::Reply(reply, Some(op)) => {
-                    let ring = Rc::clone(&op.ring);
-                    let next = self.ring_reply(&reply, *op);
-                    self.ring_start(task, &ring, next);
-                }
-                Ran::Reply(reply, None) => self.waits.completions.push_back(reply),
-                Ran::Parked | Ran::Gone => {}
+            if parked.state.op.is_some() {
+                self.ring_wake(task, slot, parked);
+            } else if let Ran::Reply(reply, _) = self.run(task, slot, parked.frame, parked.state) {
+                self.waits.completions.push_back(reply);
             }
         }
         if std::mem::take(&mut self.vfs.watches.host_ready) {
@@ -1270,8 +1078,6 @@ fn stored_now(host: &impl Host) -> system_storage::Timespec {
         nsec: u32::try_from(now.tv_nsec).expect("normalized nanoseconds"),
     }
 }
-
-type RingRef = Rc<RefCell<Ring>>;
 
 /// What one attempt of a call came to.
 enum Ran {

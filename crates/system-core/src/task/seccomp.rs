@@ -346,7 +346,9 @@ pub(crate) fn run(program: &[Insn], data: &[u8], reads: Reads) -> u32 {
                 let Some(bytes) = data.get(at..).and_then(|rest| rest.get(..size)) else {
                     return 0;
                 };
-                a = bytes.iter().fold(0, |word, byte| word << 8 | u32::from(*byte));
+                a = bytes
+                    .iter()
+                    .fold(0, |word, byte| word << 8 | u32::from(*byte));
             }
             Kind::Plain => match insn.code {
                 // The length of the header of an IPv4 packet.

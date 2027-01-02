@@ -96,7 +96,11 @@ fn told(errno: Errno, from: IpAddr, body: &[u8]) -> Told {
     // `SO_EE_ORIGIN_ICMP` and the one of ICMPv6.
     out.extend_from_slice(&[if v4 { 2 } else { 3 }, body[0], body[1], 0]);
     let word = u32::from_be_bytes(body[4..8].try_into().expect("four"));
-    let too_big = if v4 { [UNREACHABLE, 4] } else { [TOO_BIG_V6, 0] };
+    let too_big = if v4 {
+        [UNREACHABLE, 4]
+    } else {
+        [TOO_BIG_V6, 0]
+    };
     let info = if body[..2] == too_big { word } else { 0 };
     out.extend_from_slice(&info.to_le_bytes());
     out.extend_from_slice(&[0; 4]);
@@ -128,7 +132,11 @@ pub(super) fn about(from: IpAddr, packet: &[u8], trouble: Trouble) -> Vec<u8> {
 
 fn message(packet: &[u8], trouble: Trouble, v4: bool) -> (u8, Vec<u8>) {
     let (kind, code, word) = trouble.message(v4);
-    let (proto, most) = if v4 { (ICMP, ABOUT_V4) } else { (ICMPV6, ABOUT_V6) };
+    let (proto, most) = if v4 {
+        (ICMP, ABOUT_V4)
+    } else {
+        (ICMPV6, ABOUT_V6)
+    };
     let part = &packet[..packet.len().min(most)];
     (proto, icmp(kind, code, word.to_be_bytes(), part))
 }
@@ -252,7 +260,7 @@ impl Stack<'_> {
     }
 
     /// Gives a packet to the raw sockets of its protocol. Says whether there was one.
-    pub(super) fn to_raw(&mut self, ns: &Rc<NetNs>, device: &Interface, parcel: &Parcel) -> bool {
+    pub(super) fn give_raw(&mut self, ns: &Rc<NetNs>, device: &Interface, parcel: &Parcel) -> bool {
         let ip = &parcel.ip;
         let mut any = false;
         let from = scoped(SocketAddr::new(ip.src, 0), device);
@@ -292,13 +300,7 @@ impl Stack<'_> {
 
     /// Something a socket sent did not get there, as `by` says in the message `body`, which
     /// has the beginning of it.
-    fn failed(
-        &mut self,
-        ns: &Rc<NetNs>,
-        (errno, last): (Errno, bool),
-        by: IpAddr,
-        body: &[u8],
-    ) {
+    fn failed(&mut self, ns: &Rc<NetNs>, (errno, last): (Errno, bool), by: IpAddr, body: &[u8]) {
         let part = &body[8..];
         let Some(ip) = Ip::read_part(part) else {
             return;

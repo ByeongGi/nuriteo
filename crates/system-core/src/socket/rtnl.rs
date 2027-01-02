@@ -11,8 +11,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::rc::Rc;
 
 use super::netif::{
-    ARPHRD_NONE, Address, IFF_UP, Interface, Link, NetNs, Pair, SCOPE_UNIVERSE, Tap, Way, link_local, set_mtu,
-    valid_name,
+    ARPHRD_NONE, Address, IFF_UP, Interface, Link, NetNs, Pair, SCOPE_UNIVERSE, Tap, Way,
+    link_local, set_mtu, valid_name,
 };
 use super::netlink::{
     Asked, HEADER, NLM_F_ACK, NLM_F_APPEND, NLM_F_CREATE, NLM_F_DUMP, NLM_F_EXCL, NLM_F_MULTI,
@@ -258,7 +258,11 @@ fn address(interface: &Interface, own: &Address, asked: Asked) -> Vec<u8> {
     let times = [u32::MAX, u32::MAX, 0, 0].map(u32::to_le_bytes).concat();
     attribute(&mut body, IFA_CACHEINFO, &times);
     if own.ip.is_ipv6() && (own.ip.is_loopback() || link_local(own.ip)) {
-        let by = if own.ip.is_loopback() { PROTO_LOOPBACK } else { PROTO_LINK };
+        let by = if own.ip.is_loopback() {
+            PROTO_LOOPBACK
+        } else {
+            PROTO_LINK
+        };
         attribute(&mut body, IFA_PROTO, &[by]);
     }
     message(RTM_NEWADDR, NLM_F_MULTI, asked, &body)
@@ -548,10 +552,18 @@ fn bytes_of(ip: IpAddr) -> Vec<u8> {
 /// An address as the attributes of a request of `family` have one.
 fn address_of(v4: bool, value: &[u8]) -> Result<IpAddr, Errno> {
     if v4 {
-        let ip: [u8; 4] = value.get(..4).ok_or(Errno::EINVAL)?.try_into().expect("four");
+        let ip: [u8; 4] = value
+            .get(..4)
+            .ok_or(Errno::EINVAL)?
+            .try_into()
+            .expect("four");
         Ok(ip.into())
     } else {
-        let ip: [u8; 16] = value.get(..16).ok_or(Errno::EINVAL)?.try_into().expect("sixteen");
+        let ip: [u8; 16] = value
+            .get(..16)
+            .ok_or(Errno::EINVAL)?
+            .try_into()
+            .expect("sixteen");
         Ok(ip.into())
     }
 }
@@ -567,7 +579,12 @@ fn family(body: &[u8]) -> Result<Option<bool>, Errno> {
 }
 
 fn family_byte(v4: bool) -> u8 {
-    u8::try_from(if v4 { socket::AF_INET } else { socket::AF_INET6 }).expect("a family")
+    u8::try_from(if v4 {
+        socket::AF_INET
+    } else {
+        socket::AF_INET6
+    })
+    .expect("a family")
 }
 
 /// The eight bits an old header has for the number of a table.
@@ -655,8 +672,16 @@ impl RouteAsked {
         if length > if v4 { 32 } else { 128 } {
             return Err(Errno::EINVAL);
         }
-        let number = |kind| value_of(&found, kind).map(|value| word(value, 0)).transpose();
-        let ip = |kind| value_of(&found, kind).map(|value| address_of(v4, value)).transpose();
+        let number = |kind| {
+            value_of(&found, kind)
+                .map(|value| word(value, 0))
+                .transpose()
+        };
+        let ip = |kind| {
+            value_of(&found, kind)
+                .map(|value| address_of(v4, value))
+                .transpose()
+        };
         let to = ip(RTA_DST)?.unwrap_or(fib::any(v4));
         let net = Prefix::of(to, length);
         if v4 && net.ip != to {
@@ -671,10 +696,17 @@ impl RouteAsked {
             via = Some(address_of(v4, &raw[2..])?);
         }
         let via = via.filter(|via| !via.is_unspecified());
-        let metrics = value_of(&found, RTA_METRICS).map(attributes).unwrap_or_default();
-        let mtu = value_of(&metrics, RTAX_MTU).map(|mtu| word(mtu, 0)).transpose()?;
+        let metrics = value_of(&found, RTA_METRICS)
+            .map(attributes)
+            .unwrap_or_default();
+        let mtu = value_of(&metrics, RTAX_MTU)
+            .map(|mtu| word(mtu, 0))
+            .transpose()?;
         let table = number(RTA_TABLE)?.unwrap_or(u32::from(body[4]));
-        let (metric, device) = (number(RTA_PRIORITY)?, number(RTA_OIF)?.filter(|index| *index != 0));
+        let (metric, device) = (
+            number(RTA_PRIORITY)?,
+            number(RTA_OIF)?.filter(|index| *index != 0),
+        );
         let flags = word(body, 8)?;
         Ok(Self {
             metric,
@@ -751,7 +783,11 @@ impl RouteAsked {
                     let hop = way.route.hop;
                     hop.is_some_and(|hop| hop.via.is_none() && !hop.onlink)
                 });
-                let way = way.ok_or(if v4 { Errno::ENETUNREACH } else { Errno::EHOSTUNREACH })?;
+                let way = way.ok_or(if v4 {
+                    Errno::ENETUNREACH
+                } else {
+                    Errno::EHOSTUNREACH
+                })?;
                 device = Some(way.device);
             }
         }
@@ -782,9 +818,13 @@ impl RouteAsked {
             && (asked.protocol == 0 || asked.protocol == known.protocol)
             && ([SCOPE_NOWHERE, 0].contains(&asked.scope) || asked.scope == known.scope)
             && self.metric.is_none_or(|metric| metric == known.metric)
-            && self.via.is_none_or(|via| known.hop.is_some_and(|hop| hop.via == Some(via)))
+            && self
+                .via
+                .is_none_or(|via| known.hop.is_some_and(|hop| hop.via == Some(via)))
             && (self.device).is_none_or(|one| known.hop.is_some_and(|hop| hop.device == one))
-            && asked.source.is_none_or(|source| known.source == Some(source))
+            && asked
+                .source
+                .is_none_or(|source| known.source == Some(source))
     }
 }
 
@@ -792,12 +832,22 @@ impl RouteAsked {
 fn get_route(ns: &NetNs, body: &[u8], asked: Asked) -> Result<Vec<u8>, Errno> {
     let found = attributes(body.get(RTMSG..).ok_or(Errno::EINVAL)?);
     let v4 = family(body)?.ok_or(Errno::EOPNOTSUPP)?;
-    let number = |kind| value_of(&found, kind).map(|value| word(value, 0)).transpose();
-    let ip = |kind| value_of(&found, kind).map(|value| address_of(v4, value)).transpose();
+    let number = |kind| {
+        value_of(&found, kind)
+            .map(|value| word(value, 0))
+            .transpose()
+    };
+    let ip = |kind| {
+        value_of(&found, kind)
+            .map(|value| address_of(v4, value))
+            .transpose()
+    };
     let to = ip(RTA_DST)?.unwrap_or(fib::any(v4));
     let device = |kind| -> Result<Option<Interface>, Errno> {
         let index = number(kind)?.filter(|index| *index != 0);
-        index.map(|index| ns.device(index).ok_or(Errno::ENODEV)).transpose()
+        index
+            .map(|index| ns.device(index).ok_or(Errno::ENODEV))
+            .transpose()
     };
     let (input, output) = (device(RTA_IIF)?, device(RTA_OIF)?);
     let way = ns.way(&Flow {
@@ -805,7 +855,9 @@ fn get_route(ns: &NetNs, body: &[u8], asked: Asked) -> Result<Vec<u8>, Errno> {
         from: ip(RTA_SRC)?,
         mark: number(RTA_MARK)?.unwrap_or(0),
         input: input.as_ref().map(|device| device.name.as_str()),
-        output: output.as_ref().map(|device| (device.index, device.name.as_str())),
+        output: output
+            .as_ref()
+            .map(|device| (device.index, device.name.as_str())),
     })?;
     let mut shown = way.route.clone();
     if way.here() {
@@ -851,7 +903,11 @@ fn rule(kind: u16, rule: &Rule, flags: u16, asked: Asked) -> Vec<u8> {
 fn rule_asked(body: &[u8]) -> Result<(Rule, Option<u32>), Errno> {
     let found = attributes(body.get(RTMSG..).ok_or(Errno::EINVAL)?);
     let v4 = family(body)?.ok_or(Errno::EAFNOSUPPORT)?;
-    let number = |kind| value_of(&found, kind).map(|value| word(value, 0)).transpose();
+    let number = |kind| {
+        value_of(&found, kind)
+            .map(|value| word(value, 0))
+            .transpose()
+    };
     let name = |kind| {
         let value = value_of(&found, kind)?;
         let name = value.strip_suffix(&[0]).unwrap_or(value);
@@ -1088,7 +1144,11 @@ fn namespace(id: i32, flags: u16, asked: Asked) -> Vec<u8> {
 /// The namespace a request about its number names, and the number.
 fn namespace_asked(body: &[u8], find: Find<'_>) -> Result<(Rc<NetNs>, i32), Errno> {
     let found = attributes(body.get(RTGENMSG..).ok_or(Errno::EINVAL)?);
-    let number = |kind| value_of(&found, kind).map(|value| word(value, 0)).transpose();
+    let number = |kind| {
+        value_of(&found, kind)
+            .map(|value| word(value, 0))
+            .transpose()
+    };
     let named = match (number(NETNSA_PID)?, number(NETNSA_FD)?) {
         (Some(pid), _) => Named::Pid(pid),
         (None, Some(fd)) => Named::Fd(fd),
@@ -1126,7 +1186,11 @@ pub(crate) fn route_by_request(ns: &Rc<NetNs>, add: bool, entry: &[u8]) -> Resul
         return Err(Errno::EINVAL);
     }
     let via = ip(24).filter(|_| flags & RTF_GATEWAY != 0);
-    let kind = if flags & RTF_REJECT != 0 { fib::UNREACHABLE } else { fib::UNICAST };
+    let kind = if flags & RTF_REJECT != 0 {
+        fib::UNREACHABLE
+    } else {
+        fib::UNICAST
+    };
     let scope = match (via, add) {
         (None, true) if kind == fib::UNICAST => fib::SCOPE_LINK,
         (_, true) => fib::SCOPE_UNIVERSE,
@@ -1135,7 +1199,20 @@ pub(crate) fn route_by_request(ns: &Rc<NetNs>, add: bool, entry: &[u8]) -> Resul
     let length = u8::try_from(length).expect("at most 32");
     let protocol = if add { fib::PROTO_BOOT } else { 0 };
     let table = table_byte(TABLE_MAIN);
-    let mut body = vec![family_byte(true), length, 0, 0, table, protocol, scope, kind, 0, 0, 0, 0];
+    let mut body = vec![
+        family_byte(true),
+        length,
+        0,
+        0,
+        table,
+        protocol,
+        scope,
+        kind,
+        0,
+        0,
+        0,
+        0,
+    ];
     attribute(&mut body, RTA_DST, &to);
     if let Some(via) = via {
         attribute(&mut body, RTA_GATEWAY, &via);
@@ -1153,7 +1230,11 @@ pub(crate) fn route_by_request(ns: &Rc<NetNs>, add: bool, entry: &[u8]) -> Resul
         attribute(&mut metrics, RTAX_MTU, &word(entry, 96)?.to_le_bytes());
         attribute(&mut body, RTA_METRICS, &metrics);
     }
-    let (kind, create) = if add { (RTM_NEWROUTE, NLM_F_CREATE) } else { (RTM_DELROUTE, 0) };
+    let (kind, create) = if add {
+        (RTM_NEWROUTE, NLM_F_CREATE)
+    } else {
+        (RTM_DELROUTE, 0)
+    };
     let asked = Asked { seq: 0, port: 0 };
     let request = message(kind, NLM_F_REQUEST | NLM_F_ACK | create, asked, &body);
     let answers = answer(ns, &request, 0, true, &|_| Err(Errno::EINVAL));
@@ -1245,12 +1326,14 @@ pub(crate) fn answer(
                         all.sort_by(in_order);
                         all.extend(ns.local_routes());
                         let all = all.iter().filter(|one| fits(one.to.ip.is_ipv4()));
-                        all.map(|one| route(ns, RTM_NEWROUTE, one, None, flags, asked)).collect()
+                        all.map(|one| route(ns, RTM_NEWROUTE, one, None, flags, asked))
+                            .collect()
                     }
                     RTM_GETRULE => {
                         let fib = ns.fib.borrow();
                         let all = fib.rules.iter().filter(|one| fits(one.v4));
-                        all.map(|one| rule(RTM_NEWRULE, one, flags, asked)).collect()
+                        all.map(|one| rule(RTM_NEWRULE, one, flags, asked))
+                            .collect()
                     }
                     _ => {
                         let all = ns.neighbours.borrow();
@@ -1296,12 +1379,8 @@ pub(crate) fn answer(
                 fib.remove(|known| asked.means(known)).map(drop)
             }),
             RTM_NEWRULE | RTM_DELRULE => change_rule(ns, kind == RTM_NEWRULE, flags, body),
-            RTM_NEWNEIGH | RTM_DELNEIGH => {
-                change_neighbour(ns, kind == RTM_NEWNEIGH, flags, body)
-            }
-            RTM_NEWNSID => {
-                namespace_asked(body, find).and_then(|(of, id)| ns.name_id(&of, id))
-            }
+            RTM_NEWNEIGH | RTM_DELNEIGH => change_neighbour(ns, kind == RTM_NEWNEIGH, flags, body),
+            RTM_NEWNSID => namespace_asked(body, find).and_then(|(of, id)| ns.name_id(&of, id)),
             RTM_NEWLINK => new_link(ns, flags, body, find),
             RTM_SETLINK => new_link(ns, flags & !(NLM_F_CREATE | NLM_F_EXCL), body, find),
             RTM_DELLINK => LinkAsked::read(body)
